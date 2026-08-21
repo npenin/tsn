@@ -1,0 +1,15 @@
+/**
+ * Coalescing Operator Plugin
+ * Handles: a ?? b
+ * Returns the left operand if it's not null or undefined, otherwise returns the right operand.
+ */
+
+import { InfixPlugin } from '../../../parser/plugins/infix-plugin.js';
+
+export class CoalescingOperatorPlugin extends InfixPlugin
+{
+    constructor()
+    {
+        super('??', 5, 'left');
+    }
+}

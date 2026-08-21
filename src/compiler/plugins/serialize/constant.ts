@@ -1,0 +1,16 @@
+import { type ConstantExpression, ExpressionType, type ExpressionLite } from "../../../parser/expressions/index.js";
+import { extendWalker, type PipelineContext } from "../../../pipeline/index.js";
+import type { Located, LocatedASTNode } from "../../../shared/extensions.js";
+import type { SerializePlugin } from "./_shared.js";
+
+
+export class NarrowKeyConstantPlugin
+    extends extendWalker<'serialize', PipelineContext<'serialize'>, LocatedASTNode, ConstantExpression<any>, string[], string[], Partial<Located> & ExpressionLite, SerializePlugin<LocatedASTNode>>(
+        'serialize',
+        (expr): expr is ConstantExpression<any> => 'kind' in expr && expr.kind === ExpressionType.ConstantExpression,
+        (expr, context, composer) =>
+        {
+            return context.pass([expr.value?.toString()]);
+        }
+    )
+{ }

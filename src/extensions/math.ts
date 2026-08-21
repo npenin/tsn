@@ -1,0 +1,44 @@
+/**
+ * Math Extension
+ * 
+ * Provides mathematical operators:
+ * - Arithmetic: +, -, *, /, %
+ * - Unary: +, -
+ */
+
+// import { AdditionOperatorPlugin } from '../compiler/plugins/operators/addition.js';
+// import { SubtractionOperatorPlugin } from '../compiler/plugins/operators/subtraction.js';
+// import { MultiplicationOperatorPlugin } from '../compiler/plugins/operators/multiplication.js';
+// import { DivisionOperatorPlugin } from '../compiler/plugins/operators/division.js';
+// import { ModuloOperatorPlugin } from '../compiler/plugins/operators/modulo.js';
+// import { UnaryMinusOperatorPlugin } from '../compiler/plugins/operators/unary-minus.js';
+// import { UnaryPlusOperatorPlugin } from '../compiler/plugins/operators/unary-plus.js';
+import { operators } from '../compiler/plugins/ecmascript-base/number.js';
+import type { Extension } from '../shared/extension-loader.js';
+import { operatorPlugin } from '../shared/operator-registry.js';
+
+/**
+ * Math extension - arithmetic and unary operators.
+ */
+export const MathExtension: Extension<any> = {
+    metadata: {
+        name: 'math',
+        version: '1.0.0',
+        description: 'Mathematical operators: +, -, *, /, %, unary +/-',
+    },
+    /**
+     * Return all math extension plugins.
+     */
+    plugins: [
+        // Binary arithmetic operators
+        operatorPlugin(...operators),
+        // new AdditionOperatorPlugin(),
+        // new SubtractionOperatorPlugin(),
+        // new MultiplicationOperatorPlugin(),
+        // new DivisionOperatorPlugin(),
+        // new ModuloOperatorPlugin(),
+        // // Unary operators
+        // new UnaryMinusOperatorPlugin(),
+        // new UnaryPlusOperatorPlugin(),
+    ]
+};

@@ -1,0 +1,666 @@
+// LLVM IR AST definitions for extensible compiler
+// This AST models LLVM IR constructs as TypeScript types/classes
+
+import type { Type, PropertyDescriptor } from "../compiler/semantic/plugins/type-inference/_types.js";
+
+export type LLVMIRStructType = { kind: 'struct', name: string, fields: LLVMIRType[] };
+export type LLVMIRTypeType = { kind: 'type', fields: LLVMIRType[] };
+export type LLVMIRArrayType = { kind: 'array', elementType: LLVMIRType, count: number };
+export type LLVMIRPointerType = { kind: 'ptr', to: LLVMIRType };
+export type LLVMIRCStringType = { kind: 'cstring' };
+export type LLVMIRVariadicType = { kind: 'vararg' };
+export type LLVMIRFunctionType = { kind: 'function', returnType: LLVMIRType, params: { name: string, type: LLVMIRType }[] };
+
+export const i32Type = { kind: 'i32' as const };
+export const i1Type = { kind: 'i1' as const };
+export const voidType = { kind: 'void' as const };
+export const f32Type = { kind: 'float' as const };
+export const f64Type = { kind: 'double' as const };
+export const i64Type = { kind: 'i64' as const };
+export const i8Type = { kind: 'i8' as const };
+export const i16Type = { kind: 'i16' as const };
+export const i128Type = { kind: 'i128' as const };
+
+export const u32Type = { kind: 'u32' as const };
+export const u64Type = { kind: 'u64' as const };
+export const u8Type = { kind: 'u8' as const };
+export const u16Type = { kind: 'u16' as const };
+export const u128Type = { kind: 'u128' as const };
+
+export type LLVMIRType =
+    | typeof voidType
+    | typeof i1Type
+    | typeof i8Type
+    | typeof i16Type
+    | typeof i32Type
+    | typeof i64Type
+    | typeof i128Type
+    | typeof f32Type
+    | typeof f64Type
+    | typeof u8Type
+    | typeof u16Type
+    | typeof u32Type
+    | typeof u64Type
+    | typeof u128Type
+    | { kind: 'opaque' }
+    | LLVMIRVariadicType
+    | LLVMIRPointerType
+    | LLVMIRArrayType
+    | LLVMIRStructType
+    | LLVMIRTypeType
+    | LLVMIRFunctionType
+    | LLVMIRCStringType;
+
+// export type LLVMIRTypeKin = LLVMIRType['kind'];
+
+export function isLLVMType(type: unknown): type is LLVMIRType
+{
+    return typeof type === 'object' && type !== null && 'kind' in type && typeof type.kind === 'string';
+}
+
+export interface LLVMIRModule
+{
+    kind: 'module';
+    name?: string;
+    globals: LLVMIRGlobal[];
+    functions: LLVMIRFunction[];
+}
+
+export function createBlock(f: LLVMIRFunction, label: string = 'entry'): LLVMIRBasicBlock
+{
+    const block: LLVMIRBasicBlock = {
+        kind: 'block',
+        label,
+        instructions: []
+    };
+    f.blocks.push(block);
+    return block;
+}
+
+export interface LLVMIRGlobal
+{
+    kind: 'global';
+    name: string;
+    type: LLVMIRType;
+    value?: LLVMIRConstant;
+    isConst?: boolean;
+    private?: boolean;
+    internal?: boolean;
+}
+
+export interface LLVMIRFunction
+{
+    kind: 'function';
+    name: string;
+    returnType: LLVMIRType;
+    params: LLVMIRParameter[];
+    blocks: LLVMIRBasicBlock[];
+    linkage?: 'external' | 'internal' | 'private';
+}
+
+export interface LLVMIRParameter
+{
+    name: string;
+    type: LLVMIRType;
+}
+
+export interface LLVMIRBasicBlock
+{
+    kind: 'block';
+    label: string;
+    instructions: LLVMIRInstruction[];
+}
+
+export interface LLVMIRLabel
+{
+    kind: 'label';
+    text: string;
+}
+
+
+let labelCounter = 0;
+export function nextLabel(prefix: string): string
+{
+    return `${prefix}_${labelCounter++}`;
+}
+
+export type LLVMIRInstruction =
+    | LLVMIRBinaryOp
+    | LLVMIRICmp
+    | LLVMIRFCmp
+    | LLVMIRAlloca
+    | LLVMIRLoad
+    | LLVMIRStore
+    | LLVMIRCall
+    | LLVMIRRet
+    | LLVMIRBranch
+    | LLVMIRCondBranch
+    | LLVMIRPhi
+    | LLVMIRCast
+    | LLVMIRGetElementPtr
+    | LLVMIRSelect
+    | LLVMIRUnreachable
+    | LLVMIRSwitch
+    | LLVMIRMemCpy
+    | LLVMIRMemSet
+    | LLVMIRAtomicRMW
+    | LLVMIRCmpXchg
+    | LLVMIRInlineAsm
+    | LLVMIRLandingPad
+    | LLVMIRResume
+    | LLVMIRCatch
+    | LLVMIRInsertElement
+    | LLVMIRExtractElement
+    | LLVMIRShuffleVector
+    | LLVMIRFence
+    | LLVMIRComment
+    | LLVMIRLabel
+
+// FCmp instruction for floating-point comparison
+export interface LLVMIRFCmp
+{
+    kind: 'fcmp';
+    result: string;
+    type: LLVMIRType;
+    cond: 'false' | 'oeq' | 'ogt' | 'oge' | 'olt' | 'ole' | 'one' | 'ord' | 'ueq' | 'ugt' | 'uge' | 'ult' | 'ule' | 'une' | 'uno' | 'true';
+    left: LLVMIRValue;
+    right: LLVMIRValue;
+}
+
+// Unreachable instruction
+export interface LLVMIRUnreachable
+{
+    kind: 'unreachable';
+}
+
+// Switch instruction
+export interface LLVMIRSwitch
+{
+    kind: 'switch';
+    value: LLVMIRValue;
+    type: LLVMIRType;
+    defaultLabel: string;
+    cases: { value: LLVMIRValue; label: string }[];
+}
+
+// MemCpy instruction (intrinsic)
+export interface LLVMIRMemCpy
+{
+    kind: 'memcpy';
+    dest: LLVMIRValue;
+    src: LLVMIRValue;
+    len: LLVMIRValue;
+    align: number;
+}
+
+// MemSet instruction (intrinsic)
+export interface LLVMIRMemSet
+{
+    kind: 'memset';
+    dest: LLVMIRValue;
+    val: LLVMIRValue;
+    len: LLVMIRValue;
+    align: number;
+}
+
+// AtomicRMW instruction
+export interface LLVMIRAtomicRMW
+{
+    kind: 'atomicrmw';
+    op: 'xchg' | 'add' | 'sub' | 'and' | 'nand' | 'or' | 'xor' | 'max' | 'min' | 'umax' | 'umin';
+    ptr: LLVMIRValue;
+    value: LLVMIRValue;
+    ordering: 'unordered' | 'monotonic' | 'acquire' | 'release' | 'acq_rel' | 'seq_cst';
+}
+
+// CmpXchg instruction
+export interface LLVMIRCmpXchg
+{
+    kind: 'cmpxchg';
+    ptr: LLVMIRValue;
+    cmp: LLVMIRValue;
+    newVal: LLVMIRValue;
+    successOrdering: 'unordered' | 'monotonic' | 'acquire' | 'release' | 'acq_rel' | 'seq_cst';
+    failureOrdering: 'unordered' | 'monotonic' | 'acquire' | 'release' | 'acq_rel' | 'seq_cst';
+    isWeak: boolean;
+}
+
+// Inline assembly (call to asm)
+export interface LLVMIRInlineAsm
+{
+    kind: 'inlineasm';
+    asm: string;
+    constraints: string;
+    result?: string;
+    type?: LLVMIRType;
+    args?: LLVMIRValue[];
+}
+
+// Exception handling: landingpad, resume, catch
+export interface LLVMIRLandingPad
+{
+    kind: 'landingpad';
+    result: string;
+    type: LLVMIRType;
+    clauses: { type: 'catch' | 'filter'; value: LLVMIRValue }[];
+    cleanup?: boolean;
+}
+
+export interface LLVMIRResume
+{
+    kind: 'resume';
+    value: LLVMIRValue;
+}
+
+export interface LLVMIRCatch
+{
+    kind: 'catch';
+    result: string;
+    type: LLVMIRType;
+    exception: LLVMIRValue;
+}
+
+// Vector operations
+export interface LLVMIRInsertElement
+{
+    kind: 'insertelement';
+    result: string;
+    type: LLVMIRType;
+    vector: LLVMIRValue;
+    element: LLVMIRValue;
+    index: LLVMIRValue;
+}
+
+export interface LLVMIRExtractElement
+{
+    kind: 'extractelement';
+    result: string;
+    type: LLVMIRType;
+    vector: LLVMIRValue;
+    index: LLVMIRValue;
+}
+
+export interface LLVMIRShuffleVector
+{
+    kind: 'shufflevector';
+    result: string;
+    type: LLVMIRType;
+    vector1: LLVMIRValue;
+    vector2: LLVMIRValue;
+    mask: LLVMIRValue;
+}
+
+// Fence (memory barrier)
+export interface LLVMIRFence
+{
+    kind: 'fence';
+    ordering: 'acquire' | 'release' | 'acq_rel' | 'seq_cst';
+}
+// ICmp instruction for integer comparison
+export interface LLVMIRICmp
+{
+    kind: 'icmp';
+    result: string;
+    type: LLVMIRType;
+    cond: 'eq' | 'ne' | 'ugt' | 'uge' | 'ult' | 'ule' | 'sgt' | 'sge' | 'slt' | 'sle';
+    left: LLVMIRValue;
+    right: LLVMIRValue;
+}
+
+export interface LLVMIRSelect
+{
+    kind: 'select';
+    result: string;
+    condition: LLVMIRValue;
+    trueValue: LLVMIRValue;
+    falseValue: LLVMIRValue;
+    type: LLVMIRType;
+}
+
+export type LLVMStatement = LLVMIRInstruction | LLVMIRFunction | LLVMIRGlobal | LLVMIRSSA;
+
+export interface LLVMIRBinaryOp
+{
+    kind: 'binop';
+    op: 'add' | 'sub' | 'mul' | 'udiv' | 'sdiv' | 'urem' | 'srem' | 'frem' | 'and' | 'or' | 'xor' | 'fadd' | 'fsub' | 'fmul' | 'fdiv';
+    result: string;
+    type: LLVMIRType;
+    left: LLVMIRValue;
+    right: LLVMIRValue;
+    nsw?: boolean;
+    nuw?: boolean;
+}
+
+export interface LLVMIRAlloca
+{
+    kind: 'alloca';
+    result: string;
+    type: LLVMIRType;
+}
+
+export interface LLVMIRLoad
+{
+    kind: 'load';
+    result: string;
+    type: LLVMIRType;
+    ptr: LLVMIRValue;
+}
+
+export interface LLVMIRStore
+{
+    kind: 'store';
+    value: LLVMIRValue;
+    ptr: LLVMIRValue;
+}
+
+export interface LLVMIRCall
+{
+    kind: 'call';
+    result?: string;
+    func: LLVMIRVariable;
+    args: LLVMIRValue[];
+    type: LLVMIRType;
+    optional?: boolean;
+}
+
+export interface LLVMIRRet
+{
+    kind: 'ret';
+    value?: LLVMIRValue;
+}
+
+export interface LLVMIRBranch
+{
+    kind: 'br';
+    label: string;
+}
+
+export interface LLVMIRCondBranch
+{
+    kind: 'condbr';
+    condition: LLVMIRValue;
+    thenLabel: string;
+    elseLabel: string;
+}
+
+export interface LLVMIRPhi
+{
+    kind: 'phi';
+    result: string;
+    type: LLVMIRType;
+    incomings: { value: LLVMIRValue; label: string }[];
+}
+
+export interface LLVMIRCast
+{
+    kind: 'cast';
+    op: 'zext' | 'sext' | 'trunc' | 'bitcast' | 'ptrtoint' | 'inttoptr' | 'sitofp' | 'fptosi' | 'uitofp' | 'fptoui' | 'fpext' | 'fptrunc';
+    result: string;
+    // type: LLVMIRType;
+    value: LLVMIRValue;
+    toType: LLVMIRType;
+}
+
+export interface LLVMIRGetElementPtr
+{
+    kind: 'gep';
+    result: string;
+    type: LLVMIRType;
+    ptr: LLVMIRValue;
+    indices: LLVMIRValue[];
+}
+
+export interface LLVMIRComment
+{
+    kind: 'comment';
+    text: string;
+}
+
+export type LLVMIRValue = LLVMIRConstant | LLVMIRVariable | LLVMIRSSA;
+
+export function isValue(value: LLVMIRInstruction | LLVMIRValue | LLVMIRModule | LLVMIRBasicBlock | undefined): value is LLVMIRValue
+{
+    switch (value?.kind)
+    {
+        case 'const-int':
+        case 'const-float':
+        case 'const-bool':
+        case 'const-null':
+        case 'var':
+        case 'ssa':
+            return true;
+        default:
+            return false;
+    }
+}
+
+export interface LLVMIRVariable
+{
+    kind: 'var';
+    name: string;
+    type: LLVMIRType;
+}
+
+export interface LLVMIRSSA
+{
+    kind: 'ssa';
+    name: string;
+    type: LLVMIRType;
+    literal?: LLVMIRConstant;
+}
+
+export type LLVMIRConstant =
+    | { kind: 'const-int'; value: number; type: LLVMIRType, ssa?: LLVMIRSSA }
+    | { kind: 'const-float'; value: number; type: LLVMIRType, ssa?: LLVMIRSSA }
+    | { kind: 'const-bool'; value: boolean; type: LLVMIRType, ssa?: LLVMIRSSA }
+    | { kind: 'const-string'; value: string; type: LLVMIRType, ssa?: LLVMIRSSA }
+    | { kind: 'const-null'; type: LLVMIRType, ssa?: LLVMIRSSA };
+
+
+
+export function llvmToType(type: LLVMIRType): Type<LLVMIRType>
+{
+    switch (type.kind)
+    {
+        case "function":
+            return {
+                kind: 'function', params: type.params.map((t, i) => ({
+                    name: 'name' in t && typeof t.name == 'string' && t.name || 'arg' + i,
+                    type: llvmToType(t.type),
+                    optional: false,
+                    rest: false
+                })),
+                returnType: llvmToType(type.returnType),
+                typeParams: [],
+            }
+        case "void":
+            return { kind: 'primitive', name: 'void' }
+        case "i1":
+            return { kind: 'primitive', name: 'boolean' }
+        case "i8":
+        case "i16":
+        case "i32":
+        case "u8":
+        case "u16":
+        case "u32":
+        case "float":
+        case "double":
+            return { kind: 'primitive', name: 'number' }
+        case "i64":
+        case "i128":
+        case "u64":
+        case "u128":
+            return { kind: 'primitive', name: 'bigint' }
+        case "opaque":
+            return { kind: 'primitive', name: 'any' }
+        case "vararg":
+        case "ptr":
+            return { kind: 'primitive', name: 'unknown' }
+        case "array":
+            return {
+                kind: 'generic',
+                base: {
+                    kind: 'class',
+                    constructors: [],
+                    instanceType: {
+                        kind: 'object',
+                        properties: new Map<string, PropertyDescriptor<LLVMIRType>>(
+                            [
+                                ['length', {
+                                    optional: false,
+                                    readonly: false,
+                                    type: {
+                                        kind: 'primitive',
+                                        name: 'number'
+                                    }
+                                }]
+                            ]
+                        ),
+                        callSignatures: [],
+                        indexSignature: {
+                            keyType: { kind: 'primitive', name: 'number' },
+                            valueType: { kind: 'typeRef', typeArgs: [], name: 'T' }
+                        }
+                    },
+                    interfaces: [],
+                    name: 'Array',
+                    staticType: {
+                        kind: 'object',
+                        callSignatures: [],
+                        indexSignature: undefined,
+                        properties: new Map()
+                    },
+                    typeParams: [],
+                    superClass: undefined,
+                },
+                args: [{
+                    kind: 'typeRef',
+                    name: 'T'
+                }]
+            }
+        case "struct":
+            return {
+                kind: 'class',
+                name: type.name,
+                instanceType: {
+                    kind: 'object',
+                    callSignatures: [],
+                    indexSignature: undefined,
+                    properties: new Map(type.fields.map((f, i) => ['field' + i, {
+                        optional: false,
+                        readonly: false,
+                        type: llvmToType(f)
+                    }]))
+                },
+                constructors: [],
+                interfaces: [],
+                staticType: {
+                    callSignatures: [],
+                    indexSignature: undefined,
+                    kind: 'object',
+                    properties: new Map()
+                },
+                superClass: undefined,
+                typeParams: []
+            };
+        case "type":
+            return {
+                kind: 'object',
+                callSignatures: [],
+                indexSignature: undefined,
+                properties: new Map(type.fields.map((f, i) => ['field' + i, {
+                    optional: false,
+                    readonly: false,
+                    type: llvmToType(f)
+                }]))
+            }
+        case "cstring":
+            return { kind: 'primitive', name: 'string' };
+    }
+}
+
+export function typeToLLVM(type: Type<LLVMIRType>): LLVMIRType
+{
+    switch (type.kind)
+    {
+        case 'native':
+            return type.native;
+        case "predicate":
+            return { kind: 'i1' }
+        case "infer":
+            throw new Error('Not supported. Inferred type should be resolved statically');
+        case "narrow":
+            throw new Error('Not supported. Narrowed type should be resolved statically');
+        case "primitive":
+            switch (type.name)
+            {
+                case "string":
+                    return i64Type;
+                case "number":
+                    return i64Type;
+                case "bigint":
+                    return i64Type;
+                case "boolean":
+                    return i1Type;
+                case "void":
+                    return voidType;
+                case "undefined":
+                    return voidType;
+                case "null":
+                    return { kind: 'opaque' };
+                case "never":
+                    return voidType;
+                case "unknown":
+                case "any":
+                    return { kind: 'opaque' };
+                default: {
+                    let x: never = type;
+                    return x;
+                }
+            }
+
+        case "object":
+            return i64Type;
+        case "function":
+            return {
+                kind: 'function',
+                params: type.params.map(p => ({ name: p.name, type: typeToLLVM(p.type) })),
+                returnType: typeToLLVM(type.returnType)
+            }
+        case "literal":
+            if (type.parent.kind === 'primitive')
+                switch (type.parent.name)
+                {
+                    case "string":
+                        return { kind: 'cstring' };
+                    case "number":
+                        if (Math.round(type.value as number) === type.value)
+                            return i32Type;
+                        return f64Type;
+                    case "bigint":
+                        return i64Type;
+                    case "boolean":
+                    case "undefined":
+                    case "void":
+                    case "null":
+                    case "never":
+                        return i1Type;
+                    case "unknown":
+                    case "any":
+                    default:
+                        throw new Error('Unexpected literal type');
+                }
+            else
+                return type.parent.native;
+        case "class":
+        case "typeParam":
+        case "generic":
+        case "union":
+        case "intersection":
+        case "tuple":
+        case "enum":
+        case "typeRef":
+        case 'conditional':
+            throw new Error('Not implemented');
+    }
+}

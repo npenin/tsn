@@ -1,0 +1,27 @@
+/**
+ * Unary minus operator plugin (-).
+ */
+
+import { PrefixPlugin } from '../../../parser/plugins/prefix-plugin.js';
+import type { StringCursor } from '../../../parser/parser.js';
+import { Token } from '../../../parser/helpers/token.js';
+
+const operator = new Token('-');
+
+export class UnaryMinusOperatorPlugin extends PrefixPlugin
+{
+    constructor()
+    {
+        super(operator, 90);
+    }
+
+    protected matchesSymbol(source: StringCursor): boolean
+    {
+        // Check for minus not followed by a digit (to distinguish from negative literals)
+        // and not '--' (decrement operator)
+        return source.char === '-' &&
+            source.string[source.offset + 1] !== '-' &&
+            !/\d/.test(source.string[source.offset + 1] || '');
+    }
+
+}

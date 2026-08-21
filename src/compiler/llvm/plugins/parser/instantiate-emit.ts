@@ -1,0 +1,162 @@
+import type { CompilerResult, ILLVMEmitPlugin, ILLVMTypeInference, LLVMTypeInferenceContext } from '../../emit-plugin.js';
+import type { LLVMCodeGenContext } from '../../codeGenContext.js';
+
+import type { InstantiateExpression } from '../../../../parser/expressions/instantiate-expression.js';
+import type { TypeExpression } from '../../../../parser/types.js';
+import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
+import { isValue, type LLVMIRType, type LLVMIRValue, voidType } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import type { ASTNode } from '../../../../shared/extensions.js';
+import type { ASTNoPhaseSupport, Located, LocatedASTNode, PipelineContext } from '../../../../index.js';
+import type { TypeInference, TypeInferenceContext } from '../../../semantic/plugins/type-inference.js';
+import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
+
+export class InstantiateEmitPlugin implements ILLVMEmitPlugin<Located & InstantiateExpression>,
+    ILLVMTypeInference<Located & InstantiateExpression>
+{
+    readonly pluginTypes = ['emit'] as const;
+
+    can_walk(expression: LocatedASTNode): expression is Located & (InstantiateExpression)
+    {
+        return 'type' in expression && expression.type === ExpressionType.Instantiate;
+    }
+
+    can_emit(expression: LocatedASTNode): expression is Located & (InstantiateExpression)
+    {
+        return this.can_walk(expression);
+    }
+
+    can_llvmInferType(expression: LocatedASTNode): expression is Located & (InstantiateExpression)
+    {
+        return 'type' in expression && expression.type === ExpressionType.Instantiate;
+    }
+
+    walk(expression: Located & (InstantiateExpression), context: PipelineContext<any>, walker: ASTNoPhaseSupport): CompilerResult<LocatedASTNode>
+    {
+        const callExpr = expression.callExpression;
+        if (callExpr.source)
+        {
+            return context.reportRecoverableError('Only simple class instantiation is supported: new ClassName(...)');
+        }
+
+        if (callExpr.method.type !== ExpressionType.ConstantExpression)
+        {
+            return context.reportRecoverableError(`Only constant constructor calls can be emitted directly, got ${callExpr.method.type}`)
+        }
+
+        for (const arg of callExpr.arguments)
+        {
+            const argValue = walker.walk(arg as ASTNode as LocatedASTNode, context, walker);
+            if (argValue === undefined)
+            {
+                return context.reportRecoverableError('Constructor arguments must produce a value');
+            }
+        }
+
+
+        return context.pass(expression);
+    }
+
+    llvmInferType(expression: Located & InstantiateExpression, context: LLVMTypeInferenceContext, walker: TypeInference<LocatedASTNode, LLVMIRType, 'llvmInferType'>): CompilerResult<LLVMIRType>
+    {
+        const callExpr = expression.callExpression;
+        if (callExpr.source)
+        {
+            return context.reportRecoverableError('Only simple class instantiation is supported: new ClassName(...)')
+        }
+
+        if (callExpr.method.type !== ExpressionType.ConstantExpression)
+        {
+            return context.reportRecoverableError(`Only constant constructor calls can be emitted directly, got ${callExpr.method.type}`)
+        }
+
+        const className = String(callExpr.method.value);
+        const structType = { kind: 'struct', name: `class.${className}`, fields: [] as LLVMIRType[] } as const;
+        const structPtrType = { kind: 'ptr', to: structType } as const;
+
+        const classType = {
+            kind: 'native',
+            native: structPtrType,
+            name: className,
+            toString()
+            {
+                return className;
+            }
+        } as Type<LLVMIRType>;
+        context.setType(expression, classType);
+
+        for (const arg of callExpr.arguments)
+        {
+            const argValue = walker.llvmInferType(arg as ASTNode as LocatedASTNode, context, walker);
+            if (argValue === undefined)
+            {
+                return context.reportRecoverableError('Constructor arguments must produce a value');
+            }
+        }
+
+        return context.pass(structPtrType);
+    }
+
+
+    emit(expression: InstantiateExpression, context: LLVMCodeGenContext, walker: ILLVMEmitPlugin): CompilerResult
+    {
+        const callExpr = expression.callExpression;
+        if (callExpr.source)
+        {
+            return context.reportRecoverableError('Only simple class instantiation is supported: new ClassName(...)')
+        }
+
+        if (callExpr.method.type !== ExpressionType.ConstantExpression)
+        {
+            return context.reportRecoverableError(`Only constant constructor calls can be emitted directly, got ${callExpr.method.type}`)
+        }
+
+        const className = String(callExpr.method.value);
+        const structType = { kind: 'struct', name: `class.${className}`, fields: [] as LLVMIRType[] } as const;
+        const structPtrType = { kind: 'ptr', to: structType } as const;
+
+        // const classType = {
+        //     type: 'type-expression',
+        //     kind: TypeKind.Struct,
+        //     internalType: structPtrType,
+        //     name: className,
+        //     toString()
+        //     {
+        //         return this.name;
+        //     }
+        // } as TypeExpression<LLVMIRType>;
+        // context.setType(expression, classType.internalType!);
+
+        const instancePtr = context.nextSSA();
+        context.currentBlock!.instructions.push({
+            kind: 'alloca',
+            result: instancePtr,
+            type: structType
+        });
+
+        const argValues: LLVMIRValue[] = [{ kind: 'ssa', name: instancePtr, type: structPtrType }];
+
+        for (const arg of callExpr.arguments)
+        {
+            const argValue = walker.emit(arg as ASTNode as LocatedASTNode, context, walker);
+            if (argValue === undefined)
+            {
+                return context.reportRecoverableError('Constructor arguments must produce a value');
+            }
+            if (!argValue.output || !isValue(argValue.output))
+                return context.reportRecoverableError('Constructor arguments must produce a value');
+
+            argValues.push(argValue.output);
+        }
+
+        const constructorName = `${className}.constructor`;
+        context.currentBlock!.instructions.push({
+            kind: 'call',
+            func: { kind: 'var', name: constructorName, type: { kind: 'function', returnType: voidType, params: argValues.map((arg, i) => ({ name: `arg${i}`, type: arg.type })) } },
+            args: argValues,
+            type: voidType
+        });
+
+        return context.pass({ kind: 'ssa', name: instancePtr, type: structPtrType });
+    }
+
+}

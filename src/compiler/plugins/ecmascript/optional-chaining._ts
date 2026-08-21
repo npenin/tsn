@@ -1,0 +1,44 @@
+/**
+ * Optional chaining (?.) as a postfix operator producing a member access marked optional.
+ */
+import { SuffixPlugin } from '../../../parser/plugins/suffix-plugin.js';
+import type { ExpressionLite } from '../../../parser/expressions/expression.js';
+import { MemberExpression } from '../../../parser/expressions/member-expression.js';
+import { IdentifierExpression } from '../../../parser/expressions/identifier-expression.js';
+import type { Parser, StringCursor } from '../../../parser/parser.js';
+import { Token } from '../../../parser/helpers/token.js';
+import type { ParseContext } from '../../../pipeline/types.js';
+import type { Located } from '../../../shared/extensions.js';
+
+
+const OptionalToken = new Token('?.');
+
+export class OptionalChainingPlugin<TType> extends SuffixPlugin<MemberExpression<any, any, any>, TType>
+{
+    constructor()
+    {
+    }
+
+    parse(source: StringCursor, context: ParseContext, parser: Parser<TType>, previous?: Located & ExpressionLite)
+    {
+        if (!previous)
+        {
+            return context.reportRecoverableError(`Optional chaining requires a target`, source.getPosition());
+        }
+
+        this.operator.parse(source);
+        source.skipWhitespace();
+
+        // Parse identifier member
+        const memberName = parser.readIdentifier(source);
+        if (!memberName)
+        {
+            return context.reportRecoverableError(`Expected property name after ?.`, source.getPosition());
+        }
+        const member = new IdentifierExpression(memberName);
+
+        // Build optional member expression
+        return context.pass(Object.assign(new MemberExpression(previous as any, member, true), { loc: { start: previous.loc, end: source.getPosition() } }));
+    }
+
+}

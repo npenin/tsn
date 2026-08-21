@@ -1,0 +1,15 @@
+/**
+ * Bitwise Xor Operator Plugin
+ * Handles: a ^ b
+ */
+
+import { InfixPlugin } from '../../../parser/plugins/infix-plugin.js';
+
+export class BitwiseXorOperatorPlugin extends InfixPlugin
+{
+    constructor()
+    {
+        super('^', 25, 'left');
+    }
+
+}

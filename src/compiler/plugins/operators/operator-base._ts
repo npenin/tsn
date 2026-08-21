@@ -1,0 +1,250 @@
+import type { ExpressionLite } from '../../../parser/expressions/expression.js';
+import type { BinaryExpression } from '../../../parser/expressions/binary-expression.js';
+import type { UnaryExpression } from '../../../parser/expressions/unary-expression.js';
+import { ExpressionType } from '../../../parser/expressions/expression-type.js';
+import type { Statement } from '../../../parser/statements/index.js';
+import { Token } from '../../../parser/helpers/token.js';
+import type { CodeGenContext } from '../../../shared/CodeGenContext.js';
+import type { ISemanticContext } from '../../../shared/ISemanticContext.js';
+import type { CompilerResult, EmitPlugin, IEmitPlugin, LLVMOutput } from '../../llvm/emit-plugin.js';
+// import type { WalkerPlugin } from '../../semantic/ast-walker-plugin.js';
+import type { ASTNoPhaseSupport, NoPhaseSupport, PhaseName, PhaseSupport, PhaseWalkerPlugin, PipelineContext, PipelineRunResult } from '../../../pipeline/types.js';
+import type { ASTNode, Located, LocatedASTNode } from '../../../shared/extensions.js';
+import { augmentResults } from '../../../pipeline/runner.js';
+
+// /**
+//  * Base class for infix operators that handles parsing, emission, and type inference.
+//  * A single plugin instance covers all compilation phases.
+//  */
+// export class InfixOperatorPlugin<
+//     TExpression extends BinaryExpression<Located & ExpressionLite> = BinaryExpression<Located & ExpressionLite>,
+//     TContext extends CodeGenContext<any, any> = CodeGenContext<any, any>,
+//     TOutput = LLVMOutput
+// >
+//     extends InfixPlugin<Located & TExpression, TOutput>
+//     implements
+//     IEmitPlugin<TOutput, Located & TExpression, TContext>,
+//     PhaseWalkerPlugin<'inferType', ISemanticContext<TOutput, 'inferType'>, LocatedASTNode, Located & TExpression, TOutput | undefined>
+// // WalkerPlugin<TType, TContext, TExpression, CompilerResult<TOutput>>
+// {
+//     readonly phases = ['walker', 'parser', 'emit'] as any;
+
+
+
+//     can_walk(expression: ExpressionLite | Statement): expression is TExpression
+//     {
+//         return 'type' in expression
+//             && expression.type === ExpressionType.BinaryExpression
+//             && this.operators
+//     }
+
+//     can_emit(expression: ExpressionLite | Statement): expression is TExpression
+//     {
+//         return this.can_walk(expression);
+//     }
+
+//     can_inferType(expression: ExpressionLite | Statement): expression is TExpression
+//     {
+//         return this.can_walk(expression);
+//     }
+
+//     // handle(
+//     //     expression: TExpression,
+//     //     context: TContext | ISemanticContext<TType>,
+//     //     composer?: any
+//     // ): CompilerResult<TOutput>
+//     // {
+//     //     if (context.currentPhase in this && typeof (this as any)[context.currentPhase] === 'function')
+//     //         return (this as any)[context.currentPhase](expression, context as TContext, composer);
+//     //     // Walk left and right operands
+//     //     if (composer && typeof composer.handle === 'function')
+//     //     {
+//     //         augmentResults(context, composer.handle(expression.left, context, composer));
+//     //         augmentResults(context, composer.handle(expression.right, context, composer));
+//     //     }
+
+//     //     return context as CompilerResult<TOutput>;
+//     // }
+
+//     walk(
+//         expression: Located & TExpression,
+//         context: PipelineContext<any>,
+//         composer: ASTNoPhaseSupport
+//     ): PipelineRunResult<any>
+//     {
+//         switch (context.currentPhase)
+//         {
+//             case 'emit':
+//                 return this.emit(expression as Located & TExpression, context as TContext, composer as any);
+//             case 'inferType':
+//                 return this.inferType(expression as Located & TExpression, context as ISemanticContext<TOutput, 'inferType'>, composer as any);
+//             default:
+//                 // Walk left and right operands
+//                 if (composer && typeof composer.walk === 'function')
+//                 {
+//                     augmentResults(context, composer.walk(expression.left, context, composer));
+//                     augmentResults(context, composer.walk(expression.right, context, composer));
+//                 }
+
+//                 return context as CompilerResult<TOutput>;
+//         }
+//     }
+
+//     abstract emit(expression: Located & TExpression, arg1: TContext, composer: IEmitPlugin<TOutput, LocatedASTNode, TContext>): CompilerResult<TOutput>;
+
+//     /**
+//      * Infer the type of this operator expression.
+//      * Default: use operand type.
+//      * Override to implement operator-specific type rules.
+//      */
+//     inferType(
+//         expression: Located & TExpression,
+//         context: ISemanticContext<TOutput>,
+//         composer?: PhaseWalkerPlugin<'inferType', ISemanticContext<TOutput, 'inferType'>, LocatedASTNode, Located & TExpression, TOutput | undefined>
+//     ): PipelineRunResult<TOutput | undefined>
+//     {
+//         const leftType = context.getType(expression.left);
+//         const rightType = context.getType(expression.right);
+//         return context.pass(leftType ?? rightType);
+//     }
+// }
+
+// /**
+//  * Base class for prefix operators that handles parsing, emission, and type inference.
+//  * A single plugin instance covers all compilation phases.
+//  */
+// export abstract class PrefixOperatorPlugin<
+//     TExpression extends Located & UnaryExpression = Located & UnaryExpression,
+//     TContext extends CodeGenContext<any, any> = CodeGenContext<any, any>,
+//     TOutput = LLVMOutput
+// >
+//     extends PrefixPlugin<TExpression, TOutput>
+//     implements
+//     EmitPlugin<TOutput, Located & TExpression, TContext>
+// {
+//     readonly phases: any = ['walker', 'parser', 'emit'];
+
+//     constructor(operator: string, precedence: number)
+//     {
+//         super(new Token(operator), precedence);
+//     }
+
+//     can_walk(node: LocatedASTNode, context: PipelineContext<any>, root: PhaseSupport<'walk', PipelineContext<any>, LocatedASTNode, LocatedASTNode, any, any, Located & ExpressionLite, any>, previous?: Located & ExpressionLite | undefined): boolean
+//     {
+//         return !previous && 'type' in node
+//             && node.type === ExpressionType.UnaryExpression
+//             && (node as Located & UnaryExpression).operator === this.operator.value;
+//     }
+
+//     walk(node: Located & TExpression, context: PipelineContext<any>, root: PhaseSupport<'walk', PipelineContext<any>, LocatedASTNode, LocatedASTNode, any, any, Located & ExpressionLite, any>, previous?: Located & ExpressionLite | undefined): PipelineRunResult<any>
+//     {
+//         switch (context.currentPhase)
+//         {
+//             case 'emit':
+//                 return this.emit(node as Located & TExpression, context as TContext, root as any);
+//             // case 'inferType':
+//             //     return this.inferType(node as TExpression, context as ISemanticContext<TOutput, 'inferType'>, root as any);
+//             default:
+//                 // Walk operand
+//                 if (root && typeof root.walk === 'function')
+//                 {
+//                     augmentResults(context, root.walk(node.operand as Located & ExpressionLite, context, root, node));
+//                 }
+
+//                 return context as CompilerResult<TOutput>;
+//         }
+//     }
+
+//     can_emit(expression: ExpressionLite | Statement): expression is TExpression
+//     {
+//         return 'type' in expression
+//             && expression.type === ExpressionType.UnaryExpression
+//             && (expression as UnaryExpression).operator === this.operator.value;
+//     }
+
+//     emit(
+//         expression: TExpression,
+//         context: TContext | ISemanticContext<TOutput>,
+//         composer?: any
+//     ): CompilerResult<TOutput>
+//     {
+//         return composer.handle(expression.operand, context, composer);
+//     }
+// }
+
+// /**
+//  * Base class for suffix operators that handles parsing, emission, and type inference.
+//  * A single plugin instance covers all compilation phases.
+//  */
+// export abstract class SuffixOperatorPlugin<
+//     TExpression extends UnaryExpression = UnaryExpression,
+//     TContext extends CodeGenContext<any, any> = CodeGenContext<any, any>,
+//     TOutput = LLVMOutput
+// >
+//     extends SuffixParserPlugin<TExpression, TOutput>
+//     implements
+//     EmitPlugin<TOutput, Located & TExpression, TContext>
+// {
+//     readonly phases: any = ['parser', 'emit', 'walker'];
+
+//     constructor(operator: string)
+//     {
+//         super(new Token(operator));
+//     }
+
+//     can_walk(node: ExpressionLite | Statement, context: PipelineContext<any>, root: PhaseSupport<'walk', PipelineContext<any>, ExpressionLite | Statement, ExpressionLite | Statement, any, any, ExpressionLite, any>, previous?: ExpressionLite | undefined): boolean
+//     {
+//         return 'type' in node
+//             && node.type === ExpressionType.UnaryExpression
+//             && (node as UnaryExpression).operator === this.operator.value;
+//     }
+
+//     walk(node: TExpression, context: PipelineContext<any>, root: PhaseSupport<'walk', PipelineContext<any>, ExpressionLite | Statement, ExpressionLite | Statement, any, any, ExpressionLite, any>, previous?: ExpressionLite | undefined): PipelineRunResult<any>
+//     {
+//         switch (context.currentPhase)
+//         {
+//             case 'emit':
+//                 return this.emit(node as TExpression, context as TContext, root as any);
+//             case 'inferType':
+//                 return this.inferType(node as TExpression, context as ISemanticContext<TOutput, 'inferType'>, root as any);
+//             default:
+//                 // Walk operand
+//                 if (root && typeof root.walk === 'function')
+//                 {
+//                     augmentResults(context, root.walk(node.operand, context, root, node));
+//                 }
+
+//                 return context as CompilerResult<TOutput>;
+//         }
+//     }
+
+//     can_emit(expression: ExpressionLite | Statement): expression is TExpression
+//     {
+//         return 'type' in expression
+//             && expression.type === ExpressionType.UnaryExpression
+//             && (expression as UnaryExpression).operator === this.operator.value;
+//     }
+
+//     emit(
+//         expression: TExpression,
+//         context: TContext,
+//         composer?: any
+//     ): CompilerResult<TOutput>
+//     {
+//         return composer.handle(expression.operand, context, composer);
+//     }
+
+//     /**
+//      * Infer the type of this operator expression.
+//      * Default: use operand type.
+//      * Override to implement operator-specific type rules.
+//      */
+//     inferType(
+//         expression: TExpression,
+//         context: ISemanticContext<TOutput>,
+//         composer?: any
+//     ): PipelineRunResult<TOutput | undefined>
+//     {
+//         return context.pass(context.getType(expression.operand));
+//     }
+// }

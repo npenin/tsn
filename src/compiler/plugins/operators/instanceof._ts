@@ -1,0 +1,14 @@
+/**
+ * Instanceof Operator Plugin
+ * Handles: a instanceof b
+ */
+
+import { InfixPlugin } from '../../../parser/plugins/infix-plugin.js';
+
+export class InstanceofOperatorPlugin extends InfixPlugin
+{
+    constructor()
+    {
+        super('instanceof', 50, 'left', ['expressions']);
+    }
+}

@@ -1,0 +1,184 @@
+import type { LLVMIRFunctionType, LLVMIRStructType, LLVMIRType } from "../../../../llvm-adapter/llvm-ir-ast.js";
+
+const _typeIds = new WeakMap<object, number>();
+let _nextId = 0;
+
+function tid(t: object): number
+{
+    let id = _typeIds.get(t);
+    if (id === undefined) { id = _nextId++; _typeIds.set(t, id); }
+    return id;
+}
+
+type Seen = Set<string>;
+function pair(a: LLVMIRType, b: LLVMIRType): string { return `${tid(a)}:${tid(b)}`; }
+function mkSeen(): Seen { return new Set(); }
+
+export enum MatchScore
+{
+    Incompatible = -1,
+    Coercion = 0,
+    Subtype = 1,
+    Exact = 2,
+}
+
+export function scoreArgAgainstParam(arg: LLVMIRType | undefined, param: LLVMIRType): MatchScore
+{
+    if (!arg) return MatchScore.Incompatible;
+    if (typesEqual(arg, param)) return MatchScore.Exact;
+    if (isAssignableTo(arg, param)) return MatchScore.Subtype;
+    if (isImplicitlyConvertible(arg, param)) return MatchScore.Coercion;
+    return MatchScore.Incompatible;
+}
+
+type MatchResult = { fn: LLVMIRFunctionType; totalScore: number };
+
+function tryMatchCandidate(fn: LLVMIRFunctionType, args: LLVMIRType[]): MatchResult | null
+{
+    let totalScore = 0;
+
+    for (let i = 0; i < args.length; i++)
+    {
+        const param = fn.params[i];
+        if (!param) return null; // too many args
+
+        const score = scoreArgAgainstParam(args[i], param.type);
+        if (score === MatchScore.Incompatible) return null;
+
+        totalScore += score;
+    }
+
+    return { fn, totalScore };
+}
+
+const integerKinds = ['i1', 'i8', 'i16', 'i32', 'i64', 'i128'] as const;
+const floatKinds = ['float', 'double'] as const;
+const integerRank = new Map<LLVMIRType['kind'], number>(integerKinds.map((kind, index) => [kind, index]));
+const floatRank = new Map<LLVMIRType['kind'], number>(floatKinds.map((kind, index) => [kind, index]));
+
+function isIntegerKind(kind: string): kind is typeof integerKinds[number]
+{
+    return integerKinds.includes(kind as any);
+}
+
+function isFloatKind(kind: string): kind is typeof floatKinds[number]
+{
+    return floatKinds.includes(kind as any);
+}
+
+export function typesEqual(a: LLVMIRType, b: LLVMIRType, seen: Seen = mkSeen()): boolean
+{
+    if (a === b) return true;
+    if (a.kind !== b.kind) return false;
+
+    const key = pair(a, b);
+    if (seen.has(key)) return true;
+    seen.add(key);
+
+    switch (a.kind)
+    {
+        case 'void':
+        case 'i1':
+        case 'i8':
+        case 'i16':
+        case 'i32':
+        case 'i64':
+        case 'i128':
+        case 'u8':
+        case 'u16':
+        case 'u32':
+        case 'u64':
+        case 'u128':
+        case 'float':
+        case 'double':
+        case 'cstring':
+        case 'opaque':
+        case 'vararg':
+            return true;
+        case 'ptr':
+            return typesEqual(a.to, (b as any).to, seen);
+        case 'array':
+            return a.count === (b as any).count
+                && typesEqual(a.elementType, (b as any).elementType, seen);
+        case 'type':
+            return a.fields.length === (b as any).fields.length
+                && a.fields.every((field, index) => typesEqual(field, (b as any).fields[index], seen));
+        case 'struct':
+            return a.name === (b as any).name
+                && a.fields.length === (b as any).fields.length
+                && a.fields.every((field, index) => typesEqual(field, (b as any).fields[index], seen));
+        case 'function':
+            return a.params.length === (b as any).params.length
+                && typesEqual(a.returnType, (b as any).returnType, seen)
+                && a.params.every((param, index) => typesEqual(param.type, (b as any).params[index].type, seen));
+    }
+}
+
+export function isAssignableTo(source: LLVMIRType, target: LLVMIRType, seen: Seen = mkSeen()): boolean
+{
+    if (typesEqual(source, target, seen)) return true;
+
+    if (source.kind === 'ptr' && target.kind === 'ptr')
+        return typesEqual(source.to, target.to, seen);
+
+    if (source.kind === 'array' && target.kind === 'array')
+        return source.count === target.count && typesEqual(source.elementType, target.elementType, seen);
+
+    if (source.kind === 'type' && target.kind === 'type')
+        return source.fields.length === target.fields.length
+            && source.fields.every((field, index) => typesEqual(field, target.fields[index]!, seen));
+
+    if (source.kind === 'struct' && target.kind === 'struct')
+        return source.name === target.name
+            && source.fields.length === target.fields.length
+            && source.fields.every((field, index) => typesEqual(field, target.fields[index]!, seen));
+
+    if (source.kind === 'function' && target.kind === 'function')
+        return source.params.length === target.params.length
+            && typesEqual(source.returnType, target.returnType, seen)
+            && source.params.every((param, index) => typesEqual(param.type, target.params[index]!.type, seen));
+
+    return false;
+}
+
+export function isImplicitlyConvertible(source: LLVMIRType, target: LLVMIRType): boolean
+{
+    if (source.kind === 'ptr' || target.kind === 'ptr') return false;
+    if (source.kind === 'array' || target.kind === 'array') return false;
+    if (source.kind === 'struct' || target.kind === 'struct') return false;
+    if (source.kind === 'type' || target.kind === 'type') return false;
+    if (source.kind === 'function' || target.kind === 'function') return false;
+
+    if (isIntegerKind(source.kind) && isIntegerKind(target.kind))
+        return integerRank.get(source.kind)! < integerRank.get(target.kind)!;
+
+    if (isFloatKind(source.kind) && isFloatKind(target.kind))
+        return floatRank.get(source.kind)! < floatRank.get(target.kind)!;
+
+    return false;
+}
+
+function isArityCompatible(fn: LLVMIRFunctionType, argCount: number): boolean
+{
+    return argCount === fn.params.length;
+}
+
+export function findOverload(
+    functions: LLVMIRFunctionType[],
+    ...args: LLVMIRType[]
+): LLVMIRFunctionType
+{
+    const candidates = functions.filter(f => isArityCompatible(f, args.length));
+    const matches: MatchResult[] = candidates
+        .map(f => tryMatchCandidate(f, args))
+        .filter((r): r is MatchResult => r !== null);
+
+    if (matches.length === 0)
+        throw new Error(`OverloadNotFoundError: ${JSON.stringify(args)}`);
+
+    matches.sort((a, b) => b.totalScore - a.totalScore);
+    if (matches.length > 1 && matches[0]!.totalScore === matches[1]!.totalScore)
+        throw new Error(`AmbiguousOverloadError: ${JSON.stringify(matches.map(m => m.fn))}`);
+
+    return matches[0]!.fn;
+}

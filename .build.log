@@ -1,0 +1,227 @@
+
+> compiler@1.0.0 build /Users/nicolas/dev/compiler
+> tsc
+
+src/compiler/semantic/import-resolver.ts(79,5): error TS2416: Property 'resolveImport' in type 'ImportResolverAnalyzer<TType>' is not assignable to the same property in base type 'SemanticAnalyzer<"resolveImport", TType, ImportResolverContext<TType>>'.
+  Type '(node: Located<Program<Statement>>, context: ImportResolverContext<TType>) => PipelineRunResult<void>' is not assignable to type 'SupportedWalk<"resolveImport", ImportResolverContext<TType>, LocatedASTNode, Located<Program<Statement>>, LocatedASTNode, LocatedASTNode, Located<...>, any>'.
+    Type 'PipelineRunResult<void>' is not assignable to type 'PipelineRunResult<LocatedASTNode>'.
+      Type 'void' is not assignable to type 'LocatedASTNode'.
+src/compiler/semantic/ownership.ts(35,55): error TS2422: A class can only implement an object type or intersection of object types with statically known members.
+src/compiler/semantic/ownership.ts(35,72): error TS2344: Type 'TType' does not satisfy the constraint 'PhaseName'.
+src/compiler/semantic/ownership.ts(87,16): error TS2422: A class can only implement an object type or intersection of object types with statically known members.
+src/compiler/semantic/ownership.ts(87,33): error TS2344: Type 'TType' does not satisfy the constraint 'PhaseName'.
+src/compiler/semantic/ownership.ts(97,52): error TS2345: Argument of type 'OwnershipVariableDeclarationWalkerPlugin' is not assignable to parameter of type 'PhaseSupport<"ownership", OwnershipContext<TType>, ASTNode, ASTNode, LocatedASTNode, LocatedASTNode, ASTNode, PhaseSupport<...>>'.
+  Property 'can_ownership' is missing in type 'OwnershipVariableDeclarationWalkerPlugin' but required in type '{ can_ownership: IsSupported<"ownership", OwnershipContext<TType>, ASTNode, ASTNode, LocatedASTNode, LocatedASTNode, ASTNode, PhaseSupport<...>>; }'.
+src/compiler/semantic/ownership.ts(98,52): error TS2345: Argument of type 'OwnershipBlockStatementWalkerPlugin' is not assignable to parameter of type 'PhaseSupport<"ownership", OwnershipContext<TType>, ASTNode, ASTNode, LocatedASTNode, LocatedASTNode, ASTNode, PhaseSupport<...>>'.
+  Property 'can_ownership' is missing in type 'OwnershipBlockStatementWalkerPlugin' but required in type '{ can_ownership: IsSupported<"ownership", OwnershipContext<TType>, ASTNode, ASTNode, LocatedASTNode, LocatedASTNode, ASTNode, PhaseSupport<...>>; }'.
+src/compiler/semantic/ownership.ts(99,52): error TS2345: Argument of type 'OwnershipIfStatementWalkerPlugin' is not assignable to parameter of type 'PhaseSupport<"ownership", OwnershipContext<TType>, ASTNode, ASTNode, LocatedASTNode, LocatedASTNode, ASTNode, PhaseSupport<...>>'.
+  Property 'can_ownership' is missing in type 'OwnershipIfStatementWalkerPlugin' but required in type '{ can_ownership: IsSupported<"ownership", OwnershipContext<TType>, ASTNode, ASTNode, LocatedASTNode, LocatedASTNode, ASTNode, PhaseSupport<...>>; }'.
+src/compiler/semantic/ownership.ts(100,52): error TS2345: Argument of type 'OwnershipWhileStatementWalkerPlugin' is not assignable to parameter of type 'PhaseSupport<"ownership", OwnershipContext<TType>, ASTNode, ASTNode, LocatedASTNode, LocatedASTNode, ASTNode, PhaseSupport<...>>'.
+  Property 'can_ownership' is missing in type 'OwnershipWhileStatementWalkerPlugin' but required in type '{ can_ownership: IsSupported<"ownership", OwnershipContext<TType>, ASTNode, ASTNode, LocatedASTNode, LocatedASTNode, ASTNode, PhaseSupport<...>>; }'.
+src/compiler/semantic/ownership.ts(101,52): error TS2345: Argument of type 'OwnershipReturnStatementWalkerPlugin' is not assignable to parameter of type 'PhaseSupport<"ownership", OwnershipContext<TType>, ASTNode, ASTNode, LocatedASTNode, LocatedASTNode, ASTNode, PhaseSupport<...>>'.
+  Property 'can_ownership' is missing in type 'OwnershipReturnStatementWalkerPlugin' but required in type '{ can_ownership: IsSupported<"ownership", OwnershipContext<TType>, ASTNode, ASTNode, LocatedASTNode, LocatedASTNode, ASTNode, PhaseSupport<...>>; }'.
+src/compiler/semantic/ownership.ts(102,52): error TS2345: Argument of type 'OwnershipExpressionStatementWalkerPlugin' is not assignable to parameter of type 'PhaseSupport<"ownership", OwnershipContext<TType>, ASTNode, ASTNode, LocatedASTNode, LocatedASTNode, ASTNode, PhaseSupport<...>>'.
+  Property 'can_ownership' is missing in type 'OwnershipExpressionStatementWalkerPlugin' but required in type '{ can_ownership: IsSupported<"ownership", OwnershipContext<TType>, ASTNode, ASTNode, LocatedASTNode, LocatedASTNode, ASTNode, PhaseSupport<...>>; }'.
+src/compiler/semantic/ownership.ts(103,52): error TS2345: Argument of type 'OwnershipBinaryExpressionWalkerPlugin' is not assignable to parameter of type 'PhaseSupport<"ownership", OwnershipContext<TType>, ASTNode, ASTNode, LocatedASTNode, LocatedASTNode, ASTNode, PhaseSupport<...>>'.
+  Property 'can_ownership' is missing in type 'OwnershipBinaryExpressionWalkerPlugin' but required in type '{ can_ownership: IsSupported<"ownership", OwnershipContext<TType>, ASTNode, ASTNode, LocatedASTNode, LocatedASTNode, ASTNode, PhaseSupport<...>>; }'.
+src/compiler/semantic/ownership.ts(104,52): error TS2345: Argument of type 'OwnershipUnaryExpressionWalkerPlugin' is not assignable to parameter of type 'PhaseSupport<"ownership", OwnershipContext<TType>, ASTNode, ASTNode, LocatedASTNode, LocatedASTNode, ASTNode, PhaseSupport<...>>'.
+  Property 'can_ownership' is missing in type 'OwnershipUnaryExpressionWalkerPlugin' but required in type '{ can_ownership: IsSupported<"ownership", OwnershipContext<TType>, ASTNode, ASTNode, LocatedASTNode, LocatedASTNode, ASTNode, PhaseSupport<...>>; }'.
+src/compiler/semantic/ownership.ts(105,52): error TS2345: Argument of type 'OwnershipCallExpressionWalkerPlugin' is not assignable to parameter of type 'PhaseSupport<"ownership", OwnershipContext<TType>, ASTNode, ASTNode, LocatedASTNode, LocatedASTNode, ASTNode, PhaseSupport<...>>'.
+  Property 'can_ownership' is missing in type 'OwnershipCallExpressionWalkerPlugin' but required in type '{ can_ownership: IsSupported<"ownership", OwnershipContext<TType>, ASTNode, ASTNode, LocatedASTNode, LocatedASTNode, ASTNode, PhaseSupport<...>>; }'.
+src/compiler/semantic/ownership.ts(106,52): error TS2345: Argument of type 'OwnershipAssignmentExpressionWalkerPlugin' is not assignable to parameter of type 'PhaseSupport<"ownership", OwnershipContext<TType>, ASTNode, ASTNode, LocatedASTNode, LocatedASTNode, ASTNode, PhaseSupport<...>>'.
+  Property 'can_ownership' is missing in type 'OwnershipAssignmentExpressionWalkerPlugin' but required in type '{ can_ownership: IsSupported<"ownership", OwnershipContext<TType>, ASTNode, ASTNode, LocatedASTNode, LocatedASTNode, ASTNode, PhaseSupport<...>>; }'.
+src/compiler/semantic/ownership.ts(168,14): error TS2416: Property 'priority' in type 'LifetimeAnalyzer<TType>' is not assignable to the same property in base type 'BaseSemanticAnalyzer<TType>'.
+  Type '90' is not assignable to type '100'.
+src/compiler/semantic/ownership.ts(322,14): error TS2416: Property 'priority' in type 'BorrowChecker<TType>' is not assignable to the same property in base type 'BaseSemanticAnalyzer<TType>'.
+  Type '95' is not assignable to type '100'.
+src/compiler/semantic/ownership.ts(383,41): error TS2552: Cannot find name 'UnaryExpression'. Did you mean 'Expression'?
+src/compiler/semantic/stdlib-usage.ts(13,10): error TS2305: Module '"./ast-walker-base.js"' has no exported member 'ASTWalkerBase'.
+src/compiler/semantic/stdlib-usage.ts(14,15): error TS2724: '"./ast-walker-plugin.js"' has no exported member named 'WalkerPlugin'. Did you mean 'ASTWalkerPlugin'?
+src/compiler/semantic/stdlib-usage.ts(51,14): error TS2420: Class 'LLVMStdlibUsageAnalyzer' incorrectly implements interface 'SemanticAnalyzer<LLVMIRType, StdlibAnalysisContext, LLVMStdlibUsageAnalyzer>'.
+  Type 'LLVMStdlibUsageAnalyzer' is not assignable to type '{ [x: string]: IsSupported<LLVMIRType, LLVMStdlibUsageAnalyzer, LocatedASTNode, Located<Program<Statement>>, LocatedASTNode, LocatedASTNode, Located<...>, any>; }'.
+    Index signature for type 'string' is missing in type 'LLVMStdlibUsageAnalyzer'.
+src/compiler/semantic/stdlib-usage.ts(51,139): error TS2344: Type 'LLVMIRType' does not satisfy the constraint 'PhaseName'.
+  Type '{ kind: "void"; }' is not assignable to type 'PhaseName'.
+src/compiler/semantic/stdlib-usage.ts(56,14): error TS2339: Property 'pluginOverrideRegistry' does not exist on type 'LLVMStdlibUsageAnalyzer'.
+src/compiler/semantic/string-usage.ts(21,10): error TS2305: Module '"./ast-walker-base.js"' has no exported member 'ASTWalkerBase'.
+src/compiler/semantic/string-usage.ts(22,15): error TS2724: '"./ast-walker-plugin.js"' has no exported member named 'WalkerPlugin'. Did you mean 'ASTWalkerPlugin'?
+src/compiler/semantic/string-usage.ts(50,14): error TS2420: Class 'LLVMStringUsageAnalyzer' incorrectly implements interface 'SemanticAnalyzer<LLVMIRType, StringAnalysisContext, LLVMStringUsageAnalyzer>'.
+  Type 'LLVMStringUsageAnalyzer' is not assignable to type '{ [x: string]: IsSupported<LLVMIRType, LLVMStringUsageAnalyzer, LocatedASTNode, Located<Program<Statement>>, LocatedASTNode, LocatedASTNode, Located<...>, any>; }'.
+    Index signature for type 'string' is missing in type 'LLVMStringUsageAnalyzer'.
+src/compiler/semantic/string-usage.ts(52,33): error TS2344: Type 'LLVMIRType' does not satisfy the constraint 'PhaseName'.
+  Type '{ kind: "void"; }' is not assignable to type 'PhaseName'.
+src/compiler/semantic/string-usage.ts(57,14): error TS2339: Property 'pluginOverrideRegistry' does not exist on type 'LLVMStringUsageAnalyzer'.
+src/compiler/semantic/string-usage.ts(58,14): error TS2339: Property 'pluginOverrideRegistry' does not exist on type 'LLVMStringUsageAnalyzer'.
+src/compiler/semantic/type-inference.ts(17,10): error TS2305: Module '"./ast-walker-base.js"' has no exported member 'ASTWalkerBase'.
+src/compiler/semantic/type-inference.ts(65,52): error TS2345: Argument of type 'TypeInferenceVariableDeclarationWalkerPlugin' is not assignable to parameter of type 'PhaseSupport<"inferType", TypeInferenceContext<LLVMIRType>, ASTNode, ASTNode, void, void, ASTNode, PhaseSupport<"inferType", ... 6 more ..., any>>'.
+  Property 'can_inferType' is missing in type 'TypeInferenceVariableDeclarationWalkerPlugin' but required in type '{ can_inferType: IsSupported<"inferType", TypeInferenceContext<LLVMIRType>, ASTNode, ASTNode, void, void, ASTNode, PhaseSupport<...>>; }'.
+src/compiler/semantic/type-inference.ts(66,52): error TS2345: Argument of type 'TypeInferenceFunctionDeclarationWalkerPlugin' is not assignable to parameter of type 'PhaseSupport<"inferType", TypeInferenceContext<LLVMIRType>, ASTNode, ASTNode, void, void, ASTNode, PhaseSupport<"inferType", ... 6 more ..., any>>'.
+  Property 'can_inferType' is missing in type 'TypeInferenceFunctionDeclarationWalkerPlugin' but required in type '{ can_inferType: IsSupported<"inferType", TypeInferenceContext<LLVMIRType>, ASTNode, ASTNode, void, void, ASTNode, PhaseSupport<...>>; }'.
+src/compiler/semantic/type-inference.ts(67,52): error TS2345: Argument of type 'TypeInferenceBlockStatementWalkerPlugin' is not assignable to parameter of type 'PhaseSupport<"inferType", TypeInferenceContext<LLVMIRType>, ASTNode, ASTNode, void, void, ASTNode, PhaseSupport<"inferType", ... 6 more ..., any>>'.
+  Property 'can_inferType' is missing in type 'TypeInferenceBlockStatementWalkerPlugin' but required in type '{ can_inferType: IsSupported<"inferType", TypeInferenceContext<LLVMIRType>, ASTNode, ASTNode, void, void, ASTNode, PhaseSupport<...>>; }'.
+src/compiler/semantic/type-inference.ts(68,52): error TS2345: Argument of type 'TypeInferenceReturnStatementWalkerPlugin' is not assignable to parameter of type 'PhaseSupport<"inferType", TypeInferenceContext<LLVMIRType>, ASTNode, ASTNode, void, void, ASTNode, PhaseSupport<"inferType", ... 6 more ..., any>>'.
+  Property 'can_inferType' is missing in type 'TypeInferenceReturnStatementWalkerPlugin' but required in type '{ can_inferType: IsSupported<"inferType", TypeInferenceContext<LLVMIRType>, ASTNode, ASTNode, void, void, ASTNode, PhaseSupport<...>>; }'.
+src/compiler/semantic/type-inference.ts(69,52): error TS2345: Argument of type 'TypeInferenceCallExpressionWalkerPlugin' is not assignable to parameter of type 'PhaseSupport<"inferType", TypeInferenceContext<LLVMIRType>, ASTNode, ASTNode, void, void, ASTNode, PhaseSupport<"inferType", ... 6 more ..., any>>'.
+  Property 'can_inferType' is missing in type 'TypeInferenceCallExpressionWalkerPlugin' but required in type '{ can_inferType: IsSupported<"inferType", TypeInferenceContext<LLVMIRType>, ASTNode, ASTNode, void, void, ASTNode, PhaseSupport<...>>; }'.
+src/compiler/semantic/type-inference.ts(70,52): error TS2345: Argument of type 'TypeInferenceBinaryExpressionWalkerPlugin' is not assignable to parameter of type 'PhaseSupport<"inferType", TypeInferenceContext<LLVMIRType>, ASTNode, ASTNode, void, void, ASTNode, PhaseSupport<"inferType", ... 6 more ..., any>>'.
+  Property 'can_inferType' is missing in type 'TypeInferenceBinaryExpressionWalkerPlugin' but required in type '{ can_inferType: IsSupported<"inferType", TypeInferenceContext<LLVMIRType>, ASTNode, ASTNode, void, void, ASTNode, PhaseSupport<...>>; }'.
+src/compiler/semantic/type-inference.ts(71,52): error TS2345: Argument of type 'TypeInferenceUnaryExpressionWalkerPlugin' is not assignable to parameter of type 'PhaseSupport<"inferType", TypeInferenceContext<LLVMIRType>, ASTNode, ASTNode, void, void, ASTNode, PhaseSupport<"inferType", ... 6 more ..., any>>'.
+  Property 'can_inferType' is missing in type 'TypeInferenceUnaryExpressionWalkerPlugin' but required in type '{ can_inferType: IsSupported<"inferType", TypeInferenceContext<LLVMIRType>, ASTNode, ASTNode, void, void, ASTNode, PhaseSupport<...>>; }'.
+src/compiler/semantic/type-inference.ts(72,52): error TS2345: Argument of type 'TypeInferenceTernaryExpressionWalkerPlugin' is not assignable to parameter of type 'PhaseSupport<"inferType", TypeInferenceContext<LLVMIRType>, ASTNode, ASTNode, void, void, ASTNode, PhaseSupport<"inferType", ... 6 more ..., any>>'.
+  Property 'can_inferType' is missing in type 'TypeInferenceTernaryExpressionWalkerPlugin' but required in type '{ can_inferType: IsSupported<"inferType", TypeInferenceContext<LLVMIRType>, ASTNode, ASTNode, void, void, ASTNode, PhaseSupport<...>>; }'.
+src/compiler/semantic/type-inference.ts(73,52): error TS2345: Argument of type 'TypeInferenceAssignmentExpressionWalkerPlugin' is not assignable to parameter of type 'PhaseSupport<"inferType", TypeInferenceContext<LLVMIRType>, ASTNode, ASTNode, void, void, ASTNode, PhaseSupport<"inferType", ... 6 more ..., any>>'.
+  Property 'can_inferType' is missing in type 'TypeInferenceAssignmentExpressionWalkerPlugin' but required in type '{ can_inferType: IsSupported<"inferType", TypeInferenceContext<LLVMIRType>, ASTNode, ASTNode, void, void, ASTNode, PhaseSupport<...>>; }'.
+src/compiler/semantic/type-inference.ts(74,52): error TS2345: Argument of type 'TypeInferenceMemberExpressionWalkerPlugin' is not assignable to parameter of type 'PhaseSupport<"inferType", TypeInferenceContext<LLVMIRType>, ASTNode, ASTNode, void, void, ASTNode, PhaseSupport<"inferType", ... 6 more ..., any>>'.
+  Property 'can_inferType' is missing in type 'TypeInferenceMemberExpressionWalkerPlugin' but required in type '{ can_inferType: IsSupported<"inferType", TypeInferenceContext<LLVMIRType>, ASTNode, ASTNode, void, void, ASTNode, PhaseSupport<...>>; }'.
+src/compiler/semantic/type-inference.ts(75,52): error TS2345: Argument of type 'TypeInferenceConstantExpressionWalkerPlugin' is not assignable to parameter of type 'PhaseSupport<"inferType", TypeInferenceContext<LLVMIRType>, ASTNode, ASTNode, void, void, ASTNode, PhaseSupport<"inferType", ... 6 more ..., any>>'.
+  Property 'can_inferType' is missing in type 'TypeInferenceConstantExpressionWalkerPlugin' but required in type '{ can_inferType: IsSupported<"inferType", TypeInferenceContext<LLVMIRType>, ASTNode, ASTNode, void, void, ASTNode, PhaseSupport<...>>; }'.
+src/compiler/semantic/type-inference.ts(76,52): error TS2345: Argument of type 'TypeInferenceParameterExpressionWalkerPlugin' is not assignable to parameter of type 'PhaseSupport<"inferType", TypeInferenceContext<LLVMIRType>, ASTNode, ASTNode, void, void, ASTNode, PhaseSupport<"inferType", ... 6 more ..., any>>'.
+  Property 'can_inferType' is missing in type 'TypeInferenceParameterExpressionWalkerPlugin' but required in type '{ can_inferType: IsSupported<"inferType", TypeInferenceContext<LLVMIRType>, ASTNode, ASTNode, void, void, ASTNode, PhaseSupport<...>>; }'.
+src/compiler/semantic/type-inference.ts(77,52): error TS2345: Argument of type 'TypeInferenceLambdaExpressionWalkerPlugin' is not assignable to parameter of type 'PhaseSupport<"inferType", TypeInferenceContext<LLVMIRType>, ASTNode, ASTNode, void, void, ASTNode, PhaseSupport<"inferType", ... 6 more ..., any>>'.
+  Property 'can_inferType' is missing in type 'TypeInferenceLambdaExpressionWalkerPlugin' but required in type '{ can_inferType: IsSupported<"inferType", TypeInferenceContext<LLVMIRType>, ASTNode, ASTNode, void, void, ASTNode, PhaseSupport<...>>; }'.
+src/compiler/semantic/type-inference.ts(78,52): error TS2345: Argument of type 'TypeInferenceNewExpressionWalkerPlugin' is not assignable to parameter of type 'PhaseSupport<"inferType", TypeInferenceContext<LLVMIRType>, ASTNode, ASTNode, void, void, ASTNode, PhaseSupport<"inferType", ... 6 more ..., any>>'.
+  Property 'can_inferType' is missing in type 'TypeInferenceNewExpressionWalkerPlugin' but required in type '{ can_inferType: IsSupported<"inferType", TypeInferenceContext<LLVMIRType>, ASTNode, ASTNode, void, void, ASTNode, PhaseSupport<...>>; }'.
+src/compiler/semantic/type-inference.ts(79,52): error TS2345: Argument of type 'TypeInferenceInstantiateExpressionWalkerPlugin' is not assignable to parameter of type 'PhaseSupport<"inferType", TypeInferenceContext<LLVMIRType>, ASTNode, ASTNode, void, void, ASTNode, PhaseSupport<"inferType", ... 6 more ..., any>>'.
+  Property 'can_inferType' is missing in type 'TypeInferenceInstantiateExpressionWalkerPlugin' but required in type '{ can_inferType: IsSupported<"inferType", TypeInferenceContext<LLVMIRType>, ASTNode, ASTNode, void, void, ASTNode, PhaseSupport<...>>; }'.
+src/compiler/semantic/type-inference.ts(80,52): error TS2345: Argument of type 'TypeInferenceForStatementWalkerPlugin' is not assignable to parameter of type 'PhaseSupport<"inferType", TypeInferenceContext<LLVMIRType>, ASTNode, ASTNode, void, void, ASTNode, PhaseSupport<"inferType", ... 6 more ..., any>>'.
+  Property 'can_inferType' is missing in type 'TypeInferenceForStatementWalkerPlugin' but required in type '{ can_inferType: IsSupported<"inferType", TypeInferenceContext<LLVMIRType>, ASTNode, ASTNode, void, void, ASTNode, PhaseSupport<...>>; }'.
+src/compiler/semantic/walkers/ownership/assignment.ts(1,37): error TS2459: Module '"../../../../parser/expressions/assignment-expression.js"' declares 'ExpressionLite' locally, but it is not exported.
+src/compiler/semantic/walkers/ownership/binary.ts(12,31): error TS2339: Property 'type' does not exist on type 'ExpressionLite | Statement'.
+  Property 'type' does not exist on type 'Statement'.
+src/compiler/semantic/walkers/ownership/call.ts(12,31): error TS2339: Property 'type' does not exist on type 'ExpressionLite | Statement'.
+  Property 'type' does not exist on type 'Statement'.
+src/compiler/semantic/walkers/ownership/unary.ts(12,31): error TS2339: Property 'type' does not exist on type 'ExpressionLite | Statement'.
+  Property 'type' does not exist on type 'Statement'.
+src/compiler/semantic/walkers/type-inference/binary.ts(12,39): error TS2345: Argument of type '(expression: Located<ExpressionLite | Statement>) => expression is Located<BinaryExpression<ExpressionLite>>' is not assignable to parameter of type 'TypedIsSupported<"inferType", TypeInferenceContext<LLVMIRType>, unknown, Located<BinaryExpression<ExpressionLite>>, unknown, void, unknown, PhaseSupport<...>>'.
+  Types of parameters 'expression' and 'node' are incompatible.
+    Type 'unknown' is not assignable to type 'Located<ExpressionLite | Statement>'.
+src/compiler/semantic/walkers/type-inference/for-statement.ts(10,39): error TS2345: Argument of type '(expression: Located<ExpressionLite | Statement>) => expression is Located<ForStatement>' is not assignable to parameter of type 'TypedIsSupported<"inferType", TypeInferenceContext<LLVMIRType>, unknown, Located<ForStatement>, unknown, undefined, unknown, PhaseSupport<"inferType", TypeInferenceContext<...>, ... 5 more ..., LLVMIRTypeInferenceAnalyzer>>'.
+  Types of parameters 'expression' and 'node' are incompatible.
+    Type 'unknown' is not assignable to type 'Located<ExpressionLite | Statement>'.
+src/extensions/base.ts(36,9): error TS2322: Type 'ProgramWalkerPlugin' is not assignable to type 'CompilerExtension<any>'.
+  Type 'ProgramWalkerPlugin' is missing the following properties from type 'CodeGenerator<any, CodeGenContext<unknown>, unknown>': createContext, supportedTargets, initialize, can_emit, emit
+src/extensions/base.ts(37,9): error TS2322: Type 'ExpressionStatementWalkerPlugin' is not assignable to type 'CompilerExtension<any>'.
+  Type 'ExpressionStatementWalkerPlugin' is missing the following properties from type 'CodeGenerator<any, CodeGenContext<unknown>, unknown>': createContext, supportedTargets, initialize, can_emit, emit
+src/extensions/base.ts(39,9): error TS2322: Type 'StringLiteralWalkerPlugin' is not assignable to type 'CompilerExtension<any>'.
+  Type 'StringLiteralWalkerPlugin' is missing the following properties from type 'CodeGenerator<any, CodeGenContext<unknown>, unknown>': createContext, supportedTargets, initialize, can_emit, emit
+src/extensions/base.ts(40,9): error TS2322: Type 'IdentifierWalkerPlugin<unknown, AnalysisResult>' is not assignable to type 'CompilerExtension<any>'.
+  Type 'IdentifierWalkerPlugin<unknown, AnalysisResult>' is missing the following properties from type 'CodeGenerator<any, CodeGenContext<unknown>, unknown>': createContext, supportedTargets, initialize, can_emit, emit
+src/extensions/core-statements.ts(48,9): error TS2322: Type 'AssignmentWalkerPlugin<unknown, AnalysisResult>' is not assignable to type 'CompilerExtension<any>'.
+  Type 'AssignmentWalkerPlugin<unknown, AnalysisResult>' is missing the following properties from type 'CodeGenerator<any, CodeGenContext<unknown>, unknown>': createContext, supportedTargets, initialize, can_emit, emit
+src/extensions/core-statements.ts(49,9): error TS2322: Type 'VariableDeclarationWalkerPlugin<unknown>' is not assignable to type 'CompilerExtension<any>'.
+  Type 'VariableDeclarationWalkerPlugin<unknown>' is missing the following properties from type 'CodeGenerator<any, CodeGenContext<unknown>, unknown>': createContext, supportedTargets, initialize, can_emit, emit
+src/extensions/core-statements.ts(50,9): error TS2322: Type 'FunctionDeclarationWalkerPlugin' is not assignable to type 'CompilerExtension<any>'.
+  Type 'FunctionDeclarationWalkerPlugin' is missing the following properties from type 'CodeGenerator<any, CodeGenContext<unknown>, unknown>': createContext, supportedTargets, initialize, can_emit, emit
+src/extensions/core-statements.ts(51,9): error TS2322: Type 'ReturnStatementWalkerPlugin' is not assignable to type 'CompilerExtension<any>'.
+  Type 'ReturnStatementWalkerPlugin' is missing the following properties from type 'CodeGenerator<any, CodeGenContext<unknown>, unknown>': createContext, supportedTargets, initialize, can_emit, emit
+src/extensions/core-statements.ts(52,9): error TS2322: Type 'BlockStatementWalkerPlugin' is not assignable to type 'CompilerExtension<any>'.
+  Type 'BlockStatementWalkerPlugin' is missing the following properties from type 'CodeGenerator<any, CodeGenContext<unknown>, unknown>': createContext, supportedTargets, initialize, can_emit, emit
+src/extensions/llvm.ts(169,13): error TS2322: Type 'LLVMCodeGenerator' is not assignable to type 'CompilerExtension<LLVMIRType>'.
+  Type 'LLVMCodeGenerator' is not assignable to type 'CodeGenerator<LLVMIRType, CodeGenContext<unknown>, unknown>'.
+    Types of property 'createContext' are incompatible.
+      Type '(compiler: Compiler<LLVMOutput, LLVMIRModule>) => LLVMCodeGenContext' is not assignable to type '(compiler: Compiler<LLVMIRType, unknown>, context: ISemanticContext<LLVMIRType, PhaseName>) => CodeGenContext<unknown>'.
+        Types of parameters 'compiler' and 'compiler' are incompatible.
+          Type 'Compiler<LLVMIRType, unknown>' is not assignable to type 'Compiler<LLVMOutput, LLVMIRModule>'.
+            The types returned by 'parser.readType(...)' are incompatible between these types.
+              Type 'PipelineRunResult<TypeExpression<LLVMIRType>>' is not assignable to type 'PipelineRunResult<TypeExpression<LLVMOutput>>'.
+                Type 'TypeExpression<LLVMIRType>' is not assignable to type 'TypeExpression<LLVMOutput>'.
+                  Type 'LLVMIRType' is not assignable to type 'LLVMOutput'.
+                    Type '{ kind: "void"; }' is not assignable to type 'LLVMOutput'.
+                      Type '{ kind: "void"; }' is missing the following properties from type 'LLVMIRSSA': name, type
+src/extensions/llvm.ts(169,13): error TS2554: Expected 1 arguments, but got 0.
+src/extensions/llvm.ts(170,13): error TS2322: Type 'ImportResolverAnalyzer<unknown>' is not assignable to type 'CompilerExtension<LLVMIRType>'.
+  Type 'ImportResolverAnalyzer<unknown>' is not assignable to type 'SemanticAnalyzer<PhaseName>'.
+    Type 'ImportResolverAnalyzer<unknown>' is missing the following properties from type '{ can_parse: IsSupported<PhaseName, ISemanticContext<string, PhaseName>, LocatedASTNode, Located<Program<Statement>>, LocatedASTNode, LocatedASTNode, Located<...>, any>; ... 5 more ...; can_lifetime: IsSupported<...>; }': can_parse, can_emit, can_inferType, can_ownership, can_lifetime
+src/extensions/llvm.ts(171,13): error TS2322: Type 'LLVMIRTypeInferenceAnalyzer' is not assignable to type 'CompilerExtension<LLVMIRType>'.
+  Type 'LLVMIRTypeInferenceAnalyzer' is not assignable to type 'SemanticAnalyzer<PhaseName>'.
+    Type 'LLVMIRTypeInferenceAnalyzer' is missing the following properties from type '{ can_parse: IsSupported<PhaseName, ISemanticContext<string, PhaseName>, LocatedASTNode, Located<Program<Statement>>, LocatedASTNode, LocatedASTNode, Located<...>, any>; ... 5 more ...; can_lifetime: IsSupported<...>; }': can_parse, can_emit, can_resolveImport, can_ownership, can_lifetime
+src/extensions/llvm.ts(171,13): error TS2554: Expected 1 arguments, but got 0.
+src/extensions/llvm.ts(172,13): error TS2322: Type 'LLVMStdlibUsageAnalyzer' is not assignable to type 'CompilerExtension<LLVMIRType>'.
+  Type 'LLVMStdlibUsageAnalyzer' is not assignable to type 'SemanticAnalyzer<PhaseName>'.
+    Type 'LLVMStdlibUsageAnalyzer' is missing the following properties from type '{ can_parse: IsSupported<PhaseName, ISemanticContext<string, PhaseName>, LocatedASTNode, Located<Program<Statement>>, LocatedASTNode, LocatedASTNode, Located<...>, any>; ... 5 more ...; can_lifetime: IsSupported<...>; }': can_parse, can_emit, can_walk, can_inferType, and 3 more.
+src/extensions/llvm.ts(173,13): error TS2322: Type 'LLVMStringUsageAnalyzer' is not assignable to type 'CompilerExtension<LLVMIRType>'.
+  Type 'LLVMStringUsageAnalyzer' is not assignable to type 'SemanticAnalyzer<PhaseName>'.
+    Type 'LLVMStringUsageAnalyzer' is missing the following properties from type '{ can_parse: IsSupported<PhaseName, ISemanticContext<string, PhaseName>, LocatedASTNode, Located<Program<Statement>>, LocatedASTNode, LocatedASTNode, Located<...>, any>; ... 5 more ...; can_lifetime: IsSupported<...>; }': can_parse, can_emit, can_walk, can_inferType, and 3 more.
+src/extensions/llvm.ts(174,13): error TS2322: Type 'OwnershipAnalyzer<unknown>' is not assignable to type 'CompilerExtension<LLVMIRType>'.
+  Type 'OwnershipAnalyzer<unknown>' is not assignable to type 'SemanticAnalyzer<PhaseName>'.
+    Type 'OwnershipAnalyzer<unknown>' is missing the following properties from type '{ can_parse: IsSupported<PhaseName, ISemanticContext<string, PhaseName>, LocatedASTNode, Located<Program<Statement>>, LocatedASTNode, LocatedASTNode, Located<...>, any>; ... 5 more ...; can_lifetime: IsSupported<...>; }': can_parse, can_emit, can_inferType, can_resolveImport, can_lifetime
+src/extensions/llvm.ts(174,13): error TS2554: Expected 1 arguments, but got 0.
+src/extensions/llvm.ts(175,13): error TS2322: Type 'LifetimeAnalyzer<unknown>' is not assignable to type 'CompilerExtension<LLVMIRType>'.
+  Type 'LifetimeAnalyzer<unknown>' is not assignable to type 'SemanticAnalyzer<PhaseName>'.
+    Type 'LifetimeAnalyzer<unknown>' is missing the following properties from type '{ can_parse: IsSupported<PhaseName, ISemanticContext<string, PhaseName>, LocatedASTNode, Located<Program<Statement>>, LocatedASTNode, LocatedASTNode, Located<...>, any>; ... 5 more ...; can_lifetime: IsSupported<...>; }': can_parse, can_emit, can_walk, can_inferType, and 3 more.
+src/extensions/llvm.ts(176,13): error TS2322: Type 'BorrowChecker<unknown>' is not assignable to type 'CompilerExtension<LLVMIRType>'.
+  Type 'BorrowChecker<unknown>' is not assignable to type 'SemanticAnalyzer<PhaseName>'.
+    Type 'BorrowChecker<unknown>' is missing the following properties from type '{ can_parse: IsSupported<PhaseName, ISemanticContext<string, PhaseName>, LocatedASTNode, Located<Program<Statement>>, LocatedASTNode, LocatedASTNode, Located<...>, any>; ... 5 more ...; can_lifetime: IsSupported<...>; }': can_parse, can_emit, can_walk, can_inferType, and 3 more.
+src/extensions/llvm.ts(177,13): error TS2322: Type '(Int32EmitPlugin & PresetTaggedPlugin) | (StringLiteralEmitPlugin & PresetTaggedPlugin) | ... 28 more ... | (ExportDeclarationEmitPlugin & PresetTaggedPlugin)' is not assignable to type 'CompilerExtension<LLVMIRType>'.
+  Type 'StringLiteralEmitPlugin & PresetTaggedPlugin' is not assignable to type 'CompilerExtension<LLVMIRType>'.
+    Type 'StringLiteralEmitPlugin & PresetTaggedPlugin' is missing the following properties from type 'CodeGenerator<LLVMIRType, CodeGenContext<unknown>, unknown>': createContext, supportedTargets, initialize
+src/extensions/logic.ts(71,9): error TS2322: Type 'IfStatementWalkerPlugin' is not assignable to type 'CompilerExtension<any>'.
+  Type 'IfStatementWalkerPlugin' is missing the following properties from type 'CodeGenerator<any, CodeGenContext<unknown>, unknown>': createContext, supportedTargets, initialize, can_emit, emit
+src/extensions/logic.ts(72,9): error TS2322: Type 'WhileStatementWalkerPlugin' is not assignable to type 'CompilerExtension<any>'.
+  Type 'WhileStatementWalkerPlugin' is missing the following properties from type 'CodeGenerator<any, CodeGenContext<unknown>, unknown>': createContext, supportedTargets, initialize, can_emit, emit
+src/extensions/logic.ts(73,9): error TS2322: Type 'ForStatementWalkerPlugin' is not assignable to type 'CompilerExtension<any>'.
+  Type 'ForStatementWalkerPlugin' is missing the following properties from type 'CodeGenerator<any, CodeGenContext<unknown>, unknown>': createContext, supportedTargets, initialize, can_emit, emit
+src/extensions/logic.ts(74,9): error TS2322: Type 'SwitchStatementWalkerPlugin' is not assignable to type 'CompilerExtension<any>'.
+  Type 'SwitchStatementWalkerPlugin' is missing the following properties from type 'CodeGenerator<any, CodeGenContext<unknown>, unknown>': createContext, supportedTargets, initialize, can_emit, emit
+src/extensions/logic.ts(75,9): error TS2322: Type 'BreakStatementWalkerPlugin' is not assignable to type 'CompilerExtension<any>'.
+  Type 'BreakStatementWalkerPlugin' is missing the following properties from type 'CodeGenerator<any, CodeGenContext<unknown>, unknown>': createContext, supportedTargets, initialize, can_emit, emit
+src/extensions/logic.ts(76,9): error TS2322: Type 'ContinueStatementWalkerPlugin' is not assignable to type 'CompilerExtension<any>'.
+  Type 'ContinueStatementWalkerPlugin' is missing the following properties from type 'CodeGenerator<any, CodeGenContext<unknown>, unknown>': createContext, supportedTargets, initialize, can_emit, emit
+src/extensions/typescript.ts(93,9): error TS2322: Type 'CommentWalkerPlugin' is not assignable to type 'CompilerExtension<any>'.
+  Type 'CommentWalkerPlugin' is missing the following properties from type 'CodeGenerator<any, CodeGenContext<unknown>, unknown>': createContext, supportedTargets, initialize, can_emit, emit
+src/extensions/typescript.ts(140,9): error TS2322: Type 'CallWalkerPlugin<unknown, AnalysisResult>' is not assignable to type 'CompilerExtension<any>'.
+  Type 'CallWalkerPlugin<unknown, AnalysisResult>' is missing the following properties from type 'CodeGenerator<any, CodeGenContext<unknown>, unknown>': createContext, supportedTargets, initialize, can_emit, emit
+src/extensions/typescript.ts(141,9): error TS2322: Type 'MemberWalkerPlugin' is not assignable to type 'CompilerExtension<any>'.
+  Type 'MemberWalkerPlugin' is missing the following properties from type 'CodeGenerator<any, CodeGenContext<unknown>, unknown>': createContext, supportedTargets, initialize, can_emit, emit
+src/extensions/typescript.ts(142,9): error TS2322: Type 'AsOperatorWalkerPlugin<unknown, AnalysisResult>' is not assignable to type 'CompilerExtension<any>'.
+  Type 'AsOperatorWalkerPlugin<unknown, AnalysisResult>' is missing the following properties from type 'CodeGenerator<any, CodeGenContext<unknown>, unknown>': createContext, supportedTargets, initialize, can_emit, emit
+src/extensions/typescript.ts(143,9): error TS2322: Type 'AsExpressionWalkerPlugin<unknown>' is not assignable to type 'CompilerExtension<any>'.
+  Type 'AsExpressionWalkerPlugin<unknown>' is missing the following properties from type 'CodeGenerator<any, CodeGenContext<unknown>, unknown>': createContext, supportedTargets, initialize, can_emit, emit
+src/extensions/typescript.ts(144,9): error TS2322: Type 'TernaryWalkerPlugin<unknown, AnalysisResult>' is not assignable to type 'CompilerExtension<any>'.
+  Type 'TernaryWalkerPlugin<unknown, AnalysisResult>' is missing the following properties from type 'CodeGenerator<any, CodeGenContext<unknown>, unknown>': createContext, supportedTargets, initialize, can_emit, emit
+src/extensions/typescript.ts(146,9): error TS2322: Type 'ClassDeclarationWalkerPlugin' is not assignable to type 'CompilerExtension<any>'.
+  Type 'ClassDeclarationWalkerPlugin' is missing the following properties from type 'CodeGenerator<any, CodeGenContext<unknown>, unknown>': createContext, supportedTargets, initialize, can_emit, emit
+src/extensions/typescript.ts(147,9): error TS2322: Type 'ClassPropertyWalkerPlugin<unknown>' is not assignable to type 'CompilerExtension<any>'.
+  Type 'ClassPropertyWalkerPlugin<unknown>' is missing the following properties from type 'CodeGenerator<any, CodeGenContext<unknown>, unknown>': createContext, supportedTargets, initialize, can_emit, emit
+src/extensions/typescript.ts(148,9): error TS2322: Type 'ClassAccessorWalkerPlugin<unknown, AnalysisResult>' is not assignable to type 'CompilerExtension<any>'.
+  Type 'ClassAccessorWalkerPlugin<unknown, AnalysisResult>' is missing the following properties from type 'CodeGenerator<any, CodeGenContext<unknown>, unknown>': createContext, supportedTargets, initialize, can_emit, emit
+src/extensions/typescript.ts(149,9): error TS2322: Type 'InterfaceDeclarationWalkerPlugin' is not assignable to type 'CompilerExtension<any>'.
+  Type 'InterfaceDeclarationWalkerPlugin' is missing the following properties from type 'CodeGenerator<any, CodeGenContext<unknown>, unknown>': createContext, supportedTargets, initialize, can_emit, emit
+src/extensions/typescript.ts(150,9): error TS2322: Type 'TypeAliasDeclarationWalkerPlugin' is not assignable to type 'CompilerExtension<any>'.
+  Type 'TypeAliasDeclarationWalkerPlugin' is missing the following properties from type 'CodeGenerator<any, CodeGenContext<unknown>, unknown>': createContext, supportedTargets, initialize, can_emit, emit
+src/extensions/typescript.ts(151,9): error TS2322: Type 'EnumDeclarationWalkerPlugin' is not assignable to type 'CompilerExtension<any>'.
+  Type 'EnumDeclarationWalkerPlugin' is missing the following properties from type 'CodeGenerator<any, CodeGenContext<unknown>, unknown>': createContext, supportedTargets, initialize, can_emit, emit
+src/extensions/typescript.ts(152,9): error TS2322: Type 'ImportDeclarationWalkerPlugin' is not assignable to type 'CompilerExtension<any>'.
+  Type 'ImportDeclarationWalkerPlugin' is missing the following properties from type 'CodeGenerator<any, CodeGenContext<unknown>, unknown>': createContext, supportedTargets, initialize, can_emit, emit
+src/extensions/typescript.ts(153,9): error TS2322: Type 'ExportDeclarationWalkerPlugin' is not assignable to type 'CompilerExtension<any>'.
+  Type 'ExportDeclarationWalkerPlugin' is missing the following properties from type 'CodeGenerator<any, CodeGenContext<unknown>, unknown>': createContext, supportedTargets, initialize, can_emit, emit
+src/extensions/typescript.ts(154,9): error TS2322: Type 'TypeExpressionWalkerPlugin<unknown>' is not assignable to type 'CompilerExtension<any>'.
+  Type 'TypeExpressionWalkerPlugin<unknown>' is missing the following properties from type 'CodeGenerator<any, CodeGenContext<unknown>, unknown>': createContext, supportedTargets, initialize, can_emit, emit
+src/extensions/typescript.ts(155,9): error TS2322: Type 'TypeExpressionWalkerPlugin<unknown>' is not assignable to type 'CompilerExtension<any>'.
+  Type 'TypeExpressionWalkerPlugin<unknown>' is missing the following properties from type 'CodeGenerator<any, CodeGenContext<unknown>, unknown>': createContext, supportedTargets, initialize, can_emit, emit
+src/extensions/typescript.ts(156,9): error TS2322: Type 'TypeExpressionWalkerPlugin<unknown>' is not assignable to type 'CompilerExtension<any>'.
+  Type 'TypeExpressionWalkerPlugin<unknown>' is missing the following properties from type 'CodeGenerator<any, CodeGenContext<unknown>, unknown>': createContext, supportedTargets, initialize, can_emit, emit
+src/extensions/typescript.ts(157,9): error TS2322: Type 'TypeExpressionWalkerPlugin<unknown>' is not assignable to type 'CompilerExtension<any>'.
+  Type 'TypeExpressionWalkerPlugin<unknown>' is missing the following properties from type 'CodeGenerator<any, CodeGenContext<unknown>, unknown>': createContext, supportedTargets, initialize, can_emit, emit
+src/extensions/typescript.ts(158,9): error TS2322: Type 'TypeExpressionWalkerPlugin<unknown>' is not assignable to type 'CompilerExtension<any>'.
+  Type 'TypeExpressionWalkerPlugin<unknown>' is missing the following properties from type 'CodeGenerator<any, CodeGenContext<unknown>, unknown>': createContext, supportedTargets, initialize, can_emit, emit
+src/extensions/typescript.ts(159,9): error TS2322: Type 'TypeExpressionWalkerPlugin<unknown>' is not assignable to type 'CompilerExtension<any>'.
+  Type 'TypeExpressionWalkerPlugin<unknown>' is missing the following properties from type 'CodeGenerator<any, CodeGenContext<unknown>, unknown>': createContext, supportedTargets, initialize, can_emit, emit
+src/extensions/typescript.ts(160,9): error TS2322: Type 'TypeExpressionWalkerPlugin<unknown>' is not assignable to type 'CompilerExtension<any>'.
+  Type 'TypeExpressionWalkerPlugin<unknown>' is missing the following properties from type 'CodeGenerator<any, CodeGenContext<unknown>, unknown>': createContext, supportedTargets, initialize, can_emit, emit
+src/extensions/typescript.ts(161,9): error TS2322: Type 'UnionTypeExpressionWalkerPlugin<unknown, AnalysisResult>' is not assignable to type 'CompilerExtension<any>'.
+  Type 'UnionTypeExpressionWalkerPlugin<unknown, AnalysisResult>' is missing the following properties from type 'CodeGenerator<any, CodeGenContext<unknown>, unknown>': createContext, supportedTargets, initialize, can_emit, emit
+src/extensions/typescript.ts(162,9): error TS2322: Type 'ArrayTypeExpressionWalkerPlugin<unknown, AnalysisResult>' is not assignable to type 'CompilerExtension<any>'.
+  Type 'ArrayTypeExpressionWalkerPlugin<unknown, AnalysisResult>' is missing the following properties from type 'CodeGenerator<any, CodeGenContext<unknown>, unknown>': createContext, supportedTargets, initialize, can_emit, emit
+src/extensions/typescript.ts(163,9): error TS2322: Type 'InstantiateExpressionWalkerPlugin' is not assignable to type 'CompilerExtension<any>'.
+  Type 'InstantiateExpressionWalkerPlugin' is missing the following properties from type 'CodeGenerator<any, CodeGenContext<unknown>, unknown>': createContext, supportedTargets, initialize, can_emit, emit
+src/extensions/typescript.ts(164,9): error TS2322: Type 'NewExpressionWalkerPlugin' is not assignable to type 'CompilerExtension<any>'.
+  Type 'NewExpressionWalkerPlugin' is missing the following properties from type 'CodeGenerator<any, CodeGenContext<unknown>, unknown>': createContext, supportedTargets, initialize, can_emit, emit
+src/index.ts(4,15): error TS2307: Cannot find module './shared/compile-to-llvm.js' or its corresponding type declarations.
+src/test/ecmascript-string-integration.test.ts(15,54): error TS2307: Cannot find module '../shared/compile-to-llvm.js' or its corresponding type declarations.
+src/test/for-loop-enhanced.test.ts(16,54): error TS2307: Cannot find module '../shared/compile-to-llvm.js' or its corresponding type declarations.
+src/test/turtle/repeat.ts(111,39): error TS2558: Expected 2 type arguments, but got 1.
+src/test/turtle/repeat.ts(116,9): error TS2322: Type 'PipelineRunResult<T>' is not assignable to type 'PipelineRunResult<ASTNode>'.
+  Type 'T' is not assignable to type 'ASTNode'.
+    Type 'T' is not assignable to type 'Statement'.
+ ELIFECYCLE  Command failed with exit code 2.

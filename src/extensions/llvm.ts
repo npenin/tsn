@@ -1,0 +1,286 @@
+import { LLVMCodeGenerator } from '../compiler/llvm/codeGenerator.js';
+import { withPresets, type ExtensionPreset } from './presets.js';
+
+import { Int32EmitPlugin } from '../compiler/llvm/plugins/parser/int32-emit.js';
+import { StringLiteralEmitPlugin } from '../compiler/llvm/plugins/parser/string-emit.js';
+import { IdentifierEmitPlugin } from '../compiler/llvm/plugins/parser/identifier-emit.js';
+import { CallEmitPlugin } from '../compiler/llvm/plugins/parser/call-emit.js';
+import { InstantiateEmitPlugin } from '../compiler/llvm/plugins/parser/instantiate-emit.js';
+import { MemberEmitPlugin } from '../compiler/llvm/plugins/parser/member-emit.js';
+// import { AsOperatorEmitPlugin } from '../compiler/llvm/plugins/parser/as-operator-emit.js';
+import { TernaryEmitPlugin } from '../compiler/llvm/plugins/expressions/ternary-emit.js';
+
+// import { AdditionOperatorPlugin } from '../compiler/llvm/plugins/operators/addition-emit.js';
+// import { SubtractionOperatorPlugin } from '../compiler/llvm/plugins/operators/subtraction-emit.js';
+// import { MultiplicationOperatorPlugin } from '../compiler/llvm/plugins/operators/multiplication-emit.js';
+// import { DivisionOperatorPlugin } from '../compiler/llvm/plugins/operators/division-emit.js';
+// import { ModuloOperatorPlugin } from '../compiler/llvm/plugins/operators/modulo-emit.js';
+// import { AssignmentEmitPlugin } from '../compiler/llvm/plugins/operators/assignment-emit.js';
+
+// import { EqualOperatorPlugin } from '../compiler/llvm/plugins/operators/equal-emit.js';
+// import { NotEqualOperatorPlugin } from '../compiler/llvm/plugins/operators/not-equal-emit.js';
+// import { LessThanOperatorPlugin } from '../compiler/llvm/plugins/operators/less-than-emit.js';
+// import { GreaterThanOperatorPlugin } from '../compiler/llvm/plugins/operators/greater-than-emit.js';
+// import { LessThanOrEqualOperatorPlugin } from '../compiler/llvm/plugins/operators/less-than-or-equal-emit.js';
+// import { GreaterThanOrEqualOperatorPlugin } from '../compiler/llvm/plugins/operators/greater-than-or-equal-emit.js';
+// import { InstanceofOperatorPlugin } from '../compiler/llvm/plugins/operators/instanceof-emit.js';
+
+// import { LogicalAndOperatorPlugin } from '../compiler/llvm/plugins/operators/logical-and-emit.js';
+// import { LogicalOrOperatorPlugin } from '../compiler/llvm/plugins/operators/logical-or-emit.js';
+// import { LogicalNotOperatorPlugin } from '../compiler/llvm/plugins/operators/logical-not-emit.js';
+
+// import { BitwiseAndOperatorPlugin } from '../compiler/llvm/plugins/operators/bitwise-and-emit.js';
+// import { BitwiseOrOperatorPlugin } from '../compiler/llvm/plugins/operators/bitwise-or-emit.js';
+// import { BitwiseXorOperatorPlugin } from '../compiler/llvm/plugins/operators/bitwise-xor-emit.js';
+// import { BitwiseNotOperatorPlugin } from '../compiler/llvm/plugins/operators/bitwise-not-emit.js';
+
+// import { UnaryMinusOperatorPlugin } from '../compiler/llvm/plugins/operators/unary-minus-emit.js';
+// import { UnaryPlusOperatorPlugin } from '../compiler/llvm/plugins/operators/unary-plus-emit.js';
+// import { IncrementOperatorPlugin } from '../compiler/llvm/plugins/operators/increment-emit.js';
+// import { DecrementOperatorPlugin } from '../compiler/llvm/plugins/operators/decrement-emit.js';
+
+// import { TypeofOperatorPlugin } from '../compiler/llvm/plugins/operators/typeof-emit.js';
+// import { VoidOperatorPlugin } from '../compiler/llvm/plugins/operators/void-emit.js';
+// import { DeleteOperatorPlugin } from '../compiler/llvm/plugins/operators/delete-emit.js';
+// import { OptionalChainingEmitPlugin } from '../compiler/llvm/plugins/operators/optional-chaining-emit.js';
+
+import { VariableDeclarationEmitPlugin } from '../compiler/llvm/plugins/statements/variable-declaration-emit.js';
+import { FunctionDeclarationEmitPlugin } from '../compiler/llvm/plugins/statements/function-declaration-emit.js';
+import { ReturnStatementEmitPlugin } from '../compiler/llvm/plugins/statements/return-emit.js';
+import { ExpressionStatementEmitPlugin } from '../compiler/llvm/plugins/statements/expression-statement-emit.js';
+import { BraceBlockStatementEmitPlugin } from '../compiler/llvm/plugins/statements/block-emit.js';
+
+import { IfStatementEmitPlugin } from '../compiler/llvm/plugins/statements/if-emit.js';
+import { WhileStatementEmitPlugin } from '../compiler/llvm/plugins/statements/while-emit.js';
+import { ForStatementEmitPlugin } from '../compiler/llvm/plugins/statements/for-emit.js';
+import { SwitchStatementEmitPlugin } from '../compiler/llvm/plugins/statements/switch-emit.js';
+import { BreakStatementEmitPlugin } from '../compiler/llvm/plugins/statements/break-emit.js';
+import { ContinueStatementEmitPlugin } from '../compiler/llvm/plugins/statements/continue-emit.js';
+
+import { ClassDeclarationEmitPlugin } from '../compiler/llvm/plugins/statements/class-declaration-emit.js';
+import { EnumDeclarationEmitPlugin } from '../compiler/llvm/plugins/statements/enum-declaration-emit.js';
+import { ImportDeclarationEmitPlugin } from '../compiler/llvm/plugins/statements/import-declaration-emit.js';
+import { ExportDeclarationEmitPlugin } from '../compiler/llvm/plugins/statements/export-declaration-emit.js';
+import { InterfaceDeclarationEmitPlugin } from '../compiler/llvm/plugins/statements/interface-declaration-emit.js';
+import { TypeAliasDeclarationEmitPlugin } from '../compiler/llvm/plugins/statements/type-alias-declaration-emit.js';
+import type { Extension } from '../shared/extension-loader.js';
+import type { LLVMIRType } from '../llvm-adapter/llvm-ir-ast.js';
+import { ImportResolverAnalyzer } from '../compiler/semantic/import-resolver.js';
+// import { StrictEqualOperatorPlugin } from '../compiler/llvm/plugins/operators/strict-equal-emit.js';
+// import { StrictNotEqualOperatorPlugin } from '../compiler/llvm/plugins/operators/strict-not-equal-emit.js';
+import { LifetimeAnalyzer } from '../compiler/semantic/walkers/lifetime.js';
+import type { CompilerExtension, NoPhaseSupport } from '../index.js';
+import { TypeInferenceAnalyzer } from '../compiler/llvm/plugins/type-inference.js';
+import { LLVMStdlibUsageAnalyzer } from '../compiler/llvm/plugins/stdlib-usage.js';
+import { LLVMStringUsageAnalyzer } from '../compiler/llvm/plugins/string-usage.js';
+import { BorrowChecker, OwnershipAnalyzer } from '../compiler/semantic/ownership.js';
+import { ModuleRenderPlugin } from '../llvm-adapter/serializer/ModuleRenderPlugin.js';
+import { FunctionRenderPlugin } from '../llvm-adapter/serializer/FunctionRenderPlugin.js';
+import { BlockRenderPlugin } from '../llvm-adapter/serializer/BlockRenderPlugin.js';
+import { GlobalRenderPlugin } from '../llvm-adapter/serializer/GlobalRenderPlugin.js';
+import { BinOpRenderPlugin } from '../llvm-adapter/serializer/BinOpRenderPlugin.js';
+import { ICmpRenderPlugin } from '../llvm-adapter/serializer/ICmpRenderPlugin.js';
+import { FCmpRenderPlugin } from '../llvm-adapter/serializer/FCmpRenderPlugin.js';
+import { AllocaRenderPlugin } from '../llvm-adapter/serializer/AllocaRenderPlugin.js';
+import { LoadRenderPlugin } from '../llvm-adapter/serializer/LoadRenderPlugin.js';
+import { StoreRenderPlugin } from '../llvm-adapter/serializer/StoreRenderPlugin.js';
+import { CallRenderPlugin } from '../llvm-adapter/serializer/CallRenderPlugin.js';
+import { RetRenderPlugin } from '../llvm-adapter/serializer/RetRenderPlugin.js';
+import { AtomicRmwRenderPlugin } from '../llvm-adapter/serializer/AtomicRmwRenderPlugin.js';
+import { BranchRenderPlugin } from '../llvm-adapter/serializer/BranchRenderPlugin.js';
+import { CastRenderPlugin } from '../llvm-adapter/serializer/CastRenderPlugin.js';
+import { CatchRenderPlugin } from '../llvm-adapter/serializer/CatchRenderPlugin.js';
+import { CmpXchgRenderPlugin } from '../llvm-adapter/serializer/CmpXchgRenderPlugin.js';
+import { CommentRenderPlugin } from '../llvm-adapter/serializer/CommentRenderPlugin.js';
+import { CondBranchRenderPlugin } from '../llvm-adapter/serializer/CondBranchRenderPlugin.js';
+import { ExtractElementRenderPlugin } from '../llvm-adapter/serializer/ExtractElementRenderPlugin.js';
+import { FenceRenderPlugin } from '../llvm-adapter/serializer/FenceRenderPlugin.js';
+import { GepRenderPlugin } from '../llvm-adapter/serializer/GepRenderPlugin.js';
+import { InlineAsmRenderPlugin } from '../llvm-adapter/serializer/InlineAsmRenderPlugin.js';
+import { InsertElementRenderPlugin } from '../llvm-adapter/serializer/InsertElementRenderPlugin.js';
+import { LabelRenderPlugin } from '../llvm-adapter/serializer/LabelRenderPlugin.js';
+import { LandingPadRenderPlugin } from '../llvm-adapter/serializer/LandingPadRenderPlugin.js';
+import { MemCpyRenderPlugin } from '../llvm-adapter/serializer/MemCpyRenderPlugin.js';
+import { MemSetRenderPlugin } from '../llvm-adapter/serializer/MemSetRenderPlugin.js';
+import { PhiRenderPlugin } from '../llvm-adapter/serializer/PhiRenderPlugin.js';
+import { ResumeRenderPlugin } from '../llvm-adapter/serializer/ResumeRenderPlugin.js';
+import { SelectRenderPlugin } from '../llvm-adapter/serializer/SelectRenderPlugin.js';
+import { ShuffleVectorRenderPlugin } from '../llvm-adapter/serializer/ShuffleVectorRenderPlugin.js';
+import { SwitchRenderPlugin } from '../llvm-adapter/serializer/SwitchRenderPlugin.js';
+import type { LLVMRenderPlugin } from '../llvm-adapter/serializer/types.js';
+import { UnreachableRenderPlugin } from '../llvm-adapter/serializer/UnreachableRenderPlugin.js';
+import { LLVMNodeRenderEngine } from '../llvm-adapter/serializer/core-renderer.js';
+import { operators as u32Operators } from "../compiler/plugins/ecmascript-base/u32.js";
+import { operators as i1Operators } from "../compiler/plugins/ecmascript-base/i1.js";
+import { operators as u8Operators } from "../compiler/plugins/ecmascript-base/u8.js";
+import { operatorPlugin } from '../shared/operator-registry.js';
+
+const PRESET_MINIMAL: ExtensionPreset[] = ['minimal', 'basic', 'full'];
+const PRESET_BASIC: ExtensionPreset[] = ['basic', 'full'];
+const PRESET_FULL: ExtensionPreset[] = ['full'];
+
+type PresetTaggedPlugin = { presets?: ExtensionPreset[] };
+
+function selectByPreset<T extends PresetTaggedPlugin>(plugins: T[], preset: ExtensionPreset): T[]
+{
+    if (preset === 'none')
+    {
+        return [];
+    }
+
+    return plugins.filter(plugin => !plugin.presets || plugin.presets.includes(preset));
+}
+
+function createEmitPlugins(preset: ExtensionPreset)
+{
+    return selectByPreset([
+        withPresets(new Int32EmitPlugin(), PRESET_MINIMAL),
+        withPresets(new StringLiteralEmitPlugin(), PRESET_MINIMAL),
+        withPresets(new IdentifierEmitPlugin(), PRESET_MINIMAL),
+
+        withPresets(operatorPlugin(...i1Operators), PRESET_MINIMAL),
+        withPresets(operatorPlugin(...u32Operators), PRESET_MINIMAL),
+        withPresets(operatorPlugin(...u8Operators), PRESET_MINIMAL),
+        // withPresets(new AdditionOperatorPlugin(), PRESET_BASIC),
+        // withPresets(new SubtractionOperatorPlugin(), PRESET_BASIC),
+        // withPresets(new MultiplicationOperatorPlugin(), PRESET_BASIC),
+        // withPresets(new DivisionOperatorPlugin(), PRESET_BASIC),
+        // withPresets(new ModuloOperatorPlugin(), PRESET_BASIC),
+        // withPresets(new AssignmentEmitPlugin(), PRESET_BASIC),
+        // withPresets(new UnaryMinusOperatorPlugin(), PRESET_BASIC),
+        // withPresets(new UnaryPlusOperatorPlugin(), PRESET_BASIC),
+
+        withPresets(new VariableDeclarationEmitPlugin(), PRESET_BASIC),
+        withPresets(new FunctionDeclarationEmitPlugin(), PRESET_BASIC),
+        withPresets(new ReturnStatementEmitPlugin(), PRESET_BASIC),
+        withPresets(new BraceBlockStatementEmitPlugin(), PRESET_BASIC),
+        withPresets(new ExpressionStatementEmitPlugin(), PRESET_BASIC),
+
+        // withPresets(new EqualOperatorPlugin(), PRESET_FULL),
+        // withPresets(new NotEqualOperatorPlugin(), PRESET_FULL),
+        // withPresets(new LessThanOperatorPlugin(), PRESET_FULL),
+        // withPresets(new GreaterThanOperatorPlugin(), PRESET_FULL),
+        // withPresets(new LessThanOrEqualOperatorPlugin(), PRESET_FULL),
+        // withPresets(new GreaterThanOrEqualOperatorPlugin(), PRESET_FULL),
+        // withPresets(new InstanceofOperatorPlugin(), PRESET_FULL),
+        // withPresets(new LogicalAndOperatorPlugin(), PRESET_FULL),
+        // withPresets(new LogicalOrOperatorPlugin(), PRESET_FULL),
+        // withPresets(new LogicalNotOperatorPlugin(), PRESET_FULL),
+        // withPresets(new StrictEqualOperatorPlugin(), PRESET_FULL),
+        // withPresets(new StrictNotEqualOperatorPlugin(), PRESET_FULL),
+
+        withPresets(new IfStatementEmitPlugin(), PRESET_FULL),
+        withPresets(new WhileStatementEmitPlugin(), PRESET_FULL),
+        withPresets(new ForStatementEmitPlugin(), PRESET_FULL),
+        withPresets(new SwitchStatementEmitPlugin(), PRESET_FULL),
+        withPresets(new BreakStatementEmitPlugin(), PRESET_FULL),
+        withPresets(new ContinueStatementEmitPlugin(), PRESET_FULL),
+
+        withPresets(new CallEmitPlugin(), PRESET_FULL),
+        withPresets(new InstantiateEmitPlugin(), PRESET_FULL),
+        withPresets(new TernaryEmitPlugin(), PRESET_FULL),
+        withPresets(new MemberEmitPlugin(), PRESET_FULL),
+        // withPresets(new AsOperatorEmitPlugin(), PRESET_FULL),
+
+        // withPresets(new BitwiseAndOperatorPlugin(), PRESET_FULL),
+        // withPresets(new BitwiseOrOperatorPlugin(), PRESET_FULL),
+        // withPresets(new BitwiseXorOperatorPlugin(), PRESET_FULL),
+        // withPresets(new BitwiseNotOperatorPlugin(), PRESET_FULL),
+
+        // withPresets(new IncrementOperatorPlugin(), PRESET_FULL),
+        // withPresets(new DecrementOperatorPlugin(), PRESET_FULL),
+
+        // withPresets(new TypeofOperatorPlugin(), PRESET_FULL),
+        // withPresets(new VoidOperatorPlugin(), PRESET_FULL),
+        // withPresets(new DeleteOperatorPlugin(), PRESET_FULL),
+        // withPresets(new OptionalChainingEmitPlugin(), PRESET_FULL),
+
+        withPresets(new ClassDeclarationEmitPlugin(), PRESET_FULL),
+        withPresets(new InterfaceDeclarationEmitPlugin(), PRESET_FULL),
+        withPresets(new TypeAliasDeclarationEmitPlugin(), PRESET_FULL),
+        withPresets(new EnumDeclarationEmitPlugin(), PRESET_FULL),
+        withPresets(new ImportDeclarationEmitPlugin(), PRESET_FULL),
+        withPresets(new ExportDeclarationEmitPlugin(), PRESET_FULL),
+    ], preset);
+}
+
+export function createLLVMExtension(preset: ExtensionPreset): Extension<LLVMIRType>
+{
+    return {
+        metadata: {
+            name: 'llvm',
+            version: '1.0.0',
+            description: 'LLVM backend: emit plugins, semantic analyzers, and code generator',
+        },
+        phases: [
+            { name: 'resolveImport', enabled: true },
+            { name: 'inferType', enabled: true },
+            { name: 'llvm-stdlib-usage', enabled: true },
+            { name: 'llvm-string-usage', enabled: true },
+            { name: 'ownership', enabled: false },
+            { name: 'lifetime', enabled: false },
+            { name: 'borrow-checker', enabled: false },
+            { name: 'llvmInferType', enabled: true },
+            { name: 'emit', enabled: true },
+        ],
+
+        plugins: [
+            new LLVMCodeGenerator(),
+            new ImportResolverAnalyzer() as CompilerExtension<LLVMIRType>,
+            new TypeInferenceAnalyzer(),
+            new LLVMStdlibUsageAnalyzer() as NoPhaseSupport<any, any, any>,
+            new LLVMStringUsageAnalyzer() as NoPhaseSupport<any, any, any>,
+            new OwnershipAnalyzer(),
+            new LifetimeAnalyzer(),
+            new BorrowChecker(),
+            ...createEmitPlugins(preset) as CompilerExtension<LLVMIRType>[],
+            ...createInstructionRenderPlugins(),
+        ]
+    };
+}
+
+export function createInstructionRenderPlugins(): LLVMRenderPlugin[]
+{
+    return [
+        new LLVMNodeRenderEngine(),
+        new ModuleRenderPlugin(),
+        new FunctionRenderPlugin(),
+        new BlockRenderPlugin(),
+        new GlobalRenderPlugin(),
+        new BinOpRenderPlugin(),
+        new ICmpRenderPlugin(),
+        new FCmpRenderPlugin(),
+        new AllocaRenderPlugin(),
+        new LoadRenderPlugin(),
+        new StoreRenderPlugin(),
+        new CallRenderPlugin(),
+        new RetRenderPlugin(),
+        new BranchRenderPlugin(),
+        new CondBranchRenderPlugin(),
+        new PhiRenderPlugin(),
+        new CastRenderPlugin(),
+        new GepRenderPlugin(),
+        new SelectRenderPlugin(),
+        new UnreachableRenderPlugin(),
+        new SwitchRenderPlugin(),
+        new MemCpyRenderPlugin(),
+        new MemSetRenderPlugin(),
+        new AtomicRmwRenderPlugin(),
+        new CmpXchgRenderPlugin(),
+        new InlineAsmRenderPlugin(),
+        new LandingPadRenderPlugin(),
+        new ResumeRenderPlugin(),
+        new CatchRenderPlugin(),
+        new InsertElementRenderPlugin(),
+        new ExtractElementRenderPlugin(),
+        new ShuffleVectorRenderPlugin(),
+        new FenceRenderPlugin(),
+        new CommentRenderPlugin(),
+        new LabelRenderPlugin(),
+    ] as LLVMRenderPlugin[];
+}
+
+
+export const LLVMExtension: Extension<LLVMIRType> = createLLVMExtension('full');
+
+export default LLVMExtension;

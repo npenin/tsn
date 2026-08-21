@@ -1,0 +1,28 @@
+/**
+ * Increment operator plugin (++).
+ * Supports both prefix (++x) and postfix (x++) forms.
+ */
+
+import { PrefixPlugin } from '../../../parser/plugins/prefix-plugin.js';
+import { SuffixParserPlugin } from '../../../parser/plugins/suffix-plugin.js';
+import { Token } from '../../../parser/helpers/token.js';
+
+const operator = new Token('++');
+
+export class PreIncrementOperatorPlugin extends PrefixPlugin
+{
+    constructor()
+    {
+        super(operator, 25, /\d/);
+    }
+
+}
+
+export class PostIncrementOperatorPlugin extends SuffixParserPlugin
+{
+    constructor()
+    {
+        super(operator);
+    }
+
+}

@@ -1,0 +1,15 @@
+/**
+ * Logical And Operator Plugin
+ * Handles: a && b
+ */
+
+import { InfixPlugin } from '../../../parser/plugins/infix-plugin.js';
+
+export class LogicalAndOperatorPlugin extends InfixPlugin
+{
+    constructor()
+    {
+        super('&&', 15, 'left', ['expressions']);
+    }
+
+}

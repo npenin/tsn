@@ -1,0 +1,313 @@
+/**
+ * LLVM code generation context implementation.
+ * Manages state during LLVM IR code generation.
+ */
+
+import { type LLVMIRModule, type LLVMIRFunction, type LLVMIRBasicBlock, type LLVMIRInstruction, type LLVMIRType, type LLVMIRParameter, type LLVMIRStructType } from '../../llvm-adapter/llvm-ir-ast.js';
+import { CompilationTarget, type CompilationOptions } from '../types.js';
+import { nextSSA } from '../../llvm-adapter/ssa.js';
+import { CodeGenContextImpl } from '../CodeGenContextImpl.js';
+import type { ExpressionLite } from '../../parser/expressions/expression.js';
+import { type TypeExpression, type Scope, type VariableInfo } from '../../parser/types.js';
+import type { Statement } from '../../parser/statements/index.js';
+import type { ParseContext, PhaseName, PipelineContext, PipelineRunResult } from '../../pipeline/types.js';
+import type { LLVMOutput, LLVMTypeInferenceContext } from './emit-plugin.js';
+import type { ScopeInit } from '../../pipeline/context.js';
+import type { TypeInferenceContext } from '../semantic/plugins/type-inference.js';
+import type { Type } from '../semantic/plugins/type-inference/_types.js';
+import type { Located } from '../../shared/extensions.js';
+
+/**
+ * Implementation of the LLVM code generation context.
+ */
+export class LLVMCodeGenContext extends CodeGenContextImpl<LLVMIRBasicBlock, LLVMIRType>
+    implements PipelineRunResult<LLVMOutput>
+{
+    public getType(exp: ExpressionLite): LLVMIRType | undefined
+    {
+        const type = (this.executedPhases.llvmInferType as LLVMTypeInferenceContext)?.getType(exp);
+        if (type?.kind === 'native')
+            return type.native;
+    }
+
+    getTypeDeclaration(initializer: ExpressionLite): TypeExpression<LLVMIRType> | undefined
+    {
+        const typeDecl = this.getType(initializer);
+
+        if (typeDecl)
+        {
+            switch (typeDecl.kind)
+            {
+                case 'struct':
+                    return {
+                        type: 'type-expression',
+                        name: typeDecl.name,
+                        internalType: typeDecl,
+                    };
+                case 'ptr':
+                case 'function':
+                case 'array':
+                case 'void':
+                case 'i1':
+                case 'i8':
+                case 'i16':
+                case 'i32':
+                case 'i64':
+                case 'i128':
+                case 'u8':
+                case 'u16':
+                case 'u32':
+                case 'u64':
+                case 'u128':
+                case 'float':
+                case 'double':
+                    return {
+                        type: 'type-expression',
+                        internalType: typeDecl,
+                        name: typeDecl.toString(),
+                    };
+                case 'opaque':
+                    return {
+                        type: 'type-expression',
+                        internalType: typeDecl,
+                        name: 'opaque',
+                    };
+                case 'type':
+                    return {
+                        type: 'type-expression',
+                        internalType: typeDecl,
+                        name: '',
+                    };
+                default:
+                    return undefined;
+            }
+        }
+    }
+
+    createFunction(entryPoint: string, arg1: LLVMIRType, ...parameters: LLVMIRParameter[]): LLVMIRFunction
+    {
+        const func: LLVMIRFunction = {
+            kind: 'function',
+            name: entryPoint,
+            returnType: arg1,
+            params: parameters,
+            blocks: [{
+                kind: 'block',
+                label: `${entryPoint}_entry`,
+                instructions: []
+            }]
+        };
+        this.module.functions.push(func);
+        return func;
+    }
+    pluginTypes = ['codegen', 'emit'] as any;
+    private labelCounter = 0;
+    private readonly importMappings: Map<string, string> = new Map();  // local name -> mangled name
+    private readonly classFieldMap: Map<string, Map<string, number>> = new Map();  // className -> fieldName -> fieldIndex
+    private readonly scopeBlocks: Map<Scope<LLVMIRType>, LLVMIRBasicBlock> = new Map();  // Track the IR block associated with each scope
+    // public currentModule: string = '';  // Track current module for name mangling
+
+    constructor(public currentBlock: LLVMIRBasicBlock | null, options: CompilationOptions<LLVMIRType>, public readonly module: LLVMIRModule, scopes: ScopeInit<LLVMIRType>, executedPhases: { [key in PhaseName]?: PipelineContext<key> })
+    {
+        super(options || {
+            debug: true,
+            target: CompilationTarget.LLVM_IR,
+        }, scopes, executedPhases);
+        this.sourceFileName = (executedPhases.parse! as ParseContext).sourceFileName!;
+    }
+
+    enterScope(statement: Located & Statement): Scope<LLVMIRType>
+    {
+        const scope = super.enterScope(statement);
+        if (this.scopeBlocks.has(scope))
+            this.currentBlock = this.scopeBlocks.get(scope)!;
+        else
+        {
+            const newBlock: LLVMIRBasicBlock = {
+                kind: 'block',
+                label: this.nextLabel('block'),
+                instructions: []
+            };
+            this.scopeBlocks.set(scope, newBlock);
+            this.currentBlock = newBlock;
+        }
+        return scope;
+    }
+
+    exitScope(statement: Located & Statement): Scope<LLVMIRType>
+    {
+        const exitedScope = super.exitScope(statement);
+        if (this.currentBlock)
+            this.currentBlock.instructions = this.currentBlock.instructions.filter(instr => !('optional' in instr) || instr.optional !== true);
+        this.currentBlock = this.scopeBlocks.get(this.currentScope) || null;
+        return exitedScope;
+    }
+
+    target: CompilationTarget = CompilationTarget.LLVM_IR;
+
+    registerVariable(variable: Omit<VariableInfo<LLVMIRType> & { ssa?: string; }, 'lifetime' | 'ownership' | 'borrowCount' | 'mutableBorrowed'>): void
+    {
+        super.registerVariable(variable);
+
+        if (variable.isExternal)
+        {
+            return;
+        }
+
+        // Allocate
+        variable.ssa ??= this.nextSSA();
+        if (!variable.isParameter)
+        {
+            this.currentBlock!.instructions.push({
+                kind: 'alloca',
+                result: variable.ssa,
+                type: variable.type.kind === 'native' ? variable.type.native : { kind: 'opaque' }
+            });
+        }
+    }
+
+    getTargetType(type: TypeExpression<LLVMIRType>)
+    {
+        return type.internalType;
+    }
+
+    getVariableSSA(name: string): string | undefined
+    {
+        return (this.lookupVariable(name) as VariableInfo<LLVMIRType> & { ssa?: string } | undefined)?.ssa;
+    }
+
+    setVariableSSA(name: string, ssa: string): void
+    {
+        const variable: VariableInfo<LLVMIRType> & { ssa?: string } | undefined = this.lookupVariable(name);
+        if (!variable)
+            throw new Error(`Variable '${name}' is not declared`);
+
+        variable.ssa = ssa;
+    }
+
+    nextSSA(): string
+    {
+        // Use the global SSA counter from the adapter
+        return nextSSA();
+    }
+
+    nextLabel(prefix: string): string
+    {
+        return `${prefix}.${this.labelCounter++}`;
+    }
+
+    emit(instruction: LLVMIRInstruction): void
+    {
+        this.currentBlock!.instructions.push(instruction);
+    }
+
+    private readonly sourceFileName: string;
+    /**
+     * Mangle a function name based on its module to avoid collisions.
+     * Example: 'add' from 'math.ts' becomes 'math_ts_add'
+     */
+    mangleName(name: string, source?: string): string
+    {
+        const safeName = (source ?? this.sourceFileName)
+            .replaceAll(/[^\w]/g, '_');  // other special chars
+        return `${safeName}_${name}`;
+    }
+
+    /**
+     * Register an import mapping (local name -> mangled name)
+     */
+    registerImportMapping(localName: string, mangledName: string): void
+    {
+        this.importMappings.set(localName, mangledName);
+    }
+
+    /**
+     * Resolve a name - returns the mangled name if it's imported, otherwise the original name
+     */
+    resolveName(name: string): string
+    {
+        return this.importMappings.get(name) || name;
+    }
+
+    // /**
+    //  * Declare an external symbol (from imports).
+    //  */
+    // declareExternalSymbol(exportedName: string, sourceModule: string, localName?: string): void
+    // {
+    //     const bindingName = localName ?? exportedName;
+    //     // Mangle the external symbol name to avoid collisions
+    //     const mangledName = this.mangleName(exportedName, sourceModule);
+
+    //     // For now, assume all imported symbols are i32 functions with no params
+    //     // In a real implementation, you'd need type metadata from the imported module
+    //     this.module.declareExternal(mangledName, 'i32', [], sourceModule);
+
+    //     // Register the mapping so local references use the mangled name
+    //     this.registerImportMapping(bindingName, mangledName);
+
+    //     // Also register in the variable scope so it can be referenced
+    //     // Mark as external so semantic analysis knows it's pre-defined
+    //     // Store the mangled name for code generation
+    //     this.registerVariable({
+    //         name: bindingName,
+    //         type: { type: 'type-expression', kind: undefined as any, name: 'external_function', internalType: 'i32', equals: () => false, toString: () => 'external' },
+    //         mutable: false,
+    //         isExternal: true,
+    //         ssa: mangledName  // Store the mangled name for code generation
+    //     });
+    // }
+
+    /**
+     * Save the current variable state.
+     */
+    saveVariableState(): Map<string, string>
+    {
+        return new Map(this.currentScope.variables.entries().map(([name, info]) => [name, (info as VariableInfo<LLVMIRType> & { ssa?: string }).ssa!]));
+    }
+
+    /**
+     * Restore a previously saved variable state.
+     */
+    restoreVariableState(state: Map<string, string>): void
+    {
+        for (const [name, ssa] of state.entries())
+        {
+            this.setVariableSSA(name, ssa);
+        }
+    }
+
+    /**
+     * Register class field information for member access lookups
+     */
+    registerClassFields(className: string, fields: Array<{ name: string; type: LLVMIRType }>): void
+    {
+        const fieldMap = new Map<string, number>();
+        fields.forEach((field, index) =>
+        {
+            fieldMap.set(field.name, index);
+        });
+        this.classFieldMap.set(className, fieldMap);
+    }
+
+    /**
+     * Get the field index for a class member
+     */
+    getFieldIndex(className: LLVMIRStructType, fieldName: string): number
+    {
+        const normalizedName = className.name.replace(/^%?class\./, '').replace(/^%?/, '');
+        const fieldMap = this.classFieldMap.get(normalizedName) ?? this.classFieldMap.get(className.name) ?? this.classFieldMap.get(`%class.${normalizedName}`);
+
+        if (fieldMap?.has(fieldName))
+        {
+            return fieldMap.get(fieldName)!;
+        }
+
+        const namedFieldIndex = className.fields.findIndex(field => typeof field === 'object' && field !== null && 'name' in field && field.name === fieldName);
+        if (namedFieldIndex >= 0)
+        {
+            return namedFieldIndex;
+        }
+
+        return -1;
+    }
+}

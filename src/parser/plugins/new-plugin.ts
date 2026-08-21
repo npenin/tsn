@@ -1,0 +1,63 @@
+/**
+ * Instantiate expression plugin.
+ * Handles constructor instantiation: new ClassName(args)
+ * 
+ * This plugin leverages CallPlugin-like logic to parse the constructor call,
+ * then wraps the result in an InstantiateExpression.
+ */
+
+import type { Parser, StringCursor } from '../parser.js';
+import type { ExpressionLite } from '../expressions/expression.js';
+import { InstantiateExpression } from '../expressions/instantiate-expression.js';
+import { CallExpression } from '../expressions/call-expression.js';
+import { Token } from '../helpers/token.js';
+import type { ParserPlugin } from '../../shared/parser-plugin.js';
+import type { ParseContext, PipelineRunResult } from '../../pipeline/types.js';
+import type { Located } from '../../shared/extensions.js';
+
+const newToken = new Token('new');
+
+/**
+ * Plugin for parsing `new` expressions (constructor calls).
+ * Syntax: new ClassName(arg1, arg2, ...)
+ * 
+ * Leverages CallPlugin-like logic to parse arguments.
+ */
+export class NewPlugin<TType = string> implements ParserPlugin<Located & InstantiateExpression, TType>
+{
+    readonly pluginTypes = ['parser'] as const;
+
+    initializeParser(parser: Parser<TType>): void
+    {
+        newToken.registerKeyword(parser);
+    }
+
+    can_parse(source: StringCursor, context: ParseContext, parser: Parser<TType>, previous?: ExpressionLite): boolean
+    {
+        // Only match in expression mode when we see `new` keyword and no previous expression
+        if (context.currentMode !== 'expressions') return false;
+        if (previous) return false;
+        return newToken.can_parse(source, /\s/);
+    }
+
+    parse(source: StringCursor, context: ParseContext, parser: Parser<TType>, previous?: Located & ExpressionLite): PipelineRunResult<Located & InstantiateExpression>
+    {
+        const start = source.getPosition();
+        // Consume the `new` keyword
+        if (!newToken.parse(source))
+        {
+            return context.reportUnrecoverableError(`Expected 'new' keyword`, source.getPosition());
+        }
+
+        source.skipWhitespace();
+
+        const call = parser.parseExpression(source, context)
+        if (!call.success || !call.output || call.output.type !== 'call')
+        {
+            return context.reportUnrecoverableError(`Expected call expression after 'new'`, source.getPosition());
+        }
+        const callExpr = call.output as Located & (CallExpression<any, any>);
+        return context.pass(Object.assign(new InstantiateExpression(callExpr), { loc: { start, end: source.getPosition() } }));
+    }
+}
+

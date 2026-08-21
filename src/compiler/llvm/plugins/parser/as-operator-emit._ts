@@ -1,0 +1,59 @@
+import { LLVMEmitPlugin, type CompilerResult, type ILLVMEmitPlugin, type LLVMOutput, type LLVMTypeInferenceContext } from '../../emit-plugin.js';
+import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
+
+import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
+import type { AsExpression } from '../../../../parser/plugins/as-operator-plugin.js';
+import type { LLVMCodeGenContext } from '../../codeGenContext.js';
+
+import type { LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import type { TypeInferenceContext } from '../../../semantic/plugins/type-inference.js';
+import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
+import type { ASTNoPhaseSupport, PhaseSupport, PipelineContext, PipelineRunResult } from '../../../../pipeline/types.js';
+import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
+import type { TypeInferenceAnalyzer } from '../type-inference.js';
+
+export class AsOperatorEmitPlugin extends LLVMEmitPlugin<Located & AsExpression<Type<LLVMIRType>>>
+    implements PhaseSupport<'llvmInferType', LLVMTypeInferenceContext, LocatedASTNode, Located & (AsExpression<LLVMIRType>), LocatedASTNode, LocatedASTNode, ExpressionLite, TypeInferenceAnalyzer>
+{
+    emit(node: Located & AsExpression<Type<LLVMIRType>>, context: LLVMCodeGenContext, walker: ILLVMEmitPlugin): PipelineRunResult<LLVMOutput>
+    {
+        return walker.emit(node.left as LocatedASTNode, context, walker)
+
+    }
+
+    can_walk(expression: LocatedASTNode): expression is Located & (AsExpression<LLVMIRType>)
+    {
+        return 'type' in expression
+            && expression.type === ExpressionType.BinaryExpression
+            && 'operator' in expression
+            && expression.operator === 'as';
+    }
+
+    can_emit(expression: LocatedASTNode)
+    {
+        return this.can_walk(expression)
+    }
+
+    can_llvmInferType(expression: LocatedASTNode)
+    {
+        return this.can_walk(expression)
+    }
+
+    llvmInferType(expression: Located & AsExpression<Type<LLVMIRType>>, context: LLVMTypeInferenceContext, walker: TypeInferenceAnalyzer)
+    {
+        const value = walker.llvmInferType(expression.left as LocatedASTNode, context, walker);
+        context.setType(expression.left, expression.right.internalType!);
+        return value;
+
+    }
+
+    walk(expression: Located & AsExpression<LLVMIRType>, context: PipelineContext<any>, walker: ASTNoPhaseSupport): CompilerResult<LocatedASTNode>
+    {
+        if (context.currentPhase === 'llvmInferType')
+            return this.llvmInferType(expression, context as LLVMTypeInferenceContext, walker as any);
+        const value = walker.walk(expression.left as LocatedASTNode, context, walker);
+        if (context.currentPhase === 'llvmInferType')
+            (context as LLVMTypeInferenceContext).setType(expression.left, expression.right.internalType!);
+        return value;
+    }
+}

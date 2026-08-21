@@ -1,0 +1,32 @@
+import type { LLVMIRFunction } from '../llvm-ir-ast.js';
+import { LLVMRenderPlugin } from './types.js';
+
+
+export class FunctionRenderPlugin extends LLVMRenderPlugin<LLVMIRFunction>
+{
+    constructor()
+    {
+        super((input) =>
+        {
+            return input.kind === 'function';
+        },
+
+            (node, context, walker) =>
+            {
+                const params = node.params.map(p => `${walker.renderType(p.type)} %${p.name}`).join(', ');
+                if (node.blocks.length === 0)
+                    return context.pass(`declare ${walker.renderType(node.returnType)} @${node.name}(${params});\n`);
+
+                let result = `define ${walker.renderType(node.returnType)} @${node.name}(${params}) {\n`;
+                for (const block of node.blocks)
+                {
+                    const inst = walker['llvm-serialize'](block, context, walker);
+                    if (!inst.success)
+                        return inst;
+                    result += inst.output;
+                }
+                result += '}\n';
+                return context.pass(result);
+            });
+    }
+}

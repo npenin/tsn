@@ -1,0 +1,493 @@
+import { formatPosition, type PhaseName, type PhaseSupport } from "../../../pipeline/index.js";
+import type { ISemanticContext } from "../../../shared/ISemanticContext.js";
+
+/**
+ * Context for type inference walking
+ */
+export interface TypeInferenceContext<TTypeKind, TPhase extends PhaseName = 'inferType'> extends ISemanticContext<TTypeKind, TPhase>
+{
+    resolveGeneric?<TType1 extends Type<TTypeKind>>(func: TType1, ...args: (Partial<Located> & ExpressionLite)[] | Type<TTypeKind>[]): TType1;
+    findOverload?(loc: Partial<Located>, functions: { params: { type: Type<TTypeKind> }[] }[], ...args: ExpressionLite[]): { returnType: Type<TTypeKind> };
+    functionStack?: { name: string, returnTypes: (Type<TTypeKind> | undefined)[] }[];
+    modules: Map<string, PipelineRunResult<CompiledModuleInfo<Type<TTypeKind>>>>;
+    operators: OperatorRegistry<TTypeKind>;
+
+    addUpcomingFact(fact: NarrowingFact<TTypeKind>): void;
+    takeUpcomingFact(): NarrowingFact<TTypeKind>[];
+}
+
+export type TypeInference<TOutput extends LocatedASTNode, TTypeKind, TPhase extends PhaseName = 'inferType'> = PhaseSupport<TPhase, TypeInferenceContext<TTypeKind, TPhase>, LocatedASTNode, TOutput, TTypeKind>
+
+import { TypeInferenceVariableDeclarationWalkerPlugin } from './type-inference/variable-declaration.js';
+import { TypeInferenceFunctionDeclarationWalkerPlugin } from './type-inference/function-declaration.js';
+import { TypeInferenceBlockStatementWalkerPlugin } from './type-inference/block.js';
+import { TypeInferenceReturnStatementWalkerPlugin } from './type-inference/return-statement.js';
+import { TypeInferenceCallExpressionWalkerPlugin } from './type-inference/call.js';
+import { TypeInferenceBinaryExpressionWalkerPlugin } from './type-inference/binary.js';
+import { TypeInferenceUnaryExpressionWalkerPlugin } from './type-inference/unary.js';
+import { TypeInferenceTernaryExpressionWalkerPlugin } from './type-inference/ternary.js';
+import { TypeInferenceAssignmentExpressionWalkerPlugin } from './type-inference/assignment.js';
+import { TypeInferenceMemberExpressionWalkerPlugin } from './type-inference/member.js';
+import { TypeInferenceConstantExpressionWalkerPlugin } from './type-inference/constant.js';
+import { TypeInferenceClassDeclarationPlugin } from './type-inference/class.js';
+import { TypeInferenceParameterExpressionWalkerPlugin } from './type-inference/parameter.js';
+import { TypeInferenceLambdaExpressionWalkerPlugin } from './type-inference/lambda.js';
+import { TypeInferenceNewExpressionWalkerPlugin } from './type-inference/new.js';
+import { TypeInferenceInstantiateExpressionWalkerPlugin } from './type-inference/instantiate.js';
+import { TypeInferenceForStatementWalkerPlugin } from './type-inference/for-statement.js';
+import type { LLVMIRType } from '../../../llvm-adapter/llvm-ir-ast.js';
+import { SemanticContext } from '../../../shared/SemanticContext.js';
+import { PhaseHolder, type PipelineContext, type PipelineRunResult } from '../../../pipeline/types.js';
+import type { Located, LocatedASTNode } from '../../../shared/extensions.js';
+import { ExpressionType, TernaryExpression, type ExpressionLite, type IdentifierExpression } from '../../../parser/expressions/index.js';
+import type { ExtensionLoader } from '../../../shared/extension-loader.js';
+import type { Program } from '../../../parser/statements/index.js';
+import { booleanType, BuiltInTypes, neverType, undefinedType, type FunctionType, type ImplicitOperator, type Operator, type Type, type TypeParam } from './type-inference/_types.js';
+// import { operators as numberOperators } from "../../plugins/ecmascript-base/number.js";
+// import { operators as stringOperators } from "../../plugins/ecmascript-base/string.js";
+// import { operators as booleanOperators } from "../../plugins/ecmascript-base/boolean.js";
+// import { operators as u32Operators } from "../../plugins/ecmascript-base/u32.js";
+// import { operators as i1Operators } from "../../plugins/ecmascript-base/i1.js";
+// import { operators as u8Operators } from "../../plugins/ecmascript-base/u8.js";
+import { findOverload, setLookupCastOperators, specializeClass, specializeFunction, specializeTypeRef, substituteTypeParams } from "./type-inference/_type-match.js";
+import type { CompiledModuleInfo, ImportResolverContext } from "../import-resolver.js";
+import type { CompilationOptions } from "../../index.js";
+import { TypeInferenceOperatorWalkerPlugin, TypeInferenceTypeExpressionWalkerPlugin } from "./type-inference/type-expression.js";
+import type { VariableInfo } from "../../../parser/types.js";
+// import { MandatoryType } from "../../plugins/ecmascript/mandatory-chaining.js";
+import { TypeInferenceIfStatementWalkerPlugin } from "./type-inference/if-statement.js";
+import { OperatorRegistry } from "../../../shared/operator-registry.js";
+import type { NarrowingFact } from "./type-inference/_narrowing.js";
+
+// ============================================================================
+// Type Inference Analyzer
+// ============================================================================
+export const MandatoryType = { kind: 'typeRef', name: '##Mandatory' } satisfies Type<any>;
+
+// const operators: Operator<LLVMIRType>[] = [
+//     ...numberOperators,
+//     ...stringOperators,
+//     ...booleanOperators,
+//     ...u32Operators,
+//     ...i1Operators,
+//     ...u8Operators,
+//     {
+//         operator: '??',
+//         type: 'infix',
+//         associativity: 'left',
+//         parsingModes: ['expressions'],
+//         precedence: 5,
+//         associative: false,
+//         commutative: false,
+//         distributive: false,
+//         kind: 'function',
+//         typeParams: [
+//             { name: 'T1' },
+//             { name: 'T2' }
+//         ],
+//         params: [{
+//             name: 'left',
+//             type: { kind: 'typeRef', name: 'T1' },
+//             optional: false,
+//             rest: false
+//         }, {
+//             name: 'right',
+//             type: { kind: 'typeRef', name: 'T2' },
+//             optional: false,
+//             rest: false
+//         }],
+//         returnType: { kind: 'intersection', members: [{ kind: 'typeRef', name: 'T1' }, { kind: 'typeRef', name: 'T2' }] },
+//         replace(_context, left: Located & ExpressionLite, right: Located & ExpressionLite): Located & ExpressionLite
+//         {
+//             return {
+//                 type: ExpressionType.TernaryExpression,
+//                 operator: '?:',
+//                 first: left,
+//                 second: left,
+//                 third: right,
+//                 loc: { start: left.loc.start, end: right.loc.end }
+//             } as Located & TernaryExpression<Located & ExpressionLite>
+//         }
+//     },
+//     {
+//         operator: 'as',
+//         type: 'infix',
+//         associativity: 'left',
+//         parsingModes: ['expressions'],
+//         precedence: 5,
+//         kind: 'function',
+//         associative: false,
+//         commutative: false,
+//         distributive: false,
+//         typeParams: [
+//             { name: 'TIn' },
+//         ],
+//         params: [
+//             {
+//                 name: 'operand',
+//                 type: {
+//                     kind: 'typeRef',
+//                     name: 'TIn',
+//                 },
+//                 optional: false,
+//                 rest: false,
+//             },
+//             {
+//                 name: 'type',
+//                 type: MandatoryType,
+//                 optional: false,
+//                 rest: false
+//             }
+//         ],
+//         returnType: {
+//             kind: 'conditional',
+//             checkType: { kind: 'typeRef', name: 'TIn' },
+//             extendsType: undefinedType,
+//             trueType: neverType,
+//             falseType: { kind: 'typeRef', name: 'TIn' }
+//         }
+//     },
+//     {
+//         operator: '===',
+//         type: 'infix',
+//         associativity: 'left',
+//         parsingModes: ['expressions'],
+//         precedence: 45,
+//         params: [{
+//             name: 'left',
+//             type: undefinedType,
+//             optional: false,
+//             rest: false
+//         }, {
+//             name: 'right',
+//             type: { kind: 'typeRef', name: 'T' },
+//             optional: false,
+//             rest: false
+//         }],
+//         typeParams: [{ name: 'T' }],
+//         commutative: true,
+//         associative: true,
+//         distributive: false,
+//         kind: 'function',
+//         returnType: { kind: 'conditional', checkType: { kind: 'typeRef', name: 'T' }, extendsType: undefinedType, falseType: { kind: 'typeRef', name: 'T' }, trueType: undefinedType },
+//     },
+//     {
+//         operator: '!==',
+//         type: 'infix',
+//         associativity: 'left',
+//         parsingModes: ['expressions'],
+//         precedence: 45,
+//         params: [{
+//             name: 'left',
+//             type: undefinedType,
+//             optional: false,
+//             rest: false
+//         }, {
+//             name: 'right',
+//             type: { kind: 'typeRef', name: 'T' },
+//             optional: false,
+//             rest: false
+//         }],
+//         typeParams: [{ name: 'T' }],
+//         commutative: true,
+//         associative: true,
+//         distributive: false,
+//         kind: 'function',
+//         returnType: { kind: 'conditional', checkType: { kind: 'typeRef', name: 'T' }, extendsType: undefinedType, trueType: { kind: 'typeRef', name: 'T' }, falseType: undefinedType },
+//     }];
+
+
+/**
+ * Infers types for expressions, especially function calls.
+ * Assigns LLVM return types to call expressions when possible.
+ * Persists inferred types using context.setType so codegen can query types.
+ */
+export class TypeInferenceAnalyzer<TNative>
+    extends PhaseHolder<TNative,
+        'inferType',
+        TypeInferenceContext<TNative>, LocatedASTNode, LocatedASTNode, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, TypeInferenceAnalyzer<TNative>>
+// implements SemanticAnalyzer<'inferType', LLVMIRType, TypeInferenceContext<Type>, TypeInferenceAnalyzer>
+{
+    constructor()
+    {
+        super('inferType')
+    }
+
+    readonly phaseRoot = 'inferType';
+
+    createContext(context: PipelineContext<any>, loader: ExtensionLoader<TNative>, options: CompilationOptions<TNative>): TypeInferenceContext<TNative>
+    {
+        const base = new SemanticContext<'inferType', TNative>(this.phaseRoot, {
+            currentScope: {
+                variables: new Map(),
+                types: new Map(),
+                facts: []
+            }
+            , scopeStack: [], scopeMap: new Map()
+        }, context.executedPhases);
+        const result = Object.assign(base, {
+            modules: options.compiledModules ?? new Map<string, PipelineRunResult<CompiledModuleInfo<Type<TNative>>>>(),
+            findOverload(loc: Located, funcs: FunctionType<TNative>[], ...args: ExpressionLite[])
+            {
+                try
+                {
+                    return findOverload(funcs, ...args.map(a => result.getType(a)!));
+                }
+                catch (e)
+                {
+                    throw new Error('Failed to find overload at ' + formatPosition(loc.loc.start, true) + '\n' + e);
+                }
+            },
+            registerVariable(variable: Omit<VariableInfo<TNative>, 'lifetime' | 'ownership' | 'borrowCount' | 'mutableBorrowed'>): void
+            {
+                SemanticContext.prototype.registerVariable.call(this, variable);
+                if (variable.exported)
+                {
+                    const selfModule = this.modules.get(options.source);
+                    if (!selfModule?.success && selfModule?.diagnostics.some(d => d.level === 'error'))
+                    {
+                        base.reportUnrecoverableError(`self (${options.source}) is not a defined module`);
+                    }
+                    else
+                        selfModule!.output!.exports[variable.name] = variable.type;
+                }
+            },
+            operators: options.operators!,
+            resolveGeneric<TType1 extends Type<TNative>>(func: TType1, ...args: ExpressionLite[] | Type<TNative>[]): TType1
+            {
+                switch (func.kind)
+                {
+                    case "function":
+                        return specializeFunction(func, args.map(a => 'kind' in a ? a : result.getType(a)!)) as TType1;
+                    case "typeRef":
+                        if (func.base?.kind === 'generic')
+                        {
+                            return substituteTypeParams(func.base, new Map(func.base.args.map((a, i) => [(a as TypeParam<TNative>).name, args[i] as Type<TNative>] as const))) as TType1;
+                        }
+                        if (func.base?.kind === 'class')
+                        {
+                            if (args?.length && func.typeArgs?.length)
+                                throw new Error(`Conflicting args ${JSON.stringify(args)} with typeArgs ${JSON.stringify(func.typeArgs)}`);
+                            if (args?.length === 0)
+                                return specializeClass(func.base, func.typeArgs!) as TType1;
+                            else
+                                return specializeClass(func.base, args as Type<TNative>[]) as TType1;
+                        }
+                        return func;
+                    case "class":
+                        if (func.kind == 'class' && func.typeParams?.length)
+                        {
+                            return specializeClass(func, args as Type<TNative>[]) as TType1;
+                        }
+                        return func;
+                    case "conditional":
+                    case "infer":
+                    case "narrow":
+                    case "predicate":
+                    case "enum":
+                    case "generic":
+                    case "intersection":
+                    case "literal":
+                    case "native":
+                    case "object":
+                    case "primitive":
+                    case "tuple":
+                    case "typeParam":
+                    case "union":
+                        debugger;
+                        break;
+                }
+
+                return func;
+                // if (func.kind !== 'function')
+                // {
+                //     if (func.kind == 'class' && func.typeParams?.length)
+                //     {
+                //         return specializeClass(func, args as Type<LLVMIRType>[]) as TType1;
+                //     }
+                //     return func;
+                // }
+                // if (!func.typeParams?.length)
+                //     return func;
+                // // const env = new Map<string, Type<LLVMIRType>>();
+                // const typeParams = func.typeParams.map(type =>
+                // {
+                //     const easyParam = args.find((a, i) =>
+                //     {
+                //         if (func.params[i]?.type.kind === 'typeRef' && func.params[i]?.type.name === type.name && !func.params[i]?.type.modulePath)
+                //             return true;
+                //         return false;
+                //     });
+
+                //     if (easyParam)
+                //     {
+                //         const easyParamType = 'type' in easyParam ? result.getType(easyParam) : easyParam;
+                //         if (easyParamType)
+                //             return easyParamType;
+                //     }
+                //     return undefined;
+                // });
+                // return specializeFunction(func, typeParams) as TType1;
+            }
+        });
+
+        return result;
+    }
+
+    firstTimeInitialize(loader: ExtensionLoader<TNative>): void
+    {
+        super.firstTimeInitialize(loader);
+        this.pluginOverrideRegistry.registerPlugin(new TypeInferenceVariableDeclarationWalkerPlugin());
+        this.pluginOverrideRegistry.registerPlugin(new TypeInferenceFunctionDeclarationWalkerPlugin());
+        this.pluginOverrideRegistry.registerPlugin(new TypeInferenceBlockStatementWalkerPlugin());
+        this.pluginOverrideRegistry.registerPlugin(new TypeInferenceReturnStatementWalkerPlugin());
+        this.pluginOverrideRegistry.registerPlugin(new TypeInferenceCallExpressionWalkerPlugin());
+        this.pluginOverrideRegistry.registerPlugin(new TypeInferenceBinaryExpressionWalkerPlugin());
+        this.pluginOverrideRegistry.registerPlugin(new TypeInferenceUnaryExpressionWalkerPlugin());
+        this.pluginOverrideRegistry.registerPlugin(new TypeInferenceTernaryExpressionWalkerPlugin());
+        this.pluginOverrideRegistry.registerPlugin(new TypeInferenceAssignmentExpressionWalkerPlugin());
+        this.pluginOverrideRegistry.registerPlugin(new TypeInferenceMemberExpressionWalkerPlugin() as any);
+        this.pluginOverrideRegistry.registerPlugin(new TypeInferenceConstantExpressionWalkerPlugin());
+        this.pluginOverrideRegistry.registerPlugin(new TypeInferenceClassDeclarationPlugin());
+        this.pluginOverrideRegistry.registerPlugin(new TypeInferenceParameterExpressionWalkerPlugin());
+        this.pluginOverrideRegistry.registerPlugin(new TypeInferenceLambdaExpressionWalkerPlugin());
+        this.pluginOverrideRegistry.registerPlugin(new TypeInferenceNewExpressionWalkerPlugin());
+        this.pluginOverrideRegistry.registerPlugin(new TypeInferenceInstantiateExpressionWalkerPlugin());
+        this.pluginOverrideRegistry.registerPlugin(new TypeInferenceForStatementWalkerPlugin());
+        this.pluginOverrideRegistry.registerPlugin(new TypeInferenceIfStatementWalkerPlugin());
+        this.pluginOverrideRegistry.registerPlugin(new TypeInferenceTypeExpressionWalkerPlugin());
+        this.pluginOverrideRegistry.registerPlugin(new TypeInferenceOperatorWalkerPlugin())
+        // TypeInferenceBinaryExpressionWalkerPlugin.operators.push(
+        //     ...operators.filter(f => f.params.length === 2),
+        //     ...operators.filter(f => f.type === 'infix' && f.commutative && f.params.length === 2 && f.params[0]!.type != f.params[1]!.type).map(o => ({ ...o, params: [o.params[1]!, o.params[0]!] })),
+        // );
+        // TypeInferenceUnaryExpressionWalkerPlugin.operators.push(
+        //     ...operators.filter(f => f.params.length === 1),
+        // );
+
+        setLookupCastOperators(<K>(source: Type<K>) =>
+        {
+            return loader.options.operators?.getAllForSymbol('<>').filter(x => x.type === 'implicit') as unknown as ImplicitOperator<K>[];
+        })
+    }
+
+    readonly priority = 10; // Run early, before ownership analysis
+
+    can_inferType(node: LocatedASTNode): node is Located & Program
+    {
+        return 'statementKind' in node && node.statementKind === 'program';
+    }
+
+    inferType(node: LocatedASTNode, context: TypeInferenceContext<TNative>, composer: any, previous?: Located & ExpressionLite | undefined): PipelineRunResult<LocatedASTNode>
+    {
+        if ('statementKind' in node && node.statementKind === 'program')
+        {
+            return this.analyzeProgram(node as Located & Program, context);
+        }
+        return super.walk(node, context, composer, previous);
+    }
+
+    // private errors: AnalysisError[] = [];
+    // private warnings: AnalysisWarning[] = [];
+
+
+    // private reset(): void
+    // {
+    //     this.errors = [];
+    //     this.warnings = [];
+    // }
+
+    analyzeProgram(program: Located & Program, context: TypeInferenceContext<TNative>): PipelineRunResult<LocatedASTNode>
+    {
+        // this.reset();
+
+        // const ctx = context as { scopeStack?: unknown[] };
+
+        // const enterScope = !ctx.scopeStack?.length;
+        // if (enterScope)
+        // {
+        context.enterScope(program);
+        for (const type of Object.entries(BuiltInTypes))
+        {
+            context.registerVariable({
+                name: type[0],
+                exported: true,
+                mutable: false,
+                type: type[1] as Type<TNative>
+            });
+        }
+        // }
+
+        for (const items of (context.executedPhases.resolveImport as ImportResolverContext<Type<TNative>>).discoveredImports!)
+        {
+            for (const item of items.imports)
+                context.registerVariable({
+                    isExternal: true,
+                    name: item.alias ?? item.name,
+                    mutable: false,
+                    exported: false,
+                    type: {
+                        kind: 'typeRef',
+                        modulePath: items.resolvedPath,
+                        name: item.name,
+                        typeArgs: []
+                    }
+                });
+        }
+
+        const result = super.walk(program, context, this);
+
+        // if (enterScope)
+        context.exitScope(program);
+
+        return result;
+    }
+
+    // public resolveNumericType(
+    //     leftType?: Type,
+    //     rightType?: Type
+    // ): Type | undefined
+    // {
+    //     const left = leftType?.kind;
+    //     const right = rightType?.kind;
+    //     const kinds = [left, right].filter(Boolean) as string[];
+
+    //     if (kinds.includes('double')) return f64Type;
+    //     if (kinds.includes('float')) return f32Type;
+    //     if (kinds.includes('i64')) return i64Type;
+    //     if (kinds.includes('i32')) return i32Type;
+    //     return undefined;
+    // }
+
+    // protected isComparisonOperator(operator: string): boolean
+    // {
+    //     return ['==', '!=', '<', '<=', '>', '>='].includes(operator);
+    // }
+
+    // protected isLogicalOperator(operator: string): boolean
+    // {
+    //     return ['&&', '||'].includes(operator);
+    // }
+
+    public getFunctionName(method: unknown): string | undefined
+    {
+        if (typeof method === 'string')
+        {
+            return method;
+        }
+
+        if (method && typeof method === 'object')
+        {
+            if ('name' in method)
+            {
+                return (method as IdentifierExpression).name;
+            }
+            if ('value' in method)
+            {
+                return String((method).value);
+            }
+        }
+
+        return undefined;
+    }
+}

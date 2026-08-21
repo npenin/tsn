@@ -1,0 +1,52 @@
+import { LLVMEmitPlugin, type CompilerResult } from '../../emit-plugin.js';
+import type { Expression } from '../../../../parser/expressions/expression.js';
+import type { Parser } from '../../../../parser/parser.js';
+import type { LLVMCodeGenContext } from '../../codeGenContext.js';
+import type { Statement, WhileStatement } from '../../../../parser/statements/index.js';
+import { isValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
+
+export class WhileStatementEmitPlugin extends LLVMEmitPlugin<Located & WhileStatement>
+{
+    readonly pluginTypes = ['emit'] as const;
+    private labelCounter = 0;
+
+    can_emit(expression: LocatedASTNode): expression is Located & WhileStatement
+    {
+        return 'statementKind' in expression && expression.statementKind === 'while';
+    }
+
+    emit(statement: WhileStatement, context: LLVMCodeGenContext, walker: LLVMEmitPlugin): CompilerResult
+    {
+        const block = context.currentBlock!;
+
+        const condLabel = `while.cond.${this.labelCounter}`;
+        const bodyLabel = `while.body.${this.labelCounter}`;
+        const endLabel = `while.end.${this.labelCounter}`;
+        this.labelCounter++;
+
+        block.instructions.push(
+            { kind: 'br', label: condLabel },
+            { kind: 'label', text: condLabel },
+        );
+        const condValue = walker.emit(statement.condition, context, walker);
+        if (!condValue?.success)
+            return context.reportRecoverableError('Failed to emit while condition expression');
+        if (!isValue(condValue.output))
+            return context.reportRecoverableError('While condition did not produce a valid value');
+
+        block.instructions.push({
+            kind: 'condbr',
+            condition: condValue.output,
+            thenLabel: bodyLabel,
+            elseLabel: endLabel
+        });
+        block.instructions.push({ kind: 'label', text: bodyLabel });
+        const bodyResult = walker.emit(statement.body, context, walker);
+        if (!bodyResult.success)
+            return bodyResult;
+        block.instructions.push({ kind: 'br', label: condLabel });
+        block.instructions.push({ kind: 'label', text: endLabel });
+        return context;
+    }
+}

@@ -1,0 +1,37 @@
+import type { LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
+import type { BlockStatement, Statement } from '../../../../parser/statements/index.js';
+import { augmentResults } from '../../../../pipeline/runner.js';
+import { extendWalker, type PhaseSupport, type PipelineRunResult } from '../../../../pipeline/types.js';
+import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
+import type { TypeInferenceContext } from '../../../semantic/plugins/type-inference.js';
+import type { LLVMTypeInferenceContext } from '../../index.js';
+
+export class TypeInferenceBlockStatementWalkerPlugin
+    extends extendWalker('llvmInferType',
+        (expression: LocatedASTNode): expression is Located & BlockStatement =>
+        {
+            return 'statementKind' in expression && expression.statementKind === 'block';
+        },
+        function (
+            statement: Located & BlockStatement,
+            context: LLVMTypeInferenceContext,
+            walker: PhaseSupport<'llvmInferType', LLVMTypeInferenceContext, LocatedASTNode>
+        ): PipelineRunResult<LocatedASTNode>
+        {
+            context.enterScope(statement);
+            try
+            {
+                for (const stmt of statement.statements)
+                {
+                    augmentResults(context, walker.llvmInferType(stmt as LocatedASTNode, context, walker));
+                }
+            } finally
+            {
+                context.exitScope(statement);
+            }
+            return context;
+        })
+{
+
+}

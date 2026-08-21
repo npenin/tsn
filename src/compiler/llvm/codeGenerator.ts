@@ -1,0 +1,109 @@
+/**
+ * LLVM IR Code Generator
+ * Extracts LLVM IR generation logic into a dedicated code generator.
+ */
+
+import type { Located, LocatedASTNode } from '../../shared/extensions.js';
+import type { CodeGenerator } from '../../shared/CodeGenerator.js';
+import { CompilationTarget, type CompilationOptions } from '../types.js';
+import { resetSSA } from '../../llvm-adapter/ssa.js';
+import { LLVMCodeGenContext } from './codeGenContext.js';
+import type { Program } from '../../parser/statements/index.js';
+import type { CompilerResult, LLVMOutput } from './emit-plugin.js';
+import type { LLVMIRModule, LLVMIRType } from '../../llvm-adapter/llvm-ir-ast.js';
+import type { ExpressionLite } from '../../parser/expressions/expression.js';
+import { DefaultPipelineContextWithScope, PhaseHolder, type PipelineContext } from '../../pipeline/index.js';
+import type { VariableInfo } from '../../parser/types.js';
+import type { ExtensionLoader } from '../../shared/extension-loader.js';
+
+export interface LLVMVariable extends VariableInfo<LLVMIRType>
+{
+    ssa: string;
+    // internalType?: LLVMIRType;
+}
+
+export class LLVMCodeGenerator extends PhaseHolder<LLVMIRType, 'emit', LLVMCodeGenContext, LocatedASTNode, LocatedASTNode, LLVMOutput, LLVMOutput, Located & ExpressionLite, LLVMCodeGenerator>
+    implements CodeGenerator<LLVMIRType, LLVMCodeGenContext, LLVMOutput, LLVMCodeGenerator>
+{
+    constructor()
+    {
+        super('emit')
+    }
+
+    readonly phaseRoot = 'emit';
+
+    // firstTimeInitialize(loader: ExtensionLoader<LLVMIRType>): void
+    // {
+    //     super.firstTimeInitialize(loader);
+    //     // this.pluginOverrideRegistry.registerPlugins(loader.phasedRegistries.emit?.plugins as any);
+    // }
+
+    createContext(context: PipelineContext<any>, loader: ExtensionLoader<LLVMIRType>, options: CompilationOptions<LLVMIRType>): LLVMCodeGenContext
+    {
+        // this.pluginRegistry.registerPlugins(loader.phasedRegistries.emit!.plugins as any);
+        const result = new LLVMCodeGenContext(null, options, {
+            kind: 'module',
+            name: '',
+            functions: [],
+            globals: [],
+        }, context.executedPhases.llvmInferType as DefaultPipelineContextWithScope<'llvmInferType', LLVMIRType>,
+            context.executedPhases);
+        return result;
+    }
+
+    readonly supportedTargets = [CompilationTarget.LLVM_IR];
+
+    can_emit(node: LocatedASTNode): node is Located & Program
+    {
+        return 'statementKind' in node && node.statementKind === 'program';
+    }
+
+    // emit(program: Program, context: LLVMCodeGenContext): CompilerResult<LLVMIRModule>
+    // emit(program: ExpressionLite | Statement, context: LLVMCodeGenContext, composer: LLVMEmitPlugin, previous: LLVMIRValue): CompilerResult<LLVMOutput>
+    emit(node: LocatedASTNode, context: LLVMCodeGenContext, composer: LLVMCodeGenerator, previous?: Located & ExpressionLite | undefined): CompilerResult<LLVMOutput>
+    {
+        if (!('statementKind' in node) || node.statementKind !== 'program')
+            return super.walk(node, context, composer as any, previous) as unknown as CompilerResult<LLVMOutput>;
+
+        resetSSA();
+
+        const program = node as Located & Program;
+
+        const module = context.module;
+
+        const isScript = context.options.isScript ?? true;  // Default to true for script mode
+        const entryPoint = context.options.entryPoint ?? 'main';
+        const hasEntryPoint = program.statements.some(
+            statement => statement.statementKind === 'function-declaration'
+                && (statement as { name?: string }).name === entryPoint
+        );
+        const shouldCreateScriptMain = isScript && !hasEntryPoint;
+        context.enterScope(program);
+
+        if (shouldCreateScriptMain)
+        {
+            // Create main function for executable mode
+            const mainFn = context.createFunction(entryPoint, { kind: 'i32' });
+            // const mainFn = module.createFunction(entryPoint, 'i32');
+            context.currentBlock = mainFn.blocks[0]!;
+        }
+
+        const result = super.walk(program, context, this) as unknown as CompilerResult<LLVMIRModule>;
+
+        if (shouldCreateScriptMain)
+        {
+            const lastInstr = context.currentBlock!.instructions.at(-1);
+            if (lastInstr?.kind !== 'ret')
+            {
+                context.currentBlock!.instructions.push({
+                    kind: 'ret',
+                    value: { kind: 'const-int', value: 0, type: { kind: 'i32' } }
+                });
+            }
+        }
+
+        context.exitScope(program);
+
+        return { ...result, output: module };
+    }
+}

@@ -1,0 +1,17 @@
+/**
+ * Unary plus operator plugin (+).
+ */
+
+import { PrefixPlugin } from '../../../parser/plugins/prefix-plugin.js';
+import { Token } from '../../../parser/helpers/token.js';
+
+const operator = new Token('+');
+
+export class UnaryPlusOperatorPlugin extends PrefixPlugin
+{
+    constructor()
+    {
+        super(operator, 90);
+    }
+
+}

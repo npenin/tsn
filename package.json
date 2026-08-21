@@ -1,0 +1,36 @@
+{
+  "name": "compiler",
+  "version": "1.0.0",
+  "description": "",
+  "main": "dist/index.js",
+  "type": "module",
+  "bin": "./dist/cli.js",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc --watch",
+    "test-specific": "node --enable-source-maps --test",
+    "test": "node --enable-source-maps --test dist/**/*.test.js",
+    "test:watch": "node --enable-source-maps --test --watch dist/**/*.test.js"
+  },
+  "exports": {
+    ".": "./dist/index.js",
+    "./base": "./dist/extensions/base.js",
+    "./math": "./dist/extensions/math.js",
+    "./logic": "./dist/extensions/logic.js",
+    "./core-statements": "./dist/extensions/core-statements.js",
+    "./typescript": "./dist/extensions/typescript.js",
+    "./llvm": "./dist/extensions/llvm.js",
+    "./extensions": "./dist/extensions/index.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "packageManager": "pnpm@11.20.0+sha512.9a6f330a95b66446ea088faf1521405a8a01f07fde7124cc9958dfed52d4bb436737e65b08f85f37b46fcba375092558ac51262b816844b22f63406ed166bfee",
+  "devDependencies": {
+    "@types/node": "^26",
+    "typescript": "^7"
+  },
+  "dependencies": {
+    "@akala/core": "^44.2.8"
+  }
+}

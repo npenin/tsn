@@ -1,0 +1,69 @@
+import type { StringCursor } from "../parser/parser.js";
+import type { PhaseName, PhaseSupport, PipelineContext, PipelineRunResult } from "./types.js";
+
+export class PluginRegistry<TPhase extends PhaseName,
+    TContext extends PipelineContext<TPhase> = PipelineContext<TPhase>,
+    TAnyInput = unknown,
+    TAnyOutput = unknown,
+    TOutput extends TAnyOutput = TAnyOutput,
+    TPrevious = TAnyInput,
+    TRoot extends PhaseSupport<TPhase, TContext, TAnyInput, TAnyInput, TAnyOutput, TAnyOutput, TPrevious, TRoot> = PhaseSupport<TPhase, TContext, TAnyInput, TAnyInput, TAnyOutput, TAnyOutput, TPrevious, any>>
+{
+    constructor(private readonly phase: TPhase)
+    {
+
+    }
+
+    can_walk<T extends TAnyInput>(expression: T, parser: TContext, composer: TRoot, previous?: TPrevious): PhaseSupport<TPhase, TContext, TAnyInput, TAnyInput, TAnyOutput, TOutput, TPrevious, TRoot>[]
+    {
+        return Array.from(this.plugins.values().filter(plugin => (plugin != composer as any) && (plugin[`can_${this.phase}`]?.(expression, parser, composer, previous) || plugin.can_walk?.(expression, parser, composer, previous))));
+    }
+
+    walker<T extends TAnyInput>(expression: T, context: TContext, composer: TRoot, previous?: TPrevious): PipelineRunResult<PhaseSupport<TPhase, TContext, TAnyInput, TAnyInput, TAnyOutput, TOutput, TPrevious, TRoot>> 
+    {
+        const matches = this.can_walk(expression, context, composer, previous);
+
+        if (matches.length > 1)
+        {
+            if (matches.length > 2 ||
+                (`can_${this.phase}` in matches[0]! && `can_${this.phase}` in matches[1]!))
+                return context.reportUnrecoverableError('Multiple plugins matched:' + matches.map(m => m.constructor.name).join(', '));
+            return context.pass(matches.find(m => `can_${this.phase}` in m) || matches.find(m => 'can_walk' in m)!);
+        }
+
+        if (matches.length === 0)
+            if (context.currentPhase === 'parse')
+            {
+                const source = expression as StringCursor;
+                const position = source.getPosition();
+                let line = source.string.substring(position.offset - position.column + 1, 20 + position.offset);
+                line = line.split('\n')[0]!;
+                return context.reportUnrecoverableError(`${line}
+${'^'.padStart(position.column - 1)}
+No plugin handled the input (${source.char}) at phase ${this.phase}`, position);
+            }
+            else
+                return context.reportUnrecoverableError(`No plugin handled the input (${typeof expression == 'object' && expression}) at phase ${this.phase}`);
+
+        return context.pass(matches[0]!);
+    }
+
+    public readonly plugins: Set<PhaseSupport<TPhase | 'walk', TContext, TAnyInput, TAnyInput, TAnyOutput, TOutput, TPrevious, any>> = new Set();
+
+    public registerPlugin<TInput extends TAnyInput>(plugin: PhaseSupport<TPhase, TContext, TAnyInput, TInput, TAnyOutput, TOutput, TPrevious, TRoot>): void
+    {
+        this.plugins.add(plugin as any);
+    }
+
+    public registerPlugins(plugins: Iterable<PhaseSupport<TPhase, TContext, TAnyInput, TAnyInput, TAnyOutput, TOutput, TPrevious, TRoot>> | undefined): void
+    {
+        if (plugins)
+            for (const plugin of plugins)
+                this.registerPlugin(plugin);
+    }
+
+    public resetPlugins(): void
+    {
+        this.plugins.clear();
+    }
+}

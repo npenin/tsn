@@ -1,0 +1,15 @@
+/**
+ * Bitwise Or Operator Plugin
+ * Handles: a | b
+ */
+
+import { InfixPlugin } from '../../../parser/plugins/infix-plugin.js';
+
+export class BitwiseOrOperatorPlugin extends InfixPlugin
+{
+    constructor()
+    {
+        super('|', 20, 'left');
+    }
+
+}

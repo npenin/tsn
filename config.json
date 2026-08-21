@@ -1,0 +1,6 @@
+{
+    "extensions": [],
+    "target": "llvm-ir",
+    "optimize": false,
+    "debug": true
+}

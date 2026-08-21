@@ -1,0 +1,116 @@
+import { PluginRegistry } from './plugin-registry.js';
+import { DefaultPipelineContext } from './context.js';
+import
+{
+    type PhaseName,
+    type PipelineConfig,
+    type PipelineContext,
+    type PipelinePhaseConfig,
+    type PipelineRunResult,
+    type PipelineRunnerOptions,
+    type PhaseWalkerPlugin,
+    type PhaseSupport,
+    PhaseHolder,
+} from './types.js';
+import { ExtensionLoader } from '../shared/extension-loader.js';
+import type { StringCursor } from '../parser/parser.js';
+import type { CompilationOptions } from '../compiler/index.js';
+
+const PARSE_PHASE: PhaseName = 'parse';
+
+export function augmentResults<T>(origin: PipelineRunResult<T>, augmented?: PipelineRunResult): PipelineRunResult<T>
+{
+    if (!augmented || augmented === origin)
+        return origin;
+    origin.success = origin.success && augmented.success;
+    origin.diagnostics.push(...augmented.diagnostics);
+
+    return origin;
+}
+
+function toPhaseConfig(phase: PhaseName | PipelinePhaseConfig): PipelinePhaseConfig
+{
+    return typeof phase === 'string'
+        ? { name: phase, enabled: true }
+        : { ...phase, enabled: phase.enabled ?? true };
+}
+
+export class PipelineRunner<TContextMap extends { [key in PhaseName]: PipelineContext<key> } = { [key in PhaseName]: PipelineContext<key> }>
+{
+    // private readonly plugins: { [key in PhaseName]?: PluginRegistry<key,
+    //     TContextMap[key] & PipelineContext<key>, unknown, PipelineRunResult<key>
+    // > } = {}
+    phases: PipelinePhaseConfig<PhaseName>[];
+    loader: ExtensionLoader<any>;
+
+    constructor(private readonly options: PipelineRunnerOptions<PhaseName, PipelineContext<PhaseName>>)
+    {
+        if (!options.phases)
+            throw new Error('PipelineRunner requires a list of phases to run');
+
+        this.phases = options.phases.map(toPhaseConfig);
+
+        this.loader = options.loader ?? new ExtensionLoader(undefined);
+
+        if (options.plugins)
+            for (const plugin of options.plugins)
+                this.loader.registerPlugin(plugin as any);
+    }
+
+    run<TOutput = unknown>(
+        source: string | StringCursor,
+        context: PipelineContext<PhaseName> | null = null,
+    ): PipelineRunResult<TOutput>
+    {
+        const configuredPhases = this.phases.map(toPhaseConfig).filter(phase => phase.enabled !== false);
+        const nonParsePhases = configuredPhases.filter(phase => phase.name !== PARSE_PHASE);
+        const phasePlan: PipelinePhaseConfig[] = [{ name: PARSE_PHASE, enabled: true }, ...nonParsePhases];
+
+        context ??= new DefaultPipelineContext(phasePlan[0]!.name);
+
+        let currentArtifact: any = source;
+
+        for (const phase of phasePlan)
+        {
+            const phaseName = phase.name;
+            console.log('starting phase ' + phaseName)
+            context.currentPhase = phaseName as any;
+            const phasePlugins = this.loader.getPlugins(phaseName);
+
+            if (!phasePlugins || phasePlugins.plugins.size == 0)
+                return context.reportUnrecoverableError(`No plugins registered for phase '${phaseName}'`);
+
+            const rootPlugins = Array.from(phasePlugins.plugins.values().filter(p => 'phaseRoot' in p && p.phaseRoot === phaseName));
+
+
+            if (rootPlugins.length > 1)
+                return context.reportUnrecoverableError(`Multiple root plugins registered for phase '${phaseName}': ${rootPlugins.map(p => p.constructor.name).join(', ')}`);
+
+            phase.root = rootPlugins[0] as any;
+
+            if (!phase.root)
+                return context.reportUnrecoverableError(`No root plugin registered for phase '${phaseName}'`);
+
+            let phaseContext: PipelineContext<any> | undefined;
+            if (phase.root.createContext)
+                phaseContext = phase.root.createContext(context, this.loader, this.options);
+            else
+                phaseContext = new DefaultPipelineContext(phaseName, context.executedPhases);
+
+            if (phase.root instanceof PhaseHolder)
+                phase.root.initialize(this.loader);
+
+            const result = phase.root[phaseName](currentArtifact, phaseContext, phase.root);
+
+            augmentResults(context, result);
+
+            if (!phaseContext.success)
+                return context;
+
+            context.executedPhases = { ...context.executedPhases, [phase.name]: phaseContext };
+            currentArtifact = result.output ?? currentArtifact;
+        }
+
+        return context.pass(currentArtifact);
+    }
+}

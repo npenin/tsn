@@ -1,0 +1,14 @@
+declare module globalThis
+{
+    export type i8 = number & { readonly __brand: "i8" };
+
+    export type u32 = number & { readonly __brand: "i32" };
+    export type i64 = bigint & { readonly __brand: "i64" };
+
+    export type f32 = number & { readonly __brand: "f32" };
+    export type f64 = number & { readonly __brand: "f64" };
+
+    export type u8 = number & { readonly __brand: "u8" };
+    export type u32 = number & { readonly __brand: "u32" };
+    export type u64 = bigint & { readonly __brand: "u64" };
+}

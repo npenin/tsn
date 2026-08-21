@@ -1,0 +1,324 @@
+/**
+ * Standard Library Handler
+ * Handles imports from std:* modules and maps them to C library functions
+ */
+
+import type { LLVMIRFunction, LLVMIRModule } from '../../../llvm-adapter/llvm-ir-ast.js';
+import type { LLVMCodeGenContext } from '../codeGenContext.js';
+
+/**
+ * Standard library module definitions
+ * Maps module names to their C function declarations
+ */
+
+type FuncDef = Omit<LLVMIRFunction, 'kind' | 'blocks'> & { isGlobal?: boolean };
+
+export const StandardLibraries = {
+    'std:libc': {
+        // Console I/O
+        printf: { returnType: { kind: 'i32' }, params: [{ name: 'format', type: { kind: 'cstring' } }, { name: '...', type: { kind: 'vararg' } }], name: 'printf' },
+        fprintf: { returnType: { kind: 'i32' }, params: [{ name: 'stream', type: { kind: 'cstring' } }, { name: 'format', type: { kind: 'cstring' } }, { name: '...', type: { kind: 'vararg' } }], name: 'fprintf' },
+        puts: { returnType: { kind: 'i32' }, params: [{ name: 's', type: { kind: 'cstring' } }], name: 'puts' },
+        putchar: { returnType: { kind: 'i32' }, params: [{ name: 'c', type: { kind: 'i32' } }], name: 'putchar' },
+
+        // File I/O
+        // FILE I/O
+        fopen: {
+            returnType: { kind: 'ptr', to: { kind: 'i8' } },           // FILE* — opaque
+            params: [{ name: 'filename', type: { kind: 'cstring' } },   // ← was ptr to i8
+            { name: 'mode', type: { kind: 'cstring' } }],  // ← was ptr to i8
+            name: 'fopen'
+        },
+
+        fclose: {
+            returnType: { kind: 'i32' },
+            params: [{ name: 'stream', type: { kind: 'ptr', to: { kind: 'i8' } } }],  // FILE* — opaque
+            name: 'fclose'
+        },
+
+        fread: {
+            returnType: { kind: 'i32' },
+            params: [{ name: 'ptr', type: { kind: 'ptr', to: { kind: 'i8' } } },   // raw buffer
+            { name: 'size', type: { kind: 'i32' } },
+            { name: 'count', type: { kind: 'i32' } },
+            { name: 'stream', type: { kind: 'ptr', to: { kind: 'i8' } } }],  // FILE*
+            name: 'fread'
+        },
+
+        fwrite: {
+            returnType: { kind: 'i32' },
+            params: [{ name: 'ptr', type: { kind: 'ptr', to: { kind: 'i8' } } },   // raw buffer
+            { name: 'size', type: { kind: 'i32' } },
+            { name: 'count', type: { kind: 'i32' } },
+            { name: 'stream', type: { kind: 'ptr', to: { kind: 'i8' } } }],  // FILE*
+            name: 'fwrite'
+        },
+
+        fgetc: {
+            returnType: { kind: 'i32' },
+            params: [{ name: 'stream', type: { kind: 'ptr', to: { kind: 'i8' } } }],  // FILE*
+            name: 'fgetc'
+        },
+
+        fputc: {
+            returnType: { kind: 'i32' },
+            params: [{ name: 'c', type: { kind: 'i32' } },
+            { name: 'stream', type: { kind: 'ptr', to: { kind: 'i8' } } }],  // FILE*
+            name: 'fputc'
+        },
+
+        fgets: {
+            returnType: { kind: 'ptr', to: { kind: 'i8' } },           // writable buffer returned
+            params: [{ name: 's', type: { kind: 'ptr', to: { kind: 'i8' } } },   // writable buffer dest
+            { name: 'n', type: { kind: 'i32' } },
+            { name: 'stream', type: { kind: 'ptr', to: { kind: 'i8' } } }],  // FILE*
+            name: 'fgets'
+        },
+
+        fputs: {
+            returnType: { kind: 'i32' },
+            params: [{ name: 's', type: { kind: 'cstring' } },                   // ← was ptr to i8
+            { name: 'stream', type: { kind: 'ptr', to: { kind: 'i8' } } }],  // FILE*
+            name: 'fputs'
+        },
+
+        // Standard streams
+        stdin: { returnType: { kind: 'ptr', to: { kind: 'i8' } }, params: [], name: 'stdin', isGlobal: true },
+        stdout: { returnType: { kind: 'ptr', to: { kind: 'i8' } }, params: [], name: 'stdout', isGlobal: true },
+        stderr: { returnType: { kind: 'ptr', to: { kind: 'i8' } }, params: [], name: 'stderr', isGlobal: true },
+
+        // String Input
+        getchar: { returnType: { kind: 'i32' }, params: [], name: 'getchar' },
+
+        scanf: {
+            returnType: { kind: 'i32' },
+            params: [{ name: 'format', type: { kind: 'cstring' } },     // ← was ptr to i8
+            { name: '...', type: { kind: 'vararg' } }],
+            name: 'scanf'
+        },
+
+        gets: {
+            returnType: { kind: 'ptr', to: { kind: 'i8' } },           // writable buffer returned
+            params: [{ name: 's', type: { kind: 'ptr', to: { kind: 'i8' } } }],       // writable buffer dest
+            name: 'gets'
+        },
+
+        // Memory Management — all opaque pointers, no cstring
+        malloc: {
+            returnType: { kind: 'ptr', to: { kind: 'i8' } },
+            params: [{ name: 'size', type: { kind: 'i32' } }], name: 'malloc'
+        },
+
+        calloc: {
+            returnType: { kind: 'ptr', to: { kind: 'i8' } },
+            params: [{ name: 'count', type: { kind: 'i32' } },
+            { name: 'size', type: { kind: 'i32' } }], name: 'calloc'
+        },
+
+        realloc: {
+            returnType: { kind: 'ptr', to: { kind: 'i8' } },
+            params: [{ name: 'ptr', type: { kind: 'ptr', to: { kind: 'i8' } } },
+            { name: 'size', type: { kind: 'i32' } }], name: 'realloc'
+        },
+
+        free: {
+            returnType: { kind: 'void' },
+            params: [{ name: 'ptr', type: { kind: 'ptr', to: { kind: 'i8' } } }], name: 'free'
+        },
+
+        memcpy: {
+            returnType: { kind: 'ptr', to: { kind: 'i8' } },
+            params: [{ name: 'dest', type: { kind: 'ptr', to: { kind: 'i8' } } },    // raw buffer
+            { name: 'src', type: { kind: 'ptr', to: { kind: 'i8' } } },    // raw buffer
+            { name: 'n', type: { kind: 'i32' } }], name: 'memcpy'
+        },
+
+        // String Operations
+        strlen: {
+            returnType: { kind: 'i32' },
+            params: [{ name: 's', type: { kind: 'cstring' } }],         // ← was ptr to i8
+            name: 'strlen'
+        },
+
+        strcpy: {
+            returnType: { kind: 'ptr', to: { kind: 'i8' } },
+            params: [{ name: 'dest', type: { kind: 'ptr', to: { kind: 'i8' } } },     // writable buffer
+            { name: 'src', type: { kind: 'cstring' } }],      // ← was ptr to i8
+            name: 'strcpy'
+        },
+
+        strcat: {
+            returnType: { kind: 'ptr', to: { kind: 'i8' } },
+            params: [{ name: 'dest', type: { kind: 'ptr', to: { kind: 'i8' } } },     // writable buffer
+            { name: 'src', type: { kind: 'cstring' } }],      // ← was ptr to i8
+            name: 'strcat'
+        },
+
+        strcmp: {
+            returnType: { kind: 'i32' },
+            params: [{ name: 'lhs', type: { kind: 'cstring' } },        // ← was ptr to i8
+            { name: 'rhs', type: { kind: 'cstring' } }],       // ← was ptr to i8
+            name: 'strcmp'
+        },
+
+        // Process Control
+        exit: { returnType: { kind: 'void' }, params: [{ name: 'status', type: { kind: 'i32' } }], name: 'exit' },
+        abort: { returnType: { kind: 'void' }, params: [], name: 'abort' },
+
+        // Math
+        sqrt: { returnType: { kind: 'double' }, params: [{ name: 'x', type: { kind: 'double' } }], name: 'sqrt' },
+        pow: { returnType: { kind: 'double' }, params: [{ name: 'x', type: { kind: 'double' } }, { name: 'y', type: { kind: 'double' } }], name: 'pow' },
+        sin: { returnType: { kind: 'double' }, params: [{ name: 'x', type: { kind: 'double' } }], name: 'sin' },
+        cos: { returnType: { kind: 'double' }, params: [{ name: 'x', type: { kind: 'double' } }], name: 'cos' },
+        abs: { returnType: { kind: 'i32' }, params: [{ name: 'x', type: { kind: 'i32' } }], name: 'abs' },
+    } satisfies Record<string, FuncDef>
+} as const;
+
+export type StdLibModule = keyof typeof StandardLibraries;
+export type StdLibFunction<M extends StdLibModule> = keyof typeof StandardLibraries[M];
+
+/**
+ * Check if a module path is a standard library import
+ */
+export function isStandardLibrary(modulePath: string): modulePath is StdLibModule
+{
+    return modulePath in StandardLibraries;
+}
+
+/**
+ * Get the standard library module definition
+ */
+export function getStandardLibrary(modulePath: StdLibModule)
+{
+    return StandardLibraries[modulePath];
+}
+
+/**
+ * Declare a standard library function in the LLVM context
+ */
+export function declareStandardLibraryFunction(
+    context: LLVMCodeGenContext,
+    modulePath: StdLibModule,
+    functionName: string,
+    localName?: string,
+    options: { declareExternal?: boolean } = {}
+): void
+{
+    const stdlib = getStandardLibrary(modulePath);
+
+    if (!stdlib)
+    {
+        throw new Error(`Unknown standard library module: ${modulePath}`);
+    }
+
+    const funcDef = stdlib[functionName as keyof typeof stdlib];
+    if (!funcDef)
+    {
+        throw new Error(`Unknown function '${functionName}' in ${modulePath}`);
+    }
+
+    // const { returnType, params, cName, isGlobal } = funcDef as any;
+
+    if ('isGlobal' in funcDef && funcDef.isGlobal)
+    {
+        // TODO: Global variables like stdin/stdout/stderr need special handling
+        // For now, we skip them and document as a limitation
+        // To implement: add globalDeclarations array to IRModule
+        // context.module.declareExternalGlobal(name, returnType);
+
+        // Register the mapping so it can be referenced
+        const name = localName || functionName;
+        context.registerImportMapping(name, name);
+
+        // Register in variable scope
+        context.registerVariable({
+            name,
+            type: { kind: 'native', native: funcDef.returnType },
+            mutable: false,
+            isExternal: true,
+            ssa: name,
+            exported: false,
+        });
+    }
+    else
+    {
+        if (options.declareExternal !== false)
+        {
+            // Declare as external function
+            context.module.functions.push({ kind: 'function', ...funcDef, blocks: [], linkage: 'external' });
+        }
+
+        // Register the mapping so calls use the C function name
+        const name = localName || functionName;
+        context.registerImportMapping(name, name);
+
+        // Register in variable scope so it can be called
+        context.registerVariable({
+            name,
+            type: { kind: 'native', native: funcDef.returnType },
+            mutable: false,
+            isExternal: true,
+            ssa: name, // Store the C function name
+            exported: false,
+        });
+    }
+}
+
+export function declareStandardLibraryExternal(
+    module: LLVMIRModule,
+    modulePath: StdLibModule,
+    functionName: string
+): void
+{
+    const stdlib = getStandardLibrary(modulePath);
+
+    if (!stdlib)
+    {
+        throw new Error(`Unknown standard library module: ${modulePath}`);
+    }
+
+    const funcDef = stdlib[functionName as keyof typeof stdlib];
+    if (!funcDef)
+    {
+        throw new Error(`Unknown function '${functionName}' in ${modulePath}`);
+    }
+
+    const { returnType, params, name, isGlobal } = funcDef as any;
+
+    if (!isGlobal)
+    {
+        module.functions.push({ kind: 'function', name: name, returnType: returnType, params, blocks: [], linkage: 'external' });
+    }
+}
+
+/**
+ * Example usage in your code:
+ * 
+ * ```typescript
+ * // user code:
+ * import { printf, malloc, free } from 'std:libc';
+ * 
+ * function main(): i32 {
+ *     printf("Hello, World!\n");
+ *     let ptr = malloc(100);
+ *     free(ptr);
+ *     return 0;
+ * }
+ * ```
+ * 
+ * Generated LLVM IR:
+ * ```llvm
+ * declare i32 @printf(i8*, ...)
+ * declare i8* @malloc(i32)
+ * declare void @free(i8*)
+ * 
+ * define i32 @main() {
+ *     %1 = call i32 (i8*, ...) @printf(i8* getelementptr inbounds ([15 x i8], [15 x i8]* @.str.0, i32 0, i32 0))
+ *     %2 = call i8* @malloc(i32 100)
+ *     call void @free(i8* %2)
+ *     ret i32 0
+ * }
+ * 
+ * @.str.0 = private unnamed_addr constant [15 x i8] c"Hello, World!\0A\00"
+ * ```
+ */

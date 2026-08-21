@@ -1,0 +1,16 @@
+/**
+ * Less Than Or Equal Operator Plugin
+ * Handles: a <= b
+ */
+
+import { i1Type } from '../../../llvm-adapter/llvm-ir-ast.js';
+import { InfixPlugin } from '../../../parser/plugins/infix-plugin.js';
+
+export class LessThanOrEqualOperatorPlugin extends InfixPlugin
+{
+    constructor()
+    {
+        super('<=', 50, 'left', ['expressions']);
+    }
+
+}

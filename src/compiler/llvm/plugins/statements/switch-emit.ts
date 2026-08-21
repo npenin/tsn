@@ -1,0 +1,84 @@
+import { LLVMEmitPlugin, type CompilerResult } from '../../emit-plugin.js';
+import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
+import type { LLVMCodeGenContext } from '../../codeGenContext.js';
+
+import type { Statement, SwitchStatement } from '../../../../parser/statements/index.js';
+import { i32Type, isValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
+import { augmentResults } from '../../../../pipeline/runner.js';
+
+export class SwitchStatementEmitPlugin extends LLVMEmitPlugin<Located & SwitchStatement>
+{
+    readonly pluginTypes = ['emit'] as const;
+    private labelCounter = 0;
+
+    can_emit(expression: LocatedASTNode): expression is Located & SwitchStatement
+    {
+        return 'statementKind' in expression && expression.statementKind === 'switch';
+    }
+
+    emit(statement: Located & SwitchStatement, context: LLVMCodeGenContext, walker: LLVMEmitPlugin): CompilerResult
+    {
+        const block = context.currentBlock!;
+
+        const endLabel = `switch.end.${this.labelCounter}`;
+        const defaultLabel = statement.defaultCase
+            ? `switch.default.${this.labelCounter}`
+            : endLabel;
+
+        const caseLabels = statement.cases.map((_, i) =>
+            `switch.case.${this.labelCounter}.${i}`
+        );
+        this.labelCounter++;
+
+        const switchResult = walker.emit(statement.expression as Located & ExpressionLite, context, walker);
+        if (!switchResult?.success || !switchResult.output)
+        {
+            return augmentResults(context.reportRecoverableError('Failed to emit switch expression'), switchResult);
+        }
+        if (!isValue(switchResult.output))
+            return augmentResults(context.reportRecoverableError('Switch expression did not produce a value'), switchResult);
+        const switchValue = switchResult.output;
+        const switchType = context.getType(statement.expression) ?? i32Type;
+
+        const cases: Array<{ value: typeof switchValue; label: string; }> = [];
+        for (let i = 0; i < statement.cases.length; i++)
+        {
+            const patternResult = walker.emit(statement.cases[i]!.pattern as Located & ExpressionLite, context, walker);
+            if (!patternResult?.success || !patternResult.output || !isValue(patternResult.output))
+            {
+                return augmentResults(context.reportRecoverableError('Failed to emit switch case pattern'), patternResult);
+            }
+            cases.push({ value: patternResult.output, label: caseLabels[i]! });
+        }
+
+        block.instructions.push({
+            kind: 'switch',
+            value: switchValue,
+            type: switchType,
+            defaultLabel,
+            cases
+        });
+
+        for (let i = 0; i < statement.cases.length; i++)
+        {
+            block.instructions.push({ kind: 'label', text: caseLabels[i]! });
+            const bodyResult = walker.emit(statement.cases[i]!.body as Located & Statement, context, walker);
+            if (!bodyResult.success)
+                return bodyResult;
+            block.instructions.push({ kind: 'br', label: endLabel });
+        }
+
+        if (statement.defaultCase)
+        {
+            block.instructions.push({ kind: 'label', text: defaultLabel });
+            const defaultResult = walker.emit(statement.defaultCase as Located & Statement, context, walker);
+            if (!defaultResult.success)
+                return defaultResult;
+            block.instructions.push({ kind: 'br', label: endLabel });
+        }
+
+        block.instructions.push({ kind: 'label', text: endLabel });
+        return context
+    }
+}

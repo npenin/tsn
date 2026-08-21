@@ -1,0 +1,25 @@
+import type { ExpressionLite, MemberExpression } from "../../../parser/expressions/index.js";
+import { augmentResults, extendWalker, type PipelineContext } from "../../../pipeline/index.js";
+import type { Located, LocatedASTNode } from "../../../shared/extensions.js";
+import type { SerializePlugin } from "./_shared.js";
+
+
+export class NarrowKeyMemberPlugin
+    extends extendWalker<'serialize', PipelineContext<'serialize'>, LocatedASTNode, MemberExpression, string[], string[], Located & ExpressionLite, SerializePlugin<LocatedASTNode>>(
+        'serialize',
+        (expr): expr is MemberExpression => 'kind' in expr && expr.kind === 'member',
+        (expr, context, composer) =>
+        {
+            const objectKey = composer.serialize(expr.source, context, composer);
+            augmentResults(context, objectKey);
+            if (!objectKey.success)
+                return context;
+
+            const memberKey = composer.serialize(expr.member, context, composer);
+            augmentResults(context, memberKey);
+            if (!memberKey.success)
+                return context;
+            return context.pass([...objectKey.output!, expr.optional ? '?.' : '.', ...memberKey.output!]);
+        }
+    )
+{ }

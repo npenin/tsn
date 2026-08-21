@@ -1,0 +1,87 @@
+import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
+import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
+import type { NewExpression } from '../../../../parser/expressions/new-expression.js';
+
+import type { TypeInferenceContext } from '../type-inference.js';
+import type { TypeInferenceAnalyzer } from '../type-inference.js';
+import { i32Type, type LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { extendWalker } from '../../../../pipeline/types.js';
+import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
+import { augmentResults } from '../../../../pipeline/runner.js';
+import { ArrayClassType, neverType, undefinedType, unknownType, type Type } from './_types.js';
+import type { ConstantExpression } from '../../../../parser/expressions/constant-expression.js';
+import { isAssignableTo } from './_type-match.js';
+import type { ParameterExpression } from '../../../../parser/expressions/index.js';
+import { subtle } from 'crypto';
+
+export class TypeInferenceNewExpressionWalkerPlugin
+    extends extendWalker<'inferType', TypeInferenceContext<any>, LocatedASTNode, Located & NewExpression<any>, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, TypeInferenceAnalyzer<any>>('inferType',
+        function (expression: LocatedASTNode): expression is Located & NewExpression<any>
+        {
+            return 'type' in expression && expression.type === ExpressionType.NewExpression;
+        },
+
+        function (
+            expression: Located & NewExpression<any>,
+            context: TypeInferenceContext<any>,
+            walker
+        )
+        {
+            for (const initExpr of expression.init)
+            {
+                augmentResults(context, walker.inferType(initExpr.source as ExpressionLite as LocatedASTNode, context, walker));
+            }
+
+            if (expression.newType == '{')
+                context.setType(expression, {
+                    kind: 'object',
+                    callSignatures: [],
+                    indexSignature: undefined,
+                    properties: new Map(expression.init.map(m =>
+                    {
+                        const sourceType = context.getType(m.source);
+                        if (!sourceType)
+                            context.reportRecoverableError('unable to determine type', (m.source as unknown as Located).loc)
+                        return [(m.member as ParameterExpression<any>).name, {
+                            optional: !!sourceType && isAssignableTo(sourceType, undefinedType),
+                            type: sourceType ?? unknownType,
+                            readonly: false
+                        }]
+                    }
+                    ))
+                });
+            else if (expression.newType === '[')
+            {
+                const subTypes = expression.init.map(e => walker.inferType(e.source as unknown as Located & ExpressionLite, context, walker));
+                const distinctSubTypes: Type<any>[] = [];
+                for (let subTypeIdx = 0; subTypeIdx < subTypes.length; subTypeIdx++)
+                {
+                    augmentResults(context, subTypes[subTypeIdx]);
+                    if (subTypes[subTypeIdx]!.success)
+                    {
+                        if (subTypes[subTypeIdx]?.output)
+                            expression.init[subTypeIdx] = subTypes[subTypeIdx]!.output as any;
+                        const expType = context.getType(expression.init[subTypeIdx]!.source);
+                        if (expType && !distinctSubTypes.includes(expType))
+                            distinctSubTypes.push(expType);
+                        else
+                            debugger;
+                    }
+                }
+                switch (distinctSubTypes.length)
+                {
+                    case 0:
+                        context.setType(expression, { kind: 'typeRef', name: 'never[]', base: ArrayClassType, typeArgs: [neverType] })
+                        break;
+                    case 1:
+                        context.setType(expression, distinctSubTypes[0]!);
+                        break;
+                    default:
+                        context.setType(expression, { kind: 'union', members: distinctSubTypes });
+                        break;
+                }
+            }
+            return context;
+        }
+    )
+{ }

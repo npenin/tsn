@@ -1,0 +1,250 @@
+import { PhaseHolder, type PipelineContext, type PipelineRunResult } from '../../pipeline/types.js';
+import type {
+    LLVMIRBasicBlock,
+    LLVMIRFunction,
+    LLVMIRGlobal,
+    LLVMIRInstruction,
+    LLVMIRModule,
+    LLVMIRType,
+    LLVMIRValue,
+} from '../llvm-ir-ast.js';
+import type { LLVMNodeRenderer, LLVMRenderPlugin, LLVMAstNode } from './types.js';
+
+export interface RenderContext
+    extends PipelineContext<'llvm-serialize'>
+{
+
+}
+
+export class LLVMNodeRenderEngine extends PhaseHolder<LLVMIRType, 'llvm-serialize'>
+//  implements LLVMNodeRenderer
+{
+    readonly phaseRoot = 'llvm-serialize';
+
+    constructor()
+    {
+        super('llvm-serialize');
+    }
+
+    renderType(type: LLVMIRType): string
+    {
+        if (type.kind === 'cstring')
+            return 'i8*';
+        if (type.kind === 'ptr')
+            return this.renderType(type.to) + '*';
+        if (type.kind === 'array')
+            return `[${type.count} x ${this.renderType(type.elementType)}]`;
+        if (type.kind === 'struct')
+            return type.name || `{ ${type.fields?.map(field => this.renderType(field)).join(', ') || ''} }`;
+        if (type.kind === 'type')
+            return `{ ${type.fields?.map(field => this.renderType(field)).join(', ') || ''} }`;
+        if (type.kind === 'function')
+            return `${this.renderType(type.returnType)} (${type.params.map(param => this.renderType(param.type)).join(', ')})`;
+        return type.kind;
+    }
+
+    renderValue(value: LLVMIRValue): string
+    {
+        switch (value.kind)
+        {
+            case 'const-string':
+                return `c"${value.value.replaceAll(/\\/g, '\\\\').replaceAll(/"/g, '\\"')}"`;
+            case 'const-int':
+                return String(value.value);
+            case 'const-float':
+                return String(value.value);
+            case 'const-bool':
+                return value.value ? 'true' : 'false';
+            case 'const-null':
+                return 'null';
+            case 'var':
+                return value.name.startsWith('@') ? value.name : `@${value.name}`;
+            case 'ssa':
+                return `%${value.name}`;
+        }
+    }
+
+    public ['llvm-serialize'](node: LLVMAstNode, context: RenderContext): PipelineRunResult<string>
+    {
+        // switch (node.kind)
+        // {
+        //     case 'module':
+        //         {
+        //             let result = '';
+        //             for (const global of node.globals ?? [])
+        //             {
+        //                 const inst = this['llvm-serialize'](global, context);
+        //                 if (!inst.success)
+        //                     return inst;
+        //                 result += `${inst.output}\n`;
+        //             }
+        //             for (const func of node.functions ?? [])
+        //             {
+        //                 const inst = this['llvm-serialize'](func, context);
+        //                 if (!inst.success)
+        //                     return inst;
+        //                 result += inst.output;
+        //             }
+        //             return context.pass(result);
+        //         }
+        //     case 'function':
+        //         {
+        //             const params = node.params.map(p => `${this.renderType(p.type)} %${p.name}`).join(', ');
+        //             if (node.blocks.length === 0)
+        //                 return context.pass(`declare ${this.renderType(node.returnType)} @${node.name}(${params});\n`);
+
+        //             let result = `define ${this.renderType(node.returnType)} @${node.name}(${params}) {\n`;
+        //             for (const block of node.blocks)
+        //             {
+        //                 const inst = this['llvm-serialize'](block, context);
+        //                 if (!inst.success)
+        //                     return inst;
+        //                 result += inst.output;
+        //             }
+        //             result += '}\n';
+        //             return context.pass(result);
+        //         }
+        //     case 'block':
+        //         {
+        //             let result = `${node.label}:\n`;
+        //             for (const instruction of node.instructions)
+        //             {
+        //                 const inst = this['llvm-serialize'](instruction, context);
+        //                 if (!inst.success)
+        //                     return inst;
+        //                 result += `  ${inst.output}\n`;
+        //             }
+        //             return context.pass(result);
+        //         }
+        //     case 'global':
+        //         return context.pass(`@${node.name} = ${node.isConst ? 'constant' : 'global'} ${this.renderType(node.type)} ${node.value ? this.renderValue(node.value) : '0'}`);
+        //     case 'call':
+        //         {
+        //             const args = node.args.map(arg => `${this.renderType(arg.type)} ${this.renderValue(arg)}`).join(', ');
+        //             const result = `${this.renderValue(node.func)}(${args})`;
+        //             if (node.result)
+        //                 return context.pass(`%${node.result} = call ${this.renderType(node.type)} ${result}`);
+        //             else
+        //                 return context.pass(`call ${this.renderType(node.type)} ${result}`);
+        //         }
+        //     case 'ret':
+        //         if (node.value)
+        //             return context.pass(`ret ${this.renderType(node.value.type || { kind: 'i32' })} ${this.renderValue(node.value)}`);
+        //         else
+        //             return context.pass('${node.kind} void');
+        //     case 'alloca':
+        //         return context.pass(`%${node.result} = alloca ${this.renderType(node.type)}`);
+        //     case 'store':
+        //         return context.pass(`store ${this.renderType(node.value.type || { kind: 'i32' })} ${this.renderValue(node.value)}, ${this.renderType(node.ptr.type || { kind: 'ptr', to: { kind: 'i32' } })} ${this.renderValue(node.ptr)}`);
+        //     case 'load':
+        //         return context.pass(`%${node.result} = load ${this.renderType(node.type)}, ${this.renderType(node.ptr.type || { kind: 'ptr', to: node.type })} ${this.renderValue(node.ptr)}`);
+        //     case 'binop':
+        //         {
+        //             let flags = '';
+        //             if (node.nsw)
+        //                 flags += ' nsw';
+        //             if (node.nuw)
+        //                 flags += ' nuw';
+        //             return context.pass(`%${node.result} = ${node.op} ${this.renderType(node.type)} ${this.renderValue(node.left)}, ${this.renderValue(node.right)}${flags}`);
+        //         }
+        //     case 'icmp':
+        //         return context.pass(`%${node.result} = icmp ${node.cond} ${this.renderType(node.type)} ${this.renderValue(node.left)}, ${this.renderValue(node.right)}`);
+        //     case 'fcmp':
+        //         return context.pass(`%${node.result} = fcmp ${node.cond} ${this.renderType(node.type)} ${this.renderValue(node.left)}, ${this.renderValue(node.right)}`);
+        //     case 'br':
+        //         return context.pass(`br label %${node.label}`);
+        //     case 'condbr':
+        //         return context.pass(`br i1 ${this.renderValue(node.condition)}, label %${node.thenLabel}, label %${node.elseLabel}`);
+        //     case 'phi':
+        //         {
+        //             const incomings = node.incomings.map(inc => `[ ${this.renderValue(inc.value)}, %${inc.label} ]`).join(', ');
+        //             return context.pass(`%${node.result} = phi ${this.renderType(node.type)} ${incomings}`);
+        //         }
+        //     case 'cast':
+        //         return context.pass(`%${node.result} = ${node.op} ${this.renderValue(node.value)} to ${this.renderType(node.toType)}`);
+        //     case 'gep':
+        //         {
+        //             const indices = node.indices.map(idx => `${this.renderType(idx.type)} ${this.renderValue(idx)}`).join(', ');
+        //             return context.pass(`%${node.result} = getelementptr ${this.renderType(node.type)}, ${this.renderType(node.ptr.type || { kind: 'ptr', to: node.type })} ${this.renderValue(node.ptr)}, ${indices}`);
+        //         }
+        //     case 'select':
+        //         return context.pass(`%${node.result} = select i1 ${this.renderValue(node.condition)}, ${this.renderType(node.type)} ${this.renderValue(node.trueValue)}, ${this.renderType(node.type)} ${this.renderValue(node.falseValue)}`);
+        //     case 'unreachable':
+        //         return context.pass('unreachable');
+        //     case 'switch':
+        //         {
+        //             let result = `switch ${this.renderType(node.type)} ${this.renderValue(node.value)}, label %${node.defaultLabel} [\n`;
+        //             for (const caseItem of node.cases)
+        //             {
+        //                 result += `    ${this.renderType(node.type)} ${this.renderValue(caseItem.value)}, label %${caseItem.label}\n`;
+        //             }
+        //             result += '  ]';
+        //             return context.pass(result);
+        //         }
+        //     case 'memcpy':
+        //         return context.pass(`call void @llvm.memcpy.p0.p0.i64(${this.renderValue(node.dest)}, ${this.renderValue(node.src)}, ${this.renderValue(node.len)}, i1 false)`);
+        //     case 'memset':
+        //         return context.pass(`call void @llvm.memset.p0.i64(${this.renderValue(node.dest)}, ${this.renderValue(node.val)}, ${this.renderValue(node.len)}, i1 false)`);
+        //     case 'atomicrmw':
+        //         {
+        //             const ptrType = node.ptr.type || { kind: 'ptr', to: { kind: 'i32' } };
+        //             return context.pass(`atomicrmw ${node.op} ${this.renderType(ptrType)} ${this.renderValue(node.ptr)}, ${this.renderValue(node.value)} ${node.ordering}`);
+        //         }
+        //     case 'cmpxchg':
+        //         {
+        //             const weak = node.isWeak ? ' weak' : '';
+        //             const ptrType = node.ptr.type || { kind: 'ptr', to: { kind: 'i32' } };
+        //             return context.pass(`cmpxchg${weak} ${this.renderType(ptrType)} ${this.renderValue(node.ptr)}, ${this.renderValue(node.cmp)}, ${this.renderValue(node.newVal)} ${node.successOrdering} ${node.failureOrdering}`);
+        //         }
+        //     case 'inlineasm':
+        //         {
+        //             let result = `call`;
+        //             if (node.type)
+        //                 result += ` ${this.renderType(node.type)}`;
+        //             result += ` asm "${node.asm.replaceAll(/"/g, '\\"')}", "${node.constraints}"`;
+        //             if (node.args && node.args.length > 0)
+        //             {
+        //                 const args = node.args.map(arg => this.renderValue(arg)).join(', ');
+        //                 result += `(${args})`;
+        //             }
+        //             if (node.result)
+        //                 result = `%${node.result} = ${result}`;
+        //             return context.pass(result);
+        //         }
+        //     case 'landingpad':
+        //         {
+        //             let result = `%${node.result} = landingpad ${this.renderType(node.type)}`;
+        //             if (node.cleanup)
+        //                 result += ' cleanup';
+        //             for (const clause of node.clauses)
+        //             {
+        //                 result += `\n    ${clause.type} ${this.renderValue(clause.value)}`;
+        //             }
+        //             return context.pass(result);
+        //         }
+        //     case 'resume':
+        //         return context.pass(`resume ${this.renderType(node.value.type || { kind: 'i32' })} ${this.renderValue(node.value)}`);
+        //     case 'catch':
+        //         return context.pass(`%${node.result} = extractvalue { ${this.renderType(node.type)}, i32 } ${this.renderValue(node.exception)}, 0`);
+        //     case 'insertelement':
+        //         return context.pass(`%${node.result} = insertelement ${this.renderType(node.type)} ${this.renderValue(node.vector)}, ${this.renderType({ kind: 'i32' })} ${this.renderValue(node.element)}, ${this.renderValue(node.index)}`);
+        //     case 'extractelement':
+        //         return context.pass(`%${node.result} = extractelement ${this.renderType(node.type)} ${this.renderValue(node.vector)}, ${this.renderValue(node.index)}`);
+        //     case 'shufflevector':
+        //         return context.pass(`%${node.result} = shufflevector ${this.renderType(node.type)} ${this.renderValue(node.vector1)}, ${this.renderType(node.type)} ${this.renderValue(node.vector2)}, ${this.renderType(node.type)} ${this.renderValue(node.mask)}`);
+        //     case 'fence':
+        //         return context.pass(`fence ${node.ordering}`);
+        //     case 'comment':
+        //         return context.pass(`; ${node.text}`);
+        //     case 'label':
+        //         return context.pass(`${node.text}:`);
+
+        //     default:
+        //         {
+        return super.walk(node, context, this) as unknown as PipelineRunResult<string>;
+        // const nodeKind = typeof node === 'object' && node && 'kind' in node ? String(node.kind) : typeof node;
+        // return context.reportRecoverableError(`No LLVM render plugin found for node kind: ${nodeKind}`);
+        // }
+        // }
+    }
+}

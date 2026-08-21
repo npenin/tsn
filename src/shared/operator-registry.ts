@@ -1,0 +1,231 @@
+import type { InfixOperator, Operator } from "../compiler/semantic/plugins/type-inference/_types.js";
+import { Token } from "../parser/helpers/token.js";
+import type { StringCursor } from "../parser/parser.js";
+import type { CompilerExtension, Located } from "./extensions.js";
+import type { AssignmentExpression } from "../parser/expressions/assignment-expression.js";
+import { ExpressionType } from "../parser/expressions/index.js";
+
+export type MatchingOperator<Kind, TOperator extends Operator<Kind> = Operator<Kind>> = { token: Token, follow?: RegExp | undefined, operators: TOperator[] }
+
+export function operatorPlugin<Kind>(...operators: Operator<Kind>[]): CompilerExtension<Kind>
+{
+    return {
+        initializeOptions(options)
+        {
+            options.operators!.registerAll(operators);
+        }
+    }
+}
+
+/**
+ * Central store for every operator declaration — built-in AND, eventually,
+ * user-declared ones (see the bottom of this file). Two things query it:
+ *
+ *  - The PARSER, to know precedence/associativity/parsingModes for a symbol
+ *    it just saw at the cursor, before it knows which specific overload
+ *    (arg types) will end up matching. That's a property of the SYNTAX
+ *    (how tight `+` binds), not of any one overload.
+ *
+ *  - TYPE INFERENCE, to get the full candidate list for findOverload once
+ *    both operand types are known.
+ *
+ * Keyed by (symbol, type) rather than symbol alone because the same symbol
+ * can be genuinely different operators depending on position — unary `-`
+ * (prefix) and subtraction `-` (infix) don't share a precedence, an
+ * associativity, or an overload set, even though they share a token.
+ */
+export class OperatorRegistry<Kind>
+{
+    constructor(private readonly assignmentOperator: string) { }
+
+    private readonly bySymbolAndType = new Map<string, Operator<Kind>[]>();
+    private readonly byMode = new Map<string, MatchingOperator<Kind>[]>();
+
+    // FIX: previously only the assignment operator's SYMBOL was stored, so
+    // compound-assignment derivation (below) had no way to read its actual
+    // precedence/associativity/parsingModes — it fell back to spreading the
+    // UNDERLYING operator's values instead, which is wrong (`+=` needs
+    // assignment's precedence, not `+`'s). Captured once, the first time the
+    // real `=` declaration is registered.
+    private assignmentOperatorDecl: Operator<Kind> | undefined;
+
+    private key(symbol: string, type: Operator<Kind>["type"]): string
+    {
+        return `${type}:${symbol}`;
+    }
+
+    register(op: Operator<Kind>): void
+    {
+        const k = this.key(op.operator, op.type);
+        const list = this.bySymbolAndType.get(k);
+        if (list)
+            list.push(op);
+        else
+            this.bySymbolAndType.set(k, [op]);
+
+        if (op.operator === this.assignmentOperator && op.type === "infix")
+            this.assignmentOperatorDecl = op;
+
+        if (!op.parsingModes?.length)
+        {
+            throw new Error('Your operator does not specify any parsing mode and thus will not be used.')
+        }
+
+        for (const mode of op.parsingModes)
+        {
+            let list = this.byMode.get(mode);
+            if (!list)
+                this.byMode.set(mode, list = []);
+
+            let matching = list.find(x => x.token.value === op.operator && '' + x.follow == '' + op.follow);
+
+            if (!matching)
+                list.push(matching = { token: new Token(op.operator), follow: op.follow, operators: [op] });
+            else
+                matching.operators.push(op);
+
+            list.sort((a, b) => b.token.value.length - a.token.value.length);
+
+            if (op.type === 'infix' && op.commutative)
+            {
+                if (op.params.length != 2)
+                    throw new Error('infix commutative operators may only have 2 parameters');
+                if (op.params[0]!.type !== op.params[1]!.type)
+                    matching.operators.push({ ...op, params: [op.params[1]!, op.params[0]!] })
+            }
+        }
+
+        if (op.assignable && op.type === 'infix')
+        {
+            if (!this.assignmentOperatorDecl)
+                throw new Error(
+                    `Cannot derive compound assignment for '${op.operator}' — the assignment `
+                    + `operator ('${this.assignmentOperator}') must be registered before `
+                    + `any operator marked assignable: true.`
+                );
+
+            const compoundSymbol = op.operator + this.assignmentOperator;
+
+            // Safety net against e.g. '<' marked assignable colliding with
+            // the real, distinct '<=' operator.
+            // if (this.get(compoundSymbol, "infix").length > 0)
+            //     throw new Error(
+            //         `Cannot derive compound assignment '${compoundSymbol}' for '${op.operator}' — `
+            //         + `'${compoundSymbol}' is already a distinct registered operator.`
+            //     );
+
+            this.register({
+                ...op,
+                operator: compoundSymbol,
+                assignable: false,
+                // FIX: precedence/associativity/parsingModes now come from
+                // the ACTUAL assignment operator declaration, not from a
+                // spread of `op` (which was silently inheriting +'s
+                // precedence/associativity for +=, etc).
+                precedence: this.assignmentOperatorDecl.precedence,
+                associativity: (this.assignmentOperatorDecl as InfixOperator<Kind>).associativity,
+                parsingModes: this.assignmentOperatorDecl.parsingModes,
+                // Never mirror a compound even if the underlying op is
+                // commutative — the left operand plays a dual role
+                // (assignment target AND left operand of the underlying
+                // op), so swapping is never safe here regardless.
+                commutative: false,
+                replace(context, left, right)
+                {
+                    if (op.replace)
+                        return {
+                            type: ExpressionType.AssignmentExpression,
+                            left,
+                            right: op.replace(context, left, right)
+                        } as Located & AssignmentExpression;
+                    else
+                        return {
+                            type: ExpressionType.AssignmentExpression,
+                            left,
+                            right: {
+                                type: ExpressionType.BinaryExpression,
+                                left,
+                                right,
+                                operator: op.operator
+                            }
+                        } as Located & AssignmentExpression;
+                }
+            });
+        }
+    }
+
+    registerAll(ops: Operator<Kind>[]): void
+    {
+        for (const op of ops) this.register(op);
+    }
+
+    /** Every overload for one (symbol, type) pair — the candidate list to
+     *  hand to findOverload once operand types are known. */
+    get(symbol: string, type: Operator<Kind>["type"]): Operator<Kind>[]
+    {
+        return this.bySymbolAndType.get(this.key(symbol, type)) ?? [];
+    }
+
+    can_parse<TOperator extends Operator<Kind> = Operator<Kind>>(source: StringCursor, mode: string): MatchingOperator<Kind, TOperator>[]
+    {
+        return this.byMode.get(mode)?.filter(({ token, follow }) =>
+        {
+            return token.can_parse(source, follow);
+        }) as MatchingOperator<Kind, TOperator>[] ?? [];
+    }
+
+    /** Every overload for a symbol across ALL types (prefix + infix + …) —
+     *  useful when the parser hasn't yet decided which one it's looking at
+     *  (e.g. deciding whether `-` at this cursor position is unary or
+     *  binary is itself a parsing decision, not a registry one). */
+    getAllForSymbol(symbol: string): Operator<Kind>[]
+    {
+        const result: Operator<Kind>[] = [];
+        for (const [k, list] of this.bySymbolAndType)
+            if (k.endsWith(`:${symbol}`)) result.push(...list);
+        return result;
+    }
+
+    /** True if ANY overload of (symbol, type) applies in the given parsing
+     *  mode — for gating whether a generic parser plugin should even
+     *  attempt to match here (mirrors the `context.currentMode ===
+     *  'expressions'`-style checks your PrefixPlugin already does). */
+    appliesInMode(symbol: string, type: Operator<Kind>["type"], mode: string): boolean
+    {
+        return this.get(symbol, type).some(op => op.parsingModes.includes(mode));
+    }
+
+    /**
+     * Parse-time metadata for a symbol+type. precedence/associativity are
+     * properties of the SYNTAX, not of any individual overload — every
+     * overload of e.g. infix `+` needs the same precedence, or `a + b + c`
+     * would parse differently depending on which overload eventually
+     * matches, which makes no sense (parsing happens before type
+     * inference). Rather than silently picking the first overload's values,
+     * this checks every overload agrees and throws if they don't — that's
+     * a real authoring bug (two `+` declarations with different
+     * precedence), worth catching at registration time rather than
+     * producing inconsistent parse trees depending on which overload a
+     * given call happens to resolve to.
+     */
+    parseInfo(symbol: string, type: Operator<Kind>["type"]): { precedence: number; associativity?: string; parsingModes: string[] } | undefined
+    {
+        const ops = this.get(symbol, type);
+        if (!ops.length) return undefined;
+
+        const [first, ...rest] = ops;
+        for (const op of rest)
+        {
+            if (op.precedence !== first!.precedence)
+                throw new Error(`Operator '${symbol}' (${type}): conflicting precedence across overloads (${first!.precedence} vs ${op.precedence})`);
+            if ((op as any).associativity !== (first as any).associativity)
+                throw new Error(`Operator '${symbol}' (${type}): conflicting associativity across overloads`);
+        }
+
+        return {
+            precedence: first!.precedence,
+            associativity: (first as any).associativity,
+            parsingModes: first!.parsingModes,
+        };
+    }
+}

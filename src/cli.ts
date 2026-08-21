@@ -1,0 +1,535 @@
+/**
+ * Main entry point for the dynamic compiler.
+ * 
+ * This demonstrates the extensible compiler architecture with:
+ * - Dynamic plugin loading for expressions (existing system)
+ * - Statement plugins for control flow
+ * - Semantic analyzers for ownership/lifetime
+ * - Multi-target code generation
+ */
+
+// Extension system
+import
+{
+    BaseExtension,
+    MathExtension,
+    LogicExtension,
+    CoreStatementsExtension,
+    TypeScriptExtension,
+    createLLVMExtension,
+    type ExtensionPreset
+} from './extensions/index.js';
+
+// Compiler system
+import
+{
+    Compiler,
+    CompilationTarget,
+    type Extension,
+    ExtensionLoader,
+    ImportResolverAnalyzer,
+} from './compiler/index.js';
+
+import fs from 'node:fs/promises';
+import fsSync from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { spawn } from 'node:child_process';
+import { buildImportGraph, formatAnalysisError, llvmSerialize, Parser, renderImportTree } from './index.js';
+import type { LLVMIRModule, LLVMIRType } from './llvm-adapter/llvm-ir-ast.js';
+import type { PipelineRunResult } from './pipeline/types.js';
+// import { llvmSerialize, type LLVMIRModule, type LLVMIRType } from './llvm-adapter/llvm-ir-ast.js';
+// import type { LLVMOutput } from './compiler/llvm/index.js';
+
+
+// ============================================================================
+// CLI Argument Parsing
+// ============================================================================
+
+interface CLIOptions
+{
+    source?: string;
+    output?: string;
+    target: CompilationTarget;
+    optimize?: boolean;
+    debug?: boolean;
+    extensions: string[];
+    run?: boolean;
+    configPath?: string;
+    preset: ExtensionPreset;
+    importTree?: boolean;
+    loader?: ExtensionLoader<any>
+}
+
+function parseArgs(args: string[]): CLIOptions
+{
+    const options: CLIOptions = {
+        target: CompilationTarget.LLVM_IR,
+        extensions: [],
+        preset: 'none',
+    };
+
+    for (let i = 0; i < args.length; i++)
+    {
+        const arg = args[i]!;
+
+        if (arg === '-o' || arg === '--output')
+        {
+            const nextArg = args[++i];
+            if (nextArg !== undefined)
+            {
+                options.output = nextArg;
+            }
+        } else if (arg === '-t' || arg === '--target')
+        {
+            const target = args[++i] as CompilationTarget;
+            if (Object.values(CompilationTarget).includes(target))
+            {
+                options.target = target;
+            } else
+            {
+                console.error(`Unknown target: ${target}`);
+                console.error(`Available: ${Object.values(CompilationTarget).join(', ')}`);
+                process.exit(1);
+            }
+        } else if (arg === '-O' || arg === '--optimize')
+        {
+            options.optimize = true;
+        } else if (arg === '-g' || arg === '--debug')
+        {
+            options.debug = true;
+        } else if (arg === '-e' || arg === '--extension')
+        {
+            options.extensions.push(args[++i]!);
+        } else if (arg === '-c' || arg === '--config')
+        {
+            const configArg = args[++i];
+            if (configArg !== undefined)
+            {
+                options.configPath = configArg;
+            }
+        } else if (arg === '-p' || arg === '--preset')
+        {
+            const preset = args[++i] as ExtensionPreset;
+            if (['none', 'minimal', 'basic', 'full'].includes(preset))
+            {
+                options.preset = preset;
+            } else
+            {
+                console.error(`Unknown preset: ${preset}`);
+                console.error(`Available: none, minimal, basic, full`);
+                process.exit(1);
+            }
+        } else if (arg === '-r' || arg === '--run')
+        {
+            options.run = true;
+        } else if (arg === '--import-tree' || arg === '--cycle-tree')
+        {
+            options.importTree = true;
+        } else if (arg === '-h' || arg === '--help')
+        {
+            printHelp();
+            process.exit(0);
+        } else if (!arg.startsWith('-'))
+        {
+            options.source = arg;
+        }
+    }
+
+    return options;
+}
+
+function printHelp(): void
+{
+    console.log(`
+Dynamic Compiler - Extensible Language Compiler
+
+Usage: compiler [options] <input>
+
+Options:
+  -o, --output <file>     Output file path
+  -t, --target <target>   Compilation target (web, x64, arm64, llvm-ir)
+  -O, --optimize          Enable optimizations
+  -g, --debug             Include debug information
+  -p, --preset <preset>   Extension preset (none, minimal, basic, full)
+  -e, --extension <path>  Load additional extension from path
+  -c, --config <file>     Load configuration file
+  -r, --run               Run the compiled executable
+      --import-tree       Show the import dependency tree and detect cycles
+  -h, --help              Show this help message
+
+Targets:
+  web      - WebAssembly for browser
+  x64      - Native x86_64 executable
+  arm64    - Native ARM64 executable
+  llvm-ir  - LLVM IR (default)
+
+Extension Presets:
+  none     - No extensions (parser recognizes nothing)
+  minimal  - Base only (numbers, strings, identifiers, parenthesis)
+  basic    - Base + math + core statements
+  full     - All extensions (default)
+
+Examples:
+  compiler input.src -o output
+  compiler input.src -t web -o output.wasm
+  compiler input.src -p minimal -e ./my-extension.js
+  compiler input.src -e ./my-extension.js -r
+`);
+}
+
+// ============================================================================
+// Extension Presets
+// ============================================================================
+
+function isLLVMTarget(target: CompilationTarget): boolean
+{
+    return target === CompilationTarget.LLVM_IR
+        || target === CompilationTarget.X64
+        || target === CompilationTarget.ARM64;
+}
+
+function loadExtensionPreset(preset: ExtensionPreset, target: CompilationTarget, loader: ExtensionLoader<any>): void
+{
+    switch (preset)
+    {
+        case 'none':
+            // No extensions loaded - parser will not recognize anything
+            break;
+
+        case 'minimal':
+            loader.registerExtension(BaseExtension);
+            break;
+
+        case 'basic':
+            loader.registerExtension(BaseExtension);
+            loader.registerExtension(MathExtension);
+            loader.registerExtension(CoreStatementsExtension);
+            break;
+
+        case 'full':
+            loader.registerExtension(BaseExtension);
+            loader.registerExtension(MathExtension);
+            loader.registerExtension(LogicExtension);
+            loader.registerExtension(CoreStatementsExtension);
+            loader.registerExtension(TypeScriptExtension);
+            break;
+    }
+
+    if (preset !== 'none' && isLLVMTarget(target))
+    {
+        loader.registerExtension(createLLVMExtension(preset));
+    }
+}
+
+// ============================================================================
+// Compilation Pipeline
+// ============================================================================
+
+async function runPipeline(source: string, options: CLIOptions): Promise<void>
+{
+    console.log('Starting compilation...');
+    console.log(`Target: ${options.target}`);
+    console.log(`Extension preset: ${options.preset}`);
+    const loader = new ExtensionLoader();
+
+    // Load extension preset
+    loadExtensionPreset(options.preset, options.target, loader);
+
+    options.loader = loader;
+
+    // Load extensions from config if provided
+    if (options.configPath)
+    {
+        const results = await loader.loadFromConfig(options.configPath);
+        for (const result of results)
+        {
+            if (result.success)
+            {
+                console.log(`Loaded extension: ${result.path}`);
+            } else
+            {
+                console.error(`Failed to load extension: ${result.error}`);
+            }
+        }
+    }
+
+    // Load CLI extensions
+    if (options.extensions.length > 0)
+    {
+        const results = await loader.loadFromCLI(options.extensions);
+        for (const result of results)
+        {
+            if (result.success)
+            {
+                console.log(`Loaded extension: ${result.path}`);
+            } else
+            {
+                console.error(`Failed to load extension: ${result.error}`);
+            }
+        }
+    }
+
+
+    // Create compiler instance
+    const compiler = new Compiler({
+        ...loader.options,
+        ...options,
+        outputPath: options.output,
+    });
+
+    const parser = new Parser(compiler.options);
+    loader.registerPlugin(parser);
+
+    compiler.options.loader.initializeOptions(compiler.options);
+
+    //TODO move the compiler options building elsewhere so we don't have to instantiate a compiler to get options
+    const result = ImportResolverAnalyzer.importModule(path.resolve(compiler.options.source), compiler.options);
+
+    // Compile
+    // const baseDir = options.input ? path.dirname(options.input) : process.cwd();
+    // const result = compiler.compile(source, path.resolve(options.source!));
+
+
+    // Report warnings
+    for (const warning of result.diagnostics)
+    {
+        console.warn(formatAnalysisError(warning, compiler.options));
+    }
+
+    // Check for errors
+    if (!result.success)
+    {
+        process.exit(1);
+    }
+
+    console.log('Compilation successful!');
+
+    // Handle output based on target
+    const compiledModules = compiler.options.compiledModules;
+
+    switch (options.target)
+    {
+        case CompilationTarget.LLVM_IR:
+            if (options.run)
+            {
+                await handleNativeOutput(result.output!.ir! as LLVMIRModule, options, compiledModules as Map<string, PipelineRunResult<{ ir: LLVMIRModule }>>);
+            }
+            else
+            {
+                await handleLLVMOutput(result.output!.ir as LLVMIRModule, options, compiledModules as Map<string, PipelineRunResult<{ ir: LLVMIRModule }>>);
+
+            }
+            break;
+        case CompilationTarget.X64:
+        case CompilationTarget.ARM64:
+            await handleNativeOutput(result.output!.ir as LLVMIRModule, options, compiledModules as Map<string, PipelineRunResult<{ ir: LLVMIRModule }>>);
+            break;
+        case CompilationTarget.Web:
+            await handleWebOutput(result.output!.ir as LLVMIRModule, options);
+            break;
+    }
+}
+
+async function handleLLVMOutput(ir: LLVMIRModule, options: CLIOptions, modules: Map<string, PipelineRunResult<{ ir: LLVMIRModule }>>): Promise<void>
+{
+    const outputPath = options.output ?? 'out.ll';
+    const serialized = llvmSerialize(ir, options.loader!);
+    if (!serialized.success)
+    {
+        console.error(`Serialization failed: ${serialized.diagnostics.map(x => formatAnalysisError(x)).join(', ')}`);
+        return;
+    }
+    await fs.writeFile(outputPath, serialized.output!);
+    console.log(`Generated: ${outputPath}`);
+
+    if (modules.size > 0)
+    {
+        const outputDir = path.dirname(outputPath);
+        const modulePaths = writeModuleOutputs(modules, options.loader!, outputDir);
+        for (const modulePath of modulePaths)
+        {
+            console.log(`Generated module: ${modulePath}`);
+        }
+    }
+}
+
+async function handleNativeOutput(ir: LLVMIRModule, options: CLIOptions, modules: Map<string, PipelineRunResult<{ ir: LLVMIRModule }>>): Promise<void>
+{
+    const llFile = 'out.ll';
+    const objFile = 'out.o';
+    const exeFile = options.output ?? 'a.out';
+
+    // Write IR
+    const serialized = llvmSerialize(ir, options.loader!);
+    if (!serialized.success)
+    {
+        console.error(`Serialization failed: ${serialized.diagnostics.map(x => formatAnalysisError(x)).join(', ')}`);
+        return;
+    }
+    await fs.writeFile(llFile, serialized.output!);
+
+    // Write imported modules
+    const moduleLlFiles = writeModuleOutputs(modules, options.loader!, process.cwd());
+
+    // Detect architecture
+    const arch = os.arch() === 'arm64' ? 'arm64' : 'x86_64';
+    const triple = os.platform() === 'darwin'
+        ? `${arch}-apple-macos`
+        : `${arch}-unknown-linux-gnu`;
+
+    // Compile with llc
+    console.log('Compiling to object file...');
+    await runCommand(`llc -filetype=obj -mtriple=${triple} ${llFile} -o ${objFile}`);
+
+    const moduleObjFiles: string[] = [];
+    for (const moduleLl of moduleLlFiles)
+    {
+        const moduleObj = moduleLl.replace(/\.ll$/i, '.o');
+        moduleObjFiles.push(moduleObj);
+        await runCommand(`llc -filetype=obj -mtriple=${triple} ${moduleLl} -o ${moduleObj}`);
+    }
+
+    // Link with clang
+    console.log('Linking...');
+    const allObjects = [objFile, ...moduleObjFiles].join(' ');
+    await runCommand(`clang ${allObjects} -o ${exeFile}`);
+
+    console.log(`Generated executable: ${exeFile}`);
+
+    // Run if requested
+    if (options.run)
+    {
+        console.log('\nRunning:');
+        const exitCode = await runCommand(`./${exeFile}`);
+        console.log(`\nExit code: ${exitCode}`);
+    }
+}
+
+function writeModuleOutputs(modules: Map<string, PipelineRunResult<{ ir: LLVMIRModule }>>, loader: ExtensionLoader<LLVMIRType>, outputDir: string): string[]
+{
+    const outputs: string[] = [];
+    for (const [modulePath, module] of modules)
+    {
+        if (!module.success)
+            continue;
+        if (!module.output?.ir)
+            continue;
+        const relative = path.relative(process.cwd(), modulePath);
+        const safeName = relative.replace(/[\\/]/g, '_').replace(/\.[^/.]+$/, '');
+        const moduleOutputPath = path.join(outputDir, `${safeName}.ll`);
+        outputs.push(moduleOutputPath);
+        const serialized = llvmSerialize(module.output.ir, loader);
+        if (!serialized.success)
+        {
+            console.error(`Failed to serialize module ${modulePath}: ${serialized.diagnostics.map(x => formatAnalysisError(x)).join(', ')}`);
+            continue;
+        }
+        fsSync.writeFileSync(moduleOutputPath, serialized.output!);
+    }
+    return outputs;
+}
+
+async function handleWebOutput(wat: LLVMIRModule, options: CLIOptions): Promise<void>
+{
+    const watFile = options.output?.replace('.wasm', '.wat') ?? 'out.wat';
+    const wasmFile = options.output ?? 'out.wasm';
+
+    const watResult = llvmSerialize(wat, options.loader!);
+    if (!watResult.success)
+    {
+        console.error(`Serialization failed: ${watResult.diagnostics.map(x => formatAnalysisError(x)).join(', ')}`);
+        return;
+    }
+
+    // Write WAT
+    await fs.writeFile(watFile, watResult.output!);
+    console.log(`Generated WAT: ${watFile}`);
+
+    // Try to compile to WASM using wat2wasm if available
+    try
+    {
+        await runCommand(`wat2wasm ${watFile} -o ${wasmFile}`);
+        console.log(`Generated WASM: ${wasmFile}`);
+    } catch
+    {
+        console.log('Note: wat2wasm not found. Install wabt to generate binary WASM.');
+    }
+}
+
+function runCommand(cmd: string): Promise<number>
+{
+    return new Promise((resolve, reject) =>
+    {
+        const cp = spawn(cmd, { shell: true, stdio: 'inherit' });
+        cp.on('exit', (code) =>
+        {
+            if (code === 0) resolve(code);
+            else reject(new Error(`Command failed with code ${code}`));
+        });
+        cp.on('error', reject);
+    });
+}
+
+// ============================================================================
+// Main
+// ============================================================================
+
+async function main(): Promise<void>
+{
+    // Parse CLI arguments
+    const args = process.argv.slice(2);
+    const options = parseArgs(args);
+
+    // Auto-detect compiler.config.json if no config specified
+    if (!options.configPath)
+    {
+        const defaultConfigPath = path.join(process.cwd(), 'compiler.config.json');
+        if (await fs.access(defaultConfigPath).then(() => true).catch(() => false))
+        {
+            options.configPath = defaultConfigPath;
+        }
+    }
+
+    // Get source code
+    let source: string;
+
+    if (options.source)
+    {
+        // Read from file
+        source = await fs.readFile(options.source, 'utf-8');
+    } else
+    {
+        // Use default demo source
+        source = 'return 1 + 2 + 3;';
+        console.log(`No input file provided, using demo: "${source}"`);
+    }
+
+    if (options.importTree)
+    {
+        if (!options.source)
+        {
+            console.error('The --import-tree option requires an input file path.');
+            process.exit(1);
+        }
+
+        const report = await buildImportGraph(path.resolve(options.source));
+        console.log(renderImportTree(report));
+        process.exit(report.cycles.length > 0 ? 1 : 0);
+    }
+
+    // Run compilation pipeline
+    await runPipeline(source, options);
+}
+
+main().catch(err =>
+{
+    if (err instanceof Error)
+    {
+        console.error('Fatal error:', err.stack ?? err.message);
+    } else
+    {
+        console.error('Fatal error:', err);
+    }
+    process.exit(1);
+});

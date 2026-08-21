@@ -1,0 +1,221 @@
+import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
+import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
+import type { ParameterExpression } from '../../../../parser/expressions/parameter-expression.js';
+
+import type { TypeInferenceContext } from '../type-inference.js';
+import type { TypeInferenceAnalyzer } from '../type-inference.js';
+import { i32Type, voidType, type LLVMIRFunction, type LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import type { ClassAccessor, ClassMethod, ClassProperty, Statement } from '../../../../parser/statements/index.js';
+import { extendWalker, type PipelineRunResult } from '../../../../pipeline/types.js';
+import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
+import type { ClassDeclaration } from '../../../plugins/statements/class-declaration.js';
+import { augmentResults } from '../../../../pipeline/runner.js';
+import { undefinedType, type ClassType, type Type } from './_types.js';
+import { isAssignableTo } from './_type-match.js';
+
+export class TypeInferenceClassDeclarationPlugin
+    extends extendWalker<'inferType', TypeInferenceContext<any>, LocatedASTNode, Located & ClassDeclaration<Type<any>>, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, TypeInferenceAnalyzer<any>>('inferType',
+        function (expression: LocatedASTNode): expression is Located & ClassDeclaration<Type<any>>
+        {
+            return 'statementKind' in expression && expression.statementKind === 'class-declaration';
+        },
+
+        function (
+            classDecl: Located & ClassDeclaration<Type<any>>,
+            context: TypeInferenceContext<any>,
+            composer: TypeInferenceAnalyzer<any>
+        )
+        {
+            const self: ClassType<any> = {
+                kind: 'class',
+                constructors: [],
+                instanceType: {
+                    kind: 'object',
+                    callSignatures: [],
+                    indexSignature: undefined,
+                    properties: new Map()
+                },
+                interfaces: [],
+                name: classDecl.name,
+                staticType: {
+                    kind: 'object',
+                    callSignatures: [],
+                    indexSignature: undefined,
+                    properties: new Map()
+                },
+                superClass: undefined,
+                typeParams: []
+            }
+
+            context.registerVariable({
+                name: classDecl.name,
+                type: self,
+                mutable: false,
+                exported: classDecl.exported ?? false
+            });
+
+            for (const prop of classDecl.properties)
+            {
+                augmentResults(context, composer.inferType(prop as Located & ClassProperty<Type<any>>, context, composer))
+                const propType = prop.type!;
+                if (prop.static)
+                {
+                    if (self.staticType.kind === 'object')
+                        self.staticType.properties.set(prop.name, {
+                            optional: !!prop.initializer || isAssignableTo(propType, undefinedType),
+                            readonly: prop.readonly,
+                            type: propType
+                        });
+                    else
+                        throw new Error('NotImplemented')
+                }
+                else
+                    if (self.instanceType.kind === 'object')
+                        self.instanceType.properties.set(prop.name, {
+                            optional: !!prop.initializer || isAssignableTo(propType, undefinedType),
+                            readonly: prop.readonly,
+                            type: propType
+                        });
+                    else
+                        throw new Error('NotImplemented')
+            }
+
+            // ════════════════════════════════════════════════════════════
+            // PASS 1 — register every method/accessor SIGNATURE up front,
+            // before checking any body. This is what makes hoisting work:
+            // by the time ANY method body gets walked (pass 2, below),
+            // self.instanceType/staticType already lists every method and
+            // accessor on the class, regardless of source order — so
+            // `this.methodDeclaredLater()` resolves correctly.
+            //
+            // This only reads method.parameters[i].paramType.internalType
+            // and method.returnType?.internalType — the same fields the
+            // original code read directly in the signature object literal
+            // without a preceding per-method inferType call. That's the
+            // load-bearing assumption here: these are resolved by something
+            // independent of body-walking (a type-annotation-resolution
+            // step), not as a side effect of composer.inferType(method, …).
+            // If that's ever NOT true for some declaration (e.g. a method
+            // whose return type is only inferred from its body, with no
+            // explicit annotation), this signature will read as unresolved
+            // at this point and you'd need a placeholder/deferred type
+            // instead — flagging this rather than silently assuming it
+            // never happens.
+            // ════════════════════════════════════════════════════════════
+
+            for (const method of classDecl.methods)
+            {
+                const signature = {
+                    kind: 'function' as const,
+                    params: method.parameters.map(p => ({
+                        name: p.name,
+                        optional: p.optional ?? false,
+                        type: p.paramType,
+                        rest: p.rest ?? false
+                    })),
+                    returnType: method.returnType!,
+                    typeParams: method.generic ?? []
+                };
+
+                if (method.static)
+                    if (self.staticType.kind === 'object')
+                        self.staticType.properties.set(method.name, { optional: false, readonly: false, type: signature });
+                    else
+                        throw new Error('NotImplemented')
+                else
+                    if (self.instanceType.kind === 'object')
+                        self.instanceType.properties.set(method.name, { optional: false, readonly: false, type: signature });
+                    else
+                        throw new Error('NotImplemented')
+            }
+
+            // Same caveat as methods above: this assumes prop.type.internalType
+            // for an accessor is resolvable from its annotation alone. If your
+            // language allows an accessor's type to be OMITTED and inferred
+            // from the getter's return statement, that inference itself needs
+            // the body walked — which is exactly the chicken-and-egg problem
+            // hoisting is trying to avoid, and would need a different strategy
+            // (e.g. requiring explicit accessor types, at least for anything
+            // referenced by another member before its declaration).
+            for (const prop of classDecl.accessors)
+            {
+                const propType = prop.type!;
+                const readonly = !classDecl.accessors.some(a => !a.static && a.name === prop.name && a.kind === 'set');
+
+                if (prop.static)
+                    if (self.staticType.kind === 'object')
+                        self.staticType.properties.set(prop.name, { optional: isAssignableTo(propType, undefinedType), readonly, type: propType });
+                    else
+                        throw new Error('NotImplemented')
+                else
+                    if (self.instanceType.kind === 'object')
+                        self.instanceType.properties.set(prop.name, { optional: isAssignableTo(propType, undefinedType), readonly, type: propType });
+                    else
+                        throw new Error('NotImplemented')
+            }
+
+            // ════════════════════════════════════════════════════════════
+            // PASS 2 — now that every method/accessor signature is known,
+            // walk each body. `this.somethingDeclaredLater()` now resolves
+            // because self.instanceType/staticType was fully populated in
+            // pass 1, above, before any of this runs.
+            // ════════════════════════════════════════════════════════════
+
+            for (const method of classDecl.methods)
+            {
+                if (!method.static)
+                {
+                    context.enterScope(method);
+
+                    context.registerVariable({
+                        name: 'this',
+                        type: self,
+                        mutable: false,
+                        exported: false,
+                    });
+
+                    context.exitScope(method);
+                }
+                augmentResults(context, composer.inferType(method as Located & ClassMethod<Type<any>>, context, composer))
+            }
+
+            for (const prop of classDecl.accessors)
+            {
+                if (!prop.static)
+                {
+                    context.enterScope(prop.body);
+
+                    context.registerVariable({
+                        name: 'this',
+                        type: self,
+                        mutable: false,
+                        exported: false,
+                    });
+
+                    context.exitScope(prop.body);
+                }
+                augmentResults(context, composer.inferType(prop as Located & ClassAccessor<Type<any>>, context, composer))
+            }
+
+            if (classDecl.constructor)
+            {
+                context.enterScope(classDecl.constructor);
+
+                context.registerVariable({
+                    name: 'this',
+                    type: self,
+                    mutable: false,
+                    exported: false,
+                });
+                augmentResults(context, composer.inferType(classDecl.constructor as Located & ClassMethod<Type<any>>, context, composer))
+
+                context.exitScope(classDecl.constructor);
+
+                context.setType(classDecl.constructor, self);
+            }
+
+            return context;
+        })
+{
+
+}

@@ -1,0 +1,16 @@
+/**
+ * Strict Equal Operator Plugin
+ * Handles: a === b
+ * In this compiler without type coercion, === behaves identically to ==
+ */
+
+import { InfixPlugin } from '../../../parser/plugins/infix-plugin.js';
+
+export class StrictEqualParserPlugin extends InfixPlugin
+{
+    constructor()
+    {
+        super('===', 45, 'left', ['expressions']);
+    }
+
+}

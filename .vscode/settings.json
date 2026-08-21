@@ -1,0 +1,17 @@
+{
+    "chat.tools.terminal.autoApprove": {
+        "/^node --enable-source-maps --test/": {
+            "approve": true,
+            "matchCommandLine": true
+        },
+        "/^node dist/cli\\.js examples/hello-world\\.ts -o hello-world -r$/": {
+            "approve": true,
+            "matchCommandLine": true
+        },
+        "/^node --enable-source-maps dist/cli\\.js examples/hello-world\\.ts -o hello-world\\.ll$/": {
+            "approve": true,
+            "matchCommandLine": true
+        }
+    },
+    "js/ts.experimental.useTsgo": true
+}

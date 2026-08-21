@@ -1,0 +1,17 @@
+/**
+ * Bitwise NOT operator plugin (~).
+ */
+
+import { PrefixPlugin } from '../../../parser/plugins/prefix-plugin.js';
+import { Token } from '../../../parser/helpers/token.js';
+
+const operator = new Token('~');
+
+export class BitwiseNotOperatorPlugin extends PrefixPlugin
+{
+    constructor()
+    {
+        super(operator, 100);
+    }
+
+}

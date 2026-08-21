@@ -1,0 +1,62 @@
+/**
+ * Core Statements Extension
+ * 
+ * Provides core statement types:
+ * - Variable declarations (let, const, var)
+ * - Function declarations
+ * - Return statement
+ * - Assignment operator (=)
+ * - Expression statements (catch-all)
+ * - Brace block statements
+ */
+
+// Assignment operator
+// import { AssignmentOperatorPlugin } from '../compiler/plugins/operators/assignment.js';
+
+// Statement plugins
+import { VariableDeclarationPlugin } from '../compiler/plugins/statements/variable-declaration.js';
+import { FunctionDeclarationPlugin } from '../compiler/plugins/statements/function-declaration.js';
+import { ReturnStatementPlugin } from '../compiler/plugins/statements/return-statement.js';
+import { ExpressionStatementPlugin } from '../compiler/plugins/statements/expression-statement.js';
+import { BraceBlockStatementPlugin } from '../compiler/plugins/statements/block-statement.js';
+import type { Extension } from '../shared/extension-loader.js';
+import { AssignmentWalkerPlugin, BlockStatementWalkerPlugin, FunctionDeclarationWalkerPlugin, ReturnStatementWalkerPlugin, VariableDeclarationWalkerPlugin } from '../compiler/semantic/plugins/index.js';
+import type { NoPhaseSupport } from '../pipeline/types.js';
+import type { Located, LocatedASTNode } from '../shared/extensions.js';
+import type { ExpressionLite } from '../parser/expressions/expression.js';
+import { operatorPlugin } from '../shared/operator-registry.js';
+import type { AssignmentExpression } from '../parser/expressions/assignment-expression.js';
+import { ExpressionType } from '../parser/expressions/expression-type.js';
+
+/**
+ * Core statements extension - fundamental statement types.
+ */
+export const CoreStatementsExtension: Extension<any> = {
+    metadata: {
+        name: 'core-statements',
+        version: '1.0.0',
+        description: 'Core statements: variables, functions, return, assignment, blocks',
+    },
+    /**
+     * Return all core statement plugins.
+     */
+    plugins: [
+        // Assignment operator
+
+        // new AssignmentOperatorPlugin(),
+        // Core statements
+        new VariableDeclarationPlugin(),
+        new FunctionDeclarationPlugin(),
+        new ReturnStatementPlugin(),
+        new BraceBlockStatementPlugin(),
+        // ExpressionStatement should be last (catch-all)
+        new ExpressionStatementPlugin(),
+
+        new AssignmentWalkerPlugin(),
+        new VariableDeclarationWalkerPlugin(),
+        new FunctionDeclarationWalkerPlugin(),
+        new ReturnStatementWalkerPlugin(),
+        new BlockStatementWalkerPlugin(),
+
+    ]
+};

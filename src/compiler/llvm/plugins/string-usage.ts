@@ -1,0 +1,507 @@
+import { Expression, type ExpressionLite } from '../../../parser/expressions/expression.js';
+import { ExpressionType } from '../../../parser/expressions/expression-type.js';
+import { CallExpression } from '../../../parser/expressions/call-expression.js';
+import { ConstantExpression } from '../../../parser/expressions/constant-expression.js';
+import type { MemberExpression } from '../../../parser/expressions/member-expression.js';
+import type { BinaryExpression } from '../../../parser/expressions/binary-expression.js';
+import type { UnaryExpression } from '../../../parser/expressions/unary-expression.js';
+import type { TernaryExpression } from '../../../parser/expressions/ternary-expression.js';
+import type { AssignmentExpression } from '../../../parser/expressions/assignment-expression.js';
+import { ParameterExpression } from '../../../parser/expressions/parameter-expression.js';
+
+import { type TypeExpression } from '../../../parser/types.js';
+import type { BlockStatement, FunctionDeclaration, Program, Statement, VariableDeclaration } from '../../../parser/statements/index.js';
+import type { ClassDeclaration } from '../../plugins/statements/class-declaration.js';
+import { type ExtensionMetadata, type Located, type LocatedASTNode } from '../../../shared/extensions.js';
+import { type AnalysisResult } from '../../../shared/SemanticAnalyzer.js';
+import type { ExtensionLoader } from '../../../shared/extension-loader.js';
+import type { ImportDeclaration } from '../../plugins/statements/import-declaration.js';
+import { getStdlibImportMap, type StdlibAnalysisContext } from './stdlib-usage.js';
+import type { ISemanticContext } from '../../../shared/ISemanticContext.js';
+import type { LLVMIRType } from '../../../llvm-adapter/llvm-ir-ast.js';
+import { augmentResults, extendWalker, PhaseHolder, type NoPhaseSupport, type PhaseSupport, type PipelineContext } from '../../../pipeline/index.js';
+import { SemanticContext } from '../../../shared/SemanticContext.js';
+import type { TypeInferenceContext } from '../../semantic/plugins/type-inference.js';
+import { StringClassType, type Operator, type Type } from '../../semantic/plugins/type-inference/_types.js';
+import { ECMAScriptString } from '../../plugins/ecmascript-base/string.js';
+
+
+export interface LLVMStringUsageSummary
+{
+    usesStringType: boolean;
+    usesStringLiteralHelper: boolean;
+    usesStringToCStringHelper: boolean;
+}
+
+/**
+ * Context object that combines both the codegen context and the summary
+ */
+type StringAnalysisContext = ISemanticContext<LLVMIRType, 'llvm-string-usage'> & {
+    // codeGen: LLVMCodeGenContext,
+    stringUsage: LLVMStringUsageSummary;
+}
+
+
+
+export class LLVMStringUsageAnalyzer
+    extends PhaseHolder<LLVMIRType, 'llvm-string-usage', StringAnalysisContext, LocatedASTNode, LocatedASTNode, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, LLVMStringUsageAnalyzer>
+    implements
+    //  SemanticAnalyzer<LLVMIRType, StringAnalysisContext, LLVMStringUsageAnalyzer>,
+    // PhaseHolder<LLVMIRType, 'llvm-string-usage', StringAnalysisContext, LocatedASTNode, LocatedASTNode, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, LLVMStringUsageAnalyzer>
+    NoPhaseSupport<LocatedASTNode, LocatedASTNode, PipelineContext<any>, LocatedASTNode, Located & ExpressionLite>
+{
+    public readonly phaseRoot = 'llvm-string-usage';
+
+    constructor()
+    {
+        super('llvm-string-usage');
+    }
+
+    firstTimeInitialize(loader: ExtensionLoader<LLVMIRType>): void
+    {
+        super.firstTimeInitialize(loader);
+        this.pluginOverrideRegistry.registerPlugin(new StringUsageStatementWalkerPlugin());
+        this.pluginOverrideRegistry.registerPlugin(new StringUsageExpressionWalkerPlugin());
+        // this.pluginOverrideRegistry.registerPlugin(new StringUsageConstantWalkerPlugin());
+    }
+
+    createContext(context: PipelineContext<any>): StringAnalysisContext
+    {
+        return Object.assign(new SemanticContext<'llvm-string-usage', LLVMIRType>(context.currentPhase, context.executedPhases.inferType as TypeInferenceContext<LLVMIRType>, context.executedPhases), {
+            stringUsage: {
+                usesStringType: false,
+                usesStringLiteralHelper: false,
+                usesStringToCStringHelper: false,
+            }
+        });
+    }
+
+    readonly pluginTypes = ['walker', 'semantic'] as const;
+    readonly metadata: ExtensionMetadata = {
+        name: 'string-usage-analyzer',
+        version: '1.0.0',
+        description: 'Collects ECMAScript string usage for conditional helper emission'
+    };
+
+    readonly phase = 'llvm-string-usage';
+    readonly priority = 1; // Run after stdlib-usage (priority 4)
+
+    ['can_llvm-string-usage'](expression: LocatedASTNode, context: StringAnalysisContext, composer: LLVMStringUsageAnalyzer, previous?: Located & ExpressionLite): expression is Located & (Statement | ExpressionLite)
+    {
+        return this.can_walk(expression, context, composer ?? this, previous);
+    }
+
+    ['llvm-string-usage'](node: LocatedASTNode, context: StringAnalysisContext, composer: LLVMStringUsageAnalyzer, previous?: Located & ExpressionLite): AnalysisResult
+    {
+        if ('statementKind' in node && node.statementKind === 'program')
+        {
+            const summary: LLVMStringUsageSummary = {
+                usesStringType: false,
+                usesStringLiteralHelper: false,
+                usesStringToCStringHelper: false
+            };
+
+            context.stringUsage = summary;
+        }
+        super.walk(node, context, composer ?? this, previous);
+
+        if ('statementKind' in node && node.statementKind === 'program')
+            this.injectHelpersIfNeeded(node as Located & Program<Located & Statement>, context as StringAnalysisContext, context.stringUsage);
+
+        return context;
+    }
+
+    private injectHelpersIfNeeded(node: Located & Program<Located & Statement>, context: StringAnalysisContext, summary: LLVMStringUsageSummary): void
+    {
+        if (!summary.usesStringType && !summary.usesStringLiteralHelper && !summary.usesStringToCStringHelper)
+        {
+            return;
+        }
+
+        const alreadyDefinesStringClass = node.statements.some((statement) =>
+            statement.statementKind === 'class-declaration'
+            && (statement as Located & ClassDeclaration<any>).name === 'ECMAScriptString');
+        if (alreadyDefinesStringClass)
+        {
+            return;
+        }
+
+        const stringModulePath = import.meta.resolve('../../../../src/compiler/plugins/ecmascript-base/string.ts');
+        const alreadyImportsStringClass = node.statements.some((statement) =>
+        {
+            if (statement.statementKind !== 'import-declaration')
+            {
+                return false;
+            }
+
+            const importDecl = statement as Located & ImportDeclaration;
+            if (importDecl.from !== stringModulePath)
+            {
+                return false;
+            }
+
+            return importDecl.from == stringModulePath && importDecl.imports.some((spec) => spec.name === 'ECMAScriptString');
+        });
+        if (alreadyImportsStringClass)
+        {
+            return;
+        }
+
+        node.statements.unshift({
+            statementKind: 'import-declaration',
+            from: stringModulePath,
+            imports: [{ alias: '#ECMAScriptString', name: 'ECMAScriptString' }]
+        } as Located & ImportDeclaration);
+
+        // const contextWithHelper = context as { __ecmascriptStringHelperDeclared?: boolean };
+        // if (summary.usesStringLiteralHelper && !contextWithHelper.__ecmascriptStringHelperDeclared)
+        // {
+        //     declareStandardLibraryExternal(context.codeGen.module, 'std:libc', 'malloc');
+        //     declareStandardLibraryExternal(context.codeGen.module, 'std:libc', 'memcpy');
+
+        //     context.codeGen.module?.declareCustomFunction(
+        //         `define %class.string* @__ecmascript_string_literal(i8* %data, i32 %len) {\n` +
+        //         `entry:\n` +
+        //         `  %str_raw = call i8* @malloc(i32 16)\n` +
+        //         `  %str = bitcast i8* %str_raw to %class.string*\n` +
+        //         `  %buf = call i8* @malloc(i32 %len)\n` +
+        //         `  call i8* @memcpy(i8* %buf, i8* %data, i32 %len)\n` +
+        //         `  %buf_ptr = getelementptr %class.string, %class.string* %str, i32 0, i32 0\n` +
+        //         `  store i8* %buf, i8** %buf_ptr\n` +
+        //         `  %len_ptr = getelementptr %class.string, %class.string* %str, i32 0, i32 1\n` +
+        //         `  store i32 %len, i32* %len_ptr\n` +
+        //         `  ret %class.string* %str\n` +
+        //         `}`
+        //     );
+
+        //     contextWithHelper.__ecmascriptStringHelperDeclared = true;
+        // }
+
+        // contextWithFlags.__ecmascriptStringHelpersInjected = true;
+    }
+
+    public isStringInternalType(type: Type<LLVMIRType> | undefined): boolean
+    {
+        if (!type)
+        {
+            return false;
+        }
+
+        if (typeof type === 'object' && 'kind' in type)
+        {
+            if (type.kind === 'primitive' && type.name === 'string')
+                return true;
+            if (type.kind === 'literal' && type.parent.kind === 'primitive' && type.parent.name === 'string')
+                return true;
+        }
+
+        return false;
+    }
+
+    public markStringType(summary: LLVMStringUsageSummary): void
+    {
+        summary.usesStringType = true;
+    }
+
+    public markStringLiteral(summary: LLVMStringUsageSummary): void
+    {
+        summary.usesStringLiteralHelper = true;
+        summary.usesStringType = true;
+    }
+
+    public markStringToCString(summary: LLVMStringUsageSummary): void
+    {
+        summary.usesStringToCStringHelper = true;
+        summary.usesStringType = true;
+    }
+
+    // Override handlers to add string-specific logic
+
+    // Traversal hooks now live in override plugins registered in the constructor.
+}
+const i8PtrType: LLVMIRType = { kind: 'ptr', to: { kind: 'i8' } };
+
+class StringUsageStatementWalkerPlugin<TType>
+    implements PhaseSupport<'llvm-string-usage', StringAnalysisContext, LocatedASTNode, Located & Statement, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, LLVMStringUsageAnalyzer>
+{
+    readonly pluginTypes = ['walker'] as const;
+
+    ['can_llvm-string-usage'](expression: LocatedASTNode): expression is Located & Statement
+    {
+        return 'statementKind' in expression
+            && (expression.statementKind === 'variable-declaration'
+                || expression.statementKind === 'function-declaration'
+                || expression.statementKind === 'class-declaration');
+    }
+
+    ['llvm-string-usage'](statement: Located & Statement, context: StringAnalysisContext, composer: LLVMStringUsageAnalyzer): AnalysisResult
+    {
+        if (statement.statementKind === 'variable-declaration')
+        {
+            const decl = statement as Located & VariableDeclaration<any>;
+            const declaredType = decl.declaredType;
+            if (declaredType && composer.isStringInternalType(declaredType))
+            {
+                composer.markStringType(context.stringUsage);
+            }
+            const inferredType = decl.initializer ? context.getType(decl.initializer) : undefined;
+            if (inferredType && composer.isStringInternalType(inferredType))
+            {
+                composer.markStringType(context.stringUsage);
+            }
+            if (decl.initializer)
+            {
+                augmentResults(context, composer.walk(decl.initializer as Located & Expression, context, composer));
+            }
+            return context;
+        }
+
+        if (statement.statementKind === 'function-declaration')
+        {
+            const fn = statement as Located & FunctionDeclaration<any>;
+            if (fn.returnType && composer.isStringInternalType(fn.returnType))
+            {
+                composer.markStringType(context.stringUsage);
+            }
+            for (const param of fn.parameters)
+            {
+                if (composer.isStringInternalType(param.paramType))
+                {
+                    composer.markStringType(context.stringUsage);
+                }
+            }
+            for (const stmt in fn.body?.statements ?? [])
+            {
+                const newStmt = composer.walk(fn.body.statements[stmt] as Located & Statement, context, composer);
+                if (newStmt.output && newStmt.output !== fn.body.statements[stmt] as any)
+                {
+                    fn.body.statements[stmt] = newStmt.output as any;
+                }
+                augmentResults(context, newStmt);
+            }
+            return context;
+        }
+
+        if (statement.statementKind === 'class-declaration')
+        {
+            const cls = statement as Located & ClassDeclaration<any>;
+            for (const prop of cls.properties)
+            {
+                if (composer.isStringInternalType(prop.type?.internalType))
+                {
+                    composer.markStringType(context.stringUsage);
+                }
+            }
+            if (cls.constructor)
+            {
+                for (const param of cls.constructor.parameters)
+                {
+                    if (composer.isStringInternalType(param.paramType))
+                    {
+                        composer.markStringType(context.stringUsage);
+                    }
+                }
+                augmentResults(context, composer.walk(cls.constructor.body as Located & BlockStatement<any>, context, composer));
+            }
+            for (const method of cls.methods)
+            {
+                if (method.returnType && composer.isStringInternalType(method.returnType))
+                {
+                    composer.markStringType(context.stringUsage);
+                }
+                for (const param of method.parameters)
+                {
+                    if (composer.isStringInternalType(param.paramType))
+                    {
+                        composer.markStringType(context.stringUsage);
+                    }
+                }
+                augmentResults(context, composer.walk(method.body as Located & BlockStatement<any>, context, composer));
+            }
+        }
+        return context;
+    }
+}
+
+class StringUsageExpressionWalkerPlugin<TType>
+    extends extendWalker<'llvm-string-usage', StringAnalysisContext, LocatedASTNode, Located & ExpressionLite, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, LLVMStringUsageAnalyzer>('llvm-string-usage',
+        function (expression: LocatedASTNode): expression is Located & ExpressionLite
+        {
+            return 'type' in expression && [
+                ExpressionType.ConstantExpression,
+                ExpressionType.CallExpression,
+                ExpressionType.BinaryExpression,
+                ExpressionType.UnaryExpression,
+                ExpressionType.TernaryExpression,
+                ExpressionType.AssignmentExpression,
+                ExpressionType.MemberExpression,
+                ExpressionType.LambdaExpression,
+                ExpressionType.NewExpression,
+                'type-expression'
+            ].includes(expression.type);
+        },
+        function (expression: Located & ExpressionLite, context: StringAnalysisContext, composer: LLVMStringUsageAnalyzer): AnalysisResult
+        {
+            const exprType = context.getType(expression);
+            if (exprType && composer.isStringInternalType(exprType))
+            {
+                composer.markStringType(context.stringUsage);
+            }
+
+            if (expression.type === ExpressionType.ConstantExpression)
+            {
+                const constExpr = expression as Located & ConstantExpression<any>;
+                if (typeof constExpr.value === 'string')
+                {
+                    composer.markStringLiteral(context.stringUsage);
+                }
+            }
+
+            switch (expression.type)
+            {
+                case 'type-expression':
+                    {
+                        const e = expression as Located & TypeExpression<Type<unknown>>;
+                        if (e.internalType.kind === 'primitive' && e.internalType.name === 'string')
+                        {
+                            context.stringUsage.usesStringType = true;
+                        }
+                        context.pass(e);
+                    }
+                    break;
+                case ExpressionType.ConstantExpression:
+                    {
+                        const c = expression as Located & ConstantExpression<any>;
+                        if (c.value === ECMAScriptString)
+                        {
+                            const result = { type: ExpressionType.ParameterExpression, name: '#ECMAScriptString' } as ParameterExpression<any> & Located;
+                            (context.executedPhases.inferType as TypeInferenceContext<Type<LLVMIRType>>).setType(result, StringClassType);
+                            return context.pass(result);
+                        }
+                    }
+                    break;
+                case ExpressionType.CallExpression:
+                    {
+                        let callExpr = expression as Located & CallExpression<any, any>;
+                        if (callExpr.source)
+                        {
+                            const newSource = composer.walk(callExpr.source as ExpressionLite as Located & ExpressionLite, context, composer);
+                            augmentResults(context, newSource);
+                            if (newSource.output && newSource.output !== callExpr.source as any)
+                                callExpr.source = newSource.output as any;
+                        }
+                        augmentResults(context, composer.walk(callExpr.method as ExpressionLite as Located & ExpressionLite, context, composer));
+                        const importMap = getStdlibImportMap(context as unknown as StdlibAnalysisContext);
+                        const methodName = callExpr.method.type === 'const' ? callExpr.method.value : undefined;
+                        const importInfo = methodName ? importMap?.get(methodName) : undefined;
+
+                        for (let i = 0; i < callExpr.arguments.length; i++)
+                        {
+                            const arg = callExpr.arguments[i];
+                            if (!arg)
+                            {
+                                continue;
+                            }
+
+                            const paramType = importInfo?.params?.[i];
+                            const argType = context.getType(arg);
+
+                            //     if (paramType === 'i8*')
+                            //     {
+                            //         if (argType?.kind === 'ptr' && argType.to.kind === 'struct' && argType.to.name === 'class.string')
+                            //         {
+                            //             const ecmastring = new InstantiateExpression(new CallExpression(null as any, new ConstantExpression('ECMAScriptString'), [arg as StrictExpressions], false));
+
+                            //             const bufferAccess = new MemberExpressionNode(
+                            //                 ecmastring,
+                            //                 new ParameterExpression('buffer') as any,
+                            //                 false
+                            //             );
+                            //             context.setType(bufferAccess as any, i8PtrType);
+                            //             callExpr.arguments[i] = bufferAccess as any;
+                            //             composer.markStringToCString(context.stringUsage);
+                            //         }
+                            //         else if (argType?.kind === 'array' && argType.elementType.kind === 'i8')
+                            //         {
+
+                            //             const castExpr = new AsExpression(arg as any, {
+                            //                 kind: TypeKind.Pointer,
+                            //                 type: 'type-expression',
+                            //                 name: 'i8*',
+                            //                 internalType: i8PtrType
+                            //             });
+                            //             context.setType(castExpr as any, i8PtrType);
+                            //             callExpr.arguments[i] = castExpr as any;
+                            //         }
+                            //     }
+
+                            const newArg = composer.walk(arg as ExpressionLite as Located & ExpressionLite, context, composer);
+                            augmentResults(context, newArg);
+                            if (newArg.output && newArg.output !== arg as any)
+                                callExpr.arguments[i] = newArg.output as any;
+                        }
+
+                        return context.pass(callExpr);
+                    }
+                case ExpressionType.BinaryExpression:
+                    {
+                        const binaryExpr = expression as Located & BinaryExpression<Located & ExpressionLite> & { overloads?: Operator<any>[] };
+                        augmentResults(context, composer.walk(binaryExpr.left, context, composer));
+                        if (binaryExpr.overloads?.every(op => op.type === 'infix' && !op.commutative && op.params[1]?.parsingMode !== 'type'))
+                            augmentResults(context, composer.walk(binaryExpr.right, context, composer));
+                        break;
+                    }
+                case ExpressionType.UnaryExpression:
+                    {
+                        const unaryExpr = expression as Located & UnaryExpression;
+                        augmentResults(context, composer.walk(unaryExpr.operand as ExpressionLite as Located & ExpressionLite, context, composer));
+                        break;
+                    }
+                case ExpressionType.TernaryExpression:
+                    {
+                        const ternaryExpr = expression as Located & TernaryExpression;
+                        augmentResults(context, composer.walk(ternaryExpr.first as ExpressionLite as Located & ExpressionLite, context, composer));
+                        augmentResults(context, composer.walk(ternaryExpr.second as ExpressionLite as Located & ExpressionLite, context, composer));
+                        augmentResults(context, composer.walk(ternaryExpr.third as ExpressionLite as Located & ExpressionLite, context, composer));
+                        break;
+                    }
+                case ExpressionType.AssignmentExpression:
+                    {
+                        const assignExpr = expression as Located & AssignmentExpression<Expression>;
+                        augmentResults(context, composer.walk(assignExpr.left as ExpressionLite as Located & ExpressionLite, context, composer));
+                        augmentResults(context, composer.walk(assignExpr.right as ExpressionLite as Located & ExpressionLite, context, composer));
+                        break;
+                    }
+                case ExpressionType.MemberExpression:
+                    {
+                        const memberExpr = expression as Located & MemberExpression<any, any, any>;
+                        augmentResults(context, composer.walk(memberExpr.source as ExpressionLite as Located & ExpressionLite, context, composer));
+                        augmentResults(context, composer.walk(memberExpr.member as ExpressionLite as Located & ExpressionLite, context, composer));
+                        break;
+                    }
+                case ExpressionType.LambdaExpression:
+                    {
+                        const lambdaExpr = expression as any;
+                        if (lambdaExpr.body)
+                        {
+                            augmentResults(context, composer.walk(lambdaExpr.body as ExpressionLite as Located & ExpressionLite, context, composer));
+                        }
+                        break;
+                    }
+                case ExpressionType.NewExpression:
+                    {
+                        const newExpr = expression as any;
+                        for (const initExpr of newExpr.init ?? [])
+                        {
+                            augmentResults(context, composer.walk(initExpr as ExpressionLite as Located & ExpressionLite, context, composer));
+                        }
+                        break;
+                    }
+                default:
+                    break;
+            }
+
+            return context;
+        })
+{
+}

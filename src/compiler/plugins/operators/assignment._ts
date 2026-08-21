@@ -1,0 +1,82 @@
+/**
+ * Assignment Operator Plugin
+ * Handles: a = b
+ */
+
+import type { ExpressionLite } from '../../../parser/expressions/expression.js';
+import { AssignmentExpression } from '../../../parser/expressions/assignment-expression.js';
+import { asExpression, StringCursor, type Parser } from '../../../parser/parser.js';
+import { InfixPlugin } from '../../../parser/plugins/infix-plugin.js';
+import type { ParseContext, PipelineRunResult } from '../../../pipeline/types.js';
+import type { Located } from '../../../shared/extensions.js';
+
+export class AssignmentOperatorPlugin<TType> extends InfixPlugin<AssignmentExpression<ExpressionLite>, TType>
+{
+    constructor()
+    {
+        super('=', 1, 'right');
+    }
+
+    can_parse(source: StringCursor, context: ParseContext, parser: Parser<TType>, previous?: Located & ExpressionLite | undefined): boolean
+    {
+        if (!previous) return false; // Assignment operator must have a left operand
+        if (context.currentMode && !this.parserModes.includes(context.currentMode)) return false; // Check if operator is valid in current parser mode
+
+        source = source.freeze();
+        source.skipWhitespace();
+        if (this.operator.can_parse(source, /[\s\w]/))
+            return true;
+        const coumpoundOperator = source.freeze().exec(/([^=\s\w]{1,2})=/);
+        if (coumpoundOperator)
+        {
+            if (parser.can_parse(new StringCursor(coumpoundOperator[1] + ' '), context, parser, previous))
+                return true;
+        }
+
+        return false;
+    }
+
+    parse(source: StringCursor, context: ParseContext, parser: Parser<TType>, previous?: Located & ExpressionLite): PipelineRunResult<Located & AssignmentExpression<ExpressionLite>>
+    {
+        if (!previous)
+            return context.reportRecoverableError(`Assignment operator requires a left operand`, source.getPosition());
+
+        source.skipWhitespace();
+        const parsedOperator = this.operator.parse(source); // Consume the operator
+        if (!parsedOperator)
+        {
+            const coumpoundOperator = source.exec(/(.{1,2})=/);
+            if (coumpoundOperator)
+            {
+                const operatorPart = coumpoundOperator[1]!;
+                const coumpoundSource = new StringCursor(operatorPart + source.string.substring(source.offset));
+                const right = parser.parsePostFix(coumpoundSource, context, 0, previous);
+                source.offset += coumpoundSource.offset - operatorPart.length; // Move past the compound operator and '='
+                if (!right.success)
+                    return context;
+                return context.pass(Object.assign(new AssignmentExpression<ExpressionLite>(previous, right.output!), { loc: { start: previous.loc.end, end: source.getPosition() } }));
+            }
+            return context.reportRecoverableError(`Expected assignment operator`, source.getPosition());
+        }
+
+        source.skipWhitespace();
+
+        // For Pratt parsing: use the right binding power
+        // Left-associative: use same precedence (so same-level ops associate left)
+        // Right-associative: use precedence - 1 (so same-level ops associate right)
+        const rightBindingPower = this.associativity === 'right'
+            ? this.precedence - 1
+            : this.precedence;
+
+        // Call parseExpression for Pratt parsing with precedence
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const right = parser.parseWithPostfix<ExpressionLite>(source, context, rightBindingPower, asExpression);
+        if (previous === undefined || right === undefined)
+            return context.reportRecoverableError("Left expression is required for binary operator", source.getPosition());
+
+        if (!right.success)
+            return context;
+
+        return context.pass(Object.assign(new AssignmentExpression<ExpressionLite>(previous, right.output!), { loc: { start: previous.loc.end, end: source.getPosition() } }));
+    }
+}

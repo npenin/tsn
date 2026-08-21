@@ -1,0 +1,15 @@
+/**
+ * Greater Than Or Equal Operator Plugin
+ * Handles: a >= b
+ */
+
+import { InfixPlugin } from '../../../parser/plugins/infix-plugin.js';
+
+export class GreaterThanOrEqualOperatorPlugin extends InfixPlugin
+{
+    constructor()
+    {
+        super('>=', 50, 'left', ['expressions']);
+    }
+
+}

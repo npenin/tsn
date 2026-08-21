@@ -1,0 +1,15 @@
+/**
+ * Logical Or Operator Plugin
+ * Handles: a || b
+ */
+
+import { InfixPlugin } from '../../../parser/plugins/infix-plugin.js';
+
+export class LogicalOrOperatorPlugin extends InfixPlugin
+{
+    constructor()
+    {
+        super('||', 10, 'left', ['expressions']);
+    }
+
+}

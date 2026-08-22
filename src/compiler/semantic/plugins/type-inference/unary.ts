@@ -8,6 +8,7 @@ import { extendWalker } from '../../../../pipeline/types.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
 import type { FunctionType, Operator, Type } from './_types.js';
+import { applyFacts, invertFacts, type NarrowingFact } from './_narrowing.js';
 
 export class TypeInferenceUnaryExpressionWalkerPlugin
 
@@ -23,7 +24,8 @@ export class TypeInferenceUnaryExpressionWalkerPlugin
             walker
         )
         {
-            augmentResults(context, walker.inferType(expression.operand as LocatedASTNode, context, walker));
+            const operandResult = walker.inferType(expression.operand as LocatedASTNode, context, walker);
+            augmentResults(context, operandResult);
 
             if (!context.success)
                 return context;
@@ -32,6 +34,23 @@ export class TypeInferenceUnaryExpressionWalkerPlugin
 
             if (!operator)
                 return context.reportRecoverableError(`No operator could be found for ${expression.operator} ${JSON.stringify(context.getType(expression.operand))}`, expression.loc)
+
+            // Handle narrowing for unary operators (primarily `!`)
+            const operandFacts = context.takeUpcomingFact();
+            
+            if (operandFacts.length > 0 && expression.operator === '!')
+            {
+                // For `!`: invert all facts from the operand
+                const invertedFacts = invertFacts(operandFacts);
+                for (const fact of invertedFacts)
+                    context.addUpcomingFact(fact);
+            }
+            else
+            {
+                // For other unary operators, bubble up facts unchanged
+                for (const fact of operandFacts)
+                    context.addUpcomingFact(fact);
+            }
 
             if (operator.replace)
             {
@@ -44,13 +63,6 @@ export class TypeInferenceUnaryExpressionWalkerPlugin
             }
 
             context.setType(expression, operator.returnType ?? operator);
-
-            // if (expression.operator === '!')
-            // {
-            //     context.setType(expression, i1Type);
-            // }
-            // else //if (expression.operator === '-' || expression.operator === '+')
-            //     context.setType(expression, context.getType(expression.operand) ?? i32Type);
 
             return context;
         }

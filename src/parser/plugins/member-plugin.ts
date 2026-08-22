@@ -8,34 +8,31 @@ import type { Parser, StringCursor } from '../parser.js';
 import type { ExpressionLite } from '../expressions/expression.js';
 import { MemberExpression } from '../expressions/member-expression.js';
 import { Token } from '../helpers/token.js';
-import type { ParserPlugin } from '../../shared/parser-plugin.js';
+import type { PostfixPlugin } from '../../shared/parser-plugin.js';
 import { ConstantExpression } from '../expressions/constant-expression.js';
-import type { ParseContext } from '../../pipeline/types.js';
+import type { ParseContext, PipelineRunResult } from '../../pipeline/types.js';
 import type { Located } from '../../shared/extensions.js';
 
 
 const dot = new Token('.');
 
-export class MemberPlugin implements ParserPlugin<Located & MemberExpression<any, any, any>>
+export class MemberPlugin<TType> implements PostfixPlugin<MemberExpression<any, any, any>, TType>
 {
-    readonly pluginTypes = ['parser'] as const;
-    /** High precedence - member access binds tightly */
-    readonly precedence = 100;
+    readonly isPostfix = true;
 
-    readonly isPostfix = true
-
-    initializeParser(parser: Parser): void
+    initializeParser(parser: Parser<TType>): void
     {
         dot.registerKeyword(parser);
     }
 
-    can_parse(source: StringCursor, context: ParseContext, parser: Parser, previous?: ExpressionLite): boolean
+    can_parse(source: StringCursor, context: ParseContext, parser: Parser<TType>, previous?: ExpressionLite, minPrecedence?: number): boolean
     {
         // Only match in expression mode when we see `.`
+        // High precedence - member access binds tightly, so it beats any minPrecedence
         return context.currentMode === 'expressions' && previous !== undefined && dot.can_parse(source);
     }
 
-    parse(source: StringCursor, context: ParseContext, parser: Parser, previous?: Located & (ExpressionLite))
+    parse(source: StringCursor, context: ParseContext, parser: Parser<TType>, previous?: Located & ExpressionLite, minPrecedence?: number): PipelineRunResult<Located & MemberExpression<any, any, any>>
     {
         if (!previous)
         {

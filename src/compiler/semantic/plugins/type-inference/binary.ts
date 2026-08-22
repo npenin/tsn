@@ -9,7 +9,7 @@ import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
 import type { FunctionType, Operator, Type } from './_types.js';
 import type { TypeExpression } from '../../../../parser/types.js';
-import { narrowKeyOf } from '../../../plugins/serialize/index.js';
+import { narrowKeyOf, isNarrowableExpression } from '../../../plugins/serialize/index.js';
 import { applyFacts, type NarrowingFact } from './_narrowing.js';
 // import { MandatoryType } from '../../../plugins/ecmascript/mandatory-chaining.js';
 
@@ -77,8 +77,10 @@ export class TypeInferenceBinaryExpressionWalkerPlugin
                 let ownFact: NarrowingFact<Type<any>> | undefined;
                 if (inferredType.narrow)
                 {
-                    const leftKey = narrowKeyOf(expression.left);
-                    const rightKey = narrowKeyOf(expression.right);
+                    // Only narrow if both operands are narrowable (bare identifiers/constants)
+                    // Member chains are excluded per option (b) in design doc
+                    const leftKey = isNarrowableExpression(expression.left) ? narrowKeyOf(expression.left) : undefined;
+                    const rightKey = isNarrowableExpression(expression.right) ? narrowKeyOf(expression.right) : undefined;
                     ownFact = inferredType.narrow(context.getType(expression.left)!, context.getType(expression.right)!, leftKey, rightKey);
                 }
 

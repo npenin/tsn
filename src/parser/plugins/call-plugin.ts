@@ -8,12 +8,11 @@ import type { Parser, StringCursor } from '../parser.js';
 import type { ExpressionLite, StrictExpressions, TypedExpression } from '../expressions/expression.js';
 import { CallExpression } from '../expressions/call-expression.js';
 import { Token } from '../helpers/token.js';
-import { ConstantExpression } from '../expressions/constant-expression.js';
-import type { MemberExpression } from '../expressions/member-expression.js';
-import type { ParameterExpression } from '../expressions/parameter-expression.js';
 import type { PostfixPlugin } from '../../shared/parser-plugin.js';
-import type { ParseContext } from '../../pipeline/types.js';
+import type { ParseContext, PipelineRunResult } from '../../pipeline/types.js';
 import type { Located } from '../../shared/extensions.js';
+import { ExpressionType } from '../expressions/expression-type.js';
+import { ConstantExpression } from '../expressions/constant-expression.js';
 
 const openParen = new Token('(');
 const closeParen = new Token(')');
@@ -21,9 +20,7 @@ const comma = new Token(',');
 
 export class CallPlugin<TType> implements PostfixPlugin<CallExpression<any, any>, TType>
 {
-    readonly precedence = 100;
-
-    readonly isPostfix = true
+    readonly isPostfix = true;
 
     initializeParser(parser: Parser<TType>): void
     {
@@ -32,13 +29,14 @@ export class CallPlugin<TType> implements PostfixPlugin<CallExpression<any, any>
         comma.registerKeyword(parser);
     }
 
-    can_parse(source: StringCursor, context: ParseContext, parser: Parser<TType>, previous?: ExpressionLite): boolean
+    can_parse(source: StringCursor, context: ParseContext, parser: Parser<TType>, previous?: ExpressionLite, minPrecedence?: number): boolean
     {
         // Only match in expression mode when we see `(`
+        // High precedence - call binds tightly, so it beats any minPrecedence
         return context.currentMode === 'expressions' && (previous?.type == 'param' || previous?.type == 'member') && openParen.can_parse(source);
     }
 
-    parse(source: StringCursor, context: ParseContext, parser: Parser<TType>, previous?: ExpressionLite)
+    parse(source: StringCursor, context: ParseContext, parser: Parser<TType>, previous?: Located & ExpressionLite, minPrecedence?: number): PipelineRunResult<Located & CallExpression<any, any>>
     {
         if (!previous)
             return context.reportUnrecoverableError(`Function call requires a left operand`, source.getPosition());
@@ -61,14 +59,14 @@ export class CallPlugin<TType> implements PostfixPlugin<CallExpression<any, any>
             const end = source.getPosition();
             if (previous.type == 'member')
                 return context.pass(Object.assign(new CallExpression<any, any>(
-                    (previous as MemberExpression<any, any, any>).source,
-                    (previous as MemberExpression<any, any, any>).member,
+                    (previous as any).source,
+                    (previous as any).member,
                     args,
                     false
                 ), { loc: { start, end } }));
             return context.pass(Object.assign(new CallExpression<any, any>(
                 null as any,
-                previous as TypedExpression<any>,
+                previous as unknown as TypedExpression<any>,
                 args,
                 false
             ), { loc: { start, end } }));
@@ -105,8 +103,8 @@ export class CallPlugin<TType> implements PostfixPlugin<CallExpression<any, any>
 
         if (previous.type == 'member')
             return context.pass(Object.assign(new CallExpression<any, any>(
-                (previous as MemberExpression<any, any, any>).source,
-                (previous as MemberExpression<any, any, any>).member,
+                (previous as any).source,
+                (previous as any).member,
                 args,
                 false
             ), { loc: { start, end } }));
@@ -114,13 +112,13 @@ export class CallPlugin<TType> implements PostfixPlugin<CallExpression<any, any>
         if (previous.type == 'param')
             return context.pass(Object.assign(new CallExpression<any, any>(
                 null as any,
-                new ConstantExpression((previous as ParameterExpression<any>).name),
+                { type: ExpressionType.ConstantExpression, value: (previous as any).name, loc: previous.loc } as unknown as TypedExpression<any>,
                 args,
                 false
             ), { loc: { start, end } }));
         return context.pass(Object.assign(new CallExpression<any, any>(
             null as any,
-            previous as TypedExpression<any>,
+            previous as unknown as TypedExpression<any>,
             args,
             false
         ), { loc: { start, end } }));

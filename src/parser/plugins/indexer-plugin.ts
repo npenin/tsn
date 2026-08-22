@@ -17,17 +17,15 @@ const closeBracket = new Token(']');
 
 export class IndexerPlugin<TType> implements PostfixPlugin<ExpressionLite, TType>
 {
-    precedence: number = 100;
     readonly isPostfix = true;
 
-    readonly pluginTypes = ['parser'] as const;
     initializeParser(parser: Parser<TType>): void
     {
         openBracket.registerKeyword(parser);
         closeBracket.registerKeyword(parser);
     }
 
-    can_parse(source: StringCursor, context: ParseContext, parser: Parser<TType>, previous?: ExpressionLite): boolean
+    can_parse(source: StringCursor, context: ParseContext, parser: Parser<TType>, previous?: ExpressionLite, minPrecedence?: number): boolean
     {
         if (!previous)
             return false; // Indexer must have a left-hand expression
@@ -41,7 +39,7 @@ export class IndexerPlugin<TType> implements PostfixPlugin<ExpressionLite, TType
         return openBracket.can_parse(view);
     }
 
-    parse(source: StringCursor, context: ParseContext, parser: Parser<TType>, previous?: Located & ExpressionLite): PipelineRunResult<Located & (ExpressionLite)>
+    parse(source: StringCursor, context: ParseContext, parser: Parser<TType>, previous?: Located & ExpressionLite, minPrecedence?: number): PipelineRunResult<Located & (ExpressionLite)>
     {
         const start = source.getPosition();
 

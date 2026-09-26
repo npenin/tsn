@@ -11,6 +11,7 @@ import
     type PhaseWalkerPlugin,
     type PhaseSupport,
     PhaseHolder,
+    type PipelineDiagnostic,
 } from './types.js';
 import { ExtensionLoader } from '../shared/extension-loader.js';
 import type { StringCursor } from '../parser/parser.js';
@@ -23,8 +24,12 @@ export function augmentResults<T>(origin: PipelineRunResult<T>, augmented?: Pipe
     if (!augmented || augmented === origin)
         return origin;
     origin.success = origin.success && augmented.success;
-    origin.diagnostics.push(...augmented.diagnostics);
-
+    origin.canContinue = origin.canContinue && augmented.canContinue;
+    if (origin.diagnostics !== augmented.diagnostics)
+    {
+        const dedupe = new Set<PipelineDiagnostic>(origin.diagnostics);
+        origin.diagnostics = Array.from(dedupe.union(new Set(augmented.diagnostics)));
+    }
     return origin;
 }
 
@@ -73,7 +78,7 @@ export class PipelineRunner<TContextMap extends { [key in PhaseName]: PipelineCo
         for (const phase of phasePlan)
         {
             const phaseName = phase.name;
-            console.log('starting phase ' + phaseName)
+            console.log('starting phase ' + phaseName + ' on ' + this.options.source)
             context.currentPhase = phaseName as any;
             const phasePlugins = this.loader.getPlugins(phaseName);
 
@@ -97,7 +102,7 @@ export class PipelineRunner<TContextMap extends { [key in PhaseName]: PipelineCo
             else
                 phaseContext = new DefaultPipelineContext(phaseName, context.executedPhases);
 
-            if (phase.root instanceof PhaseHolder)
+            if ('initialize' in phase.root && typeof phase.root.initialize == 'function')
                 phase.root.initialize(this.loader);
 
             const result = phase.root[phaseName](currentArtifact, phaseContext, phase.root);
@@ -106,6 +111,9 @@ export class PipelineRunner<TContextMap extends { [key in PhaseName]: PipelineCo
 
             if (!phaseContext.success)
                 return context;
+
+            if ('finalize' in phase.root && typeof phase.root.finalize == 'function')
+                phase.root.finalize(context);
 
             context.executedPhases = { ...context.executedPhases, [phase.name]: phaseContext };
             currentArtifact = result.output ?? currentArtifact;

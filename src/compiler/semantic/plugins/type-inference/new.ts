@@ -30,6 +30,8 @@ export class TypeInferenceNewExpressionWalkerPlugin
             for (const initExpr of expression.init)
             {
                 augmentResults(context, walker.inferType(initExpr.source as ExpressionLite as LocatedASTNode, context, walker));
+                if (!context.success)
+                    return context;
             }
 
             if (expression.newType == '{')

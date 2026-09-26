@@ -9,6 +9,7 @@ import type { ExpressionLite } from '../expressions/expression.js';
 import { MemberExpression } from '../expressions/member-expression.js';
 import { Token } from '../helpers/token.js';
 import type { ParserPlugin } from '../../shared/parser-plugin.js';
+import { describeParsedNode } from '../../shared/parser-plugin.js';
 import { ConstantExpression } from '../expressions/constant-expression.js';
 import type { ParseContext } from '../../pipeline/types.js';
 import type { Located } from '../../shared/extensions.js';
@@ -32,7 +33,7 @@ export class MemberPlugin implements ParserPlugin<Located & MemberExpression<any
     can_parse(source: StringCursor, context: ParseContext, parser: Parser, previous?: ExpressionLite): boolean
     {
         // Only match in expression mode when we see `.`
-        return context.currentMode === 'expressions' && previous !== undefined && dot.can_parse(source);
+        return (context.currentMode === 'expressions' || context.currentMode === 'type') && previous !== undefined && dot.can_parse(source);
     }
 
     parse(source: StringCursor, context: ParseContext, parser: Parser, previous?: Located & (ExpressionLite))
@@ -49,7 +50,7 @@ export class MemberPlugin implements ParserPlugin<Located & MemberExpression<any
             return context.reportUnrecoverableError(`Expected '.'`, source.getPosition());
         }
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
 
         const memberStart = source.getPosition();
         // Read the member name
@@ -64,6 +65,11 @@ export class MemberPlugin implements ParserPlugin<Located & MemberExpression<any
 
         // Return a member expression
         return context.pass(Object.assign(new MemberExpression<any, any, any>(previous as any, memberExpr as any, false), { loc: { start, end: source.getPosition() } }));
+    }
+
+    describeMatch(source: StringCursor, context: ParseContext, parser: Parser, previous?: ExpressionLite): string
+    {
+        return `matched '${dot.value}' after ${describeParsedNode(previous)}: parses member access (${dot.value}name) in mode '${context.currentMode}'`;
     }
 
 }

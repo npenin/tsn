@@ -60,20 +60,20 @@ export class InterfaceDeclarationPlugin<TType> implements StatementParserPlugin<
 
     parse(source: StringCursor, context: ParseContext, parser: Parser<TType>)
     {
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
 
         const start = source.getPosition();
         if (!interfaceToken.parse(source))
             return context.reportRecoverableError(`Expected 'interface' keyword`, source.getPosition());
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
 
         // Parse interface name
         const name = parser.readIdentifier(source);
         if (!name)
             return context.reportRecoverableError(`Expected interface name`, source.getPosition());
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
 
         // Parse body
         if (!source.read('{'))
@@ -84,13 +84,13 @@ export class InterfaceDeclarationPlugin<TType> implements StatementParserPlugin<
 
         while (!source.eof && source.char !== '}')
         {
-            source.skipWhitespace();
+            source.skipWhitespaceAndComments();
 
             if (source.char === '}') break;
             const propsStart = source.getPosition();
             // Parse readonly modifier
             const readonly = source.read('readonly ');
-            if (readonly) source.skipWhitespace();
+            if (readonly) source.skipWhitespaceAndComments();
 
             // Parse member name
             const memberName = parser.readIdentifier(source);
@@ -98,11 +98,11 @@ export class InterfaceDeclarationPlugin<TType> implements StatementParserPlugin<
             {
                 return context.reportRecoverableError(`Expected member name`, source.getPosition());
             }
-            source.skipWhitespace();
+            source.skipWhitespaceAndComments();
 
             // Check for optional marker
             const optional = source.read('?');
-            if (optional) source.skipWhitespace();
+            if (optional) source.skipWhitespaceAndComments();
 
             // Parse colon
             if (!source.read(':'))
@@ -110,14 +110,14 @@ export class InterfaceDeclarationPlugin<TType> implements StatementParserPlugin<
                 return context.reportRecoverableError(`Expected ':' after member name`, source.getPosition());
             }
 
-            source.skipWhitespace();
+            source.skipWhitespaceAndComments();
 
             // Parse type
-            const type = parser.readType(source, context);
+            const type = parser.parseType(source, context);
             if (!type.success || !type.output)
                 return type;
 
-            source.skipWhitespace();
+            source.skipWhitespaceAndComments();
 
             // Check for method signature (function type)
             properties.push({
@@ -132,7 +132,7 @@ export class InterfaceDeclarationPlugin<TType> implements StatementParserPlugin<
             // Expect semicolon or comma
             source.exec(parser.endOfStatement) || alternativeEndOfPropertyStatement.parse(source);
 
-            source.skipWhitespace();
+            source.skipWhitespaceAndComments();
         }
 
         if (!source.read('}'))

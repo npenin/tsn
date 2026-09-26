@@ -19,30 +19,38 @@ export const ReadonlyToken = new Token('readonly');
 export const GetToken = new Token('get');
 export const SetToken = new Token('set');
 export const ConstructorToken = new Token('constructor');
+export const AbstractToken = new Token('abstract');
+export const AsyncToken = new Token('async');
+export const AwaitToken = new Token('await');
 
 /**
  * Initialize class member tokens with the parser.
  */
 export function initializeClassMemberTokens<TType>(parser: Parser<TType>): void
 {
-    PrivateToken.registerKeyword(parser);
-    ProtectedToken.registerKeyword(parser);
-    PublicToken.registerKeyword(parser);
-    StaticToken.registerKeyword(parser);
-    ReadonlyToken.registerKeyword(parser);
-    GetToken.registerKeyword(parser);
-    SetToken.registerKeyword(parser);
+    PrivateToken.registerKeyword(parser, true);
+    ProtectedToken.registerKeyword(parser, true);
+    PublicToken.registerKeyword(parser, true);
+    StaticToken.registerKeyword(parser, true);
+    ReadonlyToken.registerKeyword(parser, true);
+    GetToken.registerKeyword(parser, true);
+    SetToken.registerKeyword(parser, true);
     ConstructorToken.registerKeyword(parser);
+    AbstractToken.registerKeyword(parser);
+    AsyncToken.registerKeyword(parser, true);
+    AwaitToken.registerKeyword(parser);
 }
 
 /**
  * Result of parsing visibility modifiers.
  */
-export interface VisibilityModifiers
+export interface Modifiers
 {
-    visibility: 'public' | 'private' | 'protected';
-    isStatic: boolean;
-    isReadonly: boolean;
+    visibility: 'public' | 'private' | 'protected' | undefined;
+    isStatic: boolean | undefined;
+    isReadonly: boolean | undefined;
+    isAbstract: boolean | undefined;
+    isAsync: boolean | undefined;
 }
 
 /**
@@ -52,42 +60,60 @@ export interface VisibilityModifiers
  * @param source - The source cursor
  * @returns The parsed modifiers
  */
-export function parseVisibilityModifiers(source: StringCursor): VisibilityModifiers
+export function parseModifiers(source: StringCursor, options?: { visibility?: boolean }): Modifiers
 {
-    let visibility: 'public' | 'private' | 'protected' = 'public';
-    let isStatic = false;
-    let isReadonly = false;
+    let visibility: 'public' | 'private' | 'protected' | undefined = undefined;
+    let isStatic: boolean | undefined = undefined;
+    let isReadonly: boolean | undefined = undefined;
+    let isAbstract: boolean | undefined = undefined;
+    let isAsync: boolean | undefined = undefined;
 
-    // Try to parse visibility
-    if (PrivateToken.parse(source, /\s/))
+    if (options?.visibility)
     {
-        visibility = 'private';
-        source.skipWhitespace();
-    }
-    else if (ProtectedToken.parse(source, /\s/))
-    {
-        visibility = 'protected';
-        source.skipWhitespace();
-    }
-    else if (PublicToken.parse(source, /\s/))
-    {
-        visibility = 'public';
-        source.skipWhitespace();
+        // Try to parse visibility
+        if (PrivateToken.parse(source, /\s/))
+        {
+            visibility = 'private';
+            source.skipWhitespaceAndComments();
+        }
+        else if (ProtectedToken.parse(source, /\s/))
+        {
+            visibility = 'protected';
+            source.skipWhitespaceAndComments();
+        }
+        else if (PublicToken.parse(source, /\s/))
+        {
+            visibility = 'public';
+            source.skipWhitespaceAndComments();
+        }
+
+        if (AbstractToken.parse(source, /\s/))
+        {
+            isAbstract = true;
+            source.skipWhitespaceAndComments();
+        }
+
+        // Try to parse static
+        if (StaticToken.parse(source, /\s/))
+        {
+            isStatic = true;
+            source.skipWhitespaceAndComments();
+        }
     }
 
-    // Try to parse static
-    if (StaticToken.parse(source, /\s/))
+    if (AsyncToken.parse(source, /\s/))
     {
-        isStatic = true;
-        source.skipWhitespace();
+        isAsync = true;
+        source.skipWhitespaceAndComments();
+
     }
 
     // Try to parse readonly
     if (ReadonlyToken.parse(source, /\s/))
     {
         isReadonly = true;
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
     }
 
-    return { visibility, isStatic, isReadonly };
+    return { visibility, isStatic, isReadonly, isAbstract, isAsync };
 }

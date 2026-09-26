@@ -43,7 +43,7 @@ export class HomeCommandPlugin implements StatementPlugin<Located & HomeStatemen
     {
         const start = source.getPosition();
         token.parse(source);
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
         if (!parser.tryReadEndOfStatement(source, context))
             return context;
 
@@ -77,7 +77,7 @@ export class HomeCommandPlugin implements StatementPlugin<Located & HomeStatemen
         context.currentBlock?.instructions.push({
             kind: 'call',
             type: voidType,
-            func: { kind: 'var', name: 'turtle_home', type: { kind: 'function', returnType: voidType, params: [] } },
+            func: { kind: 'var', name: 'turtle_home', type: { kind: 'function', returnType: voidType, parameters: [] } },
             args: []
         });
         // !.emit('call void @turtle_home()');

@@ -3,16 +3,20 @@
  * Base interface for all statements.
  */
 
+import type { Modifiers } from "../../compiler/plugins/statements/class-member-utils.js";
+import type { Type, TypeParam } from "../../compiler/semantic/plugins/type-inference/_types.js";
 import type { Located } from "../../shared/extensions.js";
 import type { ExpressionLite } from "../expressions/expression.js";
+import type { NewExpression } from "../expressions/new-expression.js";
 import type { TypeExpression, SourceSpan } from "../types.js";
+import type { ClassAccessor, ClassMethod, ClassProperty } from "./class-member-types.js";
 export type { ClassProperty, ClassMethod, ClassAccessor } from "./class-member-types.js";
 
 /**
  * Base statement interface - all statements must support the visitor pattern.
  * Each statement has an accept method that takes a visitor and context for code generation.
  */
-export interface Statement
+export interface Statement extends Partial<Located>
 {
     readonly statementKind: string;
     // readonly span?: SourceSpan;
@@ -50,12 +54,18 @@ export interface IStatementVisitor<TOutput>
     visitFunctionDeclaration<TType>(stmt: FunctionDeclaration<TType>, context: any): TOutput;
 }
 
-export interface VariableDeclaration<TType> extends Statement
+export type VariableDeclarationTarget<TType> = string | NewExpression<TType>;
+
+export interface VariableDeclaration<TNative> extends Statement, VariableDeclarationNode<TNative>
 {
     readonly statementKind: 'variable-declaration';
-    readonly name: string;
+}
+export interface VariableDeclarationNode<TNative>
+{
+    readonly name: VariableDeclarationTarget<TNative>;
     readonly mutable: boolean;
-    readonly declaredType: TType | undefined;
+    readonly declaredType: Type<TNative> | undefined;
+    readonly optional: boolean
     initializer: (ExpressionLite) | undefined;
     readonly exported: boolean;
 }
@@ -71,6 +81,12 @@ export interface IfStatement extends Statement
 export interface WhileStatement extends Statement
 {
     readonly statementKind: 'while';
+    readonly condition: (ExpressionLite);
+    readonly body: (Statement);
+}
+export interface DoWhileStatement extends Statement
+{
+    readonly statementKind: 'do-while';
     readonly condition: (ExpressionLite);
     readonly body: (Statement);
 }
@@ -95,7 +111,7 @@ export interface ForInStatement extends Statement
 {
     readonly statementKind: 'for';
     readonly loopType: 'for-in';
-    readonly variable: string;
+    readonly variable: VariableDeclarationTarget<any>;
     object: (ExpressionLite);
     body: (Statement);
 }
@@ -107,7 +123,7 @@ export interface ForOfStatement extends Statement
 {
     readonly statementKind: 'for';
     readonly loopType: 'for-of';
-    readonly variable: string;
+    readonly variable: VariableDeclarationTarget<any>;
     iterable: (ExpressionLite);
     body: (Statement);
 }
@@ -128,7 +144,7 @@ export interface SwitchStatement extends Statement
 export interface SwitchCase
 {
     readonly pattern: ExpressionLite;
-    readonly body: Statement;
+    readonly body: Statement[];
 }
 
 export interface ReturnStatement extends Statement
@@ -161,32 +177,80 @@ export interface ExpressionStatement<TExpression extends ExpressionLite = Expres
     readonly expression: TExpression;
 }
 
-export interface FunctionDeclaration<TType> extends Statement
+export interface FunctionSignature<TNative> extends ExpressionLite
 {
-    readonly statementKind: 'function-declaration';
+    readonly type: 'function-declaration';
     readonly name: string;
-    readonly parameters: ParameterDeclaration<TType>[];
-    returnType?: TType | undefined;
-    readonly body: Located & BlockStatement;
-    readonly generic?: GenericParameter<TType>[] | undefined;
+    readonly parameters: ParameterDeclaration<TNative>[];
+    returnType?: Type<TNative> | undefined;
+    readonly generic?: TypeParam<TNative>[] | undefined;
+    readonly exported: boolean;
+    readonly isAsync: boolean;
+}
+
+export interface ConstructorSignature<TNative> extends Statement
+{
+    readonly statementKind: 'constructor-declaration';
+    readonly parameters: ParameterDeclaration<TNative>[];
+    returnType?: Type<TNative> | undefined;
+    readonly generic?: TypeParam<TNative>[] | undefined;
     readonly exported: boolean;
 }
 
-export interface ParameterDeclaration<TType> extends ExpressionLite
+export interface FunctionDeclaration<TNative> extends FunctionSignature<TNative>
 {
-    type: 'parameter-declaration';
-    readonly name: string;
-    readonly paramType: TType;
-    readonly mutable: boolean;
-    readonly optional?: boolean | undefined;
-    readonly rest?: boolean | undefined;
-    readonly defaultValue?: ExpressionLite | undefined;
+    readonly body: Located & BlockStatement;
 }
 
-export interface GenericParameter<TType>
+export interface ConstructorDeclaration<TNative> extends ConstructorSignature<TNative>
+{
+    readonly body: Located & BlockStatement;
+}
+
+
+export interface ClassDeclaration<TNative> extends Statement
+{
+    readonly statementKind: 'class-declaration';
+    readonly name: string;
+    readonly abstract: boolean;
+    readonly properties: ClassProperty<Type<TNative>>[];
+    readonly methods: (Located & ClassMethod<TNative>)[];
+    readonly accessors: (Located & ClassAccessor<Type<TNative>>)[];
+    readonly constructor: (Located & ClassMethod<TNative>) | undefined;
+    readonly exported?: boolean;
+    readonly types?: TypeParam<TNative>[] | undefined;
+    readonly extends?: ExpressionLite | undefined;
+    readonly implements?: Type<TNative>[] | undefined;
+}
+
+export interface InterfaceDeclaration<TNative> extends Statement
+{
+    readonly statementKind: 'interface-declaration';
+    readonly name: string;
+    readonly extends: Type<TNative>[];
+    readonly properties: PropertyDeclaration<Type<TNative>>[];
+    readonly methods: MethodSignature<TNative>[];
+    readonly types: TypeParam<TNative>[] | undefined;
+    readonly constructors: ConstructorSignature<TNative>[] | undefined;
+}
+
+export interface PropertyDeclaration<TType>
 {
     readonly name: string;
-    readonly constraints?: TypeExpression<TType>[];
+    type: TType;
+    readonly optional: boolean;
+    readonly readonly: boolean;
+}
+
+export interface MethodSignature<TNative> extends FunctionSignature<TNative>
+{
+}
+
+
+export interface ParameterDeclaration<TType> extends VariableDeclarationNode<TType>
+{
+    type: 'parameter-declaration';
+    readonly rest?: boolean | undefined;
 }
 
 /**

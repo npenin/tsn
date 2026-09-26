@@ -9,7 +9,7 @@ export type LLVMIRArrayType = { kind: 'array', elementType: LLVMIRType, count: n
 export type LLVMIRPointerType = { kind: 'ptr', to: LLVMIRType };
 export type LLVMIRCStringType = { kind: 'cstring' };
 export type LLVMIRVariadicType = { kind: 'vararg' };
-export type LLVMIRFunctionType = { kind: 'function', returnType: LLVMIRType, params: { name: string, type: LLVMIRType }[] };
+export type LLVMIRFunctionType = { kind: 'function', returnType: LLVMIRType, parameters: { name: string, type: LLVMIRType }[] };
 
 export const i32Type = { kind: 'i32' as const };
 export const i1Type = { kind: 'i1' as const };
@@ -28,7 +28,7 @@ export const u16Type = { kind: 'u16' as const };
 export const u128Type = { kind: 'u128' as const };
 
 export type LLVMIRType =
-    | typeof voidType
+    typeof voidType
     | typeof i1Type
     | typeof i8Type
     | typeof i16Type
@@ -93,7 +93,7 @@ export interface LLVMIRFunction
     kind: 'function';
     name: string;
     returnType: LLVMIRType;
-    params: LLVMIRParameter[];
+    parameters: LLVMIRParameter[];
     blocks: LLVMIRBasicBlock[];
     linkage?: 'external' | 'internal' | 'private';
 }
@@ -464,14 +464,13 @@ export function llvmToType(type: LLVMIRType): Type<LLVMIRType>
     {
         case "function":
             return {
-                kind: 'function', params: type.params.map((t, i) => ({
+                kind: 'function', parameters: type.parameters.map((t, i) => ({
                     name: 'name' in t && typeof t.name == 'string' && t.name || 'arg' + i,
                     type: llvmToType(t.type),
                     optional: false,
                     rest: false
                 })),
                 returnType: llvmToType(type.returnType),
-                typeParams: [],
             }
         case "void":
             return { kind: 'primitive', name: 'void' }
@@ -499,6 +498,7 @@ export function llvmToType(type: LLVMIRType): Type<LLVMIRType>
         case "array":
             return {
                 kind: 'generic',
+                name: 'Array',
                 base: {
                     kind: 'class',
                     constructors: [],
@@ -533,8 +533,8 @@ export function llvmToType(type: LLVMIRType): Type<LLVMIRType>
                     typeParams: [],
                     superClass: undefined,
                 },
-                args: [{
-                    kind: 'typeRef',
+                typeParams: [{
+                    kind: 'typeParam',
                     name: 'T'
                 }]
             }
@@ -611,6 +611,7 @@ export function typeToLLVM(type: Type<LLVMIRType>): LLVMIRType
                 case "never":
                     return voidType;
                 case "unknown":
+                case 'regex':
                 case "any":
                     return { kind: 'opaque' };
                 default: {
@@ -624,7 +625,7 @@ export function typeToLLVM(type: Type<LLVMIRType>): LLVMIRType
         case "function":
             return {
                 kind: 'function',
-                params: type.params.map(p => ({ name: p.name, type: typeToLLVM(p.type) })),
+                parameters: type.parameters.map(p => ({ name: p.name as string, type: typeToLLVM(p.type) })),
                 returnType: typeToLLVM(type.returnType)
             }
         case "literal":

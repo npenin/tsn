@@ -32,7 +32,7 @@ export class BreakStatementPlugin<TType> implements StatementParserPlugin<Locate
         const start = source.getPosition();
         _break.parse(source);
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
 
         if (!parser.tryReadEndOfStatement(source, context))
             return context;

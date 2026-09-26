@@ -4,26 +4,29 @@
  */
 
 
-import { asExpression, type Parser, type StringCursor } from '../../../parser/parser.js';
+import { asExpression, asFailure, type Parser, type StringCursor } from '../../../parser/parser.js';
 import type { ParseContext } from '../../../pipeline/types.js';
 import { Token } from '../../../parser/helpers/token.js';
 import type { StatementParserPlugin } from '../../../shared/statement-plugin.js';
-import type { VariableDeclaration } from '../../../parser/statements/index.js';
+import type { ExpressionStatement, Statement, VariableDeclaration, VariableDeclarationTarget } from '../../../parser/statements/index.js';
 import type { TypeExpression } from '../../../parser/types.js';
 import type { ExpressionLite } from '../../../parser/expressions/expression.js';
+import { NewExpression } from '../../../parser/expressions/new-expression.js';
 import type { Located } from '../../../shared/extensions.js';
 import type { Type } from '../../semantic/plugins/type-inference/_types.js';
+import { augmentResults, type PipelineRunResult } from '../../../pipeline/index.js';
+import type { BinaryExpression } from '../../../parser/expressions/binary-expression.js';
 
 const letToken = new Token('let');
-const constToken = new Token('const');
+export const constToken = new Token('const');
 const assignToken = new Token('=');
 const exportToken = new Token('export');
 
-export class VariableDeclarationPlugin<TType> implements StatementParserPlugin<VariableDeclaration<TType>, TType>
+export class VariableDeclarationPlugin<TNative> implements StatementParserPlugin<VariableDeclaration<TNative>, TNative>
 {
     readonly pluginTypes = ['parser'] as const;
 
-    initializeParser(parser: Parser<TType>): void
+    initializeParser(parser: Parser<TNative>): void
     {
         exportToken.registerKeyword(parser);
         letToken.registerKeyword(parser);
@@ -31,29 +34,99 @@ export class VariableDeclarationPlugin<TType> implements StatementParserPlugin<V
         assignToken.registerKeyword(parser);
     }
 
-    can_parse(source: StringCursor, context: ParseContext, parser: Parser<TType>, previous?: ExpressionLite): boolean
+    can_parse(source: StringCursor, context: ParseContext, parser: Parser<TNative>, previous?: ExpressionLite): boolean
     {
-        // if (context.currentMode !== 'statements') return false;
-        if (letToken.can_parse(source, /\s/) || constToken.can_parse(source, /\s/))
-            return true;
+        if (context.currentMode !== 'statements' && context.currentMode !== 'exports') return false;
+        return letToken.can_parse(source, /\s/) || constToken.can_parse(source, /\s/);
 
-        const frozen = source.freeze();
-        if (!exportToken.parse(frozen))
-            return false;
+        // const frozen = source.freeze();
+        // if (!exportToken.parse(frozen))
+        //     return false;
 
-        frozen.skipWhitespace();
+        // frozen.skipWhitespace();
 
-        return letToken.can_parse(frozen, /\s/) || constToken.can_parse(frozen, /\s/);
+        // return letToken.can_parse(frozen, /\s/) || constToken.can_parse(frozen, /\s/);
     }
 
-    parse(source: StringCursor, context: ParseContext, parser: Parser<TType>)
+    public static parse<TNative>(source: StringCursor, context: ParseContext, parser: Parser<TNative>): PipelineRunResult<{ optional: boolean, name: VariableDeclarationTarget<TNative>, declaredType: Type<TNative> | undefined, initializer: ExpressionLite | undefined }>
     {
-        source.skipWhitespace();
+
+        // Parse name
+        let name: VariableDeclarationTarget<TNative> = parser.readIdentifier(source) ?? '';
+        let initializer;
+        let optional: boolean = false;
+
+        if (!name)
+        {
+            const patternResult = parser.parseWithPostfix(source, context, 1);
+            augmentResults(context, patternResult);
+
+            if (!patternResult.success)
+                return context;
+
+            if (!patternResult.output)
+                return context.reportUnrecoverableError('expected an parsed expression');
+            if ('statementKind' in patternResult.output && patternResult.output.statementKind === 'expression')
+                patternResult.output = (patternResult.output as ExpressionStatement).expression;
+
+            if ((patternResult.output as ExpressionLite).type === 'binary')
+            {
+                const binExp = patternResult.output as unknown as BinaryExpression<ExpressionLite>;
+                if (binExp.operator == '=')
+                {
+                    if (binExp.left.type === 'new')
+                        name = binExp.left as NewExpression<any>;
+                    else
+                        return context.reportRecoverableError(`Expected variable name or destructuring pattern`, source.getPosition());
+                    initializer = binExp.right;
+                }
+            }
+            else if ((patternResult.output as ExpressionLite).type === 'new')
+                name = patternResult.output as unknown as NewExpression<any>;
+            else
+                return context.reportRecoverableError(`Expected variable name or destructuring pattern`, source.getPosition());
+            // name = patternResult.output;
+        }
+        else
+        {
+            source.skipWhitespaceAndComments();
+            optional = source.read('?');
+        }
+        source.skipWhitespaceAndComments();
+
+        // Optional type annotation
+        let declaredType: Type<TNative> | undefined;
+        if (source.read(':'))
+        {
+            source.skipWhitespaceAndComments();
+            const declaredTypeResult = parser.parseType(source, context);
+            if (!declaredTypeResult.success || !declaredTypeResult.output)
+                return asFailure(declaredTypeResult);
+            declaredType = declaredTypeResult.output;
+            source.skipWhitespaceAndComments();
+        }
+
+        // Optional initializer
+        if (assignToken.parse(source))
+        {
+            source.skipWhitespaceAndComments();
+            const initializerResult = asExpression(parser.parseExpression(source, context), context);
+            if (!initializerResult.success || !initializerResult.output)
+                return asFailure(initializerResult);
+            initializer = initializerResult.output;
+        }
+
+        return context.pass({ name, declaredType, initializer, optional });
+    }
+
+    parse(source: StringCursor, context: ParseContext, parser: Parser<TNative>, previous?: ExpressionLite | Statement)
+    {
+        source.skipWhitespaceAndComments();
 
 
         const start = source.getPosition();
 
-        const isExported = exportToken.parse(source);
+        const isExported = previous && 'statementKind' in previous && previous?.statementKind === 'export-declaration';
 
         const isConst = constToken.parse(source);
         if (!isConst && !letToken.parse(source))
@@ -61,47 +134,79 @@ export class VariableDeclarationPlugin<TType> implements StatementParserPlugin<V
             return context.reportRecoverableError(`Expected 'let' or 'const'`, source.getPosition());
         }
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
 
         // Check for 'mut'
         const mutable = !isConst && source.read('mut ');
-        if (mutable) source.skipWhitespace();
+        if (mutable) source.skipWhitespaceAndComments();
 
         // Parse name
-        const name = parser.readIdentifier(source);
-        if (!name)
-        {
-            return context.reportRecoverableError(`Expected variable name`, source.getPosition());
-        }
+        // let name: VariableDeclarationTarget<TNative> = parser.readIdentifier(source) ?? '';
+        // let initializer;
 
-        source.skipWhitespace();
+        // if (!name)
+        // {
+        //     const patternResult = parser.parseExpression(source, context);
+        //     augmentResults(context, patternResult);
 
-        // Optional type annotation
-        let declaredType: Type<TType> | undefined;
-        if (source.read(':'))
-        {
-            source.skipWhitespace();
-            const declaredTypeResult = parser.readType(source, context);
-            if (!declaredTypeResult.success || !declaredTypeResult.output)
-                return declaredTypeResult;
-            declaredType = declaredTypeResult.output;
-            source.skipWhitespace();
-        }
+        //     if (!patternResult.success)
+        //         return context;
 
-        // Optional initializer
-        let initializer;
-        if (assignToken.parse(source))
-        {
-            source.skipWhitespace();
-            const initializerResult = asExpression(parser.parseExpression(source, context), context);
-            if (!initializerResult.success || !initializerResult.output)
-                return initializerResult;
-            initializer = initializerResult.output;
-        }
+        //     if (!patternResult.output)
+        //         return context.reportUnrecoverableError('expected an parsed expression');
 
-        source.skipWhitespace();
-        if (!parser.tryReadEndOfStatement(source, context))
-            return context;
+        //     if (patternResult.output.type === 'binary')
+        //     {
+        //         const binExp = patternResult.output as unknown as BinaryExpression<ExpressionLite>;
+        //         if (binExp.operator == '=')
+        //         {
+        //             if (binExp.left.type === 'new')
+        //                 name = binExp.left as NewExpression<any>;
+        //             else
+        //                 return context.reportRecoverableError(`Expected variable name or destructuring pattern`, source.getPosition());
+        //             initializer = binExp.right;
+        //         }
+        //     }
+        //     else if (patternResult.output.type === 'new')
+        //         name = patternResult.output as unknown as NewExpression<any>;
+        //     else
+        //         return context.reportRecoverableError(`Expected variable name or destructuring pattern`, source.getPosition());
+        //     // name = patternResult.output;
+        // }
+
+        // source.skipWhitespaceAndComments();
+
+        // // Optional type annotation
+        // let declaredType: Type<TNative> | undefined;
+        // if (source.read(':'))
+        // {
+        //     source.skipWhitespaceAndComments();
+        //     const declaredTypeResult = parser.parseType(source, context);
+        //     if (!declaredTypeResult.success || !declaredTypeResult.output)
+        //         return declaredTypeResult;
+        //     declaredType = declaredTypeResult.output;
+        //     source.skipWhitespaceAndComments();
+        // }
+
+        // // Optional initializer
+        // if (assignToken.parse(source))
+        // {
+        //     source.skipWhitespaceAndComments();
+        //     const initializerResult = asExpression(parser.parseExpression(source, context), context);
+        //     if (!initializerResult.success || !initializerResult.output)
+        //         return initializerResult;
+        //     initializer = initializerResult.output;
+        // }
+
+        const decl = VariableDeclarationPlugin.parse(source, context, parser);
+        if (!decl.success)
+            return decl;
+        if (!decl.output)
+            return context.reportUnrecoverableError('No variable declaration could be parsed');
+
+        source.skipWhitespaceAndComments();
+        parser.tryReadEndOfStatement(source)
+        // return context;
 
         // // Register the variable in the current scope immediately during parsing
         // // This allows identifier expressions to look up the variable
@@ -121,13 +226,14 @@ export class VariableDeclarationPlugin<TType> implements StatementParserPlugin<V
         //     currentScope.variables.set(name, varInfo);
         // }
 
-        const statement: Located & VariableDeclaration<Type<TType>> = {
+        const statement: Located & VariableDeclaration<TNative> = {
             statementKind: 'variable-declaration',
-            name,
+            name: decl.output!.name,
             mutable,
+            optional: decl.output.optional,
             exported: !!isExported,
-            declaredType,
-            initializer,
+            declaredType: decl.output!.declaredType,
+            initializer: decl.output!.initializer,
             loc: { start, end: source.getPosition() }
         };
 

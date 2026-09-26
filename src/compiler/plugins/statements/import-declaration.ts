@@ -4,7 +4,7 @@
 
 
 import type { Parser, StringCursor } from '../../../parser/parser.js';
-import type { ParseContext } from '../../../pipeline/types.js';
+import type { ParseContext, PipelineRunResult } from '../../../pipeline/types.js';
 import { Token } from '../../../parser/helpers/token.js';
 
 import { asExpression, asFailure } from '../../../parser/parser.js';
@@ -38,7 +38,7 @@ export class ImportDeclarationPlugin<TType> implements StatementParserPlugin<Loc
 
     initializeParser(parser: Parser<TType>): void
     {
-        importToken.registerKeyword(parser);
+        importToken.registerKeyword(parser, true);
     }
 
     can_parse(source: StringCursor, context: ParseContext, parser: Parser<TType>, previous?: ExpressionLite): boolean
@@ -49,7 +49,7 @@ export class ImportDeclarationPlugin<TType> implements StatementParserPlugin<Loc
 
     parse(source: StringCursor, context: ParseContext, parser: Parser<TType>)
     {
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
 
         const start = source.getPosition();
         if (!importToken.parse(source))
@@ -57,112 +57,236 @@ export class ImportDeclarationPlugin<TType> implements StatementParserPlugin<Loc
             return context.reportRecoverableError(`Expected 'import' keyword`, source.getPosition());
         }
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
 
-        const imports: ImportSpecifier[] = [];
         let typeOnly = false;
 
         if (typeToken.parse(source))
         {
             typeOnly = true;
-            source.skipWhitespace();
+            source.skipWhitespaceAndComments();
         }
 
-        // Parse import specifiers
-        if (source.read('{'))
-        {
-            // Named imports: import { foo, bar as baz } from 'module'
-            source.skipWhitespace();
+        const imports = ImportDeclarationPlugin.parseModuleSpecifier(source, context, parser, { typeOnly, fromRequired: true, starRequiresAlias: true });
 
-            while (!source.eof && source.char !== '}')
-            {
-                source.skipWhitespace();
-
-                if (!typeOnly)
-                {
-                    if (typeToken.parse(source))
-                    {
-                        typeOnly = true;
-                        source.skipWhitespace();
-                    }
-                }
-                const name = parser.readIdentifier(source);
-                if (!name)
-                {
-                    return context.reportRecoverableError(`Expected import name`, source.getPosition());
-                }
-
-                source.skipWhitespace();
-
-                let alias: string | undefined;
-                if (source.read(' as '))
-                {
-                    source.skipWhitespace();
-
-                    const alias = parser.readIdentifier(source);
-                    if (!alias)
-                    {
-                        return context.reportRecoverableError(`Expected alias name`, source.getPosition());
-                    }
-                    source.skipWhitespace();
-                }
-
-                imports.push({ name, alias, typeOnly });
-
-                if (source.char === ',')
-                {
-                    source.offset++;
-                    source.skipWhitespace();
-                }
-            }
-
-            if (!source.read('}'))
-            {
-                return context.reportRecoverableError(`Expected '}' after imports`, source.getPosition());
-            }
-
-            source.skipWhitespace();
-        }
-        else
-        {
-            // Default import: import foo from 'module'
-            const name = parser.readIdentifier(source);
-            if (!name)
-            {
-                return context.reportRecoverableError(`Expected import name`, source.getPosition());
-            }
-
-            imports.push({ name, alias: undefined, typeOnly });
-            source.skipWhitespace();
-        }
-
-        // Parse 'from' clause
-        if (!source.read('from '))
-        {
-            return context.reportRecoverableError(`Expected 'from' keyword`, source.getPosition());
-        }
-
-        source.skipWhitespace();
-
-        const fromExp = asExpression(parser.parseExpression(source, context), context);
-        if (!fromExp.success || !fromExp.output)
-            return fromExp;
-
-        if (fromExp.output.type != ExpressionType.ConstantExpression || typeof (fromExp.output as Located & ConstantExpression<any>)?.value !== 'string')
-        {
-            return context.reportRecoverableError(`Expected string literal for module path`, source.getPosition());
-        }
-
-        // Optional semicolon
-        parser.tryReadEndOfStatement(source);
+        if (!imports.success)
+            return asFailure(imports);
 
         const statement: Located & ImportDeclaration = {
             statementKind: 'import-declaration',
-            imports,
-            from: (fromExp.output as Located & ConstantExpression<string>).value,
+            ...imports.output!,
             loc: { start, end: source.getPosition() }
         };
 
         return context.pass(statement);
+    }
+
+    public static parseModuleSpecifier<TType>(
+        source: StringCursor,
+        context: ParseContext,
+        parser: Parser<TType>,
+        { typeOnly, fromRequired }: { typeOnly: boolean, fromRequired: true, starRequiresAlias: boolean }
+    ): PipelineRunResult<{ imports: ImportSpecifier[], from: string }>
+    public static parseModuleSpecifier<TType>(
+        source: StringCursor,
+        context: ParseContext,
+        parser: Parser<TType>,
+        { typeOnly, fromRequired }: { typeOnly: boolean, fromRequired: boolean, starRequiresAlias: boolean }
+    ): PipelineRunResult<{ imports: ImportSpecifier[], from?: string }>
+    public static parseModuleSpecifier<TType>(
+        source: StringCursor,
+        context: ParseContext,
+        parser: Parser<TType>,
+        { typeOnly, fromRequired, starRequiresAlias }: { typeOnly: boolean, fromRequired: boolean, starRequiresAlias: boolean }
+    ): PipelineRunResult<{ imports: ImportSpecifier[], from?: string }>
+    {
+        const imports: ImportSpecifier[] = [];
+
+        let hasNamed = false;
+        let hasNamespace = false;
+        let hasDefault = false;
+        let specifierCount = 0;
+
+        source.skipWhitespaceAndComments();
+
+        while (true)
+        {
+            if (specifierCount > 0)
+            {
+                // Between specifiers we require a comma. If there isn't one,
+                // we're done with the specifier list (whatever comes next is
+                // either 'from' or an error handled below).
+                const beforeComma = source.offset;
+                source.skipWhitespaceAndComments();
+                if (!source.read(','))
+                {
+                    source.offset = beforeComma;
+                    break;
+                }
+                source.skipWhitespaceAndComments();
+            }
+
+            if (source.read('{'))
+            {
+                // Named imports: { foo, bar as baz }
+                if (hasNamed)
+                {
+                    return context.reportRecoverableError(`Duplicate named import clause`, source.getPosition());
+                }
+
+                // source.offset++;
+                source.skipWhitespaceAndComments();
+
+                while (!source.eof && source.char !== '}')
+                {
+                    source.skipWhitespaceAndComments();
+
+                    let specifierTypeOnly = typeOnly;
+                    if (!specifierTypeOnly)
+                    {
+                        if (typeToken.parse(source))
+                        {
+                            specifierTypeOnly = true;
+                            source.skipWhitespaceAndComments();
+                        }
+                    }
+
+                    const name = parser.readIdentifier(source);
+                    if (!name)
+                    {
+                        return context.reportRecoverableError(`Expected import name`, source.getPosition());
+                    }
+
+                    source.skipWhitespaceAndComments();
+
+                    let alias: string | undefined;
+                    if (source.read(' as '))
+                    {
+                        source.skipWhitespaceAndComments();
+
+                        alias = parser.readIdentifier(source);
+                        if (!alias)
+                        {
+                            return context.reportRecoverableError(`Expected alias name`, source.getPosition());
+                        }
+                        source.skipWhitespaceAndComments();
+                    }
+
+                    imports.push({ name, alias, typeOnly: specifierTypeOnly });
+
+                    if (source.char === ',')
+                    {
+                        source.offset++;
+                        source.skipWhitespaceAndComments();
+                    }
+                }
+
+                if (!source.read('}'))
+                {
+                    return context.reportRecoverableError(`Expected '}' after imports`, source.getPosition());
+                }
+
+                source.skipWhitespaceAndComments();
+                hasNamed = true;
+            }
+            else if (source.char === '*')
+            {
+                // Namespace import: * as ns
+                if (hasNamespace)
+                {
+                    return context.reportRecoverableError(`Duplicate namespace import`, source.getPosition());
+                }
+
+                source.offset++;
+                source.skipWhitespaceAndComments();
+
+                const readAs = source.read('as');
+
+                source.skipWhitespaceAndComments();
+
+                if (!readAs && starRequiresAlias)
+                {
+                    return context.reportRecoverableError(`Expected 'as' after '*' in namespace import`, source.getPosition());
+                }
+
+                let alias: string | undefined;
+                if (readAs)
+                {
+                    source.skipWhitespaceAndComments();
+
+                    alias = parser.parseNonKeyword(source, { allowTrailingWhiteSpace: true, onlyReserved: true });
+                    if (!alias)
+                    {
+                        return context.reportRecoverableError(`Expected alias name`, source.getPosition());
+                    }
+                }
+
+                imports.push({ name: '*', alias, typeOnly });
+                source.skipWhitespaceAndComments();
+                hasNamespace = true;
+            }
+            else
+            {
+                // Default import: foo
+                const beforeDefault = source.offset;
+                const name = parser.readIdentifier(source);
+                if (!name)
+                {
+                    source.offset = beforeDefault;
+
+                    if (specifierCount === 0)
+                    {
+                        // No specifiers at all (e.g. a side-effect-only import);
+                        // let the 'from' handling below decide what's valid.
+                        break;
+                    }
+
+                    return context.reportRecoverableError(`Expected import specifier after ','`, source.getPosition());
+                }
+
+                if (hasDefault)
+                {
+                    return context.reportRecoverableError(`Duplicate default import`, source.getPosition());
+                }
+
+                imports.push({ name, alias: undefined, typeOnly });
+                source.skipWhitespaceAndComments();
+                hasDefault = true;
+            }
+
+            specifierCount++;
+        }
+
+        const readFrom = !!source.read('from ');
+        // Parse 'from' clause
+        if (!readFrom && fromRequired)
+        {
+            return context.reportRecoverableError(`Expected 'from' keyword`, source.getPosition());
+        }
+        if (readFrom)
+        {
+            source.skipWhitespaceAndComments();
+
+            const fromExp = asExpression(parser.parseExpression(source, context), context);
+            if (!fromExp.success || !fromExp.output)
+                return asFailure(fromExp);
+
+            if (fromExp.output.type != ExpressionType.ConstantExpression || typeof (fromExp.output as Located & ConstantExpression<any>)?.value !== 'string')
+            {
+                return context.reportRecoverableError(`Expected string literal for module path`, source.getPosition());
+            }
+
+            // Optional semicolon
+            parser.tryReadEndOfStatement(source);
+
+            return context.pass({
+                imports,
+                from: (fromExp.output as Located & ConstantExpression<string>).value,
+            });
+        }
+
+        return context.pass({
+            imports,
+        });
     }
 }

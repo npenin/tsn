@@ -14,31 +14,42 @@ import type { LLVMCodeGenContext } from '../codeGenContext.js';
 type FuncDef = Omit<LLVMIRFunction, 'kind' | 'blocks'> & { isGlobal?: boolean };
 
 export const StandardLibraries = {
+    'node:path': {},
+    'fs': {},
+    'node:url': {
+        fileURLToPath: { returnType: { kind: 'cstring' }, parameters: [{ name: 'url', type: { kind: 'cstring' } }], name: 'fileURLToPath' },
+        pathTofileURL: { returnType: { kind: 'cstring' }, parameters: [{ name: 'path', type: { kind: 'cstring' } }], name: 'pathTofileURL' },
+    },
+    'node:fs': {
+        readFileSync: { returnType: { kind: 'cstring' }, parameters: [{ name: 'path', type: { kind: 'cstring' } }], name: 'readFileSync' },
+    },
+    'node:fs/promises': {
+    },
     'std:libc': {
         // Console I/O
-        printf: { returnType: { kind: 'i32' }, params: [{ name: 'format', type: { kind: 'cstring' } }, { name: '...', type: { kind: 'vararg' } }], name: 'printf' },
-        fprintf: { returnType: { kind: 'i32' }, params: [{ name: 'stream', type: { kind: 'cstring' } }, { name: 'format', type: { kind: 'cstring' } }, { name: '...', type: { kind: 'vararg' } }], name: 'fprintf' },
-        puts: { returnType: { kind: 'i32' }, params: [{ name: 's', type: { kind: 'cstring' } }], name: 'puts' },
-        putchar: { returnType: { kind: 'i32' }, params: [{ name: 'c', type: { kind: 'i32' } }], name: 'putchar' },
+        printf: { returnType: { kind: 'i32' }, parameters: [{ name: 'format', type: { kind: 'cstring' } }, { name: '...', type: { kind: 'vararg' } }], name: 'printf' },
+        fprintf: { returnType: { kind: 'i32' }, parameters: [{ name: 'stream', type: { kind: 'cstring' } }, { name: 'format', type: { kind: 'cstring' } }, { name: '...', type: { kind: 'vararg' } }], name: 'fprintf' },
+        puts: { returnType: { kind: 'i32' }, parameters: [{ name: 's', type: { kind: 'cstring' } }], name: 'puts' },
+        putchar: { returnType: { kind: 'i32' }, parameters: [{ name: 'c', type: { kind: 'i32' } }], name: 'putchar' },
 
         // File I/O
         // FILE I/O
         fopen: {
             returnType: { kind: 'ptr', to: { kind: 'i8' } },           // FILE* — opaque
-            params: [{ name: 'filename', type: { kind: 'cstring' } },   // ← was ptr to i8
+            parameters: [{ name: 'filename', type: { kind: 'cstring' } },   // ← was ptr to i8
             { name: 'mode', type: { kind: 'cstring' } }],  // ← was ptr to i8
             name: 'fopen'
         },
 
         fclose: {
             returnType: { kind: 'i32' },
-            params: [{ name: 'stream', type: { kind: 'ptr', to: { kind: 'i8' } } }],  // FILE* — opaque
+            parameters: [{ name: 'stream', type: { kind: 'ptr', to: { kind: 'i8' } } }],  // FILE* — opaque
             name: 'fclose'
         },
 
         fread: {
             returnType: { kind: 'i32' },
-            params: [{ name: 'ptr', type: { kind: 'ptr', to: { kind: 'i8' } } },   // raw buffer
+            parameters: [{ name: 'ptr', type: { kind: 'ptr', to: { kind: 'i8' } } },   // raw buffer
             { name: 'size', type: { kind: 'i32' } },
             { name: 'count', type: { kind: 'i32' } },
             { name: 'stream', type: { kind: 'ptr', to: { kind: 'i8' } } }],  // FILE*
@@ -47,7 +58,7 @@ export const StandardLibraries = {
 
         fwrite: {
             returnType: { kind: 'i32' },
-            params: [{ name: 'ptr', type: { kind: 'ptr', to: { kind: 'i8' } } },   // raw buffer
+            parameters: [{ name: 'ptr', type: { kind: 'ptr', to: { kind: 'i8' } } },   // raw buffer
             { name: 'size', type: { kind: 'i32' } },
             { name: 'count', type: { kind: 'i32' } },
             { name: 'stream', type: { kind: 'ptr', to: { kind: 'i8' } } }],  // FILE*
@@ -56,20 +67,20 @@ export const StandardLibraries = {
 
         fgetc: {
             returnType: { kind: 'i32' },
-            params: [{ name: 'stream', type: { kind: 'ptr', to: { kind: 'i8' } } }],  // FILE*
+            parameters: [{ name: 'stream', type: { kind: 'ptr', to: { kind: 'i8' } } }],  // FILE*
             name: 'fgetc'
         },
 
         fputc: {
             returnType: { kind: 'i32' },
-            params: [{ name: 'c', type: { kind: 'i32' } },
+            parameters: [{ name: 'c', type: { kind: 'i32' } },
             { name: 'stream', type: { kind: 'ptr', to: { kind: 'i8' } } }],  // FILE*
             name: 'fputc'
         },
 
         fgets: {
             returnType: { kind: 'ptr', to: { kind: 'i8' } },           // writable buffer returned
-            params: [{ name: 's', type: { kind: 'ptr', to: { kind: 'i8' } } },   // writable buffer dest
+            parameters: [{ name: 's', type: { kind: 'ptr', to: { kind: 'i8' } } },   // writable buffer dest
             { name: 'n', type: { kind: 'i32' } },
             { name: 'stream', type: { kind: 'ptr', to: { kind: 'i8' } } }],  // FILE*
             name: 'fgets'
@@ -77,58 +88,58 @@ export const StandardLibraries = {
 
         fputs: {
             returnType: { kind: 'i32' },
-            params: [{ name: 's', type: { kind: 'cstring' } },                   // ← was ptr to i8
+            parameters: [{ name: 's', type: { kind: 'cstring' } },                   // ← was ptr to i8
             { name: 'stream', type: { kind: 'ptr', to: { kind: 'i8' } } }],  // FILE*
             name: 'fputs'
         },
 
         // Standard streams
-        stdin: { returnType: { kind: 'ptr', to: { kind: 'i8' } }, params: [], name: 'stdin', isGlobal: true },
-        stdout: { returnType: { kind: 'ptr', to: { kind: 'i8' } }, params: [], name: 'stdout', isGlobal: true },
-        stderr: { returnType: { kind: 'ptr', to: { kind: 'i8' } }, params: [], name: 'stderr', isGlobal: true },
+        stdin: { returnType: { kind: 'ptr', to: { kind: 'i8' } }, parameters: [], name: 'stdin', isGlobal: true },
+        stdout: { returnType: { kind: 'ptr', to: { kind: 'i8' } }, parameters: [], name: 'stdout', isGlobal: true },
+        stderr: { returnType: { kind: 'ptr', to: { kind: 'i8' } }, parameters: [], name: 'stderr', isGlobal: true },
 
         // String Input
-        getchar: { returnType: { kind: 'i32' }, params: [], name: 'getchar' },
+        getchar: { returnType: { kind: 'i32' }, parameters: [], name: 'getchar' },
 
         scanf: {
             returnType: { kind: 'i32' },
-            params: [{ name: 'format', type: { kind: 'cstring' } },     // ← was ptr to i8
+            parameters: [{ name: 'format', type: { kind: 'cstring' } },     // ← was ptr to i8
             { name: '...', type: { kind: 'vararg' } }],
             name: 'scanf'
         },
 
         gets: {
             returnType: { kind: 'ptr', to: { kind: 'i8' } },           // writable buffer returned
-            params: [{ name: 's', type: { kind: 'ptr', to: { kind: 'i8' } } }],       // writable buffer dest
+            parameters: [{ name: 's', type: { kind: 'ptr', to: { kind: 'i8' } } }],       // writable buffer dest
             name: 'gets'
         },
 
         // Memory Management — all opaque pointers, no cstring
         malloc: {
             returnType: { kind: 'ptr', to: { kind: 'i8' } },
-            params: [{ name: 'size', type: { kind: 'i32' } }], name: 'malloc'
+            parameters: [{ name: 'size', type: { kind: 'i32' } }], name: 'malloc'
         },
 
         calloc: {
             returnType: { kind: 'ptr', to: { kind: 'i8' } },
-            params: [{ name: 'count', type: { kind: 'i32' } },
+            parameters: [{ name: 'count', type: { kind: 'i32' } },
             { name: 'size', type: { kind: 'i32' } }], name: 'calloc'
         },
 
         realloc: {
             returnType: { kind: 'ptr', to: { kind: 'i8' } },
-            params: [{ name: 'ptr', type: { kind: 'ptr', to: { kind: 'i8' } } },
+            parameters: [{ name: 'ptr', type: { kind: 'ptr', to: { kind: 'i8' } } },
             { name: 'size', type: { kind: 'i32' } }], name: 'realloc'
         },
 
         free: {
             returnType: { kind: 'void' },
-            params: [{ name: 'ptr', type: { kind: 'ptr', to: { kind: 'i8' } } }], name: 'free'
+            parameters: [{ name: 'ptr', type: { kind: 'ptr', to: { kind: 'i8' } } }], name: 'free'
         },
 
         memcpy: {
             returnType: { kind: 'ptr', to: { kind: 'i8' } },
-            params: [{ name: 'dest', type: { kind: 'ptr', to: { kind: 'i8' } } },    // raw buffer
+            parameters: [{ name: 'dest', type: { kind: 'ptr', to: { kind: 'i8' } } },    // raw buffer
             { name: 'src', type: { kind: 'ptr', to: { kind: 'i8' } } },    // raw buffer
             { name: 'n', type: { kind: 'i32' } }], name: 'memcpy'
         },
@@ -136,43 +147,45 @@ export const StandardLibraries = {
         // String Operations
         strlen: {
             returnType: { kind: 'i32' },
-            params: [{ name: 's', type: { kind: 'cstring' } }],         // ← was ptr to i8
+            parameters: [{ name: 's', type: { kind: 'cstring' } }],         // ← was ptr to i8
             name: 'strlen'
         },
 
         strcpy: {
             returnType: { kind: 'ptr', to: { kind: 'i8' } },
-            params: [{ name: 'dest', type: { kind: 'ptr', to: { kind: 'i8' } } },     // writable buffer
+            parameters: [{ name: 'dest', type: { kind: 'ptr', to: { kind: 'i8' } } },     // writable buffer
             { name: 'src', type: { kind: 'cstring' } }],      // ← was ptr to i8
             name: 'strcpy'
         },
 
         strcat: {
             returnType: { kind: 'ptr', to: { kind: 'i8' } },
-            params: [{ name: 'dest', type: { kind: 'ptr', to: { kind: 'i8' } } },     // writable buffer
+            parameters: [{ name: 'dest', type: { kind: 'ptr', to: { kind: 'i8' } } },     // writable buffer
             { name: 'src', type: { kind: 'cstring' } }],      // ← was ptr to i8
             name: 'strcat'
         },
 
         strcmp: {
             returnType: { kind: 'i32' },
-            params: [{ name: 'lhs', type: { kind: 'cstring' } },        // ← was ptr to i8
+            parameters: [{ name: 'lhs', type: { kind: 'cstring' } },        // ← was ptr to i8
             { name: 'rhs', type: { kind: 'cstring' } }],       // ← was ptr to i8
             name: 'strcmp'
         },
 
         // Process Control
-        exit: { returnType: { kind: 'void' }, params: [{ name: 'status', type: { kind: 'i32' } }], name: 'exit' },
-        abort: { returnType: { kind: 'void' }, params: [], name: 'abort' },
+        exit: { returnType: { kind: 'void' }, parameters: [{ name: 'status', type: { kind: 'i32' } }], name: 'exit' },
+        abort: { returnType: { kind: 'void' }, parameters: [], name: 'abort' },
 
         // Math
-        sqrt: { returnType: { kind: 'double' }, params: [{ name: 'x', type: { kind: 'double' } }], name: 'sqrt' },
-        pow: { returnType: { kind: 'double' }, params: [{ name: 'x', type: { kind: 'double' } }, { name: 'y', type: { kind: 'double' } }], name: 'pow' },
-        sin: { returnType: { kind: 'double' }, params: [{ name: 'x', type: { kind: 'double' } }], name: 'sin' },
-        cos: { returnType: { kind: 'double' }, params: [{ name: 'x', type: { kind: 'double' } }], name: 'cos' },
-        abs: { returnType: { kind: 'i32' }, params: [{ name: 'x', type: { kind: 'i32' } }], name: 'abs' },
-    } satisfies Record<string, FuncDef>
-} as const;
+        sqrt: { returnType: { kind: 'double' }, parameters: [{ name: 'x', type: { kind: 'double' } }], name: 'sqrt' },
+        pow: { returnType: { kind: 'double' }, parameters: [{ name: 'x', type: { kind: 'double' } }, { name: 'y', type: { kind: 'double' } }], name: 'pow' },
+        sin: { returnType: { kind: 'double' }, parameters: [{ name: 'x', type: { kind: 'double' } }], name: 'sin' },
+        cos: { returnType: { kind: 'double' }, parameters: [{ name: 'x', type: { kind: 'double' } }], name: 'cos' },
+        abs: { returnType: { kind: 'i32' }, parameters: [{ name: 'x', type: { kind: 'i32' } }], name: 'abs' },
+    }
+} satisfies Record<string, Record<string, FuncDef>>;
+
+StandardLibraries['fs'] = StandardLibraries['node:fs'];
 
 export type StdLibModule = keyof typeof StandardLibraries;
 export type StdLibFunction<M extends StdLibModule> = keyof typeof StandardLibraries[M];
@@ -190,7 +203,7 @@ export function isStandardLibrary(modulePath: string): modulePath is StdLibModul
  */
 export function getStandardLibrary(modulePath: StdLibModule)
 {
-    return StandardLibraries[modulePath];
+    return StandardLibraries[modulePath] as Record<string, FuncDef>;
 }
 
 /**
@@ -283,11 +296,11 @@ export function declareStandardLibraryExternal(
         throw new Error(`Unknown function '${functionName}' in ${modulePath}`);
     }
 
-    const { returnType, params, name, isGlobal } = funcDef as any;
+    const { returnType, parameters, name, isGlobal } = funcDef as FuncDef;
 
     if (!isGlobal)
     {
-        module.functions.push({ kind: 'function', name: name, returnType: returnType, params, blocks: [], linkage: 'external' });
+        module.functions.push({ kind: 'function', name: name, returnType: returnType, parameters, blocks: [], linkage: 'external' });
     }
 }
 

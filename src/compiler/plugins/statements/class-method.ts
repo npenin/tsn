@@ -3,22 +3,26 @@
  * Parses method declarations in class bodies (only active in 'class-members' mode).
  */
 
-import { asExpression, asFailure, asStatement, type Parser, type StringCursor } from '../../../parser/parser.js';
+import { asFailure, asStatement, type Parser, type StringCursor } from '../../../parser/parser.js';
 import type { ParseContext, PipelineRunResult } from '../../../pipeline/types.js';
-import type { StatementParserPlugin } from '../../../shared/statement-plugin.js';
-import type { BlockStatement, ParameterDeclaration } from '../../../parser/statements/index.js';
+import type { BlockStatement, ClassDeclaration, FunctionSignature } from '../../../parser/statements/index.js';
 import type { ExpressionLite } from '../../../parser/expressions/expression.js';
 import type { ClassMethod } from '../../../parser/statements/class-member-types.js';
-import { parseVisibilityModifiers } from './class-member-utils.js';
+import { parseModifiers, type Modifiers } from './class-member-utils.js';
 import type { Located } from '../../../shared/extensions.js';
 import type { TypeExpression } from '../../../parser/types.js';
 import { undefinedType, unknownType, type Type } from '../../semantic/plugins/type-inference/_types.js';
+import type { ParserPlugin } from '../../../shared/parser-plugin.js';
+import { FunctionDeclarationPlugin, type FunctionSignatureParseResult } from './function-declaration.js';
+import { sign } from 'crypto';
+import { BraceBlockStatementPlugin } from './block-statement.js';
+import { augmentResults } from '../../../pipeline/index.js';
 
-export class ClassMethodPlugin<TType = string> implements StatementParserPlugin<ClassMethod<Type<TType>>, TType>
+export class ClassMethodPlugin<TNative = string> implements ParserPlugin<ClassMethod<TNative> | FunctionSignature<TNative>, TNative>
 {
     readonly pluginTypes = ['parser'] as const;
 
-    can_parse(source: StringCursor, context: ParseContext, parser: Parser<TType>, previous?: Located & ExpressionLite): boolean
+    can_parse(source: StringCursor, context: ParseContext, parser: Parser<TNative>, previous?: Located & ExpressionLite): boolean
     {
         // Only parse in class-members mode
         if (context.currentMode !== 'class-members')
@@ -29,11 +33,11 @@ export class ClassMethodPlugin<TType = string> implements StatementParserPlugin<
         // Check if we're at the start of a method by looking for identifier followed by '('
         const view = source.freeze();
 
-        view.skipWhitespace();
+        view.skipWhitespaceAndComments();
 
-        parseVisibilityModifiers(view);
+        parseModifiers(view, { visibility: true });
 
-        view.skipWhitespace();
+        view.skipWhitespaceAndComments();
 
 
 
@@ -43,130 +47,33 @@ export class ClassMethodPlugin<TType = string> implements StatementParserPlugin<
         {
             return false;
         }
+        view.skipWhitespaceAndComments();
 
-        view.skipWhitespace();
+        const signature = FunctionDeclarationPlugin.parseFunctionSignature(view, context.clone(), parser, { name: identifier, allowReadonly: identifier === 'constructor', allowMemberVisibility: identifier === 'constructor' });
+
+        if (signature.success)
+        {
+            this.cachedSignature = { loc: { start: source.getPosition(), end: view.getPosition() }, signature };
+        }
 
         // A method must be followed by '(' (not ':' which would be a property)
-        return view.char === '(' && (!parser.reservedKeywords.has(identifier) || identifier == 'constructor');
+        return signature.success && (!parser.reservedKeywords.has(identifier) || identifier == 'constructor');
     }
 
-    public static parseFunctionSignature<TType>(
-        source: StringCursor,
-        context: ParseContext,
-        parser: Parser<TType>): PipelineRunResult<{ parameters: ParameterDeclaration<Type<TType>>[], returnType?: Type<TType> | undefined }>
-    {
-
-        if (!source.read('('))
-        {
-            return context.reportRecoverableError(`Expected '(' after method name`, source.getPosition());
-        }
-
-        const parameters: ParameterDeclaration<Type<TType>>[] = [];
-        source.skipWhitespace();
-
-        if (!source.read(')'))
-        {
-            while (true)
-            {
-                const mutable = source.read('mut ');
-                if (mutable) source.skipWhitespace();
-
-                // Check for rest parameter marker (...)
-                let rest = source.read('...');
-                if (rest) source.skipWhitespace();
-
-                const paramName = parser.readIdentifier(source);
-                if (!paramName)
-                {
-                    return context.reportRecoverableError(`Expected parameter name`, source.getPosition());
-                }
-
-                source.skipWhitespace();
-
-                // Check for optional parameter marker (?)
-                let optional = source.read('?');
-                if (optional) source.skipWhitespace();
-
-                let paramType: PipelineRunResult<Partial<Located> & Type<TType>> | null = null;
-                if (source.read(':'))
-                {
-                    source.skipWhitespace();
-
-                    paramType = parser.readType(source, context);
-                    if (!paramType.success || !paramType.output)
-                        return asFailure(paramType);
-                }
-                source.skipWhitespace();
-
-                // Check for default value
-                let defaultValue: ExpressionLite | undefined;
-                if (source.read('='))
-                {
-                    source.skipWhitespace();
-                    optional = true; // Parameters with default values are implicitly optional
-                    const defaultValueResult = asExpression(parser.parseExpression(source, context), context);
-                    if (!defaultValueResult.success || !defaultValueResult.output)
-                        return asFailure(defaultValueResult);
-                    defaultValue = defaultValueResult.output;
-                    source.skipWhitespace();
-                }
-
-                parameters.push({
-                    name: paramName,
-                    type: 'parameter-declaration',
-                    paramType: paramType?.output ?? unknownType,
-                    mutable,
-                    optional,
-                    rest,
-                    defaultValue
-                });
-
-                source.skipWhitespace();
-                if (source.read(','))
-                {
-                    source.skipWhitespace();
-                    continue;
-                }
-
-                if (source.read(')'))
-                {
-                    break;
-                }
-
-                return context.reportRecoverableError(`Expected ')' or ',' after parameter`, source.getPosition());
-            }
-        }
-
-        source.skipWhitespace();
-
-        // Parse return type
-        let returnType: Type<TType> | undefined = undefined;
-        if (source.read(':'))
-        {
-            source.skipWhitespace();
-            const returnTypeResult = parser.readType(source, context);
-            if (!returnTypeResult.success || !returnTypeResult.output)
-                return asFailure(returnTypeResult);
-            returnType = returnTypeResult.output ?? undefinedType;
-        }
-
-        source.skipWhitespace();
-
-        return context.pass({ parameters, returnType })
-    }
+    private cachedSignature?: Located & { signature: FunctionSignatureParseResult<TNative> };
 
     parse(
         source: StringCursor,
         context: ParseContext,
-        parser: Parser<TType>,
+        parser: Parser<TNative>,
         previous?: Located & ExpressionLite
     )
     {
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
 
         const start = source.getPosition();
         // Parse visibility and static modifiers
-        const modifiers = parseVisibilityModifiers(source);
+        const modifiers = parseModifiers(source, { visibility: true });
 
         const name = parser.readIdentifier(source);
         if (!name)
@@ -174,27 +81,83 @@ export class ClassMethodPlugin<TType = string> implements StatementParserPlugin<
             return context.reportRecoverableError(`Expected method name`, source.getPosition());
         }
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
 
-        const signature = ClassMethodPlugin.parseFunctionSignature(source, context, parser);
+        let signature: FunctionSignatureParseResult<TNative>;
+        if (this.cachedSignature?.loc.start.offset === start.offset && context.sourceFileName === this.cachedSignature.loc.start.source)
+        {
+            signature = this.cachedSignature.signature;
+            source.offset = this.cachedSignature.loc.end.offset;
+        }
+        else
+            signature = FunctionDeclarationPlugin.parseFunctionSignature(source, context, parser, { name, allowReadonly: name === 'constructor', allowMemberVisibility: name === 'constructor' });
         if (!signature.success)
             return signature;
 
-        // Parse body
-        const bodyResult = asStatement(parser.parseStatement(source, context), context);
-        if (!bodyResult.success || !bodyResult.output)
-            return asFailure<ClassMethod<TType>>(bodyResult);
+        source.skipWhitespaceAndComments();
 
-        const body = bodyResult.output as Located & BlockStatement;
+        let overloads: FunctionSignatureParseResult<TNative>[] = [];
+        while (true)
+        {
+            const newModifiers = parseModifiers(source, { visibility: true });
 
-        const statement: Located & ClassMethod<Type<TType>> = {
-            statementKind: 'function-declaration',
+            const newName = parser.readIdentifier(source);
+            if (!newName && !newModifiers.visibility)
+                break;
+
+            const signature = FunctionDeclarationPlugin.parseFunctionSignature(source, context.clone(), parser, { name: newName, allowReadonly: name === 'constructor', allowMemberVisibility: name === 'constructor' });
+            if (!signature.success)
+                break;
+            if (newModifiers.isAbstract !== modifiers.isAbstract)
+            {
+                context.reportWarning('One overload declared the method abstract, while another one did not', source.getPosition());
+                modifiers.isAbstract = true;
+            }
+            if (newModifiers.isAsync !== modifiers.isAsync)
+            {
+                context.reportWarning('One overload declared the method async, while another one did not', source.getPosition());
+                modifiers.isAsync = true;
+            }
+            if (newModifiers.isStatic !== modifiers.isStatic)
+            {
+                context.reportWarning('One overload declared the method static, while another one did not', source.getPosition());
+                modifiers.isStatic = true;
+            }
+            if (newModifiers.visibility !== modifiers.visibility)
+                if (newModifiers.visibility && !modifiers.visibility)
+                    modifiers.visibility = newModifiers.visibility;
+                else if (!newModifiers.visibility)
+                    context.reportWarning('One overload declared the method ' + modifiers.visibility + ', while another one did not', source.getPosition());
+                else
+                    context.reportRecoverableError('Inconsistent visibility. One overload declared the method ' + newModifiers.visibility + ', while another one did declared it ' + modifiers.visibility, source.getPosition());
+
+            if (newName !== name)
+                context.reportRecoverableError(`${newName} must be ${name} to be a method overload`);
+            augmentResults(context, signature);
+            overloads.push(signature);
+        }
+
+        let body: Located & BlockStatement | undefined;
+        if (!source.read(';') && !modifiers.isAbstract)
+        {
+            const bodyResult = new BraceBlockStatementPlugin<TNative>().parse(source, context, parser)
+            // Parse body
+            // const bodyResult = asStatement(parser.parseStatement(source, context), context);
+            if (!bodyResult.success || !bodyResult.output)
+                return asFailure<ClassMethod<TNative>>(bodyResult);
+
+            body = bodyResult.output as Located & BlockStatement;
+        }
+        const statement: ClassMethod<TNative> | FunctionSignature<TNative> = {
+            type: 'function-declaration',
             name,
+            isAsync: modifiers.isAsync ?? false,
             parameters: signature.output!.parameters,
             returnType: signature.output!.returnType,
-            body,
-            visibility: modifiers.visibility,
-            static: modifiers.isStatic,
+            generic: signature.output?.typeParams,
+            body: body,
+            visibility: modifiers.visibility ?? 'public',
+            static: modifiers.isStatic ?? false,
             loc: { start, end: source.getPosition() }
         };
 

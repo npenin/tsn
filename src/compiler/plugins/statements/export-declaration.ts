@@ -2,20 +2,22 @@
  * Export statement plugin.
  */
 
-
 import { asFailure, asStatement, type Parser, type StringCursor } from '../../../parser/parser.js';
 import type { ParseContext } from '../../../pipeline/types.js';
 import { Token } from '../../../parser/helpers/token.js';
 import type { StatementParserPlugin } from '../../../shared/statement-plugin.js';
 import type { Statement } from '../../../parser/statements/index.js';
 import type { ExpressionLite } from '../../../parser/expressions/expression.js';
-import type { Located } from '../../../shared/extensions.js';
+import type { ASTNode, Located, LocatedASTNode } from '../../../shared/extensions.js';
+import { ImportDeclarationPlugin, type ImportDeclaration } from './import-declaration.js';
 
 export interface ExportDeclaration extends Statement
 {
     readonly statementKind: 'export-declaration';
-    readonly exports: ExportSpecifier[];
-    readonly declaration: Statement | undefined;
+    exports: ExportSpecifier[];
+    declaration: ASTNode | undefined;
+    exportAll: boolean;
+    exportAllAs: string | undefined;
 }
 
 export interface ExportSpecifier
@@ -23,6 +25,7 @@ export interface ExportSpecifier
     readonly name: string;
     readonly alias: string | undefined;
 }
+
 const exportToken = new Token('export');
 
 export class ExportDeclarationPlugin<TType> implements StatementParserPlugin<ExportDeclaration, TType>
@@ -36,12 +39,12 @@ export class ExportDeclarationPlugin<TType> implements StatementParserPlugin<Exp
 
     can_parse(source: StringCursor, context: ParseContext, parser: Parser<TType>, previous?: Located & ExpressionLite): boolean
     {
-        return context.currentMode === 'declaration' && exportToken.can_parse(source, /\s/);
+        return context.currentMode === 'statements' && exportToken.can_parse(source, /\s/);
     }
 
     parse(source: StringCursor, context: ParseContext, parser: Parser<TType>)
     {
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
 
         const start = source.getPosition();
         if (!exportToken.parse(source))
@@ -49,77 +52,82 @@ export class ExportDeclarationPlugin<TType> implements StatementParserPlugin<Exp
             return context.reportRecoverableError(`Expected 'export' keyword`, source.getPosition());
         }
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
 
-        let exports: ExportSpecifier[] = [];
-        let declaration: Statement | undefined;
-
-        // Check for export { } syntax
+        const exportOffset = source.offset;
+        const exports: ExportSpecifier[] = [];
+        let exportAll = false;
+        let exportAllAs: string | undefined;
+        let typeOnly = false;
+        if (source.read('type'))
+        {
+            typeOnly = true;
+            source.skipWhitespaceAndComments();
+        }
         const firstChar = source.char;
 
-        if (firstChar === '{')
+        const statement: Partial<Located & ExportDeclaration> = {
+            statementKind: 'export-declaration',
+            exports,
+        };
+
+        if (firstChar === '{' || firstChar === '*')
         {
-            source.offset++;
-            source.skipWhitespace();
+            exportAll = firstChar === '*';
 
-            while (!source.eof && source.char !== '}')
+            // `export *` must be followed by `from '...'`; `export { ... }` may
+            // stand alone as a local re-export. Reuses import's specifier + from
+            // grammar wholesale, including its own optional-semicolon handling
+            // when a `from` clause is present.
+            const result = ImportDeclarationPlugin.parseModuleSpecifier(source, context, parser, {
+                typeOnly: typeOnly,
+                fromRequired: exportAll,
+                starRequiresAlias: false
+            });
+            if (!result.success || !result.output)
+                return asFailure<ExportDeclaration>(result);
+
+            const { imports, from } = result.output;
+
+            if (exportAll)
             {
-                source.skipWhitespace();
-
-                const name = parser.readIdentifier(source);
-                if (!name)
-                {
-                    return context.reportRecoverableError(`Expected export name`, source.getPosition());
-                }
-                source.skipWhitespace();
-
-                let alias: string | undefined;
-                if (source.read(' as '))
-                {
-                    source.skipWhitespace();
-
-                    const alias = parser.readIdentifier(source);
-                    if (!alias)
-                    {
-                        return context.reportRecoverableError(`Expected alias name`, source.getPosition());
-                    }
-                    source.skipWhitespace();
-                }
-
-                exports.push({ name, alias });
-
-                if (source.char === ',')
-                {
-                    source.offset++;
-                    source.skipWhitespace();
-                }
+                // parseModuleSpecifier pushed exactly one entry for '* [as ns]'
+                exportAllAs = imports[0]?.alias;
+            }
+            else
+            {
+                exports.push(...imports.map(i => ({ name: i.name, alias: i.alias })));
             }
 
-            if (!source.read('}'))
+            if (from !== undefined)
             {
-                return context.reportRecoverableError(`Expected '}' after exports`, source.getPosition());
+                statement.declaration = {
+                    statementKind: 'import-declaration',
+                    imports,
+                    from,
+                    loc: { start, end: source.getPosition() }
+                } as Located & ImportDeclaration;
             }
 
-            source.skipWhitespace();
 
-            if (!parser.tryReadEndOfStatement(source, context))
-                return context;
+            parser.tryReadEndOfStatement(source);
+            return context.pass(statement);
         }
         else
         {
+            source.offset = exportOffset;
+            parser.enterMode('exports', context);
             // Export declaration: export function foo() { }
-            const declarationResult = asStatement(parser.parseStatement(source, context), context);
+            const declarationResult = parser.parse(source, context, parser, statement as any);
             if (!declarationResult.success || !declarationResult.output)
                 return asFailure<ExportDeclaration>(declarationResult);
-            declaration = declarationResult.output;
+            statement.declaration = declarationResult.output;
+            parser.exitMode('exports', context);
         }
 
-        const statement: Located & ExportDeclaration = {
-            statementKind: 'export-declaration',
-            exports,
-            declaration,
-            loc: { start, end: source.getPosition() }
-        };
+        statement.exportAll = exportAll;
+        statement.exportAllAs = exportAllAs;
+        statement.loc = { start, end: source.getPosition() };
 
         return context.pass(statement);
     }

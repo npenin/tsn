@@ -1,12 +1,12 @@
 import { LLVMEmitPlugin, type CompilerResult } from '../../emit-plugin.js';
 import type { Expression, ExpressionLite } from '../../../../parser/expressions/expression.js';
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
-import type { ClassDeclaration } from '../../../plugins/statements/class-declaration.js';
-import type { BlockStatement, Statement } from '../../../../parser/statements/index.js';
+import type { BlockStatement, ClassDeclaration, Statement } from '../../../../parser/statements/index.js';
 import { createBlock, i32Type, type LLVMIRFunction, type LLVMIRPointerType, type LLVMIRType, voidType } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { LLVMVariable } from '../../codeGenerator.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import type { PipelineContext } from '../../../../pipeline/types.js';
+import type { NativeType } from '../../../semantic/plugins/type-inference/_types.js';
 
 export class ClassDeclarationEmitPlugin
     extends LLVMEmitPlugin<Located & ClassDeclaration<LLVMIRType>>
@@ -33,9 +33,11 @@ export class ClassDeclarationEmitPlugin
         for (const prop of classDecl.properties)
         {
             const propType = prop.type!;
-            if (propType.kind == 'ptr' && propType.to.kind === 'struct')
+            if (propType.kind !== 'native')
+                throw new Error(`Expected native type for property ${prop.name}, got ${propType.kind}`);
+            if (propType.native.kind == 'ptr' && propType.native.to.kind === 'struct')
             {
-                const classMatch = propType.to.name.match(/%class\.([A-Za-z_][A-Za-z0-9_]*)\*/);
+                const classMatch = propType.native.to.name.match(/%class\.([A-Za-z_][A-Za-z0-9_]*)\*/);
                 if (classMatch?.[1] && classMatch[1] !== classDecl.name)
                 {
                     referencedClassNames.add(classMatch[1]);
@@ -63,27 +65,27 @@ export class ClassDeclarationEmitPlugin
         context.module?.globals.push({
             kind: 'global',
             name: classStructName,
-            type: { kind: 'struct', name: classStructName, fields: llvmFieldTypes },
+            type: { kind: 'struct', name: classStructName, fields: llvmFieldTypes.map(t => (t as NativeType<LLVMIRType>).native) },
             private: isExported
         });
 
         context.registerClassFields(classDecl.name, classDecl.properties.map(prop => ({
             name: prop.name,
-            type: prop.type!
+            type: (prop.type as NativeType<LLVMIRType>)!.native
         })));
 
         if (classDecl.constructor)
         {
             const constructorName = context.mangleName(`${classDecl.name}.constructor`);
 
-            const thisType = { kind: 'ptr', to: { kind: 'struct', name: classStructName, fields: llvmFieldTypes } } as const;
+            const thisType = { kind: 'ptr', to: { kind: 'struct', name: classStructName, fields: llvmFieldTypes.map(t => (t as NativeType<LLVMIRType>).native) } } as const;
             const constructorFn: LLVMIRFunction = {
                 kind: 'function',
                 name: constructorName,
                 returnType: voidType,
-                params: [
+                parameters: [
                     { name: 'this', type: thisType },
-                    ...classDecl.constructor.parameters.map(p => ({ name: p.name, type: p.paramType }))
+                    ...classDecl.constructor.parameters.map(p => ({ name: p.name as string, type: (p.declaredType! as NativeType<LLVMIRType>).native }))
                 ],
                 blocks: [{
                     kind: 'block',
@@ -126,14 +128,14 @@ export class ClassDeclarationEmitPlugin
 
             const returnType = method.returnType!;
 
-            const thisType = { kind: 'ptr', to: { kind: 'struct', name: classStructName, fields: llvmFieldTypes } } as const;
+            const thisType = { kind: 'ptr', to: { kind: 'struct', name: classStructName, fields: llvmFieldTypes.map(t => (t as NativeType<LLVMIRType>).native) } } as const;
             const methodFn: LLVMIRFunction = {
                 kind: 'function',
                 name: methodName,
-                returnType: returnType,
-                params: [
+                returnType: (returnType as NativeType<LLVMIRType>).native,
+                parameters: [
                     { name: 'this', type: thisType },
-                    ...method.parameters.map(p => ({ name: p.name, type: p.paramType }))
+                    ...method.parameters.map(p => ({ name: p.name as string, type: (p.declaredType! as NativeType<LLVMIRType>).native }))
                 ],
                 blocks: []
             };
@@ -149,7 +151,7 @@ export class ClassDeclarationEmitPlugin
             const lastInstr = block.instructions.at(-1);
             if (lastInstr?.kind !== 'ret')
             {
-                if (returnType === voidType)
+                if ((returnType as NativeType<LLVMIRType>).native === voidType)
                 {
                     block.instructions.push({
                         kind: 'ret',
@@ -159,7 +161,7 @@ export class ClassDeclarationEmitPlugin
                 {
                     block.instructions.push({
                         kind: 'ret',
-                        value: { kind: 'const-int', value: 0, type: returnType },
+                        value: { kind: 'const-int', value: 0, type: (returnType as NativeType<LLVMIRType>).native },
                     });
                 }
             }

@@ -30,7 +30,7 @@ export class TypeInferenceTypeExpressionWalkerPlugin extends extendWalker<'infer
 
 
 export class TypeInferenceOperatorWalkerPlugin extends extendWalker<'inferType', TypeInferenceContext<any>, LocatedASTNode, Located & Operator<any>, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, TypeInferenceAnalyzer<any>>('inferType',
-    function (expression: LocatedASTNode): expression is Located & Operator<any>
+    function (expression: LocatedASTNode): expression is Located & Operator<any, ExpressionLite>
     {
         return 'type' in expression && (expression as Located & Operator<any>).kind === 'function';
     },

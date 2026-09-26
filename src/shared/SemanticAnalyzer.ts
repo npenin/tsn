@@ -33,7 +33,7 @@ export interface SemanticAnalyzer<
     /**
      * Called after all nodes have been analyzed.
      */
-    finalize?(context: TContext): AnalysisResult;
+    finalize?(context: TContext): PipelineRunResult<void>;
 
     dispose?(): void | Promise<void>;
 }

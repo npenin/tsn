@@ -1,7 +1,6 @@
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
-import type { ClassAccessor, ClassProperty, Statement } from '../../../../parser/statements/index.js';
+import type { ClassAccessor, ClassDeclaration, ClassProperty, Statement } from '../../../../parser/statements/index.js';
 import { type AnalysisResult } from '../../../../shared/SemanticAnalyzer.js';
-import type { ClassDeclaration } from '../../../plugins/statements/class-declaration.js';
 import type { NoPhaseSupport, PipelineContext, PipelineRunResult } from '../../../../pipeline/types.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
 import type { Type } from '../type-inference/_types.js';
@@ -63,7 +62,7 @@ export class ClassAccessorWalkerPlugin<TType, TContext extends AnalysisResult>
         // if (statement.type)
         //     augmentResults(context, composer.walk(statement.type, context, composer));
 
-        if (context.success)
+        if (context.success && statement.body)
             return augmentResults(context, composer.walk(statement.body, context, composer));
 
         return context;

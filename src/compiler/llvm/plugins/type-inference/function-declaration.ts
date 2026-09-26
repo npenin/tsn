@@ -23,7 +23,7 @@ export class TypeInferenceFunctionDeclarationWalkerPlugin
         )
         {
             const functionStack = context.functionStack ??= [];
-            functionStack.push({ name: statement.name, returnTypes: [{ kind: 'native', native: statement.returnType! }] });
+            functionStack.push({ name: statement.name, modifiers: { isAsync: statement.isAsync }, returnTypes: [statement.returnType] });
 
             // if (statement.returnType?.internalType)
             // {
@@ -37,10 +37,12 @@ export class TypeInferenceFunctionDeclarationWalkerPlugin
                 {
                     if (param?.name)
                     {
-                        const paramType = param.paramType;
+                        const paramType = param.declaredType;
+                        if (typeof param.name !== 'string')
+                            return context.reportRecoverableError('not supported destructured variable registration');
                         context.registerVariable({
                             name: param.name,
-                            type: { kind: 'native', native: paramType },
+                            type: paramType!,
                             mutable: !!param.mutable,
                             exported: false,
 
@@ -55,7 +57,7 @@ export class TypeInferenceFunctionDeclarationWalkerPlugin
 
                 if (!statement.returnType)
                 {
-                    statement.returnType = voidType;
+                    statement.returnType = { kind: 'native', native: voidType };
                     // context.functionReturnTypes.set(statement.name, voidType);
                 }
             }

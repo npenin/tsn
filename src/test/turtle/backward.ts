@@ -46,13 +46,13 @@ export class BackwardCommandPlugin implements StatementPlugin<Located & Backward
         const start = source.getPosition();
         token.parse(source);
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
 
         const distance = asExpression(parser.parseExpression(source, context), context);
         if (!distance.success || !distance.output)
             return asFailure(distance);
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
         if (!parser.tryReadEndOfStatement(source, context))
             return context;
 
@@ -95,7 +95,7 @@ export class BackwardCommandPlugin implements StatementPlugin<Located & Backward
             type: voidType,
             func: {
                 kind: 'var', name: 'turtle_backward', type: {
-                    kind: 'function', returnType: voidType, params: [
+                    kind: 'function', returnType: voidType, parameters: [
                         { name: 'dist', type: distVal.type }
                     ]
                 }

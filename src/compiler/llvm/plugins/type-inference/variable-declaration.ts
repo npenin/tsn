@@ -8,13 +8,13 @@ import type { LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.js';
 
 export const BaseFactory = function <TNative, TPhase extends PhaseName>(phase: TPhase)
 {
-    return extendWalker<TPhase, TypeInferenceContext<TNative, TPhase>, LocatedASTNode, Located & VariableDeclaration<Type<TNative>>, LocatedASTNode>(phase,
-        function (expression: LocatedASTNode): expression is Located & VariableDeclaration<Type<TNative>>
+    return extendWalker<TPhase, TypeInferenceContext<TNative, TPhase>, LocatedASTNode, Located & VariableDeclaration<TNative>, LocatedASTNode>(phase,
+        function (expression: LocatedASTNode): expression is Located & VariableDeclaration<TNative>
         {
             return 'statementKind' in expression && expression.statementKind === 'variable-declaration';
         },
         function (
-            statement: Located & VariableDeclaration<Type<TNative>>,
+            statement: Located & VariableDeclaration<TNative>,
             context: TypeInferenceContext<TNative, TPhase>,
             walker
         )
@@ -37,7 +37,7 @@ export const BaseFactory = function <TNative, TPhase extends PhaseName>(phase: T
             if (!inferredType)
                 return context.reportRecoverableError('Could not infer type for variable declaration');
 
-            if (statement.name)
+            if (typeof statement.name === 'string')
             {
                 context.registerVariable({
                     name: statement.name,

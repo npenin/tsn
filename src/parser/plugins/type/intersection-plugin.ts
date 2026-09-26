@@ -7,16 +7,18 @@
  */
 
 import { isType, type InfixOperator, type IntersectionType, type Type } from "../../../compiler/semantic/plugins/type-inference/_types.js";
+import type { ExpressionLite } from "../../expressions/index.js";
 
-export const operator: InfixOperator<any> = {
+export const operator: InfixOperator<any, ExpressionLite> = {
     kind: 'function',
     operator: '&',
+    follow: /\s/,
     parsingModes: ['type'],
     associativity: 'left',
     associative: true,
     commutative: true,
     distributive: true,
-    params: [{
+    parameters: [{
         name: 'left',
         type: { kind: 'typeRef', name: 'T1' }
     }, {
@@ -47,7 +49,7 @@ export const operator: InfixOperator<any> = {
     precedence: 30,
     type: 'infix',
     assignable: true,
-    typeParams: [{ name: 'T1' }, { name: 'T2' }]
+    typeParams: [{ kind: 'typeParam', name: 'T1' }, { kind: 'typeParam', name: 'T2' }]
 }
 
 // export class TypeIntersectionPlugin<NativeKind> extends InfixPlugin<TypeExpression<Type<NativeKind>>, Type<NativeKind>>

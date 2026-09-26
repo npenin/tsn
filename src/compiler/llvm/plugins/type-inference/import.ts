@@ -59,7 +59,7 @@ export class TypeInferenceImportStatementPlugin
         expression: Located & ImportDeclaration,
         context: LLVMTypeInferenceContext,
         resolveImportContext?: ImportResolverContext<LLVMIRType>
-    ): PipelineRunResult<CompiledModuleInfo<Type<LLVMIRType>>> 
+    ): PipelineRunResult<CompiledModuleInfo<LLVMIRType>> 
     {
 
         const resolvedPath = resolveImportContext?.baseDir

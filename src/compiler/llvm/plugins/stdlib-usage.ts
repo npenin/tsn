@@ -18,7 +18,7 @@ interface StdlibImportInfo
 {
     module: StdLibModule;
     name: string;
-    params: readonly string[];
+    parameters: readonly string[];
 }
 
 const STDLIB_IMPORTS_KEY = '__stdlibImports';
@@ -59,17 +59,7 @@ export class LLVMStdlibUsageAnalyzer
     {
         super('llvm-stdlib-usage');
         this.pluginOverrideRegistry.registerPlugin(new StdlibCallWalkerPlugin());
-        this.pluginOverrideRegistry.registerPlugin({
-            "can_llvm-stdlib-usage"(node: LocatedASTNode): boolean
-            {
-                return 'type' in node && node.type == 'const';
-            },
 
-            'llvm-stdlib-usage'(node, context)
-            {
-                return context.pass(node);
-            }
-        });
         this.pluginOverrideRegistry.registerPlugin({
             "can_llvm-stdlib-usage"(node: LocatedASTNode): boolean
             {
@@ -126,9 +116,9 @@ export class LLVMStdlibUsageAnalyzer
                         for (const spec of importDecl.imports)
                         {
                             const localName = spec.alias || spec.name;
-                            const funcDef = stdlib[spec.name as keyof typeof stdlib] as { params: readonly string[] } | undefined;
-                            const params = funcDef?.params ?? [];
-                            importMap.set(localName, { module: importDecl.from, name: spec.name, params });
+                            const funcDef = stdlib?.[spec.name as keyof typeof stdlib] as { parameters: readonly string[] } | undefined;
+                            const parameters = funcDef?.parameters ?? [];
+                            importMap.set(localName, { module: importDecl.from, name: spec.name, parameters });
                         }
                     }
                 }
@@ -140,7 +130,7 @@ export class LLVMStdlibUsageAnalyzer
             context.used = used;
         }
 
-        augmentResults(context, super.walk(node, context, this));
+        // augmentResults(context, super.walk(node, context, this));
         // if (this.can_walk(node, context))
         //     for (const [modulePath, names] of context.used)
         //     {

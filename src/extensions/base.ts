@@ -13,7 +13,7 @@ import { DoubleQuotedStringPlugin } from '../parser/plugins/string-plugin.js';
 import { IdentifierPlugin } from '../parser/plugins/identifier-plugin.js';
 import { ParenthesisPlugin } from '../parser/plugins/parenthesis-plugin.js';
 import type { Extension } from '../shared/extension-loader.js';
-import { ExpressionStatementWalkerPlugin, IdentifierWalkerPlugin, ProgramWalkerPlugin, StringLiteralWalkerPlugin } from '../compiler/semantic/plugins/index.js';
+import { BinaryOperatorWalkerPlugin, ExpressionStatementWalkerPlugin, IdentifierWalkerPlugin, ProgramWalkerPlugin, StringLiteralWalkerPlugin, UnaryOperatorWalkerPlugin } from '../compiler/semantic/plugins/index.js';
 import type { Program } from '../parser/statements/index.js';
 import type { Located } from '../shared/extensions.js';
 import type { NoPhaseSupport } from '../pipeline/index.js';
@@ -22,6 +22,7 @@ import { operatorPlugin } from '../shared/operator-registry.js';
 import { ExpressionType } from '../parser/expressions/expression-type.js';
 import type { AssignmentExpression } from '../parser/expressions/assignment-expression.js';
 import type { ExpressionLite } from '../parser/expressions/index.js';
+import { ConstantWalkerPlugin } from '../compiler/semantic/plugins/expressions/constant-walker-plugin.js';
 
 /**
  * Base extension - minimal core language features.
@@ -45,6 +46,9 @@ export const BaseExtension: Extension<any> = {
         new ExpressionStatementWalkerPlugin(),
         new StringLiteralWalkerPlugin(),
         new IdentifierWalkerPlugin(),
+        new BinaryOperatorWalkerPlugin(),
+        new UnaryOperatorWalkerPlugin(),
+        new ConstantWalkerPlugin(),
         new SuffixPlugin(),
         new InfixPlugin(),
         new PrefixPlugin(),
@@ -57,11 +61,11 @@ export const BaseExtension: Extension<any> = {
             distributive: false,
             associativity: 'right',
             kind: 'function',
-            params: [{ name: 'left', type: { kind: 'typeRef', name: 'TVar' } }, { name: 'right', type: { kind: 'typeRef', name: 'TInit' } }],
+            parameters: [{ name: 'left', type: { kind: 'typeRef', name: 'TVar' } }, { name: 'right', type: { kind: 'typeRef', name: 'TInit' } }],
             parsingModes: ['expressions'],
-            precedence: 1,
+            precedence: 2,
             returnType: { kind: 'typeRef', name: 'TInit' },
-            typeParams: [{ name: 'TVar' }, { name: 'TInit' }],
+            typeParams: [{ kind: 'typeParam', name: 'TVar' }, { kind: 'typeParam', name: 'TInit' }],
             replace(context, left, right): AssignmentExpression<ExpressionLite>
             {
                 return {

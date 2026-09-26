@@ -74,8 +74,8 @@ export class LifetimeAnalyzer<TType> implements SemanticAnalyzer<TType, ISemanti
             case 'return':
                 this.checkReturnLifetime(statement as ReturnStatement, context);
                 break;
-            case 'function-declaration':
-                this.checkFunctionLifetime(statement as FunctionDeclaration<TType>, context);
+            case 'expression-statement':
+                this.checkExpressionLifetime((statement as any).expression, context);
                 break;
         }
     }
@@ -128,9 +128,15 @@ export class LifetimeAnalyzer<TType> implements SemanticAnalyzer<TType, ISemanti
         }
     }
 
-    private checkExpressionLifetime(expression: Expression, context: ISemanticContext<TType>): void
+    private checkExpressionLifetime(expression: ExpressionLite, context: ISemanticContext<TType>): void
     {
         // Check that all references in the expression are valid
+        switch (expression.type)
+        {
+            case 'function-declaration':
+                this.checkFunctionLifetime(expression as FunctionDeclaration<TType>, context);
+                break;
+        }
     }
 
     private getExpressionLifetime(

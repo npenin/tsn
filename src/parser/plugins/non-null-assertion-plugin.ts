@@ -9,6 +9,7 @@ import type { ExpressionLite } from '../expressions/expression.js';
 import { UnaryExpression } from '../expressions/unary-expression.js';
 import { Token } from '../helpers/token.js';
 import type { PostfixPlugin } from '../../shared/parser-plugin.js';
+import { describeParsedNode } from '../../shared/parser-plugin.js';
 import type { ParseContext, PipelineRunResult } from '../../pipeline/types.js';
 import type { Located } from '../../shared/extensions.js';
 // import { MandatoryType } from '../../compiler/plugins/ecmascript/mandatory-chaining.js';
@@ -40,7 +41,7 @@ export class NonNullAssertionPlugin<NativeKind> implements PostfixPlugin<AsExpre
         // Only match in expression mode when we see `!` and there is a previous expression
         if (context.currentMode !== 'expressions') return false;
         if (!previous) return false;
-        return exclamation.can_parse(source);
+        return exclamation.can_parse(source, /[^=]/);
     }
 
     parse(source: StringCursor, context: ParseContext, parser: Parser<Type<NativeKind>>, previous?: ExpressionLite): PipelineRunResult<Located & AsExpression<Type<NativeKind>>>
@@ -63,8 +64,13 @@ export class NonNullAssertionPlugin<NativeKind> implements PostfixPlugin<AsExpre
             operator: 'as',
             left: previous,
             right: MandatoryType,
-            overloads: parser.options.operators?.getAllForSymbol('as').filter(op => op.params[1]?.type === MandatoryType),
+            overloads: parser.options.operators?.getAllForSymbol('as').filter(op => op.parameters[1]?.type === MandatoryType),
             loc: { start, end: source.getPosition() }
         } as Located & AsExpression<Type<NativeKind>>);
+    }
+
+    describeMatch(source: StringCursor, context: ParseContext, parser: Parser<Type<NativeKind>>, previous?: ExpressionLite): string
+    {
+        return `matched '${exclamation.value}' after ${describeParsedNode(previous)}: parses non-null assertion in mode '${context.currentMode}'`;
     }
 }

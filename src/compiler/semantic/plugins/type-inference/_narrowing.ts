@@ -1,4 +1,3 @@
-
 // ════════════════════════════════════════════════════════════════════
 //  Narrowing
 //  Structurally, narrowing IS union filtering — the same operation
@@ -6,19 +5,86 @@
 //  than through a ConditionalType. `x === undefined` narrows the true
 //  branch to "the member(s) equal to undefined" and the false branch to
 //  "everything else" — that's exactly what these two helpers compute.
+//
+//  Narrowing now travels AS the expression's own Type (via NarrowType,
+//  see _types.ts) rather than through a side-channel fact queue. An
+//  operator's `narrow` hook returns a NarrowType (via wrapNarrow below) —
+//  or undefined if nothing to narrow — and the walker sets that directly
+//  as the expression's type. Consumers that just want the real value type
+//  call `widen()`; consumers that want the narrowing implications call
+//  `factsOf()`.
 // ════════════════════════════════════════════════════════════════════
 
-import { isAssignableTo, typesEqual, unionOf } from "./_type-match.js";
-import { undefinedType, type Operator, type Type } from "./_types.js";
+import type { ExpressionLite } from "../../../../parser/expressions/expression.js";
+import type { Statement } from "../../../../parser/statements/index.js";
+import type { ISemanticContext } from "../../../../shared/ISemanticContext.js";
+import { i1 } from "../../../plugins/ecmascript-base/i1.js";
+import { excludeFromUnion, isAssignableTo, pickFromUnion, typesEqual, unionOf } from "./_type-match.js";
+import { booleanType, BuiltInTypes, numberType, stringType, undefinedType, unknownType, type Operator, type Type } from "./_types.js";
 
 export const operators = [
     {
+        operator: 'keyof',
+        type: 'prefix',
+        parsingModes: ['type', 'type-definition'],
+        associativity: 'right',
+        precedence: 45,
+        parameters: [{
+            name: 'operand',
+            type: { kind: 'typeRef', name: 'T' },
+            optional: false,
+            rest: false
+        }],
+        typeParams: [{ kind: 'typeParam', name: 'T' }],
+        kind: 'function',
+        // shortCircuit: 'whenTrue',
+        returnType: {
+            kind: 'union', members: [stringType, numberType, booleanType]
+        },// { kind: 'conditional', checkType: { kind: 'typeRef', name: 'T' }, extendsType: undefinedType, trueType: undefinedType, falseType: { kind: 'typeRef', name: 'T' } },
+        narrow: (leftType, rightType, _leftKey, rightKey) =>
+        {
+            switch (leftType.kind)
+            {
+                case "object":
+                    return {
+                        kind: 'tuple', elements:
+                            Array.from(leftType.properties.keys().map(k => ({ kind: 'literal', value: k, type: typeof k === 'string' ? stringType : typeof k === 'number' ? numberType : unknownType })))
+                    }
+                case "class":
+                case "conditional":
+                case "enum":
+                case "function":
+                case "generic":
+                case "infer":
+                case "intersection":
+                case "literal":
+                case "narrow":
+                case "native":
+                case "predicate":
+                case "primitive":
+                case "tuple":
+                case "typeParam":
+                case "typeRef":
+                case "union":
+                    return leftType;
+            }
+        },
+        // replace(context, left, right)
+        // {
+        //     const newBinary = { type: 'binary', left, right, operator: '===' };
+
+        //     context.setType(newBinary, {kind:'narrow', })
+
+        //     return newBinary;
+        // }
+        // narrow: (leftType, _rightType, leftKey) => leftKey ? absenceFact(leftKey, leftType, false) : undefined,
+    }, {
         operator: '===',
         type: 'infix',
         associativity: 'left',
         parsingModes: ['expressions'],
         precedence: 45,
-        params: [{
+        parameters: [{
             name: 'left',
             type: undefinedType,
             optional: false,
@@ -29,33 +95,154 @@ export const operators = [
             optional: false,
             rest: false
         }],
-        typeParams: [{ name: 'T' }],
+        typeParams: [{ kind: 'typeParam', name: 'T' }],
         commutative: true,
         associative: true,
         distributive: false,
         kind: 'function',
-        returnType: { kind: 'conditional', checkType: { kind: 'typeRef', name: 'T' }, extendsType: undefinedType, falseType: { kind: 'typeRef', name: 'T' }, trueType: undefinedType },
-        narrow: (leftType, _rightType, leftKey) => leftKey ? absenceFact(leftKey, leftType, false) : undefined,
+        // shortCircuit: 'whenTrue',
+        returnType: {
+            kind: 'intersection', members: [i1, booleanType]
+        },// { kind: 'conditional', checkType: { kind: 'typeRef', name: 'T' }, extendsType: undefinedType, trueType: undefinedType, falseType: { kind: 'typeRef', name: 'T' } },
+        narrow: (_leftType, rightType, _leftKey, rightKey) => rightKey && rightType ? { kind: 'narrow', of: rightType, facts: [absenceFact(rightKey, rightType, false)] } : undefined,
+        // replace(context, left, right)
+        // {
+        //     const newBinary = { type: 'binary', left, right, operator: '===' };
+
+        //     context.setType(newBinary, {kind:'narrow', })
+
+        //     return newBinary;
+        // }
+        // narrow: (leftType, _rightType, leftKey) => leftKey ? absenceFact(leftKey, leftType, false) : undefined,
     },
-] satisfies Operator<any>[]
-
-/** Removes every union member exactly equal to `toExclude` (e.g. drop `undefined`). */
-export function excludeFromUnion<Kind>(type: Type<Kind>, toExclude: Type<Kind>): Type<Kind>
-{
-    const members = type.kind === "union" ? type.members : [type];
-    return unionOf(members.filter(m => !typesEqual(m, toExclude)));
-}
-
-/** Keeps only union members exactly equal to `toPick` (e.g. isolate `undefined`).
- *  Falls back to `toPick` itself if the union didn't literally contain it —
- *  still a sound narrowing (e.g. narrowing an `unknown`-typed value against
- *  `undefined` should still yield `undefined`, not an empty result). */
-function pickFromUnion<Kind>(type: Type<Kind>, toPick: Type<Kind>): Type<Kind>
-{
-    const members = type.kind === "union" ? type.members : [type];
-    const kept = members.filter(m => typesEqual(m, toPick));
-    return kept.length ? unionOf(kept) : toPick;
-}
+    {
+        operator: '!==',
+        type: 'infix',
+        associativity: 'left',
+        parsingModes: ['expressions'],
+        precedence: 45,
+        parameters: [{
+            name: 'left',
+            type: undefinedType,
+            optional: false,
+            rest: false
+        }, {
+            name: 'right',
+            type: { kind: 'typeRef', name: 'T' },
+            optional: false,
+            rest: false
+        }],
+        typeParams: [{ kind: 'typeParam', name: 'T' }],
+        commutative: true,
+        associative: true,
+        distributive: false,
+        kind: 'function',
+        returnType: {
+            kind: 'intersection', members: [i1, booleanType]
+        },
+        narrow: (_leftType, rightType, _leftKey, rightKey) => rightKey && rightType ? { kind: 'narrow', of: rightType, facts: [absenceFact(rightKey, rightType, true)] } : undefined,
+    },
+    {
+        operator: '>',
+        type: 'infix',
+        associativity: 'left',
+        parsingModes: ['expressions'],
+        precedence: 50,
+        parameters: [{
+            name: 'left',
+            type: undefinedType,
+            optional: false,
+            rest: false
+        }, {
+            name: 'right',
+            type: { kind: 'typeRef', name: 'T' },
+            optional: false,
+            rest: false
+        }],
+        typeParams: [{ kind: 'typeParam', name: 'T' }],
+        commutative: true,
+        associative: true,
+        distributive: false,
+        kind: 'function',
+        returnType: BuiltInTypes.false,
+        // narrow: (leftType, _rightType, leftKey) => leftKey ? absenceFact(leftKey, leftType, false) : undefined,
+    },
+    {
+        operator: '>=',
+        type: 'infix',
+        associativity: 'left',
+        parsingModes: ['expressions'],
+        precedence: 50,
+        parameters: [{
+            name: 'left',
+            type: undefinedType,
+            optional: false,
+            rest: false
+        }, {
+            name: 'right',
+            type: { kind: 'typeRef', name: 'T' },
+            optional: false,
+            rest: false
+        }],
+        typeParams: [{ kind: 'typeParam', name: 'T' }],
+        commutative: true,
+        associative: true,
+        distributive: false,
+        kind: 'function',
+        returnType: booleanType,
+        narrow: (leftType, rightType, leftKey, rightKey) => rightKey ? wrapNarrow(rightType, [absenceFact(rightKey, rightType!, false)]) : undefined,
+    },
+    {
+        operator: '<',
+        type: 'infix',
+        associativity: 'left',
+        parsingModes: ['expressions'],
+        precedence: 50,
+        parameters: [{
+            name: 'left',
+            type: undefinedType,
+            optional: false,
+            rest: false
+        }, {
+            name: 'right',
+            type: { kind: 'typeRef', name: 'T' },
+            optional: false,
+            rest: false
+        }],
+        typeParams: [{ kind: 'typeParam', name: 'T' }],
+        commutative: true,
+        associative: true,
+        distributive: false,
+        kind: 'function',
+        returnType: BuiltInTypes.false,
+        // narrow: (leftType, _rightType, leftKey) => leftKey ? absenceFact(leftKey, leftType, false) : undefined,
+    },
+    {
+        operator: '<=',
+        type: 'infix',
+        associativity: 'left',
+        parsingModes: ['expressions'],
+        precedence: 50,
+        parameters: [{
+            name: 'left',
+            type: undefinedType,
+            optional: false,
+            rest: false
+        }, {
+            name: 'right',
+            type: { kind: 'typeRef', name: 'T' },
+            optional: false,
+            rest: false
+        }],
+        typeParams: [{ kind: 'typeParam', name: 'T' }],
+        commutative: true,
+        associative: true,
+        distributive: false,
+        kind: 'function',
+        returnType: { kind: 'conditional', checkType: { kind: 'typeRef', name: 'T' }, extendsType: undefinedType, trueType: BuiltInTypes.true, falseType: BuiltInTypes.false },
+        // narrow: (leftType, _rightType, leftKey) => leftKey ? absenceFact(leftKey, leftType, false) : undefined,
+    },
+] satisfies Operator<any, ExpressionLite>[]
 
 /** `x instanceof C` true-branch: keep union members assignable to `target`.
  *  Falls back to `target` itself if nothing in the union qualifies (the
@@ -83,33 +270,34 @@ function excludeExactMatch<Kind>(type: Type<Kind>, target: Type<Kind>): Type<Kin
  * known to be if the producing expression evaluates true, and (where
  * computable) false. Plugins that recognize a narrowing-worthy shape while
  * inferring THEMSELVES (a `!==` comparison, `instanceof`, a call to a
- * function with a predicate return type, `!`) push these via
- * `context.currentScope.addUpcomingFact(...)`. Nothing here needs to
+ * function with a predicate return type, `!`) return these wrapped via
+ * `wrapNarrow(...)` from their `narrow` hook. Nothing here needs to
  * re-detect what kind of expression produced a fact — that's the whole
- * point: generation stays local to the plugin that already knows its own
+ * point: generation stays local to the operator that already knows its own
  * shape, application is generic and shape-agnostic.
  */
 export interface NarrowingFact<Kind>
 {
-    key: string;
+    key: PropertyKey;
     whenTrue: Type<Kind>;
     whenFalse: Type<Kind>;
 }
 
 /** For `x === undefined` / `x !== undefined` (null included) — call from
- *  whichever plugin infers that comparison, once it already knows `key` is
- *  the narrowable side and `currentType` is its type before narrowing. */
-export function absenceFact<Kind>(key: string, currentType: Type<Kind>, negated: boolean): NarrowingFact<Kind>
+ *  whichever operator's `narrow` hook handles that comparison, once it
+ *  already knows `key` is the narrowable side and `currentType` is its
+ *  type before narrowing. */
+export function absenceFact<Kind>(key: PropertyKey, currentType: Type<Kind>, negated: boolean): NarrowingFact<Kind>
 {
-    const excluded = excludeFromUnion(currentType, undefinedType);
-    const picked = pickFromUnion(currentType, undefinedType);
+    const excluded = excludeFromUnion(currentType, undefinedType as Type<Kind>);
+    const picked = pickFromUnion(currentType, undefinedType as Type<Kind>);
     return negated
         ? { key, whenTrue: excluded, whenFalse: picked }
         : { key, whenTrue: picked, whenFalse: excluded };
 }
 
-/** For `x instanceof C` — call from the instanceof plugin once it has
- *  `classType` resolved. */
+/** For `x instanceof C` — call from the instanceof operator's `narrow`
+ *  hook once it has `classType` resolved. */
 export function instanceOfFact<Kind>(key: string, currentType: Type<Kind>, classType: Type<Kind>): NarrowingFact<Kind>
 {
     return {
@@ -128,12 +316,38 @@ export function predicateFact<Kind>(key: string, currentType: Type<Kind>, narrow
     return { key, whenTrue: narrowedType, whenFalse: currentType };
 }
 
-/** Swaps whenTrue/whenFalse on every fact — for `!`: after inferring its
- *  operand, take whatever facts the operand pushed, invert them, and
- *  re-push the inverted set as this `!` expression's own upcoming facts. */
+/** Swaps whenTrue/whenFalse on every fact — for `!`: read the operand's own
+ *  facts (via factsOf on its type) and invert them into this `!` expression's
+ *  own facts. Preserves however many independent facts the operand carried;
+ *  a compound `!(x instanceof Foo && y != null)` still narrows both x and y. */
 export function invertFacts<Kind>(facts: NarrowingFact<Kind>[]): NarrowingFact<Kind>[]
 {
     return facts.map(f => ({ key: f.key, whenTrue: f.whenFalse, whenFalse: f.whenTrue }));
+}
+
+/** Wraps a value type together with the facts its evaluation implies, as a
+ *  NarrowType. Returns `of` unwrapped when there are no facts, so operators
+ *  and walkers that never narrow anything don't have to special-case this —
+ *  every plain (non-narrowing) result just passes straight through. */
+export function wrapNarrow<Kind>(of: Type<Kind> | undefined, facts: NarrowingFact<Kind>[]): Type<Kind> | undefined
+{
+    if (!of || !facts.length) return of;
+    return { kind: 'narrow', of, facts };
+}
+
+/** Unwraps to the real value type — call this anywhere you want "what type
+ *  IS this expression", as opposed to "what does it narrow". Safe to call
+ *  on a type that was never wrapped; returns it unchanged. */
+export function widen<Kind>(type: Type<Kind> | undefined): Type<Kind> | undefined
+{
+    return type?.kind === 'narrow' ? type.of : type;
+}
+
+/** Extracts the facts array from a (possibly-wrapped) type, or [] if this
+ *  type doesn't carry any narrowing. */
+export function factsOf<Kind>(type: Type<Kind> | undefined): NarrowingFact<Kind>[]
+{
+    return type?.kind === 'narrow' ? type.facts : [];
 }
 
 /**
@@ -151,12 +365,8 @@ export function invertFacts<Kind>(facts: NarrowingFact<Kind>[]): NarrowingFact<K
  * TypeInferenceContext interface if the method names differ.
  */
 export function applyFacts<Kind>(
-    context: {
-        enterScope(node: unknown): void;
-        registerVariable(v: { name: string; type: Type<Kind>; mutable: boolean; exported: boolean }): void;
-        getVariable?(name: string): { mutable?: boolean } | undefined;
-    },
-    node: unknown,
+    context: ISemanticContext<Kind>,
+    node: ExpressionLite | Statement,
     facts: NarrowingFact<Kind>[],
     side: "whenTrue" | "whenFalse",
 ): void
@@ -164,7 +374,7 @@ export function applyFacts<Kind>(
     context.enterScope(node);
     for (const fact of facts)
     {
-        const existing = context.getVariable?.(fact.key);
+        const existing = context.lookupVariable(fact.key);
         context.registerVariable({
             name: fact.key,
             type: fact[side],
@@ -173,4 +383,3 @@ export function applyFacts<Kind>(
         });
     }
 }
-

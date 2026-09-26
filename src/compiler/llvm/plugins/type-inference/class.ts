@@ -5,10 +5,9 @@ import type { ParameterExpression } from '../../../../parser/expressions/paramet
 import type { TypeInferenceContext } from '../../../semantic/plugins/type-inference.js';
 import type { TypeInferenceAnalyzer } from '../type-inference.js';
 import { i32Type, voidType, type LLVMIRFunction, type LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.js';
-import type { ClassMethod, ClassProperty, Statement } from '../../../../parser/statements/index.js';
+import type { ClassDeclaration, ClassMethod, ClassProperty, Statement } from '../../../../parser/statements/index.js';
 import { extendWalker, type PipelineRunResult } from '../../../../pipeline/types.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
-import type { ClassDeclaration } from '../../../plugins/statements/class-declaration.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
 import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
 
@@ -30,9 +29,13 @@ export class TypeInferenceClassDeclarationPlugin
             {
                 augmentResults(context, composer.llvmInferType(prop as Located & ClassProperty<LLVMIRType>, context, composer))
                 const propType = prop.type!;
-                if (propType.kind == 'ptr' && propType.to.kind === 'struct')
+
+                if (propType.kind !== 'native')
+                    throw new Error(`Expected native type for property ${prop.name}, got ${propType.kind}`);
+
+                if (propType.native.kind == 'ptr' && propType.native.to.kind === 'struct')
                 {
-                    const classMatch = propType.to.name.match(/%class\.([A-Za-z_][A-Za-z0-9_]*)\*/);
+                    const classMatch = propType.native.to.name.match(/%class\.([A-Za-z_][A-Za-z0-9_]*)\*/);
                     if (classMatch?.[1] && classMatch[1] !== classDecl.name)
                     {
                         referencedClassNames.add(classMatch[1]);
@@ -96,7 +99,7 @@ export class TypeInferenceClassDeclarationPlugin
                     mutable: false,
                     exported: false,
                 });
-                augmentResults(context, composer.llvmInferType(method as Located & ClassMethod<LLVMIRType>, context, composer))
+                augmentResults(context, composer.llvmInferType(method, context, composer))
 
                 context.exitScope(method);
             }

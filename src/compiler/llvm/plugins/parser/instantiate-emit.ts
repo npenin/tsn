@@ -151,7 +151,7 @@ export class InstantiateEmitPlugin implements ILLVMEmitPlugin<Located & Instanti
         const constructorName = `${className}.constructor`;
         context.currentBlock!.instructions.push({
             kind: 'call',
-            func: { kind: 'var', name: constructorName, type: { kind: 'function', returnType: voidType, params: argValues.map((arg, i) => ({ name: `arg${i}`, type: arg.type })) } },
+            func: { kind: 'var', name: constructorName, type: { kind: 'function', returnType: voidType, parameters: argValues.map((arg, i) => ({ name: `arg${i}`, type: arg.type })) } },
             args: argValues,
             type: voidType
         });

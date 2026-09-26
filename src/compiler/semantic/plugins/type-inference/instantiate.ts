@@ -57,7 +57,7 @@ export class TypeInferenceInstantiateExpressionWalkerPlugin
                 {
                     if (type.modulePath)
                     {
-                        type = context.modules.get(type.modulePath!)?.output?.exports[type.name];
+                        type = context.modules.get(type.modulePath!)?.output?.exports[type.name!];
                         if (type)
                         {
                             if ((f?.type as TypeReference<any>).typeArgs?.length)

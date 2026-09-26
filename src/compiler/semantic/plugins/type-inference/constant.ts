@@ -6,7 +6,7 @@ import { f64Type, i1Type, i32Type, i64Type, type LLVMIRType } from '../../../../
 import type { TypeInferenceContext, TypeInferenceAnalyzer } from '../type-inference.js';
 import { extendWalker } from '../../../../pipeline/types.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
-import { booleanType, numberType, stringType, type Type } from './_types.js';
+import { booleanType, numberType, regexType, stringType, type Type } from './_types.js';
 
 export class TypeInferenceConstantExpressionWalkerPlugin
     extends extendWalker<'inferType', TypeInferenceContext<any>, LocatedASTNode, Located & ConstantExpression<any>, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, TypeInferenceAnalyzer<any>>('inferType', function (expression: LocatedASTNode): expression is Located & ConstantExpression<any>
@@ -32,6 +32,9 @@ export class TypeInferenceConstantExpressionWalkerPlugin
                 case 'string':
                     inferredType = { kind: 'literal', parent: stringType, value: expression.value };
                     break;
+                case 'object':
+                    if (expression.value instanceof RegExp)
+                        inferredType = { kind: 'literal', parent: regexType, value: expression.value };
             }
             if (!inferredType)
                 return context.reportRecoverableError(`Unable to infer type for constant expression`);

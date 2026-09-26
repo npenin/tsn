@@ -10,8 +10,7 @@ import type { AssignmentExpression } from '../../../parser/expressions/assignmen
 import { ParameterExpression } from '../../../parser/expressions/parameter-expression.js';
 
 import { type TypeExpression } from '../../../parser/types.js';
-import type { BlockStatement, FunctionDeclaration, Program, Statement, VariableDeclaration } from '../../../parser/statements/index.js';
-import type { ClassDeclaration } from '../../plugins/statements/class-declaration.js';
+import type { BlockStatement, ClassDeclaration, FunctionDeclaration, Program, Statement, VariableDeclaration } from '../../../parser/statements/index.js';
 import { type ExtensionMetadata, type Located, type LocatedASTNode } from '../../../shared/extensions.js';
 import { type AnalysisResult } from '../../../shared/SemanticAnalyzer.js';
 import type { ExtensionLoader } from '../../../shared/extension-loader.js';
@@ -234,29 +233,70 @@ class StringUsageStatementWalkerPlugin<TType>
                 || expression.statementKind === 'class-declaration');
     }
 
-    ['llvm-string-usage'](statement: Located & Statement, context: StringAnalysisContext, composer: LLVMStringUsageAnalyzer): AnalysisResult
+    ['llvm-string-usage'](statement: LocatedASTNode, context: StringAnalysisContext, composer: LLVMStringUsageAnalyzer): AnalysisResult
     {
-        if (statement.statementKind === 'variable-declaration')
+        if ('statementKind' in statement)
         {
-            const decl = statement as Located & VariableDeclaration<any>;
-            const declaredType = decl.declaredType;
-            if (declaredType && composer.isStringInternalType(declaredType))
+            if (statement.statementKind === 'variable-declaration')
             {
-                composer.markStringType(context.stringUsage);
+                const decl = statement as Located & VariableDeclaration<any>;
+                const declaredType = decl.declaredType;
+                if (declaredType && composer.isStringInternalType(declaredType))
+                {
+                    composer.markStringType(context.stringUsage);
+                }
+                const inferredType = decl.initializer ? context.getType(decl.initializer) : undefined;
+                if (inferredType && composer.isStringInternalType(inferredType))
+                {
+                    composer.markStringType(context.stringUsage);
+                }
+                if (decl.initializer)
+                {
+                    augmentResults(context, composer.walk(decl.initializer as Located & Expression, context, composer));
+                }
+                return context;
             }
-            const inferredType = decl.initializer ? context.getType(decl.initializer) : undefined;
-            if (inferredType && composer.isStringInternalType(inferredType))
+
+            if (statement.statementKind === 'class-declaration')
             {
-                composer.markStringType(context.stringUsage);
+                const cls = statement as Located & ClassDeclaration<any>;
+                for (const prop of cls.properties)
+                {
+                    if (composer.isStringInternalType(prop.type))
+                    {
+                        composer.markStringType(context.stringUsage);
+                    }
+                }
+                if (cls.constructor)
+                {
+                    for (const param of cls.constructor.parameters)
+                    {
+                        if (composer.isStringInternalType(param.declaredType))
+                        {
+                            composer.markStringType(context.stringUsage);
+                        }
+                    }
+                    augmentResults(context, composer.walk(cls.constructor.body as Located & BlockStatement<any>, context, composer));
+                }
+                for (const method of cls.methods)
+                {
+                    if (method.returnType && composer.isStringInternalType(method.returnType))
+                    {
+                        composer.markStringType(context.stringUsage);
+                    }
+                    for (const param of method.parameters)
+                    {
+                        if (composer.isStringInternalType(param.declaredType))
+                        {
+                            composer.markStringType(context.stringUsage);
+                        }
+                    }
+                    augmentResults(context, composer.walk(method.body as Located & BlockStatement<any>, context, composer));
+                }
             }
-            if (decl.initializer)
-            {
-                augmentResults(context, composer.walk(decl.initializer as Located & Expression, context, composer));
-            }
-            return context;
         }
 
-        if (statement.statementKind === 'function-declaration')
+        if ('type' in statement && statement.type === 'function-declaration')
         {
             const fn = statement as Located & FunctionDeclaration<any>;
             if (fn.returnType && composer.isStringInternalType(fn.returnType))
@@ -265,7 +305,7 @@ class StringUsageStatementWalkerPlugin<TType>
             }
             for (const param of fn.parameters)
             {
-                if (composer.isStringInternalType(param.paramType))
+                if (composer.isStringInternalType(param.declaredType))
                 {
                     composer.markStringType(context.stringUsage);
                 }
@@ -282,43 +322,6 @@ class StringUsageStatementWalkerPlugin<TType>
             return context;
         }
 
-        if (statement.statementKind === 'class-declaration')
-        {
-            const cls = statement as Located & ClassDeclaration<any>;
-            for (const prop of cls.properties)
-            {
-                if (composer.isStringInternalType(prop.type?.internalType))
-                {
-                    composer.markStringType(context.stringUsage);
-                }
-            }
-            if (cls.constructor)
-            {
-                for (const param of cls.constructor.parameters)
-                {
-                    if (composer.isStringInternalType(param.paramType))
-                    {
-                        composer.markStringType(context.stringUsage);
-                    }
-                }
-                augmentResults(context, composer.walk(cls.constructor.body as Located & BlockStatement<any>, context, composer));
-            }
-            for (const method of cls.methods)
-            {
-                if (method.returnType && composer.isStringInternalType(method.returnType))
-                {
-                    composer.markStringType(context.stringUsage);
-                }
-                for (const param of method.parameters)
-                {
-                    if (composer.isStringInternalType(param.paramType))
-                    {
-                        composer.markStringType(context.stringUsage);
-                    }
-                }
-                augmentResults(context, composer.walk(method.body as Located & BlockStatement<any>, context, composer));
-            }
-        }
         return context;
     }
 }
@@ -375,7 +378,7 @@ class StringUsageExpressionWalkerPlugin<TType>
                         if (c.value === ECMAScriptString)
                         {
                             const result = { type: ExpressionType.ParameterExpression, name: '#ECMAScriptString' } as ParameterExpression<any> & Located;
-                            (context.executedPhases.inferType as TypeInferenceContext<Type<LLVMIRType>>).setType(result, StringClassType);
+                            (context.executedPhases.inferType as TypeInferenceContext<LLVMIRType>).setType(result, StringClassType);
                             return context.pass(result);
                         }
                     }
@@ -403,7 +406,7 @@ class StringUsageExpressionWalkerPlugin<TType>
                                 continue;
                             }
 
-                            const paramType = importInfo?.params?.[i];
+                            const paramType = importInfo?.parameters?.[i];
                             const argType = context.getType(arg);
 
                             //     if (paramType === 'i8*')
@@ -445,9 +448,9 @@ class StringUsageExpressionWalkerPlugin<TType>
                     }
                 case ExpressionType.BinaryExpression:
                     {
-                        const binaryExpr = expression as Located & BinaryExpression<Located & ExpressionLite> & { overloads?: Operator<any>[] };
+                        const binaryExpr = expression as Located & BinaryExpression<Located & ExpressionLite> & { overloads?: Operator<any, ExpressionLite>[] };
                         augmentResults(context, composer.walk(binaryExpr.left, context, composer));
-                        if (binaryExpr.overloads?.every(op => op.type === 'infix' && !op.commutative && op.params[1]?.parsingMode !== 'type'))
+                        if (binaryExpr.overloads?.every(op => op.type === 'infix' && !op.commutative && op.parameters[1]?.parsingMode !== 'type'))
                             augmentResults(context, composer.walk(binaryExpr.right, context, composer));
                         break;
                     }

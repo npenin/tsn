@@ -44,6 +44,11 @@ export type Located = { loc: SourceSpan };
 export type ASTNode = (ExpressionLite | Statement);
 export type LocatedASTNode = Partial<Located> & ASTNode;
 
+export function isLocated(x: unknown): x is Located
+{
+    return !!x && typeof x == 'object' && 'loc' in x && typeof x.loc == 'object';
+}
+
 // ============================================================================
 // Operator Registry
 // ============================================================================

@@ -6,17 +6,19 @@
  * Example: Type1 | Type2 | Type3
  */
 
-import { isType, type InfixOperator } from "../../../compiler/semantic/plugins/type-inference/_types.js";
+import { isType, type InfixOperator, type PrefixOperator } from "../../../compiler/semantic/plugins/type-inference/_types.js";
+import type { ExpressionLite } from "../../expressions/index.js";
 
-export const operator: InfixOperator<any> = {
+export const operator: InfixOperator<any, ExpressionLite> = {
     kind: 'function',
-    operator: '&',
-    parsingModes: ['type'],
+    operator: '|',
+    follow: /\s/,
+    parsingModes: ['type', 'type-definition'],
     associativity: 'left',
     associative: true,
     commutative: true,
     distributive: true,
-    params: [{
+    parameters: [{
         name: 'left',
         type: { kind: 'typeRef', name: 'T1' },
         parsingMode: 'type'
@@ -40,7 +42,7 @@ export const operator: InfixOperator<any> = {
             return { kind: 'union', members: [left, right] } as T
     },
     returnType: {
-        kind: 'intersection',
+        kind: 'union',
         members: [
             { kind: 'typeRef', name: 'T1' },
             { kind: 'typeRef', name: 'T2' }
@@ -49,8 +51,35 @@ export const operator: InfixOperator<any> = {
     precedence: 20,
     type: 'infix',
     assignable: true,
-    typeParams: [{ name: 'T1' }, { name: 'T2' }]
+    typeParams: [{ kind: 'typeParam', name: 'T1' }, { kind: 'typeParam', name: 'T2' }]
 }
+
+export const prefix: PrefixOperator<any, ExpressionLite> = {
+    kind: 'function',
+    operator: '|',
+    parsingModes: ['type', 'type-definition'],
+    associativity: 'right',
+    parameters: [{
+        name: 'operand',
+        type: { kind: 'typeRef', name: 'T1' },
+        parsingMode: 'type'
+    }],
+    combine<T>(left: T): T
+    {
+        return { kind: 'union', members: [left] } as T
+    },
+    returnType: {
+        kind: 'union',
+        members: [
+            { kind: 'typeRef', name: 'T1' }
+        ],
+    },
+    precedence: 20,
+    type: 'prefix',
+    assignable: true,
+    typeParams: [{ kind: 'typeParam', name: 'T1' }]
+}
+
 // export class TypeUnionPlugin<NativeKind> extends InfixPlugin<TypeExpression<Type<NativeKind>>, Type<NativeKind>>
 // {
 //     constructor()

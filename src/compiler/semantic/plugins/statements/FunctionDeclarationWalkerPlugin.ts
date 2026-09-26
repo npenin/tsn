@@ -9,7 +9,7 @@ export class FunctionDeclarationWalkerPlugin
 
     can_walk(expression: ExpressionLite | Statement): expression is FunctionDeclaration<any>
     {
-        return 'statementKind' in expression && expression.statementKind === 'function-declaration';
+        return 'type' in expression && expression.type === 'function-declaration';
     }
 
     walk(statement: FunctionDeclaration<any>, context: PipelineContext<any>, composer: NoPhaseSupport<ExpressionLite | Statement>): PipelineRunResult

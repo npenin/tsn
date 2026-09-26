@@ -1,7 +1,7 @@
 // import type { Statement } from '../compiler/llvm/plugins/operators/index.js';
 import type { Statement } from '../parser/statements/index.js';
 import { OwnershipState, type Scope, type SourcePosition, type SourceSpan, type TypeInfo, type VariableInfo } from '../parser/types.js';
-import type { Located } from '../shared/extensions.js';
+import type { Located, LocatedASTNode } from '../shared/extensions.js';
 import { formatPosition, type PhaseName, type PipelineContext, type PipelineDiagnostic, type PipelineRunResult } from './types.js';
 
 export class DefaultPipelineContext<TPhaseName extends PhaseName> implements PipelineContext<TPhaseName>
@@ -16,6 +16,7 @@ export class DefaultPipelineContext<TPhaseName extends PhaseName> implements Pip
     {
         return {
             success: this.success,
+            canContinue: true,
             output,
             diagnostics: this.diagnostics,
             executedPhases: this.executedPhases
@@ -49,6 +50,8 @@ export class DefaultPipelineContext<TPhaseName extends PhaseName> implements Pip
     addDiag(arg0: Omit<PipelineDiagnostic, 'stack'>)
     {
         Error.captureStackTrace(arg0);
+        const arg = arg0 as PipelineDiagnostic;
+        arg.stack = arg.message + '\n' + arg.stack?.substring(arg.stack?.indexOf('\n', arg.stack?.indexOf('\n', arg.stack?.indexOf('\n', arg.stack?.indexOf('\n', arg.message.length + 1) + 1) + 1) + 1) + 1);
         this.diagnostics.push(arg0);
     }
     reportUnrecoverableErrorWithCode(code: string, message: string, span?: SourcePosition | SourceSpan): PipelineRunResult<any>
@@ -73,7 +76,7 @@ export class DefaultPipelineContext<TPhaseName extends PhaseName> implements Pip
 }
 
 export type ScopeInit<TType> = {
-    scopeMap: Map<Located & Statement, Scope<TType>>,
+    scopeMap: Map<LocatedASTNode, Scope<TType>>,
     currentScope: Scope<TType>,
     scopeStack: Scope<TType>[]
 };
@@ -97,14 +100,14 @@ export class DefaultPipelineContextWithScope<TPhaseName extends PhaseName, TType
 
     currentScope: Scope<TType>;
     scopeStack: Scope<TType>[] = [];
-    public readonly scopeMap: Map<Located & Statement, Scope<TType>> = new Map();
+    public readonly scopeMap: Map<LocatedASTNode, Scope<TType>> = new Map();
 
-    getScope(statement: Located & Statement): Scope<TType> | undefined
+    getScope(statement: LocatedASTNode): Scope<TType> | undefined
     {
         return this.scopeMap.get(statement);
     }
 
-    enterScope(statement: Located & Statement): Scope<TType>
+    enterScope(statement: LocatedASTNode): Scope<TType>
     {
         if (this.scopeMap.has(statement))
         {
@@ -125,12 +128,12 @@ export class DefaultPipelineContextWithScope<TPhaseName extends PhaseName, TType
         return newScope;
     }
 
-    exitScope(statement: Located & Statement): Scope<TType>
+    exitScope(statement: LocatedASTNode): Scope<TType>
     {
         if (!this.scopeMap.has(statement))
             throw new Error('Scope for statement not found');
         if (this.scopeMap.get(statement) !== this.currentScope)
-            throw new Error('Exiting scope that is not the current scope. The last entered scope was on ' + formatPosition(this.scopeMap.entries().find(e => e[1] === this.currentScope)![0].loc.start));
+            throw new Error('Exiting scope that is not the current scope. The last entered scope was on ' + formatPosition(this.scopeMap.entries().find(e => e[1] === this.currentScope)![0].loc?.start));
         const exitedScope = this.currentScope;
         this.scopeStack.pop();
         this.currentScope = this.scopeStack.at(-1)!;
@@ -140,10 +143,10 @@ export class DefaultPipelineContextWithScope<TPhaseName extends PhaseName, TType
 
     registerVariable(variable: Omit<VariableInfo<TType>, 'lifetime' | 'ownership' | 'borrowCount' | 'mutableBorrowed'>): void
     {
-        if (this.currentScope.variables.has(variable.name))
-        {
-            throw new Error(`Variable ${variable.name} is already declared in the current scope`);
-        }
+        // if (this.currentScope.variables.has(variable.name))
+        // {
+        //     throw new Error(`Variable ${variable.name} is already declared in the current scope`);
+        // }
         this.currentScope.variables.set(variable.name, {
             ...variable,
             lifetime: { name: 'anon', scope: this.currentScope },

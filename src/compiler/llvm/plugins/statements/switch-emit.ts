@@ -63,9 +63,12 @@ export class SwitchStatementEmitPlugin extends LLVMEmitPlugin<Located & SwitchSt
         for (let i = 0; i < statement.cases.length; i++)
         {
             block.instructions.push({ kind: 'label', text: caseLabels[i]! });
-            const bodyResult = walker.emit(statement.cases[i]!.body as Located & Statement, context, walker);
-            if (!bodyResult.success)
-                return bodyResult;
+            for (const stmt of statement.cases[i]!.body)
+            {
+                const bodyResult = walker.emit(stmt, context, walker);
+                if (!bodyResult.success)
+                    return bodyResult;
+            }
             block.instructions.push({ kind: 'br', label: endLabel });
         }
 

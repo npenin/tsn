@@ -36,26 +36,26 @@ export class RepeatCommandPlugin implements StatementPlugin<Located & RepeatStat
             return false;
 
         const src = source.freeze();
-        src.skipWhitespace();
+        src.skipWhitespaceAndComments();
         return src.read('repeat');
     }
 
     parse(source: StringCursor, context: ParseContext, parser: Parser<LLVMIRType>)
     {
         const start = source.getPosition();
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
 
         if (!source.read('repeat'))
             return context.reportRecoverableError('Expected repeat', source.getPosition());
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
 
         // Parse count expression
         const count = asExpression(parser.parseExpression(source, context), context);
         if (!count.success || !count.output)
             return count;
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
 
         // Expect opening brace
         if (!source.read('{'))
@@ -63,7 +63,7 @@ export class RepeatCommandPlugin implements StatementPlugin<Located & RepeatStat
 
         // Parse body statements
         const body: Statement[] = [];
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
 
         while (!source.eof)
         {
@@ -81,7 +81,7 @@ export class RepeatCommandPlugin implements StatementPlugin<Located & RepeatStat
                 return stmt;
 
             body.push(stmt.output);
-            source.skipWhitespace();
+            source.skipWhitespaceAndComments();
         }
 
         if (!source.read('}'))

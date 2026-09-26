@@ -1,10 +1,12 @@
 import { i32Type, u32Type, u8Type, type LLVMIRType } from "../../../../llvm-adapter/llvm-ir-ast.js";
 import type { ExpressionLite } from "../../../../parser/expressions/index.js";
+import type { VariableDeclarationTarget } from "../../../../parser/statements/index.js";
+import type { Located } from "../../../../shared/extensions.js";
 import type { TypeInferenceContext } from "../type-inference.js";
 import type { NarrowingFact } from "./_narrowing.js";
 
 // ─── Primitive types ───────────────────────────────────────────────
-export type PrimitiveKind = "number" | "string" | "boolean" | "void" | 'bigint' | "null" | "undefined" | "never" | "unknown" | "any";
+export type PrimitiveKind = 'regex' | "number" | "string" | "boolean" | "void" | 'bigint' | "null" | "undefined" | "never" | "unknown" | "any";
 
 export interface PrimitiveType
 {
@@ -20,6 +22,7 @@ export interface NativeType<NativeKind>
 
 export const numberType: PrimitiveType = { kind: 'primitive', name: 'number' }
 export const stringType: PrimitiveType = { kind: 'primitive', name: 'string' }
+export const regexType: PrimitiveType = { kind: 'primitive', name: 'regex' }
 export const booleanType: PrimitiveType = { kind: 'primitive', name: 'boolean' }
 export const voidType: PrimitiveType = { kind: 'primitive', name: 'void' }
 export const bigIntType: PrimitiveType = { kind: 'primitive', name: 'bigint' }
@@ -36,7 +39,7 @@ export interface LiteralType<NativeKind>
 {
     kind: "literal";
     parent: PrimitiveType | NativeType<NativeKind>;
-    value: string | number | boolean;
+    value: string | number | boolean | RegExp;
 }
 
 // ─── Object / interface types ──────────────────────────────────────
@@ -45,7 +48,7 @@ export interface ObjectType<NativeKind>
     kind: "object";
     properties: Map<string | number | Symbol, PropertyDescriptor<NativeKind>>;
     callSignatures: FunctionType<NativeKind>[];
-    indexSignature: { keyType: Type<NativeKind>; valueType: Type<NativeKind> } | undefined;
+    indexSignature?: { keyType: Type<NativeKind>; valueType: Type<NativeKind> } | undefined;
 }
 
 export interface PropertyDescriptor<NativeKind>
@@ -57,10 +60,10 @@ export interface PropertyDescriptor<NativeKind>
 
 // ─── Function types ────────────────────────────────────────────────
 export interface FunctionType<NativeKind>
+    extends Partial<GenericType<NativeKind>>
 {
     kind: "function";
-    typeParams?: TypeParam<NativeKind>[];
-    params: ParamDescriptor<NativeKind>[];
+    parameters: ParamDescriptor<NativeKind>[];
     returnType: Type<NativeKind>;
 }
 
@@ -69,56 +72,80 @@ export function isType(t: unknown): t is Type<any>
     return typeof t === 'object' && !!t && 'kind' in t && typeof t.kind === 'string';
 }
 
-export type BaseOperator<TNativeKind> = {
+export type BaseOperator<TNativeKind, TCombine extends Partial<Located>> = {
     operator: string,
     replace?(context: TypeInferenceContext<Type<TNativeKind>>, ...args: ExpressionLite[]): ExpressionLite,
-    combine?<T>(...args: T[]): T,
+    combine?<T extends TCombine>(...args: T[]): T,
     precedence: number,
     parsingModes: string[],
     follow?: RegExp,
     assignable?: boolean,
+    // Shared across EVERY operator kind — infix, prefix, etc. Takes the
+    // operand type(s) (already-widened value types, or a NarrowType if the
+    // caller wants this operator to see an existing narrowing — see boolean.ts's
+    // `!` for that case) and returns a NarrowType (or undefined if this
+    // evaluation doesn't imply anything about operand types). rightType/rightKey
+    // are optional since unary operators only ever pass one operand.
     narrow?(
-        leftType: Type<TNativeKind>, rightType: Type<TNativeKind>,
-        leftKey: string | undefined, rightKey: string | undefined,
-    ): NarrowingFact<Type<TNativeKind>> | undefined,
+        leftType: Type<TNativeKind>, rightType: Type<TNativeKind> | undefined,
+        leftKey: PropertyKey | undefined, rightKey: PropertyKey | undefined,
+    ): Type<TNativeKind> | undefined,
 } & FunctionType<TNativeKind> & ExpressionLite;
 
-export type ImplicitOperator<TNativeKind> = BaseOperator<TNativeKind> & {
+export type ImplicitOperator<TNativeKind, TCombine extends Partial<Located>> = BaseOperator<TNativeKind, TCombine> & {
     type: 'implicit'
 }
 
-export type ExplicitOperator<TNativeKind> = BaseOperator<TNativeKind> & {
+export type ExplicitOperator<TNativeKind, TCombine extends Partial<Located>> = BaseOperator<TNativeKind, TCombine> & {
     type: 'explicit'
 }
-export type PrefixOperator<TNativeKind> = BaseOperator<TNativeKind> & {
+export type PrefixOperator<TNativeKind, TCombine extends Partial<Located>> = BaseOperator<TNativeKind, TCombine> & {
     type: 'prefix',
     associativity: 'right',
 }
-export type SuffixOperator<TNativeKind> = BaseOperator<TNativeKind> & {
+export type TernaryOperator<TNativeKind, TCombine extends Partial<Located>> = BaseOperator<TNativeKind, TCombine> & {
+    type: 'ternary',
+    associativity: Associativity,
+}
+export type DelimitedOperator<TNativeKind, TCombine extends Partial<Located>> = BaseOperator<TNativeKind, TCombine> & {
+    type: 'delimited',
+    associativity: 'left',
+    combine<T extends TCombine>(...args: T[]): T,
+}
+export type SuffixOperator<TNativeKind, TCombine extends Partial<Located>> = BaseOperator<TNativeKind, TCombine> & {
     type: 'suffix',
     associativity: 'left',
 }
 
 export type Associativity = 'left' | 'right';
 
-export type InfixOperator<TNativeKind> = BaseOperator<TNativeKind> & {
+export type InfixOperator<TNativeKind, TCombine extends Partial<Located>> = BaseOperator<TNativeKind, TCombine> & {
     type: 'infix',
-    commutative: boolean,
-    associative: boolean,
-    distributive: boolean,
+    commutative?: boolean,
+    associative?: boolean,
+    distributive?: boolean,
     transitive?: boolean,
     precedence: number,
     associativity: Associativity,
     parsingModes: string[],
-    shortCircuit?: 'whenTrue' | 'whenFalse';
+    // Marks &&/||-shaped operators: which polarity of the LEFT operand's
+    // facts should be applied as the environment for inferring the RIGHT
+    // operand, since a false-&&-left (or true-||-left) never evaluates it.
+    // Purely an evaluation-order hint — narrowing content itself is still
+    // produced by `narrow` (inherited from BaseOperator) if the operator
+    // has one, or (for &&/||) simply by the walker concatenating left's and
+    // right's own facts, since neither needs to invent anything new.
+    shortCircuit?: 'whenTrue' | 'whenFalse',
 }
 
-export type Operator<TNativeKind> =
-    ImplicitOperator<TNativeKind>
-    | ExplicitOperator<TNativeKind>
-    | PrefixOperator<TNativeKind>
-    | SuffixOperator<TNativeKind>
-    | InfixOperator<TNativeKind>;
+export type Operator<TNativeKind, TCombine extends Partial<Located> = ExpressionLite> =
+    ImplicitOperator<TNativeKind, TCombine>
+    | ExplicitOperator<TNativeKind, TCombine>
+    | TernaryOperator<TNativeKind, TCombine>
+    | DelimitedOperator<TNativeKind, TCombine>
+    | PrefixOperator<TNativeKind, TCombine>
+    | SuffixOperator<TNativeKind, TCombine>
+    | InfixOperator<TNativeKind, TCombine>;
 // {
 //     operator: string,
 //     replace?(context: TypeInferenceContext<Type<TNativeKind>>, ...args: ExpressionLite[]): ExpressionLite,
@@ -132,32 +159,32 @@ export type Operator<TNativeKind> =
 //     parsingModes: string[]
 // } & FunctionType<TNativeKind>;
 
-export interface ParamDescriptor<NativeKind>
+export interface ParamDescriptor<TNative>
 {
-    name: string;
-    type: Type<NativeKind>;
+    name: VariableDeclarationTarget<TNative>;
+    type: Type<TNative>;
     optional?: boolean | undefined;
     rest?: boolean | undefined;
     parsingMode?: string;
 }
 
 // ─── Class types ───────────────────────────────────────────────────
-export interface ClassType<NativeKind>
+export interface ClassType<TNative>
+    extends Partial<GenericType<TNative>>
 {
     kind: "class";
     name: string;
-    typeParams: TypeParam<NativeKind>[];
-    superClass: ClassType<NativeKind> | TypeReference<NativeKind> | undefined;
-    interfaces: Type<NativeKind>[];
-    instanceType: ObjectType<NativeKind>;   // the shape of `new C()`
-    staticType: ObjectType<NativeKind>;     // the shape of `C` itself
-    constructors: FunctionType<NativeKind>[];
+    superClass: ClassType<TNative> | TypeReference<TNative> | undefined;
+    interfaces: Type<TNative>[];
+    instanceType: ObjectType<TNative>;   // the shape of `new C()`
+    staticType: ObjectType<TNative>;     // the shape of `C` itself
+    constructors: FunctionType<TNative>[];
 }
 
 export const ArrayClassType = {
     kind: 'class',
     name: 'Array',
-    typeParams: [{ name: 'T' }],
+    typeParams: [{ kind: 'typeParam', name: 'T' }],
     superClass: undefined,
     interfaces: [],
     constructors: [] as FunctionType<any>[],
@@ -181,7 +208,7 @@ export const ArrayClassType = {
 } satisfies ClassType<LLVMIRType>;
 ArrayClassType.constructors.push({
     kind: 'function',
-    params: [{ name: 'length', optional: true, rest: false, type: numberType }],
+    parameters: [{ name: 'length', optional: true, rest: false, type: numberType }],
     returnType: ArrayClassType
 })
 
@@ -190,7 +217,7 @@ ArrayClassType.instanceType.properties.set('slice', {
     readonly: false,
     type: {
         kind: 'function',
-        params: [
+        parameters: [
             {
                 name: 'start',
                 optional: true,
@@ -203,7 +230,7 @@ ArrayClassType.instanceType.properties.set('slice', {
                 type: numberType
             },
         ],
-        returnType: { kind: 'typeRef', name: '', base: ArrayClassType, typeArgs: [{ kind: 'typeRef', name: 'T' }] }
+        returnType: { kind: 'typeRef', name: 'Array<T>', base: ArrayClassType, typeArgs: [{ kind: 'typeRef', name: 'T' }] }
     }
 })
 
@@ -212,7 +239,7 @@ ArrayClassType.instanceType.properties.set('concat', {
     readonly: false,
     type: {
         kind: 'function',
-        params: [
+        parameters: [
             {
                 name: 'others',
                 optional: false,
@@ -226,7 +253,7 @@ ArrayClassType.instanceType.properties.set('concat', {
 ArrayClassType.instanceType.properties.set('push', {
     optional: false, readonly: false, type: {
         kind: 'function',
-        params: [{
+        parameters: [{
             name: 'items',
             rest: true,
             optional: false,
@@ -257,7 +284,7 @@ TypedArrayClassType.instanceType.properties.set('subarray', {
     readonly: false,
     type: {
         kind: 'function',
-        params: [
+        parameters: [
             {
                 name: 'start',
                 optional: true,
@@ -277,7 +304,6 @@ TypedArrayClassType.instanceType.properties.set('subarray', {
 export const StringClassType = {
     kind: "class",
     name: "String",
-    typeParams: [],
     superClass: undefined,
     interfaces: [stringType],
     instanceType: {
@@ -285,7 +311,7 @@ export const StringClassType = {
         properties: new Map(
             [
                 ["length" as const, { type: numberType, optional: false, readonly: true }],
-                ["toString" as const, { type: { kind: "function", params: [], returnType: stringType }, optional: false, readonly: true }]
+                ["toString" as const, { type: { kind: "function", parameters: [], returnType: stringType }, optional: false, readonly: true }]
             ]
         ),
         callSignatures: [],
@@ -294,7 +320,7 @@ export const StringClassType = {
     staticType: {
         kind: "object",
         properties: new Map(
-            [["concat" as const, { type: { kind: "function", params: [{ name: "str1", type: stringType, optional: false, rest: false }, { name: "str2", type: stringType, optional: false, rest: false }], returnType: stringType }, optional: false, readonly: true }]]
+            [["concat" as const, { type: { kind: "function", parameters: [{ name: "str1", type: stringType, optional: false, rest: false }, { name: "str2", type: stringType, optional: false, rest: false }], returnType: stringType }, optional: false, readonly: true }]]
         ),
         callSignatures: [],
         indexSignature: undefined
@@ -305,6 +331,7 @@ export const StringClassType = {
 // ─── Generic / parameterized ──────────────────────────────────────
 export interface TypeParam<NativeKind>
 {
+    kind: 'typeParam';
     name: string;
     constraint?: Type<NativeKind>;
     default?: Type<NativeKind>;
@@ -322,24 +349,27 @@ export interface ConditionalType<NativeKind>
 export interface NarrowType<NativeKind>
 {
     kind: "narrow";
-    checkType: Type<NativeKind>;    // usually a bare TypeParamRef, e.g. { kind: 'typeParam', name: 'T' }
-    trueType: Type<NativeKind>;
-    falseType: Type<NativeKind>;
+    of: Type<NativeKind>;
+    facts: NarrowingFact<NativeKind>[];
 }
 
-export interface TypeParamRef<NativeKind>
-{           // reference to a type param in scope
-    kind: "typeParam";
-    name: string;
-    constraint?: Type<NativeKind>;
-}
+// export interface TypeParamRef<NativeKind>
+// {           // reference to a type param in scope
+//     kind: "typeParam";
+//     name: string;
+//     constraint?: Type<NativeKind>;
+// }
 
 // e.g. Array<T>, Map<K,V>
 export interface GenericType<NativeKind>
 {
+    typeParams: TypeParam<NativeKind>[];
+}
+export interface GenericDeclarationType<NativeKind> extends GenericType<NativeKind>
+{
     kind: "generic";
-    base: Type<NativeKind>;
-    args: Type<NativeKind>[];
+    name: string;
+    base?: Type<NativeKind> | undefined;
 }
 
 // ─── Unions & intersections ───────────────────────────────────────
@@ -365,7 +395,7 @@ export interface EnumType
 export interface TypeReference<NativeKind>
 {
     kind: "typeRef";
-    name: string;                 // e.g. "MyClass"
+    name?: string;                 // e.g. "MyClass"
     base?: Type<NativeKind> | undefined;
     typeArgs?: Type<NativeKind>[] | undefined;
     modulePath?: string;          // filled in by import resolution
@@ -393,8 +423,8 @@ export type Type<NativeKind> =
     | ObjectType<NativeKind>
     | FunctionType<NativeKind>
     | ClassType<NativeKind>
-    | TypeParamRef<NativeKind>
-    | GenericType<NativeKind>
+    | TypeParam<NativeKind>
+    | GenericDeclarationType<NativeKind>
     | UnionType<NativeKind>
     | IntersectionType<NativeKind>
     | TupleType<NativeKind>
@@ -413,6 +443,8 @@ export const i32 = { kind: 'native', native: i32Type } satisfies NativeType<LLVM
 export const MandatoryType = { kind: 'typeRef', name: '##Mandatory' } satisfies Type<any>;
 
 export const BuiltInTypes = {
+    void: voidType,
+    never: neverType,
     string: StringClassType,
     array: ArrayClassType,
     typedArray: TypedArrayClassType,
@@ -424,11 +456,23 @@ export const BuiltInTypes = {
     u32: u32,
     i32: i32,
     u8: u8,
+    Exclude: {
+        kind: 'generic',
+        name: 'Exclude',
+        base: {
+            kind: 'conditional',
+            checkType: { kind: 'typeRef', name: 'TIn' },
+            extendsType: { kind: 'union', members: [{ kind: 'typeRef', name: 'TExclude' }] },
+            trueType: neverType,
+            falseType: { kind: 'typeRef', name: 'TIn' }
+        },
+        typeParams: [{ kind: 'typeParam', name: 'TIn' }, { kind: 'typeParam', name: 'TExclude' }]
+    },
     [MandatoryType.name]: MandatoryType,
     Uint8Array: { kind: 'typeRef', name: 'Uint8Array', base: TypedArrayClassType, typeArgs: [u8] },
     true: { kind: 'literal', parent: booleanType, value: true },
     false: { kind: 'literal', parent: booleanType, value: false },
-    isFinite: { kind: 'function', params: [{ name: 'input', optional: false, rest: false, type: numberType }], returnType: booleanType },
+    isFinite: { kind: 'function', parameters: [{ name: 'input', optional: false, rest: false, type: numberType }], returnType: booleanType },
     Math: {
         kind: 'object',
         callSignatures: [],
@@ -439,7 +483,7 @@ export const BuiltInTypes = {
                 readonly: false,
                 type: {
                     kind: 'function',
-                    params: [
+                    parameters: [
                         { name: 'left', rest: false, optional: false, type: { kind: 'primitive', name: 'number' } },
                         { name: 'right', rest: false, optional: false, type: { kind: 'primitive', name: 'number' } },
                     ],
@@ -451,7 +495,7 @@ export const BuiltInTypes = {
                 readonly: false,
                 type: {
                     kind: 'function',
-                    params: [
+                    parameters: [
                         { name: 'left', rest: false, optional: false, type: { kind: 'primitive', name: 'number' } },
                         { name: 'right', rest: false, optional: false, type: { kind: 'primitive', name: 'number' } },
                     ],

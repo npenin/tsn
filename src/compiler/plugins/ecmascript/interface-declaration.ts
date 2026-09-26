@@ -2,74 +2,135 @@
  * Interface declaration plugin.
  */
 
-import { type Parser, type StringCursor } from '../../../parser/parser.js';
+import { asFailure, type Parser, type StringCursor } from '../../../parser/parser.js';
 import { Token } from '../../../parser/helpers/token.js';
 import type { StatementParserPlugin } from '../../../shared/statement-plugin.js';
-import type { Statement } from '../../../parser/statements/index.js';
-import type { TypeExpression } from '../../../parser/types.js';
+import type { ClassAccessor, FunctionDeclaration, FunctionSignature, InterfaceDeclaration, MethodSignature, PropertyDeclaration, Statement } from '../../../parser/statements/index.js';
 import type { ParseContext, PipelineRunResult } from '../../../pipeline/types.js';
 import type { Located } from '../../../shared/extensions.js';
 import { augmentResults } from '../../../pipeline/runner.js';
-import type { Type } from '../../semantic/plugins/type-inference/_types.js';
+import type { GenericDeclarationType, Type, TypeParam, TypeReference } from '../../semantic/plugins/type-inference/_types.js';
+import { FunctionDeclarationPlugin } from '../statements/function-declaration.js';
 
 const interfaceToken = new Token('interface');
 
-export interface InterfaceDeclaration<TType> extends Statement
-{
-    readonly statementKind: 'interface-declaration';
-    readonly name: string;
-    readonly properties: PropertyDeclaration<TType>[];
-    readonly methods: MethodSignature<TType>[];
-}
-
-export interface PropertyDeclaration<TType>
-{
-    readonly name: string;
-    readonly type: Type<TType>;
-    readonly optional: boolean;
-    readonly readonly: boolean;
-}
-
-export interface MethodSignature<TType>
-{
-    readonly name: string;
-    readonly parameters: { name: string; type: TypeExpression<TType> }[];
-    readonly returnType: TypeExpression<TType>;
-}
-
-export class InterfaceDeclarationPlugin<TType> implements StatementParserPlugin<Located & InterfaceDeclaration<TType>, TType>
+export class InterfaceDeclarationPlugin<TNative> implements StatementParserPlugin<Located & InterfaceDeclaration<TNative>, TNative>
 {
     readonly pluginTypes = ['parser'] as const;
 
-    initializeParser(parser: Parser<TType>): void
+    initializeParser(parser: Parser<TNative>): void
     {
         interfaceToken.registerKeyword(parser);
     }
 
     can_parse(source: StringCursor, context: ParseContext): boolean
     {
-        return context.currentMode === 'declaration' && interfaceToken.can_parse(source);
+        return (context.currentMode === 'declaration' || context.currentMode === 'exports') && interfaceToken.can_parse(source);
     }
 
-    parse(source: StringCursor, context: ParseContext, parser: Parser<TType>): PipelineRunResult<Located & InterfaceDeclaration<TType>>
+    public static readNamedType<TNative>(source: StringCursor, context: ParseContext, parser: Parser<TNative>): PipelineRunResult<GenericDeclarationType<TNative> | TypeReference<TNative>>
     {
-        const start = source.getPosition();
-        source.skipWhitespace();
-        if (!interfaceToken.parse(source))
-        {
-            return context.reportRecoverableError(`Expected 'interface' keyword`, source.getPosition());
-        }
-
-        source.skipWhitespace();
-
-        // Parse interface name
-
         const name = parser.readIdentifier(source);
         if (!name)
         {
             return context.reportRecoverableError(`Expected interface name`, source.getPosition());
         }
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
+
+        let types: TypeParam<TNative>[] | undefined;
+        if (source.read('<'))
+        {
+            types = [];
+            while (true)
+            {
+                source.skipWhitespaceAndComments();
+                const type: TypeParam<TNative> = { name: parser.readIdentifier(source)!, kind: 'typeParam' }
+                source.skipWhitespaceAndComments();
+                if (source.read('extends'))
+                {
+                    source.skipWhitespaceAndComments();
+                    const constraint = parser.parseType(source, context);
+                    if (!constraint.success)
+                        return asFailure(augmentResults(context, constraint));
+                    type.constraint = constraint.output!;
+                    source.skipWhitespaceAndComments();
+                }
+                if (source.read('='))
+                {
+                    source.skipWhitespaceAndComments();
+                    const def = parser.parseType(source, context);
+                    if (!def.success)
+                        return asFailure(augmentResults(context, def));
+                    type.default = def.output!;
+                    source.skipWhitespaceAndComments();
+                }
+
+                types.push(type);
+
+                if (!source.read(','))
+                    break;
+            }
+            source.skipWhitespaceAndComments();
+
+            if (!source.read('>'))
+                return context.reportUnrecoverableError('expected , or > but got ' + source.char);
+
+            source.skipWhitespaceAndComments();
+        }
+        if (types?.length)
+            return context.pass({
+                kind: 'generic',
+                name,
+                typeParams: types
+            })
+
+        return context.pass({
+            kind: 'typeRef',
+            name,
+        })
+
+    }
+
+    parse(source: StringCursor, context: ParseContext, parser: Parser<TNative>): PipelineRunResult<Located & InterfaceDeclaration<TNative>>
+    {
+        const start = source.getPosition();
+        source.skipWhitespaceAndComments();
+        if (!interfaceToken.parse(source))
+        {
+            return context.reportRecoverableError(`Expected 'interface' keyword`, source.getPosition());
+        }
+
+        source.skipWhitespaceAndComments();
+
+        // Parse interface name
+
+        const nameResult = InterfaceDeclarationPlugin.readNamedType(source, context, parser);
+        augmentResults(context, nameResult);
+        if (!nameResult.success)
+            return context;
+
+        source.skipWhitespaceAndComments();
+
+        const extensions: Type<TNative>[] = [];
+        if (source.read('extends'))
+        {
+            source.skipWhitespaceAndComments();
+
+            while (true)
+            {
+                const extend = parser.parseType(source, context);
+                augmentResults(context, extend);
+                if (!extend.success)
+                    return context;
+                extensions.push(extend.output!);
+
+                source.skipWhitespaceAndComments();
+
+                if (!source.read(','))
+                    break;
+                source.skipWhitespaceAndComments();
+            }
+        }
 
         // Parse body
         if (!source.read('{'))
@@ -77,45 +138,127 @@ export class InterfaceDeclarationPlugin<TType> implements StatementParserPlugin<
             return context.reportRecoverableError(`Expected '{' after interface name`, source.getPosition());
         }
 
-        const properties: PropertyDeclaration<TType>[] = [];
-        const methods: MethodSignature<TType>[] = [];
+        const properties: PropertyDeclaration<Type<TNative>>[] = [];
+        const methods: MethodSignature<TNative>[] = [];
+        const accessors: ClassAccessor<Type<TNative>>[] = [];
 
         while (!source.eof && !source.read('}'))
         {
-            source.skipWhitespace();
+            source.skipWhitespaceAndComments();
 
-            if (source.char === '}') break;
+            if (source.read('}')) break;
 
             // Parse readonly modifier
             const readonly = source.read('readonly ');
-            if (readonly) source.skipWhitespace();
+            let accessor: 'get' | 'set' | undefined;
+            if (readonly)
+                source.skipWhitespaceAndComments();
+            else
+            {
+                if (source.read('get '))
+                    accessor = 'get';
+                else if (source.read('set '))
+                    accessor = 'set';
+                source.skipWhitespaceAndComments();
+            }
 
             // Parse member name
-            const memberName = parser.readIdentifier(source);
+            let memberName = parser.readIdentifier(source);
             if (!memberName)
             {
-                return context.reportRecoverableError(`Expected member name`, source.getPosition());
+                if (parser.parseComments(source, context))
+                {
+                    source.skipWhitespaceAndComments();
+                    memberName = parser.readIdentifier(source);
+                    if (!memberName)
+                        return context.reportRecoverableError(`Expected member name`, source.getPosition());
+                }
+                else
+                    return context.reportRecoverableError(`Expected member name`, source.getPosition());
             }
-            source.skipWhitespace();
+            source.skipWhitespaceAndComments();
 
             // Check for optional marker
             const optional = source.read('?');
-            if (optional) source.skipWhitespace();
+            if (optional) source.skipWhitespaceAndComments();
 
             // Parse colon
             if (!source.read(':'))
             {
-                return context.reportRecoverableError(`Expected ':' after member name`, source.getPosition());
+                let type: Type<TNative> & Partial<Located> = { kind: 'typeRef', name: memberName };
+                if (!accessor)
+                {
+                    parser.enterMode('type-definition', context);
+                    try
+                    {
+                        const typeResult = parser.parsePostFix<Partial<Located> & Type<TNative>>(source, context, 1, type)
+                        if (typeResult.success)
+                            type = typeResult.output!;
+                    }
+                    finally
+                    {
+                        parser.exitMode('type-definition', context);
+                    }
+                }
+                const params = FunctionDeclarationPlugin.parseParams(source, context, parser);
+                augmentResults(context, params);
+                if (!params.success)
+                    return context;
+
+                source.skipWhitespaceAndComments();
+
+                let returnType: Type<TNative> | undefined;
+                if (source.read(':'))
+                {
+                    source.skipWhitespaceAndComments();
+                    const returnTypeResult = parser.parseType(source, context);
+                    augmentResults(context, returnTypeResult);
+                    if (!returnTypeResult.success)
+                        return context;
+                    returnType = returnTypeResult.output;
+                }
+
+
+                source.skipWhitespaceAndComments();
+
+                if (accessor)
+                    accessors.push({
+                        kind: accessor,
+                        name: memberName,
+                        statementKind: 'class-accessor',
+                        static: false,
+                        type: returnType!,
+                        visibility: 'public',
+
+                    })
+                else
+                    // Check for method signature (function type)
+                    methods.push({
+                        name: memberName,
+                        parameters: params.output!,
+                        type: 'function-declaration',
+                        isAsync: false,
+                        exported: true,
+                        generic: type.kind === 'generic' ? type.typeParams : [],
+                        returnType,
+                    });
+
+                // Expect semicolon or comma
+                parser.tryReadEndOfStatement(source)
+                continue;
             }
 
-            source.skipWhitespace();
+            source.skipWhitespaceAndComments();
 
             // Parse type
-            const typeResult = parser.readType(source, context);
+            parser.enterMode('type', context);
+            const typeResult = parser.parseWithPostfix<Type<TNative>>(source, context, 1);
+            parser.exitMode('type', context);
+            augmentResults(context, typeResult);
             if (!typeResult.success || !typeResult.output)
-                return augmentResults<Located & InterfaceDeclaration<TType>>(context, typeResult);
+                return context;
 
-            source.skipWhitespace();
+            source.skipWhitespaceAndComments();
 
             // Check for method signature (function type)
             properties.push({
@@ -126,15 +269,18 @@ export class InterfaceDeclarationPlugin<TType> implements StatementParserPlugin<
             });
 
             // Expect semicolon or comma
-            if (!parser.tryReadEndOfStatement(source, context))
-                return context;
+            parser.tryReadEndOfStatement(source)
+            // return context;
         }
 
-        const statement: Located & InterfaceDeclaration<TType> = {
+        const statement: Located & InterfaceDeclaration<TNative> = {
             statementKind: 'interface-declaration',
-            name,
+            name: nameResult.output?.name!,
             properties,
+            extends: extensions,
             methods,
+            constructors: [],
+            types: nameResult.output?.kind === 'generic' ? nameResult.output.typeParams : undefined,
             loc: { start, end: source.getPosition() }
         };
 

@@ -43,9 +43,9 @@ export class IdentifierEmitPlugin implements ILLVMEmitPlugin<Located & Parameter
         if (variable)
         {
             if (variable.type.kind !== 'native')
-                context.reportUnrecoverableError(`Variable ${variable.name} is not native`, (variable.type as Partial<Located>).loc);
+                context.reportUnrecoverableError(`Variable ${String(variable.name)} is not native`, (variable.type as Partial<Located>).loc);
             context.setType(expression, variable.type);
-            return context.pass(variable.type as LLVMIRType);
+            return context.pass((variable.type as NativeType<LLVMIRType>).native);
         }
         return context.pass(i32Type);
     }

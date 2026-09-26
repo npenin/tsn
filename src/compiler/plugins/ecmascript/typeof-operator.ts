@@ -22,14 +22,14 @@ export class TypeofOperatorPlugin<TType> implements ParserPlugin<Located & Unary
 
     can_parse(source: StringCursor, context: ParseContext): boolean
     {
-        return context.currentMode === 'expressions' && TypeofToken.can_parse(source, /\s/g);
+        return (context.currentMode === 'expressions' || context.currentMode === 'type') && TypeofToken.can_parse(source, /\s/g);
     }
 
     parse(source: StringCursor, context: ParseContext, parser: Parser<TType>): PipelineRunResult<Located & UnaryExpression>
     {
         const start = source.getPosition();
         TypeofToken.parse(source, /\s/g);
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
         const operand = asExpression(parser.parseExpression(source, context, 50), context);
         if (!operand.success || !operand.output)
             return asFailure(operand);

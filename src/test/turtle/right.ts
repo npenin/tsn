@@ -45,13 +45,13 @@ export class RightCommandPlugin implements StatementPlugin<Located & RightStatem
         const start = source.getPosition();
         token.parse(source);
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
 
         const angle = asExpression(parser.parseExpression(source, context), context);
         if (!angle.success || !angle.output)
             return asFailure(angle);
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
         if (!parser.tryReadEndOfStatement(source, context))
             return context;
 
@@ -100,7 +100,7 @@ export class RightCommandPlugin implements StatementPlugin<Located & RightStatem
             type: voidType,
             func: {
                 kind: 'var', name: 'turtle_right', type: {
-                    kind: 'function', returnType: voidType, params: [
+                    kind: 'function', returnType: voidType, parameters: [
                         { name: 'angle', type: f32Type }
                     ]
                 }

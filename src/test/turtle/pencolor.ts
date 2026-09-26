@@ -43,11 +43,11 @@ export class PenColorCommandPlugin implements StatementPlugin<Located & PenColor
     parse(source: StringCursor, context: ParseContext, parser: Parser<LLVMIRType>): PipelineRunResult<Located & PenColorStatement>
     {
         const start = source.getPosition();
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
 
         colorToken.parse(source);
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
 
         const color = parser.readIdentifier(source);
         if (!color)
@@ -55,7 +55,7 @@ export class PenColorCommandPlugin implements StatementPlugin<Located & PenColor
             return context.reportRecoverableError('Expected color name after pencolor', source.getPosition());
         }
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
         if (!parser.tryReadEndOfStatement(source, context))
             return context;
 
@@ -95,7 +95,7 @@ export class PenColorCommandPlugin implements StatementPlugin<Located & PenColor
             type: voidType,
             func: {
                 kind: 'var', name: 'turtle_pencolor', type: {
-                    kind: 'function', returnType: voidType, params: [
+                    kind: 'function', returnType: voidType, parameters: [
                         { name: 'color', type: i32Type }
                     ]
                 }

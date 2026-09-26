@@ -3,20 +3,22 @@ import type { TypeInferenceContext } from '../type-inference.js';
 import { extendWalker } from '../../../../pipeline/types.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
-import type { Type } from './_types.js';
+import { numberType, type Type } from './_types.js';
 import type { LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.js';
-import type { ExpressionLite } from '../../../../parser/expressions/index.js';
+import type { ConstantExpression, ExpressionLite, NewExpression, ParameterExpression } from '../../../../parser/expressions/index.js';
+import { stat } from 'fs';
+import { typesEqual } from './_type-match.js';
 
 export const BaseFactory = function <TNative>()
 {
 
-    return extendWalker<'inferType', TypeInferenceContext<TNative>, LocatedASTNode, Located & VariableDeclaration<Type<TNative>>, LocatedASTNode, LocatedASTNode, Located & ExpressionLite>('inferType',
+    return extendWalker<'inferType', TypeInferenceContext<TNative>, LocatedASTNode, Located & VariableDeclaration<TNative>, LocatedASTNode, LocatedASTNode, Located & ExpressionLite>('inferType',
         function (expression: LocatedASTNode): expression is Located & VariableDeclaration<any>
         {
             return 'statementKind' in expression && expression.statementKind === 'variable-declaration';
         },
         function (
-            statement: Located & VariableDeclaration<Type<TNative>>,
+            statement: Located & VariableDeclaration<TNative>,
             context: TypeInferenceContext<TNative>,
             walker
         )
@@ -34,16 +36,50 @@ export const BaseFactory = function <TNative>()
                 ?? (statement.initializer ? context.getType(statement.initializer) : undefined);
 
             if (!inferredType)
-                return context.reportRecoverableError('Could not infer type for variable declaration');
+                return context.reportRecoverableError('Could not infer type for variable declaration', statement.loc);
 
-            if (statement.name)
+            switch (typeof statement.name)
             {
-                context.registerVariable({
-                    name: statement.name,
-                    type: inferredType,
-                    mutable: !!statement.mutable,
-                    exported: false,
-                });
+                case 'string':
+                    context.registerVariable({
+                        name: statement.name,
+                        type: inferredType,
+                        mutable: !!statement.mutable,
+                        exported: false,
+                    });
+                case 'object':
+                    {
+                        const multiple = statement.name as NewExpression<any>;
+                        switch (multiple.newType)
+                        {
+                            case '[':
+                                {
+                                    if (inferredType.kind !== 'tuple' && (inferredType.kind !== 'object' || typesEqual(inferredType.indexSignature?.keyType, numberType)))
+                                        return context.reportRecoverableError('To use \'[\' destructuring, you need your source to be either a tuple or an object with numbered index signature');
+
+                                    for (const v of multiple.init)
+                                    {
+                                        if (inferredType.kind === 'tuple')
+                                            context.registerVariable({
+                                                name: (v.member as ParameterExpression<any>).name,
+                                                type: inferredType.elements[(v.source as ConstantExpression<number>).value]!.type,
+                                                mutable: !!statement.mutable,
+                                                exported: false,
+                                            });
+                                        else
+                                            context.registerVariable({
+                                                name: (v.member as ParameterExpression<any>).name,
+                                                type: inferredType.indexSignature!.valueType,
+                                                mutable: !!statement.mutable,
+                                                exported: false,
+                                            });
+                                    }
+                                }
+                            case '{': {
+                                debugger;
+                            }
+                        }
+                    }
             }
 
             context.setType(statement, inferredType);

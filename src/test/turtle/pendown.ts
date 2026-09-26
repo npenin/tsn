@@ -43,7 +43,7 @@ export class PenDownCommandPlugin implements StatementPlugin<Located & PenDownSt
     {
         const start = source.getPosition();
         token.parse(source);
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
         if (!parser.tryReadEndOfStatement(source, context))
             return context;
 
@@ -79,7 +79,7 @@ export class PenDownCommandPlugin implements StatementPlugin<Located & PenDownSt
             type: voidType,
             func: {
                 kind: 'var', name: 'turtle_pendown', type: {
-                    kind: 'function', returnType: voidType, params: [
+                    kind: 'function', returnType: voidType, parameters: [
                     ]
                 }
             },

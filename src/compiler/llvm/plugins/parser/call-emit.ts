@@ -63,7 +63,7 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         const argValues: LLVMIRValue[] = [];
         const funcType = context.getType(expression.method) as LLVMIRFunctionType;
 
-        for (let i = 0; i < funcType.params.length; i++)
+        for (let i = 0; i < funcType.parameters.length; i++)
         {
             const arg = expression.arguments[i];
             const argResult = walker.emit(arg as ASTNode as LocatedASTNode, context, walker);
@@ -75,10 +75,10 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             if (!isValue(actualValue))
                 return context.reportUnrecoverableError('Call argument did not produce a value');
 
-            if (actualValue.type.kind !== funcType.params[i]?.type.kind)
+            if (actualValue.type.kind !== funcType.parameters[i]?.type.kind)
             {
-                if (actualValue.kind !== 'ssa' || actualValue.literal?.type.kind != funcType.params[i]?.type.kind && funcType.params[i]?.type.kind !== 'opaque')
-                    return context.reportUnrecoverableError(`Expected argument ${i} to be ${JSON.stringify(funcType.params[i])} but got ${JSON.stringify(actualValue.type)}`);
+                if (actualValue.kind !== 'ssa' || actualValue.literal?.type.kind != funcType.parameters[i]?.type.kind && funcType.parameters[i]?.type.kind !== 'opaque')
+                    return context.reportUnrecoverableError(`Expected argument ${i} to be ${JSON.stringify(funcType.parameters[i])} but got ${JSON.stringify(actualValue.type)}`);
 
                 if (actualValue.literal?.ssa)
                     actualValue = actualValue.literal.ssa;
@@ -106,7 +106,7 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         context.currentBlock!.instructions.push({
             kind: 'call',
             result: resultReg,
-            func: { kind: 'var', name: methodName, type: { kind: 'function', returnType, params: argValues.map((arg, i) => ({ name: `arg${i}`, type: arg.type })) } },
+            func: { kind: 'var', name: methodName, type: { kind: 'function', returnType, parameters: argValues.map((arg, i) => ({ name: `arg${i}`, type: arg.type })) } },
             args: argValues,
             type: returnType
         });

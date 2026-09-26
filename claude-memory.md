@@ -59,7 +59,7 @@ if/else on `.operator === 'X'`":
   a free type param is inferred to be exactly the argument then trivially equals it — without
   this tiebreak a generic overload can spuriously tie with, or beat, a more specific one).
 - **`isAssignableTo`**: structural, standard co/contravariance for functions. Fixed bug:
-  `_fnAssignable` used to bound its loop by `src.params.length`, silently ignoring extra `target`
+  `_fnAssignable` used to bound its loop by `src.parameters.length`, silently ignoring extra `target`
   params when source's tail was a rest param — now loops to `max(src.length, tgt.length)`.
 - **Generics**: `substituteTypeParams`/`subst` walk a `Type` replacing bound type params.
   `specializeClass`/`specializeFunction` instantiate a generic declaration with concrete type

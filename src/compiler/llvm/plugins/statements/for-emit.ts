@@ -131,7 +131,7 @@ export class ForStatementEmitPlugin extends LLVMEmitPlugin<Located & ForStatemen
             block.instructions.push({
                 kind: 'call',
                 result: lengthReg,
-                func: { kind: 'var', name: 'get_object_length', type: { kind: 'function', returnType: i32Type, params: [{ name: 'obj', type: { kind: 'ptr', to: i8Type } }] } },
+                func: { kind: 'var', name: 'get_object_length', type: { kind: 'function', returnType: i32Type, parameters: [{ name: 'obj', type: { kind: 'ptr', to: i8Type } }] } },
                 args: [objectValue],
                 type: i32Type
             });
@@ -162,13 +162,13 @@ export class ForStatementEmitPlugin extends LLVMEmitPlugin<Located & ForStatemen
             block.instructions.push({
                 kind: 'call',
                 result: keyReg,
-                func: { kind: 'var', name: 'get_object_key_at_index', type: { kind: 'function', returnType: { kind: 'ptr', to: i8Type }, params: [{ name: 'obj', type: { kind: 'ptr', to: i8Type } }, { name: 'index', type: i32Type }] } },
+                func: { kind: 'var', name: 'get_object_key_at_index', type: { kind: 'function', returnType: { kind: 'ptr', to: i8Type }, parameters: [{ name: 'obj', type: { kind: 'ptr', to: i8Type } }, { name: 'index', type: i32Type }] } },
                 args: [objectValue, { kind: 'ssa', name: counterVal, type: i32Type }],
                 type: { kind: 'ptr', to: i8Type }
             });
 
             // Store the key in the loop variable
-            context.setVariableSSA(statement.variable, keyReg);
+            context.setVariableSSA(statement.variable as string, keyReg);
 
             // Emit body statement
             const bodyResult = walker.emit(statement.body, context, walker);
@@ -240,7 +240,7 @@ export class ForStatementEmitPlugin extends LLVMEmitPlugin<Located & ForStatemen
             block.instructions.push({
                 kind: 'call',
                 result: lengthReg,
-                func: { kind: 'var', name: 'get_array_length', type: { kind: 'function', returnType: i32Type, params: [{ name: 'arr', type: { kind: 'ptr', to: i8Type } }] } },
+                func: { kind: 'var', name: 'get_array_length', type: { kind: 'function', returnType: i32Type, parameters: [{ name: 'arr', type: { kind: 'ptr', to: i8Type } }] } },
                 args: [iterableValue],
                 type: i32Type
             });
@@ -271,13 +271,13 @@ export class ForStatementEmitPlugin extends LLVMEmitPlugin<Located & ForStatemen
             block.instructions.push({
                 kind: 'call',
                 result: elemReg,
-                func: { kind: 'var', name: 'get_array_element', type: { kind: 'function', returnType: { kind: 'ptr', to: i8Type }, params: [{ name: 'arr', type: { kind: 'ptr', to: i8Type } }, { name: 'index', type: i32Type }] } },
+                func: { kind: 'var', name: 'get_array_element', type: { kind: 'function', returnType: { kind: 'ptr', to: i8Type }, parameters: [{ name: 'arr', type: { kind: 'ptr', to: i8Type } }, { name: 'index', type: i32Type }] } },
                 args: [iterableValue, { kind: 'ssa', name: counterVal, type: i32Type }],
                 type: { kind: 'ptr', to: i8Type }
             });
 
             // Store the element in the loop variable
-            context.setVariableSSA(statement.variable, elemReg);
+            context.setVariableSSA(statement.variable as string, elemReg);
 
             // Emit body statement
             const bodyResult = walker.emit(statement.body, context, walker);

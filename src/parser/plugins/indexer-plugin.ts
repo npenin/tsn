@@ -9,6 +9,7 @@ import type { ExpressionLite } from '../expressions/expression.js';
 import { MemberExpression } from '../expressions/member-expression.js';
 import { Token } from '../helpers/token.js';
 import type { PostfixPlugin } from '../../shared/parser-plugin.js';
+import { describeParsedNode } from '../../shared/parser-plugin.js';
 import type { ParseContext, PipelineRunResult } from '../../pipeline/types.js';
 import type { Located } from '../../shared/extensions.js';
 
@@ -25,6 +26,7 @@ export class IndexerPlugin<TType> implements PostfixPlugin<ExpressionLite, TType
     {
         openBracket.registerKeyword(parser);
         closeBracket.registerKeyword(parser);
+        parser.registerDelimiterPair(openBracket.value, closeBracket.value);
     }
 
     can_parse(source: StringCursor, context: ParseContext, parser: Parser<TType>, previous?: ExpressionLite): boolean
@@ -32,12 +34,12 @@ export class IndexerPlugin<TType> implements PostfixPlugin<ExpressionLite, TType
         if (!previous)
             return false; // Indexer must have a left-hand expression
 
-        if (context.currentMode !== 'expressions')
+        if (context.currentMode === 'expressions')
             return false; // Don't parse indexers in statement mode
 
         // Check if the next token is an open bracket for indexer access
         const view = source.freeze();
-        view.skipWhitespace();
+        view.skipWhitespaceAndComments();
         return openBracket.can_parse(view);
     }
 
@@ -45,9 +47,9 @@ export class IndexerPlugin<TType> implements PostfixPlugin<ExpressionLite, TType
     {
         const start = source.getPosition();
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
         openBracket.parse(source); // Consume the operator
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
 
         // Call parseExpression for Pratt parsing with precedence
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -64,5 +66,10 @@ export class IndexerPlugin<TType> implements PostfixPlugin<ExpressionLite, TType
 
         // Return a member expression with the index as the member
         return context.pass(Object.assign(new MemberExpression(previous as any, right.output as any, false), { loc: { start, end: source.getPosition() } }));
+    }
+
+    describeMatch(source: StringCursor, context: ParseContext, parser: Parser<TType>, previous?: Located & ExpressionLite): string
+    {
+        return `matched '${openBracket.value}' after ${describeParsedNode(previous)}: parses indexer access (${openBracket.value}index${closeBracket.value}) in mode '${context.currentMode}'`;
     }
 }

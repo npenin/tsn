@@ -16,11 +16,15 @@ import { MemberExpression } from '../expressions/member-expression.js';
 import { ExpressionType } from '../expressions/expression-type.js';
 import type { ParseContext, PipelineRunResult } from '../../pipeline/types.js';
 import type { Located } from '../../shared/extensions.js';
-import { ClassMethodPlugin } from '../../compiler/plugins/statements/class-method.js';
+import { FunctionDeclarationPlugin } from '../../compiler/plugins/statements/function-declaration.js';
 import { augmentResults } from '../../pipeline/runner.js';
-import type { BlockStatement, ClassMethod, FunctionDeclaration } from '../statements/index.js';
+import type { BlockStatement, ClassMethod, FunctionDeclaration, FunctionSignature } from '../statements/index.js';
 import type { ParameterExpression } from '../expressions/parameter-expression.js';
-import type { Type } from '../../compiler/semantic/plugins/type-inference/_types.js';
+import { ArrayClassType, type GenericDeclarationType, type ObjectType, type Type } from '../../compiler/semantic/plugins/type-inference/_types.js';
+import { narrowKeyOf } from '../../compiler/plugins/serialize/index.js';
+import type { TypeExpression } from '../types.js';
+import { SpreadExpression } from '../expressions/index.js';
+import { ReadonlyToken } from '../../compiler/plugins/statements/class-member-utils.js';
 
 export const newArrayStartToken = new Token('[');
 export const newArrayEndToken = new Token(']');
@@ -32,6 +36,7 @@ export const desctructuringToken = new Token('...');
 export const functionArgStartToken = new Token('(');
 export const functionArgEndToken = new Token(')');
 export const optionalToken = new Token('?');
+export const semiColonToken = new Token(';');
 
 /**
  * Plugin for parsing `new` expressions (constructor calls).
@@ -39,56 +44,94 @@ export const optionalToken = new Token('?');
  * 
  * Leverages CallPlugin-like logic to parse arguments.
  */
-export class NewArrayPlugin<TType = string> implements ParserPlugin<Located & NewExpression<any>, TType>
+export class NewArrayPlugin<TNative = string> implements ParserPlugin<Located & NewExpression<any>, TNative>
 {
     readonly pluginTypes = ['parser'] as const;
 
-    initializeParser(parser: Parser<TType>): void
+    initializeParser(parser: Parser<TNative>): void
     {
         newArrayStartToken.registerKeyword(parser);
         newArrayEndToken.registerKeyword(parser);
+        parser.registerDelimiterPair(newArrayStartToken.value, newArrayEndToken.value);
     }
 
-    can_parse(source: StringCursor, context: ParseContext, parser: Parser<TType>, previous?: ExpressionLite): boolean
+    can_parse(source: StringCursor, context: ParseContext, parser: Parser<TNative>, previous?: ExpressionLite): boolean
     {
         // Only match in expression mode when we see `new` keyword and no previous expression
-        if (context.currentMode !== 'expressions') return false;
+        if (context.currentMode !== 'expressions' && context.currentMode !== 'type') return false;
         if (previous) return false;
-        return newArrayStartToken.can_parse(source);
+        return context.currentMode === 'type' && ReadonlyToken.can_parse(source) || newArrayStartToken.can_parse(source);
     }
 
-    parse(source: StringCursor, context: ParseContext, parser: Parser<TType>, previous?: Located & (ExpressionLite))
+    parse(source: StringCursor, context: ParseContext, parser: Parser<TNative>, previous?: Located & (ExpressionLite | Type<TNative>))
     {
         const start = source.getPosition();
         // Consume the `new` keyword
         if (!newArrayStartToken.parse(source))
-            return context.reportUnrecoverableError(`Expected 'new' keyword`, source.getPosition());
+            if (context.currentMode !== 'type' || !ReadonlyToken.parse(source))
+                return context.reportUnrecoverableError(`Expected '${newArrayStartToken.value}' keyword`, source.getPosition());
+            else
+            {
+                source.skipWhitespaceAndComments();
+                const obj = parser.parseWithPostfix<Partial<Located> & Type<TNative>>(source, context, 0);
+                if (!obj.success)
+                    return obj;
+                if (obj.output?.kind !== 'typeRef' || obj.output.base !== ArrayClassType)
+                    return context.reportRecoverableError('readonly can only be used with arrays');
 
+                return obj;
+
+            }
+
+        if (context.currentMode === 'type' && newArrayEndToken.can_parse(source))
+        {
+            return context.pass<Type<TNative>>({ kind: 'typeRef', typeArgs: [previous as Type<TNative>], base: ArrayClassType });
+        }
         const arrayMembers: MemberExpression<Array<ExpressionLite>, number, ExpressionLite>[] = [];
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
         while (true)
         {
             if (newArrayEndToken.parse(source))
                 break;
 
-            const member = parser.parseWithPostfix(source, context, 0);
-            if (!member.success || !member.output)
-                return context.reportUnrecoverableError(`Expected array end`, source.getPosition());
+            const destructure = source.read('...');
 
-            arrayMembers.push(new MemberExpression(member.output as any, new ConstantExpression(arrayMembers.length), false));
-            source.skipWhitespace();
             if (commaToken.parse(source))
             {
-                source.skipWhitespace();
+                arrayMembers.push(new MemberExpression<any, any, any>(new ConstantExpression(undefined), new ConstantExpression(arrayMembers.length), false))
+                source.skipWhitespaceAndComments();
+                continue;
+            }
+
+            const member = parser.parseWithPostfix(source, context, 1);
+            augmentResults(context, member)
+            if (!member.success || !member.output)
+                return context;
+
+            arrayMembers.push(new MemberExpression(destructure ? new SpreadExpression(member.output as any) : member.output as any, new ConstantExpression(arrayMembers.length), false));
+            source.skipWhitespaceAndComments();
+            if (commaToken.parse(source))
+            {
+                source.skipWhitespaceAndComments();
                 if (newArrayEndToken.parse(source))
                     break;
             }
             else if (newArrayEndToken.parse(source))
                 break;
         }
-        const array = new NewExpression(...arrayMembers);
-        array.newType = '['
-        return context.pass(Object.assign(array, { loc: { start, end: source.getPosition() } }));
+        if (context.currentMode === 'expressions')
+        {
+            const array = new NewExpression(...arrayMembers);
+            array.newType = '['
+            return context.pass(Object.assign(array, { loc: { start, end: source.getPosition() } }));
+        }
+        else
+        {
+            return context.pass<Type<TNative>>({
+                kind: 'tuple',
+                elements: arrayMembers.map(m => ({ rest: (m.source as ExpressionLite).type === 'spread', type: m.source as unknown as Type<TNative> })),
+            })
+        }
     }
 }
 
@@ -98,120 +141,245 @@ export class NewArrayPlugin<TType = string> implements ParserPlugin<Located & Ne
  * 
  * Leverages CallPlugin-like logic to parse arguments.
  */
-export class NewObjectPlugin<TType = string> implements ParserPlugin<Located & NewExpression<any>, TType>
+export class NewObjectPlugin<TNative = string> implements ParserPlugin<Located & NewExpression<any> | Located & ObjectType<TNative>, TNative>
 {
     readonly pluginTypes = ['parser'] as const;
 
-    initializeParser(parser: Parser<TType>): void
+    initializeParser(parser: Parser<TNative>): void
     {
         newObjectStartToken.registerKeyword(parser);
         newObjectEndToken.registerKeyword(parser);
         colonToken.registerKeyword(parser);
+        parser.registerDelimiterPair(newObjectStartToken.value, newObjectEndToken.value);
     }
 
-    can_parse(source: StringCursor, context: ParseContext, parser: Parser<TType>, previous?: ExpressionLite): boolean
+    can_parse(source: StringCursor, context: ParseContext, parser: Parser<TNative>, previous?: ExpressionLite, minPrecedence?: number): boolean
     {
         // Only match in expression mode when we see `new` keyword and no previous expression
-        if (context.currentMode !== 'expressions') return false;
-        if (previous) return false;
+        if (context.currentMode !== 'expressions' && context.currentMode !== 'type')
+            return false;
+        if (previous || minPrecedence === undefined) return false;
         const view = source.freeze();
         if (!newObjectStartToken.parse(view))
             return false;
-        view.skipWhitespace();
+        view.skipWhitespaceAndComments();
         if (!newObjectEndToken.can_parse(view))
         {
             if (desctructuringToken.can_parse(view))
                 return true;
+            if (newArrayStartToken.can_parse(view))
+                return true;
             context = context.clone();
-            const identifier = asExpression(parser.parse(view, context, parser), context);
-            if (!identifier.success || !identifier.output
-                || (identifier.output.type !== ExpressionType.ParameterExpression && identifier.output.type !== ExpressionType.ConstantExpression))
-                return false;
+
+            const identifier = parser.readIdentifier(view);
+            if (!identifier)
+            {
+                const result = parser.parseExpression(view, context.clone(), minPrecedence);
+                if (!result.success || result.output?.type != ExpressionType.ConstantExpression)
+                    return false;
+            }
+            view.skipWhitespaceAndComments();
+            if (!optionalToken.parse(view))
+                if (identifier === 'readonly')
+                {
+                    view.skipWhitespaceAndComments();
+                    if (!colonToken.can_parse(view))
+                    {
+                        const identifier = parser.readIdentifier(view);
+                        view.skipWhitespaceAndComments();
+
+                        optionalToken.parse(view);
+                        // parser.enterMode('expressions', context);
+                        // const identifier = asExpression(parser.parse(view, context, parser), context);
+                        // if (!parser.exitMode('expressions', context).success)
+                        //     return false;
+                        if (!identifier)
+                            return false;
+
+                        view.skipWhitespaceAndComments();
+
+                    }
+                }
         }
-        return !!colonToken.parse(view);
+        else
+            return true;
+
+        if (view.char === '(')
+            return FunctionDeclarationPlugin.parseParams(view, context, parser).success;
+
+        return !!colonToken.parse(view) || !!commaToken.parse(view) || view.char === '(';
     }
 
-    parse(source: StringCursor, context: ParseContext, parser: Parser<TType>, previous?: Located & ExpressionLite): PipelineRunResult<Located & NewExpression<any>>
+    parse(source: StringCursor, context: ParseContext, parser: Parser<TNative>, previous?: Located & ExpressionLite): PipelineRunResult<Located & NewExpression<any> | Located & ObjectType<TNative>>
     {
         const start = source.getPosition();
+        const readMode = context.currentMode;
         // Consume the `new` keyword
         if (!newObjectStartToken.parse(source))
             return context.reportUnrecoverableError(`Expected 'new' keyword`, source.getPosition());
 
         const objectMembers: MemberExpression<any, any, any>[] = [];
-        source.skipWhitespace();
         while (true)
         {
+            source.skipWhitespaceAndComments();
+            if (newObjectEndToken.parse(source))
+                break;
             if (desctructuringToken.parse(source))
             {
-                const member = parser.parseWithPostfix(source, context, 0);
+                const member = parser.parseWithPostfix<ExpressionLite>(source, context, 1);
                 if (!member.success || !member.output)
                     return context.reportUnrecoverableError(`Expected expression`, source.getPosition());
 
-                objectMembers.push(new MemberExpression(member.output as any, new ConstantExpression('...'), false));
+                objectMembers.push(new MemberExpression(new SpreadExpression(member.output) as any, new ConstantExpression('...'), false));
             }
-            else
+            else if (newArrayStartToken.parse(source))
             {
-                const identifier = asExpression(parser.parse(source, context, parser), context);
+                const identifier = parser.parseExpression(source, context);
                 if (!identifier.success || !identifier.output)
                     return asFailure(identifier);
 
                 if (identifier.output.type === 'comment')
                     continue;
 
-                if (identifier.output.type !== ExpressionType.ParameterExpression && identifier.output.type !== ExpressionType.ConstantExpression)
-                    return context.reportUnrecoverableError(`Expected identifier or string literal as object key`, source.getPosition());
-                source.skipWhitespace();
+                if (!newArrayEndToken.parse(source))
+                    return context.reportUnrecoverableError(`Expected ']' after complex object key`, source.getPosition());
+
+                source.skipWhitespaceAndComments();
                 let optional = false;
                 if (optionalToken.parse(source))
+                {
                     optional = true;
+                    source.skipWhitespaceAndComments();
+                }
+
+                if (!colonToken.parse(source))
+                    return context.reportUnrecoverableError(`Expected ':' after complex object key`, source.getPosition());
+
+
+                source.skipWhitespaceAndComments();
+
+                const memberResult = parser.parseWithPostfix(source, context, 1);
+                objectMembers.push(new MemberExpression(memberResult.output as any, identifier.output as any, optional));
+
+            }
+            else
+            {
+                let identifier = parser.readIdentifier(source);
+                if (!identifier)
+                {
+                    const result = parser.parse<ExpressionLite>(source, context, parser, undefined, 1);
+                    if (!result.success)
+                        return asFailure(result);
+                    if (result.output?.type !== ExpressionType.ConstantExpression)
+                        return context.reportUnrecoverableError(`Expected identifier or string literal as object key`, source.getPosition());
+                    if (typeof (result.output as ConstantExpression<any>).value !== 'string')
+                        return context.reportUnrecoverableError(`Expected identifier or string literal as object key`, source.getPosition());
+                    identifier = (result.output as ConstantExpression<string>).value;
+                }
+
+
+                source.skipWhitespaceAndComments();
+                let optional = false;
+                let readonly = false;
+                if (optionalToken.parse(source))
+                {
+                    optional = true;
+                    source.skipWhitespaceAndComments();
+                }
+                else if (readMode === 'type' && identifier === 'readonly' &&
+                    !colonToken.can_parse(source))
+                {
+                    readonly = true;
+                    const realId = parser.readIdentifier(source)!;
+                    identifier = realId;
+                    source.skipWhitespaceAndComments();
+
+                    if (optionalToken.parse(source))
+                    {
+                        optional = true;
+                    }
+                }
                 if (!colonToken.parse(source))
                 {
-                    const signature = ClassMethodPlugin.parseFunctionSignature(source, context, parser);
-                    if (!signature.success)
-                        return asFailure(augmentResults(context, signature));
-                    // Parse body
-                    const bodyResult = asStatement(parser.parseStatement(source, context), context);
-                    if (!bodyResult.success || !bodyResult.output)
-                        return asFailure(bodyResult);
+                    let isAsync = false;
+                    if (identifier === 'async')
+                    {
+                        isAsync = true;
+                        const realId = parser.readIdentifier(source)!;
+                        identifier = realId;
+                    }
+                    if (newObjectEndToken.can_parse(source) || commaToken.can_parse(source))
+                    {
+                        if (optional)
+                            return context.reportUnrecoverableError(`Unexpected '?' when no expression is specified for ${identifier} `);
+                        objectMembers.push(new MemberExpression({ name: identifier, type: ExpressionType.ParameterExpression } as any, { name: identifier, type: ExpressionType.ParameterExpression } as any, false));
+                    }
+                    else
+                    {
+                        const signature = FunctionDeclarationPlugin.parseFunctionSignature(source, context, parser, { name: identifier, parseReturnType: true });
+                        if (!signature.success)
+                            return asFailure(augmentResults(context, signature));
+                        // Parse body
+                        if (readMode === 'expressions')
+                        {
+                            const bodyResult = asStatement(parser.parseStatement(source, context), context);
+                            if (!bodyResult.success || !bodyResult.output)
+                                return asFailure(bodyResult);
 
-                    const body = bodyResult.output as Located & BlockStatement;
+                            const body = bodyResult.output as Located & BlockStatement;
 
-                    objectMembers.push(new MemberExpression({
-                        statementKind: 'function-declaration',
-                        name: identifier.output.type === ExpressionType.ParameterExpression ? (identifier.output as Located & ParameterExpression<unknown>).name : (identifier.output as Located & ConstantExpression<string>).value,
-                        parameters: signature.output!.parameters,
-                        returnType: signature.output!.returnType,
-                        body,
-                        exported: false,
-                        loc: { start, end: source.getPosition() }
-                    } satisfies (Located & FunctionDeclaration<Type<TType>>) as any, identifier.output as any, optional));
+                            objectMembers.push(new MemberExpression({
+                                type: 'function-declaration',
+                                name: identifier!,
+                                isAsync,
+                                generic: signature.output?.typeParams,
+                                parameters: signature.output!.parameters,
+                                returnType: signature.output!.returnType,
+                                body,
+                                exported: false,
+                                loc: { start, end: source.getPosition() }
+                            } satisfies (Located & FunctionDeclaration<TNative>) as any, { name: identifier, type: ExpressionType.ParameterExpression } as any, optional));
+                        }
+                        else
+                            objectMembers.push(new MemberExpression({
+                                type: 'function-declaration',
+                                name: identifier!,
+                                isAsync,
+                                generic: signature.output?.typeParams,
+                                parameters: signature.output!.parameters,
+                                returnType: signature.output!.returnType,
+                                exported: false,
+                                loc: { start, end: source.getPosition() }
+                            } satisfies (Located & FunctionSignature<TNative>) as any, { name: identifier, type: ExpressionType.ParameterExpression } as any, optional));
+                    }
                 }
                 else
                 {
-                    source.skipWhitespace();
+                    source.skipWhitespaceAndComments();
 
-                    objectMembers.push(new MemberExpression(parser.parseWithPostfix(source, context, 0
-                        //     , (value) =>
-                        // {
-                        //     const expressionResult = asExpression(value, context);
-                        //     if (!expressionResult.success || !expressionResult.output)
-                        //         return context.reportUnrecoverableError(`Expected expression`, source.getPosition());
-                        //     return expressionResult;
-                        // }
-                    ).output as any, identifier.output as any, optional));
+                    const memberResult = parser.parseWithPostfix(source, context, 1);
+                    augmentResults(context, memberResult);
+                    if (!memberResult.success)
+                        return context;
+                    objectMembers.push(new MemberExpression(memberResult.output as any, { name: identifier, type: ExpressionType.ParameterExpression } as any, optional));
                 }
             }
-            if (commaToken.parse(source))
-            {
-                source.skipWhitespace();
-                if (newObjectEndToken.parse(source))
-                    break;
-            }
-            else if (newObjectEndToken.parse(source))
-                break;
 
+            if (commaToken.parse(source) || readMode === 'type' && semiColonToken.parse(source))
+            {
+                source.skipWhitespaceAndComments();
+            }
         }
+        if (readMode === 'type')
+            return context.pass(
+                {
+                    kind: 'object',
+                    callSignatures: [],
+                    loc: { start, end: source.getPosition() },
+                    indexSignature: undefined,
+                    properties: new Map(objectMembers.map(member => [member.member.toString(), { type: (member.source as unknown as TypeExpression<Type<TNative>>).internalType, optional: member.optional, readonly: false }] as const))
+                } as Located & ObjectType<TNative>
+            )
         const object = new NewExpression(...objectMembers);
         object.newType = '{';
         return context.pass(Object.assign(object, { loc: { start, end: source.getPosition() } }));

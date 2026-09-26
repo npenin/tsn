@@ -58,7 +58,7 @@ describe('Power Operator (**)', () =>
             commutative: false,
             distributive: false,
             kind: 'function',
-            params: [{ name: 'left', type: numberType }, { name: 'right', type: numberType }],
+            parameters: [{ name: 'left', type: numberType }, { name: 'right', type: numberType }],
             returnType: numberType,
             parsingModes: ['expressions'],
             type: 'infix',

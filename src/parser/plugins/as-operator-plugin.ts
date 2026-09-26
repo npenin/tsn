@@ -37,16 +37,16 @@ export class AsOperatorPlugin<TType> extends InfixPlugin<AsExpression<TType>, TT
             return context.reportUnrecoverableError(`Type cast 'as' requires a left operand`, start);
 
         // Consume 'as'
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
         if (!asToken.parse(source))
         {
             return context.reportUnrecoverableError(`Expected 'as' keyword`, start);
         }
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
 
         // Parse the target type
-        const targetType = parser.readType(source, context);
+        const targetType = parser.parseType(source, context);
         if (!targetType.success || !targetType.output)
             return asFailure<AsExpression<TType>>(targetType);
 

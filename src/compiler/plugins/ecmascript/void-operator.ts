@@ -30,7 +30,7 @@ export class VoidOperatorPlugin<TType> implements ParserPlugin<Located & UnaryEx
     {
         const start = source.getPosition();
         VoidToken.parse(source);
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
         const operand = asExpression(parser.parseExpression(source, context), context);
         if (!operand.success || !operand.output)
             return asFailure(operand);

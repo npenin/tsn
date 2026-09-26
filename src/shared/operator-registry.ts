@@ -1,9 +1,9 @@
 import type { InfixOperator, Operator } from "../compiler/semantic/plugins/type-inference/_types.js";
 import { Token } from "../parser/helpers/token.js";
-import type { StringCursor } from "../parser/parser.js";
+import type { Parser, StringCursor } from "../parser/parser.js";
 import type { CompilerExtension, Located } from "./extensions.js";
 import type { AssignmentExpression } from "../parser/expressions/assignment-expression.js";
-import { ExpressionType } from "../parser/expressions/index.js";
+import { ExpressionType, type ExpressionLite } from "../parser/expressions/index.js";
 
 export type MatchingOperator<Kind, TOperator extends Operator<Kind> = Operator<Kind>> = { token: Token, follow?: RegExp | undefined, operators: TOperator[] }
 
@@ -77,10 +77,15 @@ export class OperatorRegistry<Kind>
             if (!list)
                 this.byMode.set(mode, list = []);
 
-            let matching = list.find(x => x.token.value === op.operator && '' + x.follow == '' + op.follow);
+            const tokenValue = op.type === 'ternary' || op.type === 'delimited' ? op.operator.substring(0, op.operator.indexOf(',')) : op.operator;
+            let matching = list.find(x => x.token.value === tokenValue && '' + x.follow == '' + op.follow);
 
             if (!matching)
-                list.push(matching = { token: new Token(op.operator), follow: op.follow, operators: [op] });
+                list.push(matching = {
+                    token: new Token(op.type === 'ternary' || op.type === 'delimited' ? op.operator.substring(0, op.operator.indexOf(',')) : op.operator),
+                    follow: op.follow,
+                    operators: [op]
+                });
             else
                 matching.operators.push(op);
 
@@ -88,10 +93,24 @@ export class OperatorRegistry<Kind>
 
             if (op.type === 'infix' && op.commutative)
             {
-                if (op.params.length != 2)
+                if (op.parameters.length != 2)
                     throw new Error('infix commutative operators may only have 2 parameters');
-                if (op.params[0]!.type !== op.params[1]!.type)
-                    matching.operators.push({ ...op, params: [op.params[1]!, op.params[0]!] })
+                if (op.parameters[0]!.type !== op.parameters[1]!.type)
+                {
+                    const commutated = {
+                        ...op,
+                        parameters: [op.parameters[1]!, op.parameters[0]!]
+                    };
+                    matching.operators.push(commutated);
+
+                    if (op.returnType.kind === 'conditional')
+                        commutated.returnType = {
+                            ...op.returnType, trueType: op.returnType.falseType, falseType: op.returnType.trueType
+                        }
+
+                    if (op.narrow)
+                        commutated.narrow = (rightType, leftType, rightKey, leftKey) => leftType && op.narrow!(leftType, rightType, leftKey, rightKey);
+                }
             }
         }
 
@@ -123,7 +142,7 @@ export class OperatorRegistry<Kind>
                 // spread of `op` (which was silently inheriting +'s
                 // precedence/associativity for +=, etc).
                 precedence: this.assignmentOperatorDecl.precedence,
-                associativity: (this.assignmentOperatorDecl as InfixOperator<Kind>).associativity,
+                associativity: (this.assignmentOperatorDecl as InfixOperator<Kind, ExpressionLite>).associativity,
                 parsingModes: this.assignmentOperatorDecl.parsingModes,
                 // Never mirror a compound even if the underlying op is
                 // commutative — the left operand plays a dual role
@@ -227,5 +246,17 @@ export class OperatorRegistry<Kind>
             associativity: (first as any).associativity,
             parsingModes: first!.parsingModes,
         };
+    }
+
+    public initializeParser(parser: Parser<Kind>)
+    {
+        for (const op of this.bySymbolAndType.values())
+        {
+            const declaration = op[0]!;
+            const token = declaration.type === 'ternary' || declaration.type === 'delimited'
+                ? declaration.operator.substring(0, declaration.operator.indexOf(','))
+                : declaration.operator;
+            parser.reservedKeywords.add(token);
+        }
     }
 }

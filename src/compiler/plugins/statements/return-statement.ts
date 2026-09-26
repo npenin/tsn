@@ -31,7 +31,7 @@ export class ReturnStatementPlugin implements StatementParserPlugin<ReturnStatem
 
     parse(source: StringCursor, context: ParseContext, parser: Parser, previous?: ExpressionLite)
     {
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
 
         const start = source.getPosition();
         if (!returnToken.parse(source))
@@ -39,16 +39,16 @@ export class ReturnStatementPlugin implements StatementParserPlugin<ReturnStatem
             return context.reportRecoverableError(`Expected 'return'`, source.getPosition());
         }
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
 
         let value;
         if (!parser.tryReadEndOfStatement(source))
         {
-            const valueResult = asExpression(parser.parseExpression(source, context), context);
+            const valueResult = asExpression(parser.parseExpression(source, context, 1), context);
             if (!valueResult.success || !valueResult.output)
                 return valueResult;
             value = valueResult.output;
-            source.skipWhitespace();
+            source.skipWhitespaceAndComments();
             parser.tryReadEndOfStatement(source);
         }
 

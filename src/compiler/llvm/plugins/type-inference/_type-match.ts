@@ -39,7 +39,7 @@ function tryMatchCandidate(fn: LLVMIRFunctionType, args: LLVMIRType[]): MatchRes
 
     for (let i = 0; i < args.length; i++)
     {
-        const param = fn.params[i];
+        const param = fn.parameters[i];
         if (!param) return null; // too many args
 
         const score = scoreArgAgainstParam(args[i], param.type);
@@ -108,9 +108,9 @@ export function typesEqual(a: LLVMIRType, b: LLVMIRType, seen: Seen = mkSeen()):
                 && a.fields.length === (b as any).fields.length
                 && a.fields.every((field, index) => typesEqual(field, (b as any).fields[index], seen));
         case 'function':
-            return a.params.length === (b as any).params.length
+            return a.parameters.length === (b as any).parameters.length
                 && typesEqual(a.returnType, (b as any).returnType, seen)
-                && a.params.every((param, index) => typesEqual(param.type, (b as any).params[index].type, seen));
+                && a.parameters.every((param, index) => typesEqual(param.type, (b as any).parameters[index].type, seen));
     }
 }
 
@@ -134,9 +134,9 @@ export function isAssignableTo(source: LLVMIRType, target: LLVMIRType, seen: See
             && source.fields.every((field, index) => typesEqual(field, target.fields[index]!, seen));
 
     if (source.kind === 'function' && target.kind === 'function')
-        return source.params.length === target.params.length
+        return source.parameters.length === target.parameters.length
             && typesEqual(source.returnType, target.returnType, seen)
-            && source.params.every((param, index) => typesEqual(param.type, target.params[index]!.type, seen));
+            && source.parameters.every((param, index) => typesEqual(param.type, target.parameters[index]!.type, seen));
 
     return false;
 }
@@ -160,7 +160,7 @@ export function isImplicitlyConvertible(source: LLVMIRType, target: LLVMIRType):
 
 function isArityCompatible(fn: LLVMIRFunctionType, argCount: number): boolean
 {
-    return argCount === fn.params.length;
+    return argCount === fn.parameters.length;
 }
 
 export function findOverload(

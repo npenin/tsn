@@ -227,6 +227,7 @@ export type SupportedWalk<
 export interface PipelineRunResult<TOutput = unknown>
 {
     success: boolean;
+    canContinue: boolean;
     output?: TOutput | undefined;
     diagnostics: PipelineDiagnostic[];
     executedPhases: { [key in PhaseName]?: PipelineContext<key> };
@@ -277,6 +278,11 @@ export abstract class PhaseHolder<TNative,
         }
         this.initialized = loader;
         this.firstTimeInitialize(loader);
+    }
+
+    finalize(context: TContext): PipelineRunResult<void>
+    {
+        return context.pass(void 0);
     }
 
     protected firstTimeInitialize(loader: ExtensionLoader<TNative>): void

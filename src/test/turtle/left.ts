@@ -46,13 +46,13 @@ export class LeftCommandPlugin implements StatementPlugin<Located & LeftStatemen
         const start = source.getPosition();
         token.parse(source);
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
 
         const angle = asExpression(parser.parseExpression(source, context), context);
         if (!angle.success || !angle.output)
             return asFailure(angle);
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
         if (!parser.tryReadEndOfStatement(source, context))
             return context;
 
@@ -94,7 +94,7 @@ export class LeftCommandPlugin implements StatementPlugin<Located & LeftStatemen
         context.currentBlock?.instructions.push({
             kind: 'call',
             type: voidType,
-            func: { kind: 'var', name: 'turtle_left', type: { kind: 'function', returnType: voidType, params: [{ name: 'angle', type: f32Type }] } },
+            func: { kind: 'var', name: 'turtle_left', type: { kind: 'function', returnType: voidType, parameters: [{ name: 'angle', type: f32Type }] } },
             args: [angleVal]
         });
         // context.currentBlock!.emit(`call void @turtle_left(double ${angleVal})`);

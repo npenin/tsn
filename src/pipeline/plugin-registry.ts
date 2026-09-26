@@ -1,5 +1,6 @@
-import type { StringCursor } from "../parser/parser.js";
-import type { PhaseName, PhaseSupport, PipelineContext, PipelineRunResult } from "./types.js";
+import { describeMultipleMatches } from "../shared/parser-plugin.js";
+import type { Parser, StringCursor } from "../parser/parser.js";
+import type { ParseContext, PhaseName, PhaseSupport, PipelineContext, PipelineRunResult } from "./types.js";
 
 export class PluginRegistry<TPhase extends PhaseName,
     TContext extends PipelineContext<TPhase> = PipelineContext<TPhase>,
@@ -14,20 +15,30 @@ export class PluginRegistry<TPhase extends PhaseName,
 
     }
 
-    can_walk<T extends TAnyInput>(expression: T, parser: TContext, composer: TRoot, previous?: TPrevious): PhaseSupport<TPhase, TContext, TAnyInput, TAnyInput, TAnyOutput, TOutput, TPrevious, TRoot>[]
+    can_walk<T extends TAnyInput>(expression: T, parser: TContext, composer: TRoot, previous?: TPrevious, minPrecedence?: number | undefined): PhaseSupport<TPhase, TContext, TAnyInput, TAnyInput, TAnyOutput, TOutput, TPrevious, TRoot>[]
     {
-        return Array.from(this.plugins.values().filter(plugin => (plugin != composer as any) && (plugin[`can_${this.phase}`]?.(expression, parser, composer, previous) || plugin.can_walk?.(expression, parser, composer, previous))));
+        return Array.from(this.plugins.values().filter(plugin => (plugin != composer as any) && (plugin[`can_${this.phase}`]?.(expression, parser, composer, previous, minPrecedence) || plugin.can_walk?.(expression, parser, composer, previous, minPrecedence))));
     }
 
-    walker<T extends TAnyInput>(expression: T, context: TContext, composer: TRoot, previous?: TPrevious): PipelineRunResult<PhaseSupport<TPhase, TContext, TAnyInput, TAnyInput, TAnyOutput, TOutput, TPrevious, TRoot>> 
+    walker<T extends TAnyInput>(expression: T, context: TContext, composer: TRoot, previous?: TPrevious, minPrecedence?: number | undefined): PipelineRunResult<PhaseSupport<TPhase, TContext, TAnyInput, TAnyInput, TAnyOutput, TOutput, TPrevious, TRoot>> 
     {
-        const matches = this.can_walk(expression, context, composer, previous);
+        const matches = this.can_walk(expression, context, composer, previous, minPrecedence);
 
         if (matches.length > 1)
         {
             if (matches.length > 2 ||
                 (`can_${this.phase}` in matches[0]! && `can_${this.phase}` in matches[1]!))
+            {
+                if (typeof (expression as unknown as (StringCursor | undefined))?.getPosition === 'function')
+                    return context.reportUnrecoverableError(describeMultipleMatches(
+                        matches,
+                        expression as unknown as StringCursor,
+                        context as unknown as ParseContext,
+                        composer as unknown as Parser<any>,
+                        previous as unknown,
+                        minPrecedence));
                 return context.reportUnrecoverableError('Multiple plugins matched:' + matches.map(m => m.constructor.name).join(', '));
+            }
             return context.pass(matches.find(m => `can_${this.phase}` in m) || matches.find(m => 'can_walk' in m)!);
         }
 
@@ -39,7 +50,7 @@ export class PluginRegistry<TPhase extends PhaseName,
                 let line = source.string.substring(position.offset - position.column + 1, 20 + position.offset);
                 line = line.split('\n')[0]!;
                 return context.reportUnrecoverableError(`${line}
-${'^'.padStart(position.column - 1)}
+${'^'.padStart(position.column)}
 No plugin handled the input (${source.char}) at phase ${this.phase}`, position);
             }
             else

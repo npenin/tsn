@@ -34,41 +34,41 @@ export class IfStatementPlugin implements StatementParserPlugin<Located & IfStat
 
     parse(source: StringCursor, context: ParseContext, parser: Parser, previous?: ExpressionLite)
     {
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
         const start = source.getPosition();
 
         ifToken.parse(source);
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
 
         // Condition (optional parens)
         const hasParens = source.read('(');
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
 
         const condition = asExpression(parser.parseExpression(source, context), context);
         if (!condition.success || !condition.output)
             return asFailure(condition);
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
         if (hasParens && !source.read(')'))
         {
             return context.reportRecoverableError(`Expected ')' but got '${source.char}'`, source.getPosition());
         }
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
 
         // Then branch
         const thenBranch = asStatement(parser.parseStatement(source, context), context);
         if (!thenBranch.success || !thenBranch.output)
             return asFailure(thenBranch);
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
 
         // Optional else
         let elseBranch;
         if (source.read('else'))
         {
-            source.skipWhitespace();
+            source.skipWhitespaceAndComments();
             elseBranch = asStatement(parser.parseStatement(source, context), context);
             if (!elseBranch.success || !elseBranch.output)
                 return asFailure(elseBranch);

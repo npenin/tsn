@@ -180,11 +180,35 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                 if (sourceType.base)
                     return TypeInferenceMemberExpressionWalkerPlugin.getMember(context.resolveGeneric!(sourceType.base!, ...(sourceType.typeArgs ?? [])), member, context, loc);
 
-                const classType = context.lookupVariable(sourceType.name)?.type;
+                let classType = context.lookupVariable(sourceType.name!)?.type;
                 if (classType?.kind !== 'class')
                 {
-                    context.reportUnrecoverableError('No typeRef base specified', loc);
-                    return unknownType;
+                    if (classType?.kind === 'typeRef')
+                    {
+                        if (classType.modulePath)
+                        {
+                            const mdule = context.modules.get(classType.modulePath!);
+                            if (!mdule?.success || !mdule.output?.exports[classType.name!])
+                            {
+                                context.reportUnrecoverableError(`${classType.modulePath} does not export ${classType.name}`);
+                                return unknownType;
+                            }
+                            let classType2 = mdule.output.exports[classType.name!];
+                            if (classType2)
+                            {
+                                if (classType.typeArgs?.length)
+                                    classType = context.resolveGeneric!(classType2, ...classType.typeArgs!);
+                                else
+                                    classType = classType2;
+
+                            }
+                        }
+                    }
+                    if (classType?.kind !== 'class')
+                    {
+                        context.reportUnrecoverableError('No typeRef base specified', loc);
+                        return unknownType;
+                    }
                 }
 
                 return TypeInferenceMemberExpressionWalkerPlugin.getMember(classType, member, context, loc);

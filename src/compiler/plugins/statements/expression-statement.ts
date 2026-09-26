@@ -14,35 +14,34 @@ import type { Located } from '../../../shared/extensions.js';
 export class ExpressionStatementPlugin implements StatementParserPlugin<Located & ExpressionStatement>
 {
     readonly pluginTypes = ['parser'] as const;
-    can_parse(source: StringCursor, context: ParseContext, parser: Parser, previous?: ExpressionLite): boolean
+    can_parse(source: StringCursor, context: ParseContext, parser: Parser, previous?: ExpressionLite, minPrecedence?: number): boolean
     {
         if (context.currentMode !== 'statements' || !parser) return false;
 
-        const identifier = parser.readIdentifier(source.freeze());
-        if (identifier && parser.reservedKeywords.has(identifier))
-        {
-            return false;
-        }
+        // const identifier = parser.canParseNonKeyword(source);
+        // if (identifier && parser.reservedKeywords.has(identifier))
+        // {
+        //     return false;
+        // }
 
         // Check if this could be an expression statement
         // Don't match on reserved keywords
-        return parser.canHandle(source, context, 'expressions');
-
+        return parser.canHandle(source, context, 'expressions', previous, minPrecedence);
     }
 
     parse(source: StringCursor, context: ParseContext, parser: Parser, previous?: Located & ExpressionLite)
     {
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
 
         // Parse an expression (not a statement)
         const expression = asExpression(parser.parseExpression(source, context), context);
         if (!expression.success || !expression.output)
             return asFailure(expression);
 
-        if (!parser.tryReadEndOfStatement(source, context))
-            return context;
+        parser.tryReadEndOfStatement(source);
+        // return context;
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
 
         const statement: Located & ExpressionStatement = {
             statementKind: 'expression',

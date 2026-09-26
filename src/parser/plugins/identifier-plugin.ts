@@ -9,7 +9,7 @@ import type { Located } from "../../shared/extensions.js";
 export class IdentifierPlugin implements ParserPlugin<Located & ParameterExpression<any>>
 {
     readonly pluginTypes = ['parser'] as const;
-    can_parse(source: StringCursor, context: ParseContext, parser: Parser, previous?: ExpressionLite): boolean
+    can_parse(source: StringCursor, context: ParseContext, parser: Parser, previous?: ExpressionLite, minPrecedence?: number): boolean
     {
         if (context.currentMode !== 'expressions') return false;
 
@@ -18,12 +18,7 @@ export class IdentifierPlugin implements ParserPlugin<Located & ParameterExpress
         if (previous)
             return false;
 
-        const identifier = parser.readIdentifier(source.freeze());
-
-        if (!identifier || parser.reservedKeywords.has(identifier))
-            return false;
-
-        return true;
+        return parser.canParseNonKeyword(source, { onlyReserved: !!minPrecedence, allowTrailingWhiteSpace: true });
     }
     parse(source: StringCursor, context: ParseContext, parser: Parser, previous?: Located & (ExpressionLite))
     {

@@ -16,20 +16,20 @@
  */
 
 // String plugins
-import { SingleQuotedStringPlugin, BacktickStringPlugin } from '../parser/plugins/string-plugin.js';
+import { SingleQuotedStringPlugin, BacktickStringPlugin, DoubleQuotedTypeStringPlugin, SingleQuotedTypeStringPlugin, BacktickTypeStringPlugin, DoubleQuotedTypeDefinitionStringPlugin, SingleQuotedTypeDefinitionStringPlugin, BacktickTypeDefinitionStringPlugin } from '../parser/plugins/string-plugin.js';
 
 // Member access and call expressions
 import { MemberPlugin } from '../parser/plugins/member-plugin.js';
 import { IndexerPlugin } from '../parser/plugins/indexer-plugin.js';
-import { CallPlugin } from '../parser/plugins/call-plugin.js';
-import { TernaryPlugin } from '../parser/plugins/ternary-plugin.js';
+// import { CallPlugin } from '../parser/plugins/call-plugin.js';
+import { ternaryConditionOperator, TernaryPlugin } from '../parser/plugins/ternary-plugin.js';
 import { NewPlugin } from '../parser/plugins/new-plugin.js';
 // import { AsOperatorPlugin } from '../parser/plugins/as-operator-plugin.js';
 import { NonNullAssertionPlugin } from '../parser/plugins/non-null-assertion-plugin.js';
 import { operators as stringOperators } from '../compiler/plugins/ecmascript-base/string.js'
 import { operators as booleanOperators } from "../compiler/plugins/ecmascript-base/boolean.js";
 import { operator as intersectionOperator } from "../parser/plugins/type/intersection-plugin.js";
-import { operator as unionOperator } from "../parser/plugins/type/union-plugin.js";
+import { operator as unionOperator, prefix as prefixUnionOperator } from "../parser/plugins/type/union-plugin.js";
 import { operators as narrowingOperators } from '../compiler/semantic/plugins/type-inference/_narrowing.js'
 
 // Bitwise operators
@@ -87,10 +87,23 @@ import { TypeGenericPlugin } from '../parser/plugins/type/generic-plugin.js';
 // import { TypeIntersectionPlugin } from '../parser/plugins/type/intersection-plugin.js';
 import { TypeNewObjectPlugin } from '../parser/plugins/type/json-plugin.js';
 import { operatorPlugin } from '../shared/operator-registry.js';
-import { ExpressionType, TernaryExpression, type ExpressionLite } from '../parser/expressions/index.js';
+import { ExpressionType, MemberExpression, TernaryExpression, UnaryExpression, type ExpressionLite, type TypedExpression } from '../parser/expressions/index.js';
 import type { Located } from '../shared/extensions.js';
-import { MandatoryType, neverType, nullType, undefinedType, type UnionType } from '../compiler/semantic/plugins/type-inference/_types.js';
+import { anyType, booleanType, BuiltInTypes, MandatoryType, neverType, nullType, numberType, stringType, undefinedType, unknownType, voidType, type DelimitedOperator, type Operator, type Type, type UnionType } from '../compiler/semantic/plugins/type-inference/_types.js';
 import { typesEqual } from '../compiler/semantic/plugins/type-inference/_type-match.js';
+import { LambdaPlugin } from '../compiler/plugins/ecmascript/lambda.js';
+import { TypeDefinitionGenericPlugin } from '../parser/plugins/type-definition/generic-plugin.js';
+import { TypeDefinitionNamePlugin } from '../parser/plugins/type-definition/named-type-plugin.js';
+import { TypeDefinitionNewObjectPlugin } from '../parser/plugins/type-definition/json-plugin.js';
+import { ArrayTypeDefinitionPlugin } from '../parser/plugins/type-definition/array-plugin.js';
+import type { BlockStatement, FunctionDeclaration } from '../parser/statements/index.js';
+import { narrowKeyOf } from '../compiler/plugins/serialize/index.js';
+import { AnonymousConstructorTypePlugin } from '../compiler/plugins/ecmascript/anonymous-constructor-type.js';
+import { LambdaTypePlugin } from '../compiler/plugins/ecmascript/lambda-type.js';
+import { RegexPlugin } from '../parser/plugins/regex-plugin.js'
+import { callOperator, optionalCallOperator } from '../parser/plugins/call-plugin.js';
+import { genericCallOperator } from '../parser/plugins/call-plugin.js';
+import { DelimitedPlugin } from '../parser/plugins/delimited-plugin.js';
 
 /**
  * TypeScript extension - TypeScript/ECMAScript language features.
@@ -109,15 +122,80 @@ export const TypeScriptExtension: Extension<any> = {
         // String literals
         new SingleQuotedStringPlugin(),
         new BacktickStringPlugin(),
+        new DoubleQuotedTypeStringPlugin(),
+        new SingleQuotedTypeStringPlugin(),
+        new BacktickTypeStringPlugin(),
+        new DoubleQuotedTypeDefinitionStringPlugin(),
+        new SingleQuotedTypeDefinitionStringPlugin(),
+        new BacktickTypeDefinitionStringPlugin(),
+        new RegexPlugin(),
         operatorPlugin(...stringOperators),
         operatorPlugin(...booleanOperators),
         // Member access and calls
         new MemberPlugin(),
-        new IndexerPlugin(),
-        new CallPlugin(),
+        // new IndexerPlugin(),
+        // new CallPlugin(),
+        new DelimitedPlugin(),
         new TernaryPlugin(),
         new NewPlugin(),
+        new LambdaPlugin(),
         operatorPlugin({
+            operator: 'await',
+            kind: 'function',
+            type: 'prefix',
+            associativity: 'right',
+            parameters: [{ name: 'exp', type: anyType }],
+            parsingModes: ['expressions'],
+            precedence: 5,
+            returnType: anyType,
+            replace(context, exp)
+            {
+                if (!context.functionStack?.at(0)?.modifiers.isAsync)
+                    context.reportRecoverableError('await can be used only in the context of async', exp.loc);
+                return new UnaryExpression(exp, 'await');
+            }
+        }, {
+            operator: '[,]',
+            type: 'delimited',
+            associativity: 'left',
+            parsingModes: ['expressions', 'type'],
+            precedence: 5,
+            kind: 'function',
+            typeParams: [
+                { kind: 'typeParam', name: 'TIn' },
+                { kind: 'typeParam', name: 'TMember' }
+            ],
+            parameters: [
+                {
+                    name: 'source',
+                    type: {
+                        kind: 'typeRef',
+                        name: 'TIn',
+                    },
+                    optional: false,
+                    rest: false,
+                },
+                {
+                    name: 'member',
+                    type: {
+                        kind: 'typeRef',
+                        name: 'TMember'
+                    },
+                    optional: false,
+                    rest: false,
+                }
+            ],
+            returnType: unknownType,
+            combine(source, member)
+            {
+                return new MemberExpression(source, member, false);
+            },
+            narrow(leftType, _, _leftKey, rightKey)
+            {
+                if (leftType.kind === 'object')
+                    return leftType.properties.get(rightKey!)?.type;
+            }
+        } as DelimitedOperator<any, Partial<Located> & TypedExpression<any>>, {
             operator: 'as',
             type: 'infix',
             associativity: 'left',
@@ -128,10 +206,15 @@ export const TypeScriptExtension: Extension<any> = {
             commutative: false,
             distributive: false,
             typeParams: [
-                { name: 'TIn' },
-                { name: 'TOut' }
+                { kind: 'typeParam', name: 'TIn' },
+                { kind: 'typeParam', name: 'TOut' }
             ],
-            params: [
+            replace(context, left, right)
+            {
+                context.setType(left, right as unknown as Type<any>);
+                return left;
+            },
+            parameters: [
                 {
                     name: 'operand',
                     type: {
@@ -157,6 +240,91 @@ export const TypeScriptExtension: Extension<any> = {
                 name: 'TOut',
             }
         }, {
+            operator: 'is',
+            type: 'infix',
+            associativity: 'left',
+            parsingModes: ['type'],
+            precedence: 5,
+            kind: 'function',
+            associative: false,
+            commutative: false,
+            distributive: false,
+            typeParams: [
+                { kind: 'typeParam', name: 'TIn' },
+                { kind: 'typeParam', name: 'TOut' }
+            ],
+            parameters: [
+                {
+                    name: 'operand',
+                    type: {
+                        kind: 'typeRef',
+                        name: 'TIn',
+                    },
+                    parsingMode: 'expressions'
+                },
+                {
+                    name: 'type',
+                    type: {
+                        kind: 'typeRef',
+                        name: 'TOut'
+                    },
+                    parsingMode: 'type',
+                }
+            ],
+            returnType: booleanType,
+            narrow(leftType, rightType, leftKey, rightKey)
+            {
+                return rightType && leftKey ? {
+                    kind: 'narrow', of: leftType, facts: [{
+                        key: leftKey,
+                        whenTrue: rightType,
+                        whenFalse: unknownType
+                    }]
+                } : undefinedType;
+            }
+        }, {
+            operator: 'instanceof',
+            type: 'infix',
+            associativity: 'left',
+            parsingModes: ['expressions'],
+            precedence: 5,
+            kind: 'function',
+            associative: false,
+            commutative: false,
+            distributive: false,
+            typeParams: [
+                { kind: 'typeParam', name: 'TIn' },
+                { kind: 'typeParam', name: 'TOut' }
+            ],
+            parameters: [
+                {
+                    name: 'operand',
+                    type: {
+                        kind: 'typeRef',
+                        name: 'TIn',
+                    },
+                },
+                {
+                    name: 'type',
+                    type: {
+                        kind: 'typeRef',
+                        name: 'TOut'
+                    },
+                    parsingMode: 'type',
+                }
+            ],
+            returnType: booleanType,
+            narrow(leftType, rightType, leftKey, rightKey)
+            {
+                return rightType && leftKey ? {
+                    kind: 'narrow', of: leftType, facts: [{
+                        key: leftKey,
+                        whenTrue: rightType,
+                        whenFalse: leftType
+                    }]
+                } : undefinedType;
+            }
+        }, {
             operator: 'satisfies',
             type: 'infix',
             associativity: 'left',
@@ -167,10 +335,10 @@ export const TypeScriptExtension: Extension<any> = {
             commutative: false,
             distributive: false,
             typeParams: [
-                { name: 'TIn' },
-                { name: 'TOut' }
+                { kind: 'typeParam', name: 'TIn' },
+                { kind: 'typeParam', name: 'TOut' },
             ],
-            params: [
+            parameters: [
                 {
                     name: 'operand',
                     type: {
@@ -195,22 +363,52 @@ export const TypeScriptExtension: Extension<any> = {
                 kind: 'typeRef',
                 name: 'TOut',
             }
-        },
+        }, {
+            operator: 'infer',
+            type: 'prefix',
+            associativity: 'right',
+            parsingModes: ['type'],
+            precedence: 5,
+            kind: 'function',
+            typeParams: [
+                { kind: 'typeParam', name: 'TOut' },
+            ],
+            combine(typeRef)
+            {
+                if (typeRef.kind !== 'typeRef' || !typeRef.name)
+                    throw new Error('Invalid infer parsing');
+                return { kind: 'infer', name: typeRef.name };
+            },
+            parameters: [
+                {
+                    name: 'operand',
+                    type: {
+                        kind: 'typeRef',
+                        name: 'TOut',
+                    },
+                },
+            ],
+            returnType: {
+                kind: 'infer',
+                name: 'TOut',
+            }
+        } as Operator<any, Partial<Located> & Type<any>>,
             {
                 operator: '??',
                 type: 'infix',
                 associativity: 'left',
                 parsingModes: ['expressions'],
                 precedence: 5,
+                assignable: true,
                 associative: false,
                 commutative: false,
                 distributive: false,
                 kind: 'function',
                 typeParams: [
-                    { name: 'T1' },
-                    { name: 'T2' }
+                    { kind: 'typeParam', name: 'T1' },
+                    { kind: 'typeParam', name: 'T2' }
                 ],
-                params: [{
+                parameters: [{
                     name: 'left',
                     type: { kind: 'typeRef', name: 'T1' },
                     optional: false,
@@ -221,7 +419,14 @@ export const TypeScriptExtension: Extension<any> = {
                     optional: false,
                     rest: false
                 }],
-                returnType: { kind: 'intersection', members: [{ kind: 'typeRef', name: 'T1' }, { kind: 'typeRef', name: 'T2' }] },
+                returnType: {
+                    kind: 'typeRef',
+                    base: BuiltInTypes.Exclude,
+                    typeArgs: [
+                        { kind: 'typeRef', name: 'T1' },
+                        { kind: 'union', members: [nullType, undefinedType] },
+                    ]
+                },
                 replace(_context, left: Located & ExpressionLite, right: Located & ExpressionLite): Located & ExpressionLite
                 {
                     return {
@@ -245,9 +450,9 @@ export const TypeScriptExtension: Extension<any> = {
                 commutative: false,
                 distributive: false,
                 typeParams: [
-                    { name: 'TIn' },
+                    { kind: 'typeParam', name: 'TIn' },
                 ],
-                params: [
+                parameters: [
                     {
                         name: 'operand',
                         type: {
@@ -299,9 +504,192 @@ export const TypeScriptExtension: Extension<any> = {
                     falseType: { kind: 'typeRef', name: 'TIn' }
                 }
             },
+            {
+                operator: 'in',
+                type: 'infix',
+                associativity: 'left',
+                parsingModes: ['expressions'],
+                precedence: 50,
+                kind: 'function',
+                associative: false,
+                commutative: false,
+                distributive: false,
+                typeParams: [
+                    { kind: 'typeParam', name: 'TProp', constraint: { kind: 'union', members: [stringType, numberType] } },
+                    { kind: 'typeParam', name: 'TIn' },
+                ],
+                narrow(leftType, rightType, leftKey, rightKey)
+                {
+                    if (leftType.kind === 'literal')
+                    {
+                        return {
+                            kind: 'intersection', members: [
+                                rightType!,
+                                {
+                                    kind: 'object',
+                                    callSignatures: [],
+                                    properties: new Map([[leftType.value as string | number, { type: unknownType, optional: false, readonly: false }]])
+                                }]
+                        } satisfies Type<any>
+                    }
+                    throw new Error('not supported');
+                },
+                parameters: [
+                    {
+                        name: 'operand',
+                        type: {
+                            kind: 'typeRef',
+                            name: 'TProp',
+                        },
+                        optional: false,
+                        rest: false,
+                    },
+                    {
+                        name: 'type',
+                        type: { kind: 'typeRef', name: 'TIn' },
+                        optional: false,
+                        rest: false
+                    }
+                ],
+                replace(context, left)
+                {
+                    const type = context.getType(left)!;
+
+                    if (type)
+                    {
+                        switch (type.kind)
+                        {
+                            case 'union': {
+                                const newType = {
+                                    kind: 'union',
+                                    members: type.members.filter(t => !typesEqual(t, undefinedType) && !typesEqual(t, nullType))
+                                } satisfies UnionType<any>;
+                                if (newType.members.length === 1)
+                                    context.setType(left, newType.members[0]!);
+                                else
+                                    context.setType(left, newType);
+
+                                break;
+                            }
+                            default:
+                                debugger;
+                        }
+                    }
+                    return left;
+                },
+                returnType: {
+                    kind: 'conditional',
+                    checkType: { kind: 'typeRef', name: 'TIn' },
+                    extendsType: undefinedType,
+                    trueType: neverType,
+                    falseType: { kind: 'typeRef', name: 'TIn' }
+                }
+            },
             intersectionOperator,
             unionOperator,
+            prefixUnionOperator,
+            {
+                operator: '?.',
+                kind: 'function',
+                type: 'infix',
+                parameters: [{ name: 'source', type: { kind: 'typeRef', name: 'TSource' } }, { name: 'source', type: { kind: 'typeRef', name: 'TSource' } }],
+                parsingModes: ['expressions'],
+                combine(left, right)
+                {
+                    return new MemberExpression(left as any, right as any, true) as any;
+                },
+                precedence: 100,
+                associativity: 'left',
+                returnType: unknownType,
+                narrow(left, right, leftKey, rightKey)
+                {
+                    if (right !== unknownType)
+                        return right;
+                    if (left.kind === 'class')
+                    {
+                        debugger;
+                        left = left.instanceType;
+                    }
+                    if (left.kind === 'object')
+                    {
+                        if (left.properties.has(rightKey!))
+                        {
+                            return left.properties.get(rightKey!)?.type!;
+                        }
+                    }
+                    return neverType;
+
+                }
+            },
             ...narrowingOperators,
+            callOperator,
+            optionalCallOperator,
+            genericCallOperator,
+            ternaryConditionOperator,
+            {
+                kind: 'function',
+                operator: 'throw',
+                type: 'prefix',
+                associativity: 'right',
+                parsingModes: ['statements'],
+                precedence: 100,
+                parameters: [{ name: 'error', type: anyType, parsingMode: 'expressions' }],
+                returnType: voidType,
+            },
+            {
+                kind: 'function',
+                operator: '=>',
+                type: 'infix',
+                associativity: 'left',
+                parsingModes: ['expressions'],
+                precedence: 2,
+                parameters: [
+                    { name: 'params', type: anyType, parsingMode: 'expressions' },
+                    { name: 'body', type: anyType, parsingMode: 'statements' }
+                ],
+                combine(param, body)
+                {
+                    const paramName = narrowKeyOf(param as any)
+
+                    if (!paramName)
+                        throw new Error('No param name could be inferred');
+
+                    return {
+                        type: 'function-declaration',
+                        name: 'anonymous<' + crypto.randomUUID() + '>',
+                        parameters: [{ name: paramName, mutable: true, declaredType: unknownType, type: 'parameter-declaration' }],
+                        returnType: unknownType,
+                        body: body as unknown as Located & BlockStatement,
+                        exported: false,
+                        generic: undefined,
+                        loc: { start: param.loc?.start, end: body.loc?.end }
+                    } as FunctionDeclaration<any> as any;
+                },
+                returnType: voidType,
+            },
+            {
+                kind: 'function',
+                operator: 'extends,?,:',
+                parsingModes: ['type'],
+                type: 'delimited',
+                precedence: 50,
+                parameters: [{ name: 'left', type: anyType },
+                { name: 'condition', type: anyType },
+                { name: 'trueCase', type: anyType },
+                { name: 'falseCase', type: anyType },
+                ],
+                returnType: anyType,
+                combine(left, condition, trueCase, falseCase)
+                {
+                    return {
+                        kind: 'conditional',
+                        checkType: left,
+                        extendsType: condition,
+                        trueType: trueCase,
+                        falseType: falseCase
+                    } as Type<any>
+                }
+            } as DelimitedOperator<any, Partial<Located> & Type<any>>,
         ),
         // new AsOperatorPlugin(),
         // new SatisfiesOperatorPlugin(),
@@ -337,11 +725,19 @@ export const TypeScriptExtension: Extension<any> = {
         new SingleLineComment(),
         new MultiLineComment(),
         new TypeNamePlugin(),
-        new TypeGenericPlugin(),
+        new TypeGenericPlugin() as any,
         // new TypeUnionPlugin(),
         // new TypeIntersectionPlugin(),
         new TypeParenthesisPlugin(),
         new TypeNewObjectPlugin(),
+        new AnonymousConstructorTypePlugin(),
+        new LambdaTypePlugin(),
+
+        new TypeDefinitionGenericPlugin(),
+        new TypeDefinitionNamePlugin(),
+        new TypeDefinitionNewObjectPlugin(),
+        new ArrayTypeDefinitionPlugin(),
+
         new ArrayTypePlugin<any>(),
         new NewArrayPlugin(),
         new NewObjectPlugin(),

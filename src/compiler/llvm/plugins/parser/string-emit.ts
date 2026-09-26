@@ -34,7 +34,7 @@ export class StringLiteralEmitPlugin extends LLVMEmitPlugin<Located & ConstantEx
             kind: 'function',
             name: '__ecmascript_string_literal',
             returnType: JsValues.string.type,
-            params: [
+            parameters: [
                 { name: 'data', type: { kind: 'ptr', to: i8Type } },
                 { name: 'len', type: i32Type },
             ],
@@ -63,7 +63,7 @@ export class StringLiteralEmitPlugin extends LLVMEmitPlugin<Located & ConstantEx
             func: {
                 kind: 'var',
                 name: '@__ecmascript_string_literal',
-                type: { kind: 'function', returnType, params: [{ name: 'data', type: { kind: 'ptr', to: i8Type } }, { name: 'len', type: i32Type }] }
+                type: { kind: 'function', returnType, parameters: [{ name: 'data', type: { kind: 'ptr', to: i8Type } }, { name: 'len', type: i32Type }] }
             },
             args: [
                 { kind: 'ssa', name: dataPtr, type: { kind: 'ptr', to: i8Type } },

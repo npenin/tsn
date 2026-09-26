@@ -18,7 +18,10 @@ export class SwitchStatementWalkerPlugin
         {
             if (caseClause.pattern)
                 augmentResults(context, composer.walk(caseClause.pattern, context, composer));
-            augmentResults(context, composer.walk(caseClause.body, context, composer));
+            for (const stmt of caseClause.body)
+            {
+                augmentResults(context, composer.walk(stmt, context, composer));
+            }
         }
         return context;
     }

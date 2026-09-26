@@ -397,7 +397,7 @@ export class ECMAScriptString
             for (let i = 0 as u32; i < this.strLength; i++)
             {
                 result.push(this.at(i));
-                if (limit !== undefined && result.length >= limit)
+                if (limit !== undefined && (result.length as u32) >= limit)
                 {
                     break;
                 }
@@ -429,7 +429,7 @@ export class ECMAScriptString
                 i = (i + sepLen - 1) as u32;
                 currentStart = i + 1 as u32;
 
-                if (limit !== undefined && result.length >= limit)
+                if (limit !== undefined && result.length as u32 >= limit)
                 {
                     return result;
                 }
@@ -562,18 +562,18 @@ export class ECMAScriptString
 
 const binaryStringFunction = {
     kind: 'function',
-    params: [
+    parameters: [
         { name: 'left', rest: false, optional: false, type: { kind: 'primitive', name: 'string' } },
         { name: 'right', rest: false, optional: false, type: { kind: 'primitive', name: 'any' } },
     ],
     returnType: { kind: 'primitive', name: 'string' }
 } satisfies FunctionType<LLVMIRType>;
 
-export const operators: Operator<any>[] = [
+export const operators: Operator<any, ExpressionLite>[] = [
     {
         ...binaryStringFunction,
         operator: '+',
-        // follow: /(?!\+)/,
+        follow: /(?!\+)/,
         type: 'infix',
         associative: true,
         commutative: false,
@@ -599,7 +599,7 @@ export const operators: Operator<any>[] = [
     {
         kind: 'function',
         type: 'implicit',
-        params: [
+        parameters: [
             { name: 'this', rest: false, optional: false, type: { kind: 'primitive', name: 'string' } },
         ],
         returnType: { kind: 'native', native: 'cstring' },
@@ -610,7 +610,7 @@ export const operators: Operator<any>[] = [
     {
         kind: 'function',
         type: 'implicit',
-        params: [
+        parameters: [
             { name: 'this', rest: false, optional: false, type: { kind: 'native', native: 'cstring' } },
         ],
         returnType: { kind: 'primitive', name: 'string' },

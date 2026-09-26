@@ -36,12 +36,12 @@ export class EnumDeclarationPlugin<TType> implements StatementParserPlugin<Locat
 
     can_parse(source: StringCursor, context: ParseContext, parser: Parser<TType>, previous?: Located & ExpressionLite): boolean
     {
-        return context.currentMode === 'declaration' && enumToken.can_parse(source, /\s/);
+        return (context.currentMode === 'declaration' || context.currentMode === 'exports') && enumToken.can_parse(source, /\s/);
     }
 
     parse(source: StringCursor, context: ParseContext, parser: Parser<TType>)
     {
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
 
         const start = source.getPosition();
         if (!enumToken.parse(source))
@@ -49,7 +49,7 @@ export class EnumDeclarationPlugin<TType> implements StatementParserPlugin<Locat
             return context.reportRecoverableError(`Expected 'enum' keyword`, source.getPosition());
         }
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
 
         // Parse enum name
         const name = parser.readIdentifier(source);
@@ -57,7 +57,7 @@ export class EnumDeclarationPlugin<TType> implements StatementParserPlugin<Locat
         {
             return context.reportRecoverableError(`Expected enum name`, source.getPosition());
         }
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
 
         // Parse body
         if (!source.read('{'))
@@ -70,7 +70,7 @@ export class EnumDeclarationPlugin<TType> implements StatementParserPlugin<Locat
 
         while (!source.eof && source.char !== '}')
         {
-            source.skipWhitespace();
+            source.skipWhitespaceAndComments();
 
             if (source.char === '}') break;
 
@@ -80,13 +80,13 @@ export class EnumDeclarationPlugin<TType> implements StatementParserPlugin<Locat
             {
                 return context.reportRecoverableError(`Expected enum member name`, source.getPosition());
             }
-            source.skipWhitespace();
+            source.skipWhitespaceAndComments();
 
             // Check for explicit value
             let value: number | string | undefined;
             if (source.read('='))
             {
-                source.skipWhitespace();
+                source.skipWhitespaceAndComments();
 
                 // Parse value (number or string)
                 if (source.char === '"' || source.char === "'")
@@ -123,7 +123,7 @@ export class EnumDeclarationPlugin<TType> implements StatementParserPlugin<Locat
                     nextValue = value + 1;
                 }
 
-                source.skipWhitespace();
+                source.skipWhitespaceAndComments();
             }
             else
             {
@@ -138,7 +138,7 @@ export class EnumDeclarationPlugin<TType> implements StatementParserPlugin<Locat
                 source.offset++;
             }
 
-            source.skipWhitespace();
+            source.skipWhitespaceAndComments();
         }
 
         if (!source.read('}'))

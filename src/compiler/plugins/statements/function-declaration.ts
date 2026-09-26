@@ -4,153 +4,94 @@
  */
 
 
-import { asExpression, asFailure, asStatement, type Parser, type StringCursor } from '../../../parser/parser.js';
-import type { ParseContext } from '../../../pipeline/types.js';
+import { asExpression, asFailure, type Parser, type StringCursor } from '../../../parser/parser.js';
+import type { ParseContext, PipelineRunResult } from '../../../pipeline/types.js';
 import { Token } from '../../../parser/helpers/token.js';
 import type { ExpressionLite } from '../../../parser/expressions/expression.js';
-import type { StatementParserPlugin } from '../../../shared/statement-plugin.js';
-import type { BlockStatement, ExpressionStatement, FunctionDeclaration, IfStatement, ParameterDeclaration } from '../../../parser/statements/index.js';
-import type { TypeExpression } from '../../../parser/types.js';
+import type { BlockStatement, ClassDeclaration, ExpressionStatement, FunctionDeclaration, IfStatement, ParameterDeclaration } from '../../../parser/statements/index.js';
 import type { Located } from '../../../shared/extensions.js';
 import type { BinaryExpression } from '../../../parser/expressions/binary-expression.js';
 import { ExpressionType, ParameterExpression } from '../../../parser/expressions/index.js';
-import { BuiltInTypes, type Type } from '../../semantic/plugins/type-inference/_types.js';
+import { BuiltInTypes, unknownType, type Type, type TypeParam } from '../../semantic/plugins/type-inference/_types.js';
 import type { AssignmentExpression } from '../../../parser/expressions/assignment-expression.js';
+import type { ParserPlugin } from '../../../shared/parser-plugin.js';
+import { parseModifiers, type Modifiers } from './class-member-utils.js';
+import { augmentResults } from '../../../pipeline/index.js';
+import { BraceBlockStatementPlugin } from './block-statement.js';
+import { TypeDefinitionGenericPlugin } from '../../../parser/plugins/type-definition/generic-plugin.js';
+import { VariableDeclarationPlugin } from './variable-declaration.js';
 
-const token = new Token('function', ['fn'])
+const token = new Token('function')
 
-export class FunctionDeclarationPlugin<TType> implements StatementParserPlugin<FunctionDeclaration<TType>, TType>
+export type FunctionSignatureParseResult<TNative> = PipelineRunResult<{ typeParams: TypeParam<TNative>[] | undefined, parameters: ParameterDeclaration<TNative>[]; returnType: Type<TNative> | undefined }>;
+
+export class FunctionDeclarationPlugin<TNative> implements ParserPlugin<FunctionDeclaration<TNative>, TNative>
 {
     readonly pluginTypes = ['parser'] as const;
 
-    initializeParser(parser: Parser<TType>): void
+    initializeParser(parser: Parser<TNative>): void
     {
         token.registerKeyword(parser);
     }
 
-    can_parse(source: StringCursor, context: ParseContext, parser: Parser<TType>, previous?: ExpressionLite): boolean
+    can_parse(source: StringCursor, context: ParseContext, parser: Parser<TNative>, previous?: ExpressionLite): boolean
     {
-        return context.currentMode === 'statements' && token.can_parse(source);
+        if (!(context.currentMode === 'expressions' || context.currentMode === 'exports'))
+            return false;
+
+        const view = source.freeze();
+        parseModifiers(view)
+
+        view.skipWhitespaceAndComments();
+        return token.can_parse(view);
     }
 
-    parse(source: StringCursor, context: ParseContext, parser: Parser<TType>)
+    parse(source: StringCursor, context: ParseContext, parser: Parser<TNative>)
     {
         const start = source.getPosition();
-        token.parse(source);
 
-        source.skipWhitespace();
+        const modifiers = parseModifiers(source)
+        source.skipWhitespaceAndComments();
+
+
+        token.parse(source);
+        source.skipWhitespaceAndComments();
 
         // Name
-        const name = parser.readIdentifier(source);
-        if (!name)
-        {
-            return context.reportWarning(`Expected function name`, source.getPosition());
-        }
+        const name = parser.readIdentifier(source) ?? `anonymous<${crypto.randomUUID()}>`;
 
-        source.skipWhitespace();
+        parser.enterMode('type-definition', context);
+        const gen = parser.parsePostFix<Partial<Located> & Type<TNative>>(source, context, 1, { kind: 'typeRef', name: name });
+        parser.exitMode('type-definition', context);
 
-        // Parameters
-        if (!source.read('('))
-        {
-            return context.reportRecoverableError(`Expected '('`, source.getPosition());
-        }
 
-        const parameters: ParameterDeclaration<Type<TType>>[] = [];
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
 
-        if (!source.read(')'))
-        {
-            while (true)
-            {
-                const mutable = source.read('mut ');
-                if (mutable) source.skipWhitespace();
+        const parametersResult = FunctionDeclarationPlugin.parseParams(source, context, parser);
+        if (!parametersResult.success)
+            return asFailure(parametersResult);
+        const parameters = parametersResult.output!;
 
-                // Check for rest parameter marker (...)
-                let rest = source.read('...');
-                if (rest) source.skipWhitespace();
-
-                const paramName = parser.readIdentifier(source);
-                if (!paramName)
-                {
-                    return context.reportRecoverableError(`Expected parameter name`, source.getPosition());
-                }
-
-                source.skipWhitespace();
-
-                // Check for optional parameter marker (?)
-                let optional = source.read('?');
-                if (optional) source.skipWhitespace();
-
-                if (!source.read(':'))
-                {
-                    return context.reportRecoverableError(`Expected ':'`, source.getPosition());
-                }
-                source.skipWhitespace();
-
-                const paramType = parser.readType(source, context);
-                if (!paramType.success || !paramType.output)
-                    return asFailure<FunctionDeclaration<TType>>(paramType);
-                source.skipWhitespace();
-
-                // Check for default value
-                let defaultValue: ExpressionLite | undefined;
-                if (source.read('='))
-                {
-                    source.skipWhitespace();
-                    optional = true; // Parameters with default values are implicitly optional
-                    const defaultValueResult = asExpression(parser.parseExpression(source, context), context);
-                    if (!defaultValueResult.success || !defaultValueResult.output)
-                        return asFailure<FunctionDeclaration<TType>>(defaultValueResult);
-                    defaultValue = defaultValueResult.output;
-                    source.skipWhitespace();
-                }
-
-                parameters.push({
-                    name: paramName!,
-                    type: 'parameter-declaration',
-                    paramType: paramType.output,
-                    mutable,
-                    optional,
-                    rest,
-                    defaultValue
-                });
-
-                source.skipWhitespace();
-                if (source.read(','))
-                {
-                    source.skipWhitespace();
-                    continue;
-                }
-
-                if (source.read(')'))
-                {
-                    break;
-                }
-
-                throw new Error(`Expected ')'`);
-            }
-        }
-
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
 
         // Optional return type
-        let returnType: Type<TType> | undefined;
+        let returnType: Type<TNative> | undefined;
         if (source.read(':'))
         {
-            source.skipWhitespace();
+            source.skipWhitespaceAndComments();
 
-            const returnTypeResult = parser.readType(source, context);
+            const returnTypeResult = parser.parseType(source, context, 1, { kind: 'function', returnType: unknownType, parameters: parameters.map(p => ({ name: p.name, type: p.declaredType! })), loc: { start, end: source.getPosition() } });
             if (!returnTypeResult.success || !returnTypeResult.output)
-                return asFailure<FunctionDeclaration<TType>>(returnTypeResult);
+                return asFailure<FunctionDeclaration<TNative>>(returnTypeResult);
             returnType = returnTypeResult.output;
-            source.skipWhitespace();
+            source.skipWhitespaceAndComments();
         }
 
         // Body
-
-        const bodyResult = asStatement(parser.parseStatement(source, context), context);
+        const block = new BraceBlockStatementPlugin<TNative>();
+        const bodyResult = block.parse(source, context, parser);
         if (!bodyResult.success || !bodyResult.output)
-            return asFailure<FunctionDeclaration<TType>>(bodyResult);
+            return asFailure<FunctionDeclaration<TNative>>(bodyResult);
 
         let body = bodyResult.output as Located & BlockStatement;
 
@@ -161,40 +102,223 @@ export class FunctionDeclarationPlugin<TType> implements StatementParserPlugin<F
                 loc: { start: body.loc.start, end: body.loc.end }
             } as Located & BlockStatement;
 
-        const defaultParamInit = parameters.filter(p => p.defaultValue);
+        const defaultParamInit = parameters.filter(p => p.initializer);
         for (const param of defaultParamInit)
         {
             body.statements.unshift({
                 statementKind: 'if',
                 condition: {
                     type: 'binary', operator: '===',
-                    left: new ParameterExpression(param.name),
+                    left: new ParameterExpression(param.name as string),
                     right: new ParameterExpression(BuiltInTypes.undefined.name),
-                    loc: (param.defaultValue as Located & ExpressionLite).loc,
+                    loc: (param.initializer)?.loc,
                 } as Located & BinaryExpression<ExpressionLite>,
                 thenBranch: {
                     statementKind: 'expression', expression: {
                         type: ExpressionType.AssignmentExpression,
-                        left: new ParameterExpression(param.name),
-                        right: param.defaultValue
+                        left: new ParameterExpression(param.name as string),
+                        right: param.initializer
                     } as AssignmentExpression,
-                    loc: (param.defaultValue as Located & ExpressionLite).loc
+                    loc: (param.initializer)?.loc
                 } as Located & ExpressionStatement,
-                loc: (param.defaultValue as Located & ExpressionLite).loc
+                loc: (param.initializer)?.loc
             } as Located & IfStatement)
         }
 
-        const statement: Located & FunctionDeclaration<Type<TType>> = {
-            statementKind: 'function-declaration',
-            name: name!,
+        const statement: Located & FunctionDeclaration<TNative> = {
+            type: 'function-declaration',
+            name: name,
             parameters,
+            isAsync: modifiers.isAsync ?? false,
             returnType: returnType,
             body: body as Located & BlockStatement,
             exported: false,
-            generic: undefined,
+            generic: gen?.output?.kind === 'generic' ? gen?.output?.typeParams : undefined,
             loc: { start, end: body.loc.end }
         };
 
+        if (context.currentMode === 'statements')
+            return context.pass({
+                statementKind: 'expression',
+                expression: statement,
+                loc: statement.loc,
+            } as ExpressionStatement);
+
         return context.pass(statement);
+    }
+    public static parseFunctionSignature<TNative>(
+        source: StringCursor,
+        context: ParseContext,
+        parser: Parser<TNative>,
+        options?: { name?: string | undefined, allowReadonly?: boolean; allowMemberVisibility?: boolean; parent?: ClassDeclaration<TNative>; parseReturnType?: boolean }
+    ): PipelineRunResult<{ typeParams: TypeParam<TNative>[] | undefined, parameters: ParameterDeclaration<TNative>[]; returnType: Type<TNative> | undefined }>
+    {
+        let gen: PipelineRunResult<Partial<Located> & Type<TNative>> | undefined;
+        if (options?.name)
+        {
+            parser.enterMode('type-definition', context);
+            try
+            {
+                const hasGen = parser.canParseWith(TypeDefinitionGenericPlugin, source, context, 1, { kind: 'typeRef', name: options.name });
+
+                augmentResults(context, hasGen);
+                if (!hasGen.canContinue)
+                    return context;
+                if (hasGen.output)
+                {
+                    gen = parser.parseWith(hasGen.output!, source, context, 1, { kind: 'typeRef', name: options.name });
+                    augmentResults(context, gen);
+                    if (!gen.canContinue)
+                        return context;
+                }
+            }
+            finally
+            {
+                parser.exitMode('type-definition', context);
+            }
+
+        }
+
+        if (!source.read('('))
+        {
+            return context.reportUnrecoverableError(`Expected '('`, source.getPosition());
+        }
+
+        const parameters: ParameterDeclaration<TNative>[] = [];
+        source.skipWhitespaceAndComments();
+
+        if (!source.read(')'))
+        {
+            while (true)
+            {
+                const mutable = source.read('mut ');
+                if (mutable) source.skipWhitespaceAndComments();
+
+                let memberVisibility: Modifiers | undefined;
+                if (options?.allowMemberVisibility)
+                {
+                    memberVisibility = parseModifiers(source, { visibility: true });
+                    source.skipWhitespaceAndComments();
+                }
+
+                if (options?.allowReadonly && source.read('readonly'))
+                {
+                    if (!memberVisibility)
+                        memberVisibility = { visibility: 'private', isStatic: false, isReadonly: true, isAbstract: false, isAsync: false };
+                    else
+                        memberVisibility.isReadonly = true;
+                    source.skipWhitespaceAndComments();
+                }
+
+                // Check for rest parameter marker (...)
+                let rest = source.read('...');
+                if (rest) source.skipWhitespaceAndComments();
+
+                const decl = VariableDeclarationPlugin.parse(source, context, parser);
+                if (!decl.success)
+                    return asFailure(decl);
+
+                if (!decl.output)
+                    return context.reportUnrecoverableError('No declaration could be parsed');
+                // const paramName = parser.readIdentifier(source);
+                // if (!paramName)
+                // {
+                //     return context.reportRecoverableError(`Expected parameter name`, source.getPosition());
+                // }
+
+                // source.skipWhitespaceAndComments();
+
+                // // Check for optional parameter marker (?)
+                // let optional = source.read('?');
+                // if (optional) source.skipWhitespaceAndComments();
+
+                // let paramType: PipelineRunResult<Type<TNative>> | undefined;
+                // if (source.read(':'))
+                // {
+                //     source.skipWhitespaceAndComments();
+
+                //     paramType = parser.parseType(source, context);
+                //     if (!paramType.success || !paramType.output)
+                //         return asFailure(paramType);
+                // }
+                // source.skipWhitespaceAndComments();
+
+                // // Check for default value
+                // let defaultValue: ExpressionLite | undefined;
+                // if (source.read('='))
+                // {
+                //     source.skipWhitespaceAndComments();
+                //     optional = true; // Parameters with default values are implicitly optional
+                //     const defaultValueResult = asExpression(parser.parseExpression(source, context), context);
+                //     if (!defaultValueResult.success || !defaultValueResult.output)
+                //         return asFailure(defaultValueResult);
+                //     defaultValue = defaultValueResult.output;
+                //     source.skipWhitespaceAndComments();
+                // }
+
+                if (memberVisibility)
+                    if (typeof decl.output.name !== 'string')
+                        return context.reportRecoverableError('A class property cannot be a destructured property');
+                    else
+                        options?.parent?.properties.push({
+                            statementKind: 'class-property',
+                            name: decl.output!.name,
+                            type: decl.output.declaredType ?? unknownType,
+                            visibility: memberVisibility.visibility ?? 'public',
+                            static: memberVisibility.isStatic ?? false,
+                            readonly: memberVisibility.isReadonly ?? false,
+                            optional: decl.output.optional,
+                            initializer: decl.output.initializer
+                        });
+
+                parameters.push({
+                    name: decl.output.name,
+                    type: 'parameter-declaration',
+                    declaredType: decl?.output.declaredType,
+                    mutable: mutable && !memberVisibility?.isReadonly,
+                    optional: decl.output.optional,
+                    exported: false,
+                    rest,
+                    initializer: decl.output.initializer
+                });
+
+                source.skipWhitespaceAndComments();
+                if (source.read(','))
+                {
+                    source.skipWhitespaceAndComments();
+                    if (source.read(')'))
+                        break;
+                    continue;
+                }
+
+                if (source.read(')'))
+                    break;
+
+                return context.reportRecoverableError(`Expected ')' or ',' after parameter`, source.getPosition());
+            }
+        }
+
+        source.skipWhitespaceAndComments();
+
+        let returnType: Type<TNative> | undefined;
+        if (options?.parseReturnType !== false && source.read(':'))
+        {
+            source.skipWhitespaceAndComments();
+            const returnTypeResult = parser.parseType(source, context);
+            if (!returnTypeResult.success || !returnTypeResult.output)
+                return asFailure(returnTypeResult);
+            returnType = returnTypeResult.output;
+        }
+
+        source.skipWhitespaceAndComments();
+        return context.pass({ typeParams: gen?.output?.kind === 'generic' ? gen.output.typeParams : undefined, parameters, returnType });
+    }
+
+    public static parseParams<TNative>(source: StringCursor, context: ParseContext, parser: Parser<TNative>, parseGeneric?: boolean): PipelineRunResult<ParameterDeclaration<TNative>[]>
+    {
+        const signature = FunctionDeclarationPlugin.parseFunctionSignature(source, context, parser, { parseReturnType: false, name: parseGeneric ? 'anon' : undefined });
+        if (!signature.success)
+            return asFailure(signature);
+        return context.pass(signature.output!.parameters);
     }
 }

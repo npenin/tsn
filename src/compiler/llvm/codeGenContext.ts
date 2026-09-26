@@ -15,7 +15,7 @@ import type { LLVMOutput, LLVMTypeInferenceContext } from './emit-plugin.js';
 import type { ScopeInit } from '../../pipeline/context.js';
 import type { TypeInferenceContext } from '../semantic/plugins/type-inference.js';
 import type { Type } from '../semantic/plugins/type-inference/_types.js';
-import type { Located } from '../../shared/extensions.js';
+import type { Located, LocatedASTNode } from '../../shared/extensions.js';
 
 /**
  * Implementation of the LLVM code generation context.
@@ -90,7 +90,7 @@ export class LLVMCodeGenContext extends CodeGenContextImpl<LLVMIRBasicBlock, LLV
             kind: 'function',
             name: entryPoint,
             returnType: arg1,
-            params: parameters,
+            parameters: parameters,
             blocks: [{
                 kind: 'block',
                 label: `${entryPoint}_entry`,
@@ -116,7 +116,7 @@ export class LLVMCodeGenContext extends CodeGenContextImpl<LLVMIRBasicBlock, LLV
         this.sourceFileName = (executedPhases.parse! as ParseContext).sourceFileName!;
     }
 
-    enterScope(statement: Located & Statement): Scope<LLVMIRType>
+    enterScope(statement: LocatedASTNode): Scope<LLVMIRType>
     {
         const scope = super.enterScope(statement);
         if (this.scopeBlocks.has(scope))
@@ -134,7 +134,7 @@ export class LLVMCodeGenContext extends CodeGenContextImpl<LLVMIRBasicBlock, LLV
         return scope;
     }
 
-    exitScope(statement: Located & Statement): Scope<LLVMIRType>
+    exitScope(statement: LocatedASTNode): Scope<LLVMIRType>
     {
         const exitedScope = super.exitScope(statement);
         if (this.currentBlock)
@@ -262,7 +262,7 @@ export class LLVMCodeGenContext extends CodeGenContextImpl<LLVMIRBasicBlock, LLV
      */
     saveVariableState(): Map<string, string>
     {
-        return new Map(this.currentScope.variables.entries().map(([name, info]) => [name, (info as VariableInfo<LLVMIRType> & { ssa?: string }).ssa!]));
+        return new Map(this.currentScope.variables.entries().map(([name, info]) => [String(name), (info as VariableInfo<LLVMIRType> & { ssa?: string }).ssa!]));
     }
 
     /**

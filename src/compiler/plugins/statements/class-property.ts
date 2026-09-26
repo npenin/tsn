@@ -8,15 +8,16 @@ import type { ParseContext } from '../../../pipeline/types.js';
 import type { StatementParserPlugin } from '../../../shared/statement-plugin.js';
 import type { ExpressionLite } from '../../../parser/expressions/expression.js';
 import type { ClassProperty } from '../../../parser/statements/class-member-types.js';
-import { parseVisibilityModifiers } from './class-member-utils.js';
+import { parseModifiers } from './class-member-utils.js';
 import type { Located } from '../../../shared/extensions.js';
 import type { Type } from '../../semantic/plugins/type-inference/_types.js';
+import { ExpressionVisitor } from '@akala/core/expressions';
 
-export class ClassPropertyPlugin<TType = string> implements StatementParserPlugin<ClassProperty<Type<TType>>, TType>
+export class ClassPropertyPlugin<TNative = string> implements StatementParserPlugin<ClassProperty<Type<TNative>>, TNative>
 {
     readonly pluginTypes = ['parser'] as const;
 
-    can_parse(source: StringCursor, context: ParseContext, parser: Parser<TType>, previous?: ExpressionLite): boolean
+    can_parse(source: StringCursor, context: ParseContext, parser: Parser<TNative>, previous?: ExpressionLite): boolean
     {
         // Only parse in class-members mode
         if (context.currentMode !== 'class-members')
@@ -27,11 +28,11 @@ export class ClassPropertyPlugin<TType = string> implements StatementParserPlugi
         // Check if we're at the start of a property by looking for identifier followed by ':'
         const view = source.freeze();
 
-        view.skipWhitespace();
+        view.skipWhitespaceAndComments();
 
-        parseVisibilityModifiers(view);
+        parseModifiers(view, { visibility: true });
 
-        view.skipWhitespace();
+        view.skipWhitespaceAndComments();
 
         // Try to read an identifier
         const identifier = parser.readIdentifier(view);
@@ -40,24 +41,27 @@ export class ClassPropertyPlugin<TType = string> implements StatementParserPlugi
             return false;
         }
 
-        view.skipWhitespace();
+        view.skipWhitespaceAndComments();
+
+        view.read('?');
+        view.skipWhitespaceAndComments();
 
         // A property must be followed by ':' (not '(' which would be a method)
-        return view.char === ':';
+        return view.char === ':' || view.char === '=';
     }
 
     parse(
         source: StringCursor,
         context: ParseContext,
-        parser: Parser<TType>,
+        parser: Parser<TNative>,
         previous?: Located & ExpressionLite
     )
     {
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
 
         const start = source.getPosition();
         // Parse visibility, static, and readonly modifiers
-        const modifiers = parseVisibilityModifiers(source);
+        const modifiers = parseModifiers(source, { visibility: true });
 
         const name = parser.readIdentifier(source);
         if (!name)
@@ -65,40 +69,43 @@ export class ClassPropertyPlugin<TType = string> implements StatementParserPlugi
             return context.reportRecoverableError(`Expected property name`, source.getPosition());
         }
 
-        const property: Located & ClassProperty<Type<TType>> = {
+        const optional = source.read('?');
+
+        const property: Located & Partial<ClassProperty<Type<TNative>>> = {
             statementKind: 'class-property',
             name,
-            visibility: modifiers.visibility,
-            static: modifiers.isStatic,
-            readonly: modifiers.isReadonly,
+            optional,
+            visibility: modifiers.visibility ?? 'public',
+            static: modifiers.isStatic ?? false,
+            readonly: modifiers.isReadonly ?? false,
             loc: { start, end: source.getPosition() },
         };
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
 
         if (source.read(':'))
         {
-            source.skipWhitespace();
-            const typeResult = parser.readType(source, context);
+            source.skipWhitespaceAndComments();
+            const typeResult = parser.parseType(source, context);
             if (!typeResult.success || !typeResult.output)
                 return typeResult;
             property.type = typeResult.output;
         }
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
 
         if (source.read('='))
         {
-            source.skipWhitespace();
+            source.skipWhitespaceAndComments();
             const initializerResult = asExpression(parser.parseExpression(source, context), context);
             if (!initializerResult.success || !initializerResult.output)
-                return asFailure<ClassProperty<TType>>(initializerResult);
+                return asFailure<ClassProperty<TNative>>(initializerResult);
             property.initializer = initializerResult.output;
         }
         // Try to read end of statement (semicolon or newline), but don't require it
         parser.tryReadEndOfStatement(source);
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
 
         return context.pass(property);
     }

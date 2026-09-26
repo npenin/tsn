@@ -4,9 +4,10 @@
  */
 
 import type { Expression, ExpressionLite } from '../expressions/expression.js';
-import type { BlockStatement, FunctionDeclaration, ParameterDeclaration, Statement } from './index.js';
+import type { BlockStatement, FunctionSignature, PropertyDeclaration, Statement } from './index.js';
 import type { TypeExpression } from '../types.js';
 import type { Type } from '../../compiler/semantic/plugins/type-inference/_types.js';
+import type { Located } from '../../shared/extensions.js';
 
 /**
  * Visibility modifiers for class members.
@@ -16,24 +17,23 @@ export type MemberVisibility = 'public' | 'private' | 'protected';
 /**
  * Class property member.
  */
-export interface ClassProperty<TType> extends Statement
+export interface ClassProperty<TType> extends PropertyDeclaration<TType>
 {
     readonly statementKind: 'class-property';
-    readonly name: string;
-    type?: TType;
     readonly visibility: MemberVisibility;
     readonly static: boolean;
     readonly readonly: boolean;
-    initializer?: ExpressionLite;
+    initializer?: ExpressionLite | undefined;
 }
 
 /**
  * Class method member.
  */
-export interface ClassMethod<TType> extends Omit<FunctionDeclaration<TType>, 'exported'>
+export interface ClassMethod<TNative> extends Omit<FunctionSignature<TNative>, 'exported'>
 {
     readonly visibility: MemberVisibility;
     readonly static: boolean;
+    readonly body?: Located & BlockStatement | undefined;
 }
 
 /**
@@ -47,13 +47,14 @@ export interface ClassAccessor<TType> extends Statement
     readonly type: TType;
     readonly visibility: MemberVisibility;
     readonly static: boolean;
-    readonly body: BlockStatement;
+    readonly body?: BlockStatement | undefined;
+    readonly isAbstract?: boolean | undefined;
 }
 
 /**
  * Union type for all class members.
  */
-export type ClassMember<TType> =
-    | ClassProperty<TType>
-    | ClassMethod<TType>
-    | ClassAccessor<TType>
+export type ClassMember<TNative> =
+    | ClassProperty<Type<TNative>>
+    | ClassMethod<TNative>
+    | ClassAccessor<Type<TNative>>

@@ -4,6 +4,7 @@ import type { VariableDeclaration } from '../../../../parser/statements/index.js
 import { i32Type, isValue, type LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
+import type { NativeType } from '../../../semantic/plugins/type-inference/_types.js';
 
 export class VariableDeclarationEmitPlugin
     extends LLVMEmitPlugin<Located & VariableDeclaration<LLVMIRType>>
@@ -15,7 +16,10 @@ export class VariableDeclarationEmitPlugin
 
     emit(decl: VariableDeclaration<LLVMIRType>, context: LLVMCodeGenContext, walker: LLVMEmitPlugin): CompilerResult
     {
-        const type = decl.declaredType
+        if (typeof decl.name !== 'string')
+            return context.reportRecoverableError('Destructuring variable declarations are not supported by the LLVM generator');
+
+        const type = (decl.declaredType as NativeType<LLVMIRType>).native
             ?? (decl.initializer ? context.getType(decl.initializer) : undefined)
             ?? i32Type;
         const block = context.currentBlock!;

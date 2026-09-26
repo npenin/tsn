@@ -11,6 +11,7 @@ import type { InstantiateExpression } from './instantiate-expression.js';
 import type { IVisitable } from './visitable.js';
 import type { TernaryExpression } from './ternary-expression.js';
 import type { AssignmentExpression } from './assignment-expression.js';
+import type { Located } from '../../shared/extensions.js';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type StrictTypedExpression<T> =
@@ -33,7 +34,7 @@ export type Project2Async<T, U, V> = (a: T, b: U) => PromiseLike<V>;
 
 export type IEnumerable<T> = Iterable<T>;
 
-export interface ExpressionLite
+export interface ExpressionLite extends Partial<Located>
 {
     get type(): string;
 }

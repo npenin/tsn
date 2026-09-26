@@ -14,3 +14,5 @@ export * from './unary-expression.js'
 export * from './ternary-expression.js'
 export * from './ternary-operator.js'
 export * from './unary-operator.js'
+
+export * from './spread-expression.js'

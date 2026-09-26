@@ -8,7 +8,7 @@ import type { Located } from "../../../shared/extensions.js";
 import type { ParserPlugin } from "../../../shared/parser-plugin.js";
 
 const singleLineComment = new Token('//');
-const multiLineComment = new Token('/*');
+const multiLineCommentStart = new Token('/*');
 const multiLineCommentEnd = new Token('*/');
 
 export class SingleLineComment implements ParserPlugin<Located & CommentExpression>
@@ -39,22 +39,22 @@ export class MultiLineComment extends BlockExpressionPlugin<Located & CommentExp
 {
     constructor()
     {
-        super(multiLineComment, multiLineCommentEnd, { readMode: 'string', contextMode: 'expressions' });
+        super(multiLineCommentStart, multiLineCommentEnd, { readMode: 'string', contextMode: 'expressions' });
     }
 
     readonly pluginTypes = ['parser'] as const;
 
     can_parse(source: StringCursor, context: ParseContext, parser: Parser<any>, previous?: ExpressionLite | undefined): boolean
     {
-        return !previous && multiLineComment.can_parse(source);
+        return !previous && (context.currentMode !== 'statements') && multiLineCommentStart.can_parse(source);
     }
 
     parse(source: StringCursor, context: ParseContext, parser: Parser<any>, previous?: ExpressionLite | undefined)
     {
         const start = source.getPosition();
-        multiLineComment.parse(source);
+        multiLineCommentStart.parse(source);
 
-        const commentText = source.exec(/[^\n]/g)!;
-        return context.pass(Object.assign(new CommentExpression(commentText[0], false), { loc: { start, end: source.getPosition() } }));
+        const commentText = multiLineCommentEnd.parseUntil(source).trim();
+        return context.pass(Object.assign(new CommentExpression(commentText, false), { loc: { start, end: source.getPosition() } }));
     }
 }

@@ -4,16 +4,16 @@ import type { ISemanticContext } from "../../../shared/ISemanticContext.js";
 /**
  * Context for type inference walking
  */
-export interface TypeInferenceContext<TTypeKind, TPhase extends PhaseName = 'inferType'> extends ISemanticContext<TTypeKind, TPhase>
+export interface TypeInferenceContext<TNative, TPhase extends PhaseName = 'inferType'> extends ISemanticContext<TNative, TPhase>
 {
-    resolveGeneric?<TType1 extends Type<TTypeKind>>(func: TType1, ...args: (Partial<Located> & ExpressionLite)[] | Type<TTypeKind>[]): TType1;
-    findOverload?(loc: Partial<Located>, functions: { params: { type: Type<TTypeKind> }[] }[], ...args: ExpressionLite[]): { returnType: Type<TTypeKind> };
-    functionStack?: { name: string, returnTypes: (Type<TTypeKind> | undefined)[] }[];
-    modules: Map<string, PipelineRunResult<CompiledModuleInfo<Type<TTypeKind>>>>;
-    operators: OperatorRegistry<TTypeKind>;
+    resolveGeneric?<TType1 extends Type<TNative>>(func: TType1, ...args: (Partial<Located> & ExpressionLite)[] | Type<TNative>[]): TType1;
+    findOverload?(loc: Partial<Located>, functions: { parameters: { type: Type<TNative> }[] }[], ...args: ExpressionLite[]): { returnType: Type<TNative> };
+    functionStack?: { name: string, modifiers: Partial<Modifiers>, returnTypes: (Type<TNative> | undefined)[] }[];
+    modules: Map<string, PipelineRunResult<CompiledModuleInfo<TNative>>>;
+    operators: OperatorRegistry<TNative>;
 
-    addUpcomingFact(fact: NarrowingFact<TTypeKind>): void;
-    takeUpcomingFact(): NarrowingFact<TTypeKind>[];
+    addUpcomingFact(fact: NarrowingFact<TNative>): void;
+    takeUpcomingFact(): NarrowingFact<TNative>[];
 }
 
 export type TypeInference<TOutput extends LocatedASTNode, TTypeKind, TPhase extends PhaseName = 'inferType'> = PhaseSupport<TPhase, TypeInferenceContext<TTypeKind, TPhase>, LocatedASTNode, TOutput, TTypeKind>
@@ -58,6 +58,7 @@ import type { VariableInfo } from "../../../parser/types.js";
 import { TypeInferenceIfStatementWalkerPlugin } from "./type-inference/if-statement.js";
 import { OperatorRegistry } from "../../../shared/operator-registry.js";
 import type { NarrowingFact } from "./type-inference/_narrowing.js";
+import { parseModifiers, type Modifiers } from "../../plugins/statements/class-member-utils.js";
 
 // ============================================================================
 // Type Inference Analyzer
@@ -85,7 +86,7 @@ export const MandatoryType = { kind: 'typeRef', name: '##Mandatory' } satisfies 
 //             { name: 'T1' },
 //             { name: 'T2' }
 //         ],
-//         params: [{
+//         parameters: [{
 //             name: 'left',
 //             type: { kind: 'typeRef', name: 'T1' },
 //             optional: false,
@@ -122,7 +123,7 @@ export const MandatoryType = { kind: 'typeRef', name: '##Mandatory' } satisfies 
 //         typeParams: [
 //             { name: 'TIn' },
 //         ],
-//         params: [
+//         parameters: [
 //             {
 //                 name: 'operand',
 //                 type: {
@@ -153,7 +154,7 @@ export const MandatoryType = { kind: 'typeRef', name: '##Mandatory' } satisfies 
 //         associativity: 'left',
 //         parsingModes: ['expressions'],
 //         precedence: 45,
-//         params: [{
+//         parameters: [{
 //             name: 'left',
 //             type: undefinedType,
 //             optional: false,
@@ -177,7 +178,7 @@ export const MandatoryType = { kind: 'typeRef', name: '##Mandatory' } satisfies 
 //         associativity: 'left',
 //         parsingModes: ['expressions'],
 //         precedence: 45,
-//         params: [{
+//         parameters: [{
 //             name: 'left',
 //             type: undefinedType,
 //             optional: false,
@@ -226,7 +227,7 @@ export class TypeInferenceAnalyzer<TNative>
             , scopeStack: [], scopeMap: new Map()
         }, context.executedPhases);
         const result = Object.assign(base, {
-            modules: options.compiledModules ?? new Map<string, PipelineRunResult<CompiledModuleInfo<Type<TNative>>>>(),
+            modules: options.compiledModules ?? new Map<string, PipelineRunResult<CompiledModuleInfo<TNative>>>(),
             findOverload(loc: Located, funcs: FunctionType<TNative>[], ...args: ExpressionLite[])
             {
                 try
@@ -235,7 +236,12 @@ export class TypeInferenceAnalyzer<TNative>
                 }
                 catch (e)
                 {
-                    throw new Error('Failed to find overload at ' + formatPosition(loc.loc.start, true) + '\n' + e);
+                    if (e instanceof Error)
+                    {
+                        e.message = 'Failed to find overload at ' + formatPosition(loc.loc.start, true) + '\n' + e.message;
+                        throw e;
+                    }
+                    throw new Error('Failed to find overload at ' + formatPosition(loc.loc.start, true) + '\n' + e, { cause: e });
                 }
             },
             registerVariable(variable: Omit<VariableInfo<TNative>, 'lifetime' | 'ownership' | 'borrowCount' | 'mutableBorrowed'>): void
@@ -262,7 +268,7 @@ export class TypeInferenceAnalyzer<TNative>
                     case "typeRef":
                         if (func.base?.kind === 'generic')
                         {
-                            return substituteTypeParams(func.base, new Map(func.base.args.map((a, i) => [(a as TypeParam<TNative>).name, args[i] as Type<TNative>] as const))) as TType1;
+                            return substituteTypeParams(func.base, new Map(func.base.typeParams.map((a, i) => [(a as TypeParam<TNative>).name, args[i] as Type<TNative>] as const))) as TType1;
                         }
                         if (func.base?.kind === 'class')
                         {
@@ -276,19 +282,18 @@ export class TypeInferenceAnalyzer<TNative>
                         return func;
                     case "class":
                         if (func.kind == 'class' && func.typeParams?.length)
-                        {
                             return specializeClass(func, args as Type<TNative>[]) as TType1;
-                        }
                         return func;
+                    case "native":
+                    case "literal":
+                        return func;
+                    case "enum":
                     case "conditional":
                     case "infer":
                     case "narrow":
                     case "predicate":
-                    case "enum":
                     case "generic":
                     case "intersection":
-                    case "literal":
-                    case "native":
                     case "object":
                     case "primitive":
                     case "tuple":
@@ -314,7 +319,7 @@ export class TypeInferenceAnalyzer<TNative>
                 // {
                 //     const easyParam = args.find((a, i) =>
                 //     {
-                //         if (func.params[i]?.type.kind === 'typeRef' && func.params[i]?.type.name === type.name && !func.params[i]?.type.modulePath)
+                //         if (func.parameters[i]?.type.kind === 'typeRef' && func.parameters[i]?.type.name === type.name && !func.parameters[i]?.type.modulePath)
                 //             return true;
                 //         return false;
                 //     });
@@ -358,16 +363,16 @@ export class TypeInferenceAnalyzer<TNative>
         this.pluginOverrideRegistry.registerPlugin(new TypeInferenceTypeExpressionWalkerPlugin());
         this.pluginOverrideRegistry.registerPlugin(new TypeInferenceOperatorWalkerPlugin())
         // TypeInferenceBinaryExpressionWalkerPlugin.operators.push(
-        //     ...operators.filter(f => f.params.length === 2),
-        //     ...operators.filter(f => f.type === 'infix' && f.commutative && f.params.length === 2 && f.params[0]!.type != f.params[1]!.type).map(o => ({ ...o, params: [o.params[1]!, o.params[0]!] })),
+        //     ...operators.filter(f => f.parameters.length === 2),
+        //     ...operators.filter(f => f.type === 'infix' && f.commutative && f.parameters.length === 2 && f.parameters[0]!.type != f.parameters[1]!.type).map(o => ({ ...o, parameters: [o.parameters[1]!, o.parameters[0]!] })),
         // );
         // TypeInferenceUnaryExpressionWalkerPlugin.operators.push(
-        //     ...operators.filter(f => f.params.length === 1),
+        //     ...operators.filter(f => f.parameters.length === 1),
         // );
 
         setLookupCastOperators(<K>(source: Type<K>) =>
         {
-            return loader.options.operators?.getAllForSymbol('<>').filter(x => x.type === 'implicit') as unknown as ImplicitOperator<K>[];
+            return loader.options.operators?.getAllForSymbol('<>').filter(x => x.type === 'implicit') as unknown as ImplicitOperator<K, ExpressionLite>[];
         })
     }
 

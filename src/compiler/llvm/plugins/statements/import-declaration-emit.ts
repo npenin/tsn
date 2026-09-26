@@ -36,7 +36,7 @@ export class ImportDeclarationEmitPlugin
                     kind: 'function',
                     name: mangledName,
                     returnType: variable.type.returnType.kind === 'native' ? variable.type.returnType.native : { kind: 'opaque' },
-                    params: variable.type.params.map((p, i) => ({ name: p.name, type: p.type.kind === 'native' ? p.type.native : { kind: 'opaque' } })),
+                    parameters: variable.type.parameters.map((p, i) => ({ name: p.name as string, type: p.type.kind === 'native' ? p.type.native : { kind: 'opaque' } })),
                 });
             }
         }

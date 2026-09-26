@@ -31,7 +31,13 @@ export class ArrayTypePlugin<NativeKind> implements PostfixPlugin<Type<NativeKin
         if (context.currentMode !== 'type') return false;
         if (!previous) return false;
 
-        return openBracketToken.can_parse(source);
+        if (!openBracketToken.can_parse(source))
+            return false;
+
+        const view = source.freeze();
+        view.offset++;
+        return closeBracketToken.can_parse(view);
+
     }
 
     parse(source: StringCursor, context: ParseContext, parser: Parser<Type<NativeKind>>, previous?: Located & (Type<NativeKind>) | undefined)
@@ -42,14 +48,14 @@ export class ArrayTypePlugin<NativeKind> implements PostfixPlugin<Type<NativeKin
         const baseType = previous as unknown as Partial<Located> & (Type<NativeKind>);
         const start = source.getPosition();
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
 
         if (!openBracketToken.parse(source))
         {
             context.reportUnrecoverableError(`Expected '[' for array type`, source.getPosition());
         }
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
         if (!closeBracketToken.parse(source))
         {
             context.reportUnrecoverableError(`Expected ']' to close array type`);
@@ -62,6 +68,12 @@ export class ArrayTypePlugin<NativeKind> implements PostfixPlugin<Type<NativeKin
             typeArgs: [baseType],
             loc: { start: baseType.loc?.start ?? start, end: source.getPosition() }
         } satisfies Located & Type<NativeKind>);
+    }
+
+    describeMatch(source: StringCursor, context: ParseContext, parser: Parser<Type<NativeKind>>, previous?: Located & Type<NativeKind>): string
+    {
+        const base = previous ? ('name' in previous && typeof previous.name === 'string' ? `'${previous.name}'` : formatType(previous)) : '<no previous type>';
+        return `matched '${openBracketToken.value}' after type ${base}: parses array type suffix (${openBracketToken.value}${closeBracketToken.value}) in mode '${context.currentMode}'`;
     }
 
     readonly isPostfix = true;

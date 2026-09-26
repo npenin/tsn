@@ -10,6 +10,8 @@ import { UnaryExpression } from "../expressions/index.js";
 import { Token } from "../helpers/token.js";
 import { asExpression, type Parser, type StringCursor } from "../parser.js";
 import type { Statement } from "../statements/index.js";
+import { commaToken } from './json-plugin.js';
+import { restDelimiters } from './rest-parameters.js';
 
 /**
  * Abstract class for infix (binary) operators with Pratt parsing support.
@@ -34,13 +36,23 @@ export class PrefixPlugin<TExpression extends Located & ExpressionLite = Located
         this.operators = parser.options.operators!;
     }
 
-    private cachedOperators: { offset: number, result: MatchingOperator<TType, PrefixOperator<TType>>[] | undefined } | undefined;
+    private cachedOperators: { offset: number, result: MatchingOperator<TType, PrefixOperator<TType, ExpressionLite>>[] | undefined } | undefined;
+
+    getMatches()
+    {
+        return this.cachedOperators!.result!;
+    }
 
     can_parse(source: StringCursor, context: ParseContext, parser: Parser<TType>, previous: Located & ExpressionLite | undefined, minPrecedence: number | undefined): boolean
     {
-        if (previous) return false; // Binary operator must have a left operand
+        if (previous) return false; // prefix operator must not have a left operand
 
-        const allMatches = this.operators?.can_parse<PrefixOperator<TType>>(source, context.currentMode);
+        const allMatches = this.operators?.can_parse<PrefixOperator<TType, ExpressionLite>>(source, context.currentMode);
+        if (allMatches?.length == 0)
+            return false;
+
+        if (this.cachedOperators?.offset === source.offset)
+            return (this.cachedOperators.result?.length ?? 0) > 0;
         // Precedence gate, relocated here from findPostfixPlugin's old
         // external `plugin.leftBindingPower > minPrecedence` check. Same
         // comparison (`>`), preserving existing associativity behavior —
@@ -61,9 +73,9 @@ export class PrefixPlugin<TExpression extends Located & ExpressionLite = Located
         if (this.cachedOperators.offset !== source.offset)
             return context.reportUnrecoverableError('Cannot proceed further. The cached offset is different from the current offset');
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
         const start = source.getPosition();
-        let matchingOperator: MatchingOperator<TType, PrefixOperator<TType>>;
+        let matchingOperator: MatchingOperator<TType, PrefixOperator<TType, ExpressionLite>>;
         for (const operator of this.cachedOperators.result!)
         {
             if (operator.token.parse(source, operator.follow))
@@ -75,7 +87,7 @@ export class PrefixPlugin<TExpression extends Located & ExpressionLite = Located
         if (start.offset == source.offset)
             return context.reportUnrecoverableError('Cannot proceed further. No operator could parse the symbol ' + source.char);
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
 
 
         let associativity = matchingOperator!.operators.find(op => op.type === 'prefix')!.associativity;
@@ -93,14 +105,56 @@ export class PrefixPlugin<TExpression extends Located & ExpressionLite = Located
             ? precedence - 1
             : precedence;
 
+        const rightMode = matchingOperator!.operators.reduce((previous, current, i) => i === 0 || previous === current.parameters[0]!.parsingMode ? current.parameters[0]!.parsingMode : undefined, undefined as string | undefined);
+
+        if (rightMode)
+            parser.enterMode(rightMode, context);
         // Call parseExpression for Pratt parsing with precedence
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const operand = parser.parseWithPostfix<ExpressionLite>(source, context, rightBindingPower);
+
+        if (rightMode)
+            parser.exitMode(rightMode, context);
+
         if (!operand.success || !operand.output)
             return context.reportUnrecoverableError(`Expected expression after ${matchingOperator!.token.value}`, source.getPosition());
 
-        return context.pass(Object.assign(
+        const operator = matchingOperator!.operators.length === 1 ? matchingOperator!.operators[0] : undefined;
+        const operands = [operand.output];
+
+        // const restCount = operator?.parameters.filter(param => param.rest).length ?? 0;
+        // const delimiters = operator ? restDelimiters(operator.operator, restCount) : undefined;
+        if (operator?.combine)
+        {
+            // while (!delimiters.ends[0]!.can_parse(source) && commaToken.parse(source))
+            // {
+            //     source.skipWhitespaceAndComments();
+
+            //     const rest = parser.parseWithPostfix<ExpressionLite>(source, context, rightBindingPower);
+            //     if (!rest.success || !rest.output)
+            //         return context.reportUnrecoverableError(`Expected expression after ','`, source.getPosition());
+
+            //     operands.push(rest.output);
+            //     source.skipWhitespaceAndComments();
+            // }
+
+            return context.pass(operator.combine(...operands as any));
+        }
+
+        const result = Object.assign(
             new UnaryExpression(operand.output, matchingOperator!.token.value) as unknown as TExpression,
-            { loc: { start, end: source.getPosition() }, overloads: matchingOperator!.operators }));
+            { loc: { start, end: source.getPosition() }, overloads: matchingOperator!.operators });
+
+        if (context.currentMode === 'statements')
+        {
+            parser.tryReadEndOfStatement(source);
+            return context.pass({
+                statementKind: 'expression',
+                expression: result,
+                loc: result.loc
+            });
+        }
+
+        return context.pass(result);
     }
 }

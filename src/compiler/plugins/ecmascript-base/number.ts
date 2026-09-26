@@ -1,13 +1,15 @@
 import type { LLVMIRType } from "../../../llvm-adapter/llvm-ir-ast.js";
 import { AssignmentExpression } from "../../../parser/expressions/assignment-expression.js";
 import type { ExpressionLite } from "../../../parser/expressions/expression.js";
-import { ConstantExpression, ExpressionType, ParameterExpression, UnaryExpression, type BinaryExpression } from "../../../parser/expressions/index.js";
+import { ConstantExpression, ExpressionType, NewExpression, ParameterExpression, UnaryExpression, type BinaryExpression } from "../../../parser/expressions/index.js";
+import type { TypeExpression } from "../../../parser/types.js";
 import type { Located } from "../../../shared/extensions.js";
-import { booleanType, numberType, u32, type FunctionType, type NativeType, type Operator } from "../../semantic/plugins/type-inference/_types.js";
+import { booleanType, numberType, u32, u8, type FunctionType, type LiteralType, type NativeType, type Operator, type PrimitiveType, type Type } from "../../semantic/plugins/type-inference/_types.js";
+import { i1 } from "./i1.js";
 
 const binaryFunction = {
     kind: 'function',
-    params: [
+    parameters: [
         { name: 'left', rest: false, optional: false, type: numberType },
         { name: 'right', rest: false, optional: false, type: numberType },
     ],
@@ -16,7 +18,7 @@ const binaryFunction = {
 
 const unaryFunction = {
     kind: 'function',
-    params: [
+    parameters: [
         { name: 'operand', rest: false, optional: false, type: numberType },
     ],
     returnType: numberType
@@ -24,7 +26,7 @@ const unaryFunction = {
 
 const comparisonFunction = {
     kind: 'function',
-    params: [
+    parameters: [
         { name: 'left', rest: false, optional: false, type: numberType },
         { name: 'right', rest: false, optional: false, type: numberType },
     ],
@@ -36,7 +38,7 @@ export const operators = [
     {
         ...binaryFunction, operator: '+',
         type: 'infix',
-        // follow: /(?!\+)/,
+        follow: /(?!\+)/,
         associative: true,
         commutative: true,
         distributive: false,
@@ -49,7 +51,7 @@ export const operators = [
     {
         ...binaryFunction, operator: '-',
         type: 'infix',
-        // follow: /(?!-)/,
+        follow: /(?!-)/,
         associative: true,
         commutative: true,
         distributive: false,
@@ -101,7 +103,7 @@ export const operators = [
     {
         ...binaryFunction, operator: '&',
         type: 'infix',
-        // follow: /(?!&)/,
+        follow: /(?!&)/,
         associative: true,
         commutative: false,
         distributive: false,
@@ -114,7 +116,7 @@ export const operators = [
     {
         ...binaryFunction, operator: '|',
         type: 'infix',
-        // follow: /(?!\|)/,
+        follow: /(?!\|)/,
         associative: true,
         commutative: false,
         distributive: false,
@@ -308,6 +310,32 @@ export const operators = [
             } as Located & AssignmentExpression<ExpressionLite>
         }
     },
+
+    {
+        ...unaryFunction, operator: '-',
+        type: 'prefix',
+        precedence: 90,
+        associativity: 'right',
+        parsingModes: ['expressions'],
+        replace(context, arg: (Located & ExpressionLite)): Located & ExpressionLite
+        {
+            if (arg.type !== 'unary')
+                return arg;
+            arg = (arg as Located & UnaryExpression).operand as Located & ExpressionLite;
+            if (arg.type === 'binary' && (arg as Located & BinaryExpression).operator === 'as' &&
+                (arg as Located & BinaryExpression<TypeExpression<Type<any>>>).right.internalType?.kind === 'primitive' &&
+                ((arg as Located & BinaryExpression<TypeExpression<Type<any>>>).right.internalType as PrimitiveType).name === 'number')
+                arg = (arg as Located & BinaryExpression<Located & ExpressionLite>).left;
+            if (arg.type === 'const' && typeof (arg as Located & ConstantExpression<any>).value === 'number')
+            {
+                const newExp = Object.assign(new ConstantExpression(-(arg as Located & ConstantExpression<any>).value), { loc: arg.loc });
+                context.setType(newExp, { ...context.getType(arg)!, value: newExp.value } as LiteralType<any>);
+                return newExp;
+            }
+
+            return Object.assign(new UnaryExpression(arg, '-'), { loc: arg.loc });
+        }
+    },
     {
         ...unaryFunction, operator: '<>',
         type: 'implicit',
@@ -315,4 +343,18 @@ export const operators = [
         precedence: 0,
         returnType: u32
     },
-] satisfies Operator<any>[];
+    {
+        ...unaryFunction, operator: '<>',
+        type: 'implicit',
+        parsingModes: ['expressions'],
+        precedence: 0,
+        returnType: u8
+    },
+    {
+        ...unaryFunction, operator: '<>',
+        type: 'implicit',
+        parsingModes: ['expressions'],
+        precedence: 0,
+        returnType: i1
+    },
+] satisfies Operator<any, ExpressionLite>[];

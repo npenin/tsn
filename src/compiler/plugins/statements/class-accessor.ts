@@ -9,14 +9,15 @@ import type { StatementParserPlugin } from '../../../shared/statement-plugin.js'
 import type { FunctionDeclaration } from '../../../parser/statements/index.js';
 import type { ExpressionLite } from '../../../parser/expressions/expression.js';
 import type { ClassAccessor } from '../../../parser/statements/class-member-types.js';
-import { parseVisibilityModifiers, GetToken, SetToken } from './class-member-utils.js';
+import { parseModifiers, GetToken, SetToken } from './class-member-utils.js';
 import type { Located } from '../../../shared/extensions.js';
+import type { Type } from '../../semantic/plugins/type-inference/_types.js';
 
-export class ClassAccessorPlugin<TType = string> implements StatementParserPlugin<Located & ClassAccessor<TType>, TType>
+export class ClassAccessorPlugin<TNative = string> implements StatementParserPlugin<Located & ClassAccessor<Type<TNative>>, TNative>
 {
     readonly pluginTypes = ['parser'] as const;
 
-    can_parse(source: StringCursor, context: ParseContext, parser: Parser<TType>, previous?: Located & ExpressionLite): boolean
+    can_parse(source: StringCursor, context: ParseContext, parser: Parser<TNative>, previous?: Located & ExpressionLite): boolean
     {
         // Only parse in class-members mode
         if (context.currentMode !== 'class-members')
@@ -27,11 +28,11 @@ export class ClassAccessorPlugin<TType = string> implements StatementParserPlugi
         // Check if we're at the start of an accessor
         const view = source.freeze();
 
-        view.skipWhitespace();
+        view.skipWhitespaceAndComments();
 
-        parseVisibilityModifiers(view);
+        parseModifiers(view, { visibility: true });
 
-        view.skipWhitespace();
+        view.skipWhitespaceAndComments();
 
         // Accessors start with 'get' or 'set' keyword
         return GetToken.can_parse(view, /\s/) || SetToken.can_parse(view, /\s/);
@@ -40,15 +41,15 @@ export class ClassAccessorPlugin<TType = string> implements StatementParserPlugi
     parse(
         source: StringCursor,
         context: ParseContext,
-        parser: Parser<TType>,
+        parser: Parser<TNative>,
         previous?: Located & ExpressionLite
-    ): PipelineRunResult<Located & ClassAccessor<TType>>
+    ): PipelineRunResult<Located & ClassAccessor<Type<TNative>>>
     {
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
 
         const start = source.getPosition();
         // Parse visibility and static modifiers
-        const modifiers = parseVisibilityModifiers(source);
+        const modifiers = parseModifiers(source, { visibility: true });
 
         // Parse accessor kind (get or set)
         let kind: 'get' | 'set';
@@ -65,22 +66,23 @@ export class ClassAccessorPlugin<TType = string> implements StatementParserPlugi
             throw new Error(`Expected 'get' or 'set'`);
         }
 
-        const result = asStatement(parser.parse(source, context, parser), context);
+        const result = parser.parse(source, context, parser);
         if (!result.success || !result.output)
             return asFailure(result);
 
-        if (result.output.statementKind !== 'function-declaration')
+        if (!('type' in result.output) || result.output.type !== 'function-declaration')
             throw new Error(`Expected function declaration for accessor body`);
 
-        const funcDecl = result.output as Located & FunctionDeclaration<TType>;
+        const funcDecl = result.output as Located & FunctionDeclaration<TNative>;
 
-        const statement: Located & ClassAccessor<TType> = {
+        const statement: Located & ClassAccessor<Type<TNative>> = {
             statementKind: 'class-accessor',
             kind,
+            isAbstract: modifiers.isAbstract,
             name: funcDecl.name,
-            type: funcDecl.returnType || funcDecl.parameters[0]?.paramType!,
-            visibility: modifiers.visibility,
-            static: modifiers.isStatic,
+            type: funcDecl.returnType || funcDecl.parameters[0]?.declaredType!,
+            visibility: modifiers.visibility ?? 'public',
+            static: modifiers.isStatic ?? false,
             body: funcDecl.body,
             loc: { start, end: source.getPosition() }
         };

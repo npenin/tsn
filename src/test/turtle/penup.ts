@@ -44,7 +44,7 @@ export class PenUpCommandPlugin implements StatementPlugin<Located & PenUpStatem
     {
         const start = source.getPosition();
         token.parse(source);
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
         if (!parser.tryReadEndOfStatement(source, context))
             return context;
 
@@ -80,7 +80,7 @@ export class PenUpCommandPlugin implements StatementPlugin<Located & PenUpStatem
             type: voidType,
             func: {
                 kind: 'var', name: 'turtle_penup', type: {
-                    kind: 'function', returnType: voidType, params: [
+                    kind: 'function', returnType: voidType, parameters: [
                     ]
                 }
             },

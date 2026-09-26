@@ -1,9 +1,11 @@
 import type { LLVMIRType } from "../../../llvm-adapter/llvm-ir-ast.js";
 import { booleanType, type FunctionType, type Operator } from "../../semantic/plugins/type-inference/_types.js";
+import { invertFacts, factsOf, wrapNarrow } from "../../semantic/plugins/type-inference/_narrowing.js";
+import type { ExpressionLite } from "../../../parser/expressions/index.js";
 
 const binaryFunction = {
     kind: 'function',
-    params: [
+    parameters: [
         { name: 'left', rest: false, optional: false, type: booleanType },
         { name: 'right', rest: false, optional: false, type: booleanType },
     ],
@@ -12,7 +14,7 @@ const binaryFunction = {
 
 const unaryFunction = {
     kind: 'function',
-    params: [
+    parameters: [
         { name: 'operand', rest: false, optional: false, type: booleanType },
     ],
     returnType: booleanType
@@ -48,6 +50,11 @@ export const operators = [
         type: 'prefix',
         precedence: 90,
         associativity: 'right',
-        parsingModes: ['expressions']
+        parsingModes: ['expressions'],
+        narrow: (operandType) =>
+        {
+            const facts = factsOf(operandType);
+            return facts.length ? wrapNarrow(booleanType, invertFacts(facts)) : undefined;
+        },
     }
-] satisfies Operator<LLVMIRType>[];
+] satisfies Operator<LLVMIRType, ExpressionLite>[];

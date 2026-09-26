@@ -8,8 +8,8 @@ import type { ExpressionLite } from '../../../../parser/expressions/expression.j
 import { Compiler } from '../../../compiler.js';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { ImportResolverContext } from '../../import-resolver.js';
-import { resolveImportPath } from '../../import-resolver.js';
+import type { CompiledModuleInfo, ImportResolverContext } from '../../import-resolver.js';
+import { ImportResolverAnalyzer, resolveImportPath } from '../../import-resolver.js';
 
 export class TypeInferenceImportStatementPlugin
     extends extendWalker<'inferType', TypeInferenceContext<Type<any>>, LocatedASTNode, Located & ImportDeclaration, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, TypeInferenceAnalyzer<any>>('inferType', function (expression: LocatedASTNode): expression is Located & ImportDeclaration
@@ -28,13 +28,13 @@ export class TypeInferenceImportStatementPlugin
 
             for (const x of expression.imports)
             {
-                if (!moduleInfo)
+                if (!moduleInfo?.success)
                 {
                     context.reportWarning(`Module ${expression.from} could not be resolved`, expression.loc);
                     continue;
                 }
 
-                const exportType = moduleInfo.exports[x.name];
+                const exportType = moduleInfo.output!.exports[x.name];
                 if (exportType === undefined)
                 {
                     context.reportWarning(`Module ${expression.from} does not export ${x.name}`, expression.loc);
@@ -57,7 +57,7 @@ export class TypeInferenceImportStatementPlugin
         expression: Located & ImportDeclaration,
         context: TypeInferenceContext<Type<any>>,
         resolveImportContext?: ImportResolverContext<Type<any>>
-    )
+    ): PipelineRunResult<CompiledModuleInfo<any>> | undefined
     {
         const cached = context.modules.get(expression.from);
         if (cached)
@@ -79,26 +79,11 @@ export class TypeInferenceImportStatementPlugin
 
         try
         {
-            const source = fs.readFileSync(resolvedPath, 'utf8');
-            const compiledModules: Map<string, PipelineRunResult<{ program: Program; exports: Record<string, Type<any>> }>> = context.modules;
-            const compiler = new Compiler<Type<any>, any>({
-                ...resolveImportContext?.options,
-                phases: resolveImportContext?.options?.phases ?? ['parse', 'resolveImport', 'inferType'],
-                source: resolvedPath,
-                loader: resolveImportContext?.loader ?? ({} as any),
-                compiledModules,
-            });
 
-            const result = compiler.compile(source, path.basename(resolvedPath), true);
-            const inferredModuleContext = result.executedPhases?.inferType as TypeInferenceContext<Type<any>> | undefined;
-            const exports = Object.fromEntries(
-                Array.from(inferredModuleContext?.currentScope?.variables?.entries() ?? []).map(([name, variable]) => [name, variable.type])
-            );
+            const resolved = ImportResolverAnalyzer.importModule(resolvedPath, resolveImportContext?.options!)
 
-            const entry = { program: result.output ?? { statementKind: 'program', statements: [] }, exports };
-            context.modules.set(resolvedPath, entry as any);
-            context.modules.set(expression.from, entry as any);
-            return entry as any;
+            context.modules.set(expression.from, resolved);
+            return resolved;
         }
         catch (error)
         {

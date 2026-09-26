@@ -12,7 +12,7 @@ export class Int32Plugin implements ParserPlugin<Located & ConstantExpression<nu
     {
         if (context.currentMode !== 'expressions') return false;
         const position = source.offset;
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
         const matches = '0123456789'.includes(source.char ?? 'x');
         source.offset = position;
         return matches;

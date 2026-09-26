@@ -9,13 +9,15 @@ import type { Statement } from '../../../parser/statements/index.js';
 import type { ParseContext } from '../../../pipeline/types.js';
 import type { Located } from '../../../shared/extensions.js';
 import type { Type } from '../../semantic/plugins/type-inference/_types.js';
+import { TypeToken } from '../statements/type-alias-declaration.js';
+import { augmentResults } from '../../../pipeline/index.js';
 
-const TypeToken = new Token('type ');
+// const TypeToken = new Token('type ');
 
 export interface TypeAliasDeclaration<TType> extends Statement
 {
     readonly statementKind: 'type-alias-declaration';
-    readonly name: string;
+    readonly source: TType;
     readonly type: TType;
 }
 
@@ -25,32 +27,33 @@ export class TypeAliasDeclarationPlugin<TType> implements StatementParserPlugin<
 
     initializeParser(parser: Parser<TType>): void
     {
-        TypeToken.registerKeyword(parser);
+        TypeToken.registerKeyword(parser, true);
     }
 
     can_parse(source: StringCursor, context: ParseContext): boolean
     {
-        return context.currentMode === 'statements' && TypeToken.can_parse(source);
+        return (context.currentMode === 'statements' || context.currentMode === 'exports') && TypeToken.can_parse(source, /\s/);
     }
 
     parse(source: StringCursor, context: ParseContext, parser: Parser<TType>)
     {
         const start = source.getPosition();
-        source.skipWhitespace();
-        if (!TypeToken.parse(source))
+        source.skipWhitespaceAndComments();
+        if (!TypeToken.parse(source, /\s/))
         {
             return context.reportRecoverableError(`Expected 'type' keyword`, source.getPosition());
         }
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
 
         // Parse type name
-        const name = parser.readIdentifier(source);
-        if (!name)
-        {
-            return context.reportRecoverableError(`Expected type name`, source.getPosition());
-        }
-        source.skipWhitespace();
+        parser.enterMode('type-definition', context);
+        const typeDef = parser.parseWithPostfix<Type<TType>>(source, context, 1);
+        parser.exitMode('type-definition', context);
+        if (!typeDef.success)
+            return context.reportUnrecoverableError(`Expected type name`, source.getPosition());
+
+        source.skipWhitespaceAndComments();
 
         // Expect '='
         if (!source.read('='))
@@ -58,21 +61,23 @@ export class TypeAliasDeclarationPlugin<TType> implements StatementParserPlugin<
             return context.reportRecoverableError(`Expected '=' after type name`, source.getPosition());
         }
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
 
         // Parse type
-        const typeResult = parser.readType(source, context);
-        if (!typeResult.success || !typeResult.output)
+        const typeResult = parser.parseType(source, context);
+        augmentResults(context, typeResult);
+        if (!typeResult.success)
+            return context;
+        if (!typeResult.output)
             return context.reportRecoverableError(`Expected type after '='`, source.getPosition());
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
 
-        if (!parser.tryReadEndOfStatement(source, context))
-            return context;
+        parser.tryReadEndOfStatement(source)
 
         const statement: Located & TypeAliasDeclaration<Type<TType>> = {
             statementKind: 'type-alias-declaration',
-            name,
+            source: typeDef.output!,
             type: typeResult.output,
             loc: { start, end: source.getPosition() }
         };

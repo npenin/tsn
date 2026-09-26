@@ -31,35 +31,30 @@ export class WhileStatementPlugin implements StatementParserPlugin<WhileStatemen
 
     parse(source: StringCursor, context: ParseContext, parser: Parser, previous?: ExpressionLite)
     {
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
         const start = source.getPosition();
         whileToken.parse(source);
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
 
         const hasParens = source.read('(');
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
 
         const condition = asExpression(parser.parseExpression(source, context), context);
         if (!condition.success || !condition.output)
             return condition;
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
         if (hasParens && !source.read(')'))
         {
             return context.reportRecoverableError(`Expected ')'`, source.getPosition());
         }
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
 
-        parser.enterMode('statements', context);
-
-        const body = asStatement(parser.parse(source, context, parser), context);
+        const body = parser.parseStatement(source, context);
         if (!body.success || !body.output)
             return body;
-
-        if (!parser.exitMode('statements', context))
-            return context;
 
         const statement: Located & WhileStatement = {
             statementKind: 'while',

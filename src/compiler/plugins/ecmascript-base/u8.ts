@@ -9,7 +9,7 @@ import { i1 } from "./i1.js";
 
 const binaryFunction = {
     kind: 'function',
-    params: [
+    parameters: [
         { name: 'left', rest: false, optional: false, type: u8 },
         { name: 'right', rest: false, optional: false, type: u8 },
     ],
@@ -18,7 +18,7 @@ const binaryFunction = {
 
 const unaryFunction = {
     kind: 'function',
-    params: [
+    parameters: [
         { name: 'operand', rest: false, optional: false, type: u8 },
     ],
     returnType: u8
@@ -26,7 +26,7 @@ const unaryFunction = {
 
 const comparisonFunction = {
     kind: 'function',
-    params: [
+    parameters: [
         { name: 'left', rest: false, optional: false, type: u8 },
         { name: 'right', rest: false, optional: false, type: u8 },
     ],
@@ -38,7 +38,7 @@ export const operators = [
     {
         ...binaryFunction, operator: '+',
         type: 'infix',
-        // follow: /(?!\+)/,
+        follow: /(?!\+)/,
         associative: true,
         commutative: true,
         distributive: false,
@@ -51,7 +51,7 @@ export const operators = [
     {
         ...binaryFunction, operator: '-',
         type: 'infix',
-        // follow: /(?!-)/,
+        follow: /(?!-)/,
         associative: true,
         commutative: true,
         distributive: false,
@@ -103,7 +103,7 @@ export const operators = [
     {
         ...binaryFunction, operator: '&',
         type: 'infix',
-        // follow: /(?!&)/,
+        follow: /(?!&)/,
         associative: true,
         commutative: false,
         distributive: false,
@@ -116,7 +116,7 @@ export const operators = [
     {
         ...binaryFunction, operator: '|',
         type: 'infix',
-        // follow: /(?!\|)/,
+        follow: /(?!\|)/,
         associative: true,
         commutative: false,
         distributive: false,
@@ -343,4 +343,4 @@ export const operators = [
         precedence: 0,
         returnType: i1
     },
-] satisfies Operator<LLVMIRType>[];
+] satisfies Operator<LLVMIRType, ExpressionLite>[];

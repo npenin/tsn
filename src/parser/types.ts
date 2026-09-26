@@ -96,7 +96,7 @@ export interface Lifetime<Kind = string>
 export interface Scope<Kind = string>
 {
     readonly types: Map<string, TypeInfo<Kind>>;
-    readonly variables: Map<string, VariableInfo<Kind>>;
+    readonly variables: Map<PropertyKey, VariableInfo<Kind>>;
     facts: NarrowingFact<Kind>[]
 }
 
@@ -111,7 +111,7 @@ export interface TypeInfo<Kind>
  */
 export interface VariableInfo<TNative = string>
 {
-    readonly name: string;
+    readonly name: PropertyKey;
     type: Type<TNative>;
     readonly mutable: boolean;
     readonly lifetime: Lifetime<TNative>;

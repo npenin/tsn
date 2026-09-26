@@ -34,7 +34,7 @@ export class TypeInferenceForStatementWalkerPlugin
                             try
                             {
                                 context.registerVariable({
-                                    name: statement.variable,
+                                    name: statement.variable as string,
                                     type: { kind: 'native', native: keyType },
                                     mutable: true,
                                     exported: false,
@@ -57,7 +57,7 @@ export class TypeInferenceForStatementWalkerPlugin
                             try
                             {
                                 context.registerVariable({
-                                    name: statement.variable,
+                                    name: statement.variable as string,
                                     type: { kind: 'native', native: elementType },
                                     mutable: true,
                                     exported: false,

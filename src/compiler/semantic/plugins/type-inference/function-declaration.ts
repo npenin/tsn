@@ -12,7 +12,7 @@ export class TypeInferenceFunctionDeclarationWalkerPlugin
     extends extendWalker<'inferType', TypeInferenceContext<any>, LocatedASTNode, Located & FunctionDeclaration<any>, LocatedASTNode, LocatedASTNode, Located & ExpressionLite>('inferType',
         function (expression: LocatedASTNode): expression is Located & FunctionDeclaration<any>
         {
-            return 'statementKind' in expression && expression.statementKind === 'function-declaration';
+            return 'type' in expression && expression.type === 'function-declaration';
         }
         ,
         function (
@@ -22,7 +22,7 @@ export class TypeInferenceFunctionDeclarationWalkerPlugin
         )
         {
             const functionStack = context.functionStack ??= [];
-            functionStack.push({ name: statement.name, returnTypes: [statement.returnType] });
+            functionStack.push({ name: statement.name, modifiers: { isAsync: statement.isAsync }, returnTypes: [statement.returnType] });
 
             // if (statement.returnType?.internalType)
             // {
@@ -36,17 +36,19 @@ export class TypeInferenceFunctionDeclarationWalkerPlugin
                 {
                     if (param?.name)
                     {
-                        const paramType = param.paramType;
+                        const paramType = param.declaredType;
+                        if (typeof param.name !== 'string')
+                            return context.reportUnrecoverableError('Destructured parameters are not yet supported')
                         context.registerVariable({
                             name: param.name,
-                            type: param.optional && !param.defaultValue ? {
-                                kind: 'union', members: [paramType, undefinedType]
-                            } : paramType,
+                            type: param.optional && !param.initializer ? {
+                                kind: 'union', members: [paramType!, undefinedType]
+                            } : paramType!,
                             mutable: !!param.mutable,
                             exported: false,
                             isParameter: true,
                         });
-                        context.setType(param, paramType);
+                        context.setType(param, paramType!);
                     }
                 }
 

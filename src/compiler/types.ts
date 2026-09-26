@@ -10,6 +10,7 @@ import type { Program } from "../parser/statements/index.js";
 import type { PhaseName, PipelineRunResult } from "../pipeline/types.js";
 import type { ExtensionLoader } from "../shared/extension-loader.js";
 import type { OperatorRegistry } from "../shared/operator-registry.js";
+import type { CompiledModuleInfo } from "./semantic/import-resolver.js";
 import type { Type } from "./semantic/plugins/type-inference/_types.js";
 
 
@@ -51,5 +52,5 @@ export interface CompilationOptions<Kind>
     phases: PhaseName[];
     source: string;
     operators?: OperatorRegistry<Kind>
-    compiledModules?: Map<string, PipelineRunResult<{ program: Program, exports: Record<string, Type<Kind>>, ir?: unknown }>>;
+    compiledModules?: Map<string, PipelineRunResult<CompiledModuleInfo<Kind>>>;
 }

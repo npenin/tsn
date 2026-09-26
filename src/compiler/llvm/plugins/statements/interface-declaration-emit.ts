@@ -1,10 +1,9 @@
 import { LLVMEmitPlugin, type CompilerResult } from '../../emit-plugin.js';
 import type { Expression } from '../../../../parser/expressions/expression.js';
 
-import type { InterfaceDeclaration } from '../../../plugins/ecmascript/interface-declaration.js';
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 
-import type { Statement } from '../../../../parser/statements/index.js';
+import type { InterfaceDeclaration, Statement } from '../../../../parser/statements/index.js';
 import type { LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 

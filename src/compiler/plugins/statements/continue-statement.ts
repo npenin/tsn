@@ -30,12 +30,12 @@ export class ContinueStatementPlugin implements StatementParserPlugin<Located & 
 
     parse(source: StringCursor, context: ParseContext, parser: Parser, previous?: Located & ExpressionLite)
     {
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
 
         const start = source.getPosition();
         continueToken.parse(source);
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
 
         if (!parser.tryReadEndOfStatement(source, context))
             return context;

@@ -1,15 +1,21 @@
-import { stringType, type InfixOperator, type Operator, type Type } from "../../compiler/semantic/plugins/type-inference/_types.js";
+import { stringType, type InfixOperator, type Operator, type Type, type TypeReference } from "../../compiler/semantic/plugins/type-inference/_types.js";
+import { formatType } from "../../compiler/semantic/plugins/type-inference/_type-match.js";
 import type { LLVMIRType } from "../../llvm-adapter/llvm-ir-ast.js";
+import { augmentResults } from "../../pipeline/index.js";
 import type { ParseContext, PipelineRunResult } from "../../pipeline/types.js";
 import type { Located } from "../../shared/extensions.js";
 import type { MatchingOperator, OperatorRegistry } from "../../shared/operator-registry.js";
-import type { ParserPlugin, PostfixPlugin } from "../../shared/parser-plugin.js";
+import { CachedParserPlugin, type ParserPlugin, type PostfixPlugin } from "../../shared/parser-plugin.js";
 import type { PluginType } from "../../shared/plugin.js";
 import { BinaryExpression } from "../expressions/binary-expression.js";
 import type { ExpressionLite } from "../expressions/expression.js";
+import { ParameterExpression } from "../expressions/index.js";
 import { Token } from "../helpers/token.js";
 import { asExpression, type Parser, type StringCursor } from "../parser.js";
 import type { Statement } from "../statements/index.js";
+import type { SourceSpan } from "../types.js";
+import { commaToken } from "./json-plugin.js";
+import { restDelimiters } from './rest-parameters.js';
 
 /**
  * Abstract class for infix (binary) operators with Pratt parsing support.
@@ -22,54 +28,65 @@ import type { Statement } from "../statements/index.js";
  * no single fixed precedence to expose statically, the gating has to happen
  * inside can_parse, once the actual matched operator(s) are known.
  */
-export class InfixPlugin<TExpression extends ExpressionLite = BinaryExpression, TType = string>
-    implements PostfixPlugin<Located & TExpression, TType>
+export class InfixPlugin<TExpression extends ExpressionLite = BinaryExpression, TNative = string>
+    extends CachedParserPlugin<MatchingOperator<TNative, InfixOperator<TNative, ExpressionLite>>[], TExpression, TNative>
+    implements PostfixPlugin<Located & TExpression, TNative>
 {
     readonly isPostfix = true;
 
-    private operators?: OperatorRegistry<TType> | undefined;
+    private operators?: OperatorRegistry<TNative> | undefined;
 
-    initializeParser(parser: Parser<TType>): void
+    initializeParser(parser: Parser<TNative>): void
     {
         this.operators = parser.options.operators!;
     }
 
-    private cachedOperators: { offset: number, result: MatchingOperator<TType, InfixOperator<TType>>[] | undefined } | undefined;
-
-    can_parse(source: StringCursor, context: ParseContext, parser: Parser<TType>, previous: ExpressionLite | undefined, minPrecedence?: number | undefined): boolean
+    can_parse(source: StringCursor, context: ParseContext, parser: Parser<TNative>, previous: ExpressionLite | undefined, minPrecedence?: number | undefined): boolean
     {
         if (!previous) return false; // Binary operator must have a left operand
         // if (context.currentMode !== 'expressions') return false;
 
+        if (this.getMatches(context.sourceFileName, source.offset, context.currentMode))
+            return true;
+
         const view = source.freeze();
-        view.skipWhitespace();
+        view.skipWhitespaceAndComments();
 
-        const allMatches = this.operators?.can_parse<InfixOperator<TType>>(view, context.currentMode);
+        const allMatches = this.operators?.can_parse<InfixOperator<TNative, ExpressionLite>>(view, context.currentMode);
 
+        if (!allMatches?.length)
+            return false;
         // Precedence gate, relocated here from findPostfixPlugin's old
         // external `plugin.leftBindingPower > minPrecedence` check. Same
         // comparison (`>`), preserving existing associativity behavior —
         // just evaluated per matched operator GROUP instead of against one
         // static value, since different symbols matched by this same
         // plugin instance can have entirely different precedence.
-        const eligible = allMatches?.filter(group => group.operators.some(op => op.type === 'infix') && group.operators[0]!.precedence >= (minPrecedence ?? 0));
+        // const eligible = allMatches.filter(group => group.operators.some(op => op.type === 'infix') && group.operators[0]!.precedence >= (minPrecedence ?? 0));
 
-        this.cachedOperators = { offset: source.offset, result: eligible?.map(match => ({ ...match, operators: match.operators.filter(op => op.type === 'infix') })) };
+        const result = allMatches.map(match => ({ ...match, operators: match.operators.filter(op => op.type === 'infix' && op.precedence >= (minPrecedence ?? 0)) }));
 
-        return (this.cachedOperators.result?.length ?? 0) > 0;
+        if (result.length && result.some(m => m.operators.length))
+        {
+            this.addToCache(context.sourceFileName, source.offset, context.currentMode, result);
+
+            return true;
+        }
+        return false;
     }
 
-    parse(source: StringCursor, context: ParseContext, parser: Parser<TType>, previous?: Located & (ExpressionLite) | undefined, minPrecedence: number = 0)
+    parse(source: StringCursor, context: ParseContext, parser: Parser<TNative>, previous?: (Partial<Located> & ExpressionLite) | undefined, minPrecedence: number = 0)
     {
-        if (!this.cachedOperators)
+        // if (this.cachedOperators.offset !== source.offset)
+        //     return context.reportUnrecoverableError('Cannot proceed further. The cached offset is different from the current offset');
+        const cachedOperators = this.getMatches(context.sourceFileName, source.offset, context.currentMode)
+        if (!cachedOperators)
             return context.reportUnrecoverableError('Cannot proceed further without a proper cache for infix operator parsing');
-        if (this.cachedOperators.offset !== source.offset)
-            return context.reportUnrecoverableError('Cannot proceed further. The cached offset is different from the current offset');
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
         const start = source.getPosition();
-        let matchingOperator: MatchingOperator<TType, InfixOperator<TType>> | undefined;
-        for (const operator of this.cachedOperators.result!)
+        let matchingOperator: MatchingOperator<TNative, InfixOperator<TNative, ExpressionLite>> | undefined;
+        for (const operator of cachedOperators)
         {
             if (operator.token.parse(source, operator.follow))
             {
@@ -80,7 +97,7 @@ export class InfixPlugin<TExpression extends ExpressionLite = BinaryExpression, 
         if (start.offset == source.offset)
             return context.reportUnrecoverableError('Cannot proceed further. No operator could parse the symbol ' + source.char);
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
 
 
         let associativity = matchingOperator!.operators[0]!.associativity;
@@ -101,22 +118,70 @@ export class InfixPlugin<TExpression extends ExpressionLite = BinaryExpression, 
         // Call parseExpression for Pratt parsing with precedence
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
 
-        const rightMode = matchingOperator!.operators.reduce((previous, current, i) => i === 0 || previous === current.params[1]!.parsingMode ? current.params[1]!.parsingMode : undefined, undefined as string | undefined);
+        const rightMode = matchingOperator!.operators.reduce((previous, current, i) => i === 0 || previous === current.parameters[1]!.parsingMode ? current.parameters[1]!.parsingMode : undefined, undefined as string | undefined);
 
         if (rightMode)
             parser.enterMode(rightMode, context);
-        const right = parser.parseWithPostfix<ExpressionLite>(source, context, rightBindingPower);
-        if (previous === undefined || !right.success || !right.output)
+
+        if (previous === undefined)
             return context.reportUnrecoverableError("Left expression is required for binary operator", source.getPosition());
 
+        const right = parser.parseWithPostfix<ExpressionLite>(source, context, rightBindingPower);
+        augmentResults(context, right);
         if (rightMode)
             parser.exitMode(rightMode, context);
+        if (!right.success || !right.output)
+            return context;
 
-        if (matchingOperator?.operators.length === 1 && matchingOperator.operators[0]?.combine)
-            return context.pass(matchingOperator.operators[0]?.combine(previous, right.output));
+
+        const operator = matchingOperator?.operators.length === 1 ? matchingOperator.operators[0] : undefined;
+        if (operator && operator!.parameters[0]?.parsingMode !== context.currentMode && (previous as unknown as Type<TNative>).kind === 'typeRef')
+            previous = Object.assign(new ParameterExpression((previous as any as TypeReference<TNative>).name), { loc: previous.loc as SourceSpan });
+
+        const operands = [previous, right.output];
+
+        const restCount = operator?.parameters.filter(param => param.rest).length ?? 0;
+        const delimiters = operator ? restDelimiters(operator.operator, restCount) : undefined;
+        if (operator?.combine && delimiters)
+        {
+            while (!delimiters.ends[0]!.can_parse(source) && commaToken.parse(source))
+            {
+                source.skipWhitespaceAndComments();
+
+                const rest = parser.parseWithPostfix<ExpressionLite>(source, context, rightBindingPower);
+                augmentResults(context, rest);
+                if (!rest.success || !rest.output)
+                    return context.reportUnrecoverableError(`Expected expression after ','`, source.getPosition());
+
+                operands.push(rest.output);
+                source.skipWhitespaceAndComments();
+            }
+            return context.pass(operator.combine(...operands as any));
+        }
 
         return context.pass(Object.assign(
             new BinaryExpression<ExpressionLite>(previous, matchingOperator!.token.value, right.output) as unknown as TExpression,
             { loc: { start, end: source.getPosition() }, overloads: matchingOperator?.operators }));
+    }
+
+    describeMatch(source: StringCursor, context: ParseContext, parser: Parser<TNative>, previous?: (Partial<Located> & ExpressionLite) | undefined, minPrecedence?: number): string
+    {
+        const cached = this.getMatches(context.sourceFileName, source.offset, context.currentMode);
+        const view = source.freeze();
+        view.skipWhitespaceAndComments();
+        const live = this.operators?.can_parse<InfixOperator<TNative, ExpressionLite>>(view, context.currentMode) ?? [];
+        const matches = cached ?? live;
+        if (!matches.length)
+            return `no infix operator matches '${source.char}' in mode '${context.currentMode}' at offset ${source.offset}`;
+
+        const origin = cached
+            ? `from cache for '${context.sourceFileName}' at offset ${source.offset} in mode '${context.currentMode}' (cached during an earlier lookup with a possibly different minPrecedence)`
+            : `live operator lookup in mode '${context.currentMode}'`;
+        const claims = matches.filter(match => match.operators.length).map(match =>
+        {
+            const first = match.operators[0]!;
+            return `'${match.token.value}' with ${match.operators.length} overload(s) e.g. ${formatType(first)} (precedence ${first.precedence}, ${first.associativity}-associative, modes [${first.parsingModes.join(', ')}]${minPrecedence !== undefined ? `, minPrecedence ${minPrecedence}` : ''})`;
+        }).join('; ') || '<cached groups are all empty>';
+        return `${origin}: ${claims}`;
     }
 }

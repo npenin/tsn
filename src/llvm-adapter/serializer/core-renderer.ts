@@ -39,7 +39,7 @@ export class LLVMNodeRenderEngine extends PhaseHolder<LLVMIRType, 'llvm-serializ
         if (type.kind === 'type')
             return `{ ${type.fields?.map(field => this.renderType(field)).join(', ') || ''} }`;
         if (type.kind === 'function')
-            return `${this.renderType(type.returnType)} (${type.params.map(param => this.renderType(param.type)).join(', ')})`;
+            return `${this.renderType(type.returnType)} (${type.parameters.map(param => this.renderType(param.type)).join(', ')})`;
         return type.kind;
     }
 
@@ -89,7 +89,7 @@ export class LLVMNodeRenderEngine extends PhaseHolder<LLVMIRType, 'llvm-serializ
         //         }
         //     case 'function':
         //         {
-        //             const params = node.params.map(p => `${this.renderType(p.type)} %${p.name}`).join(', ');
+        //             const params = node.parameters.map(p => `${this.renderType(p.type)} %${p.name}`).join(', ');
         //             if (node.blocks.length === 0)
         //                 return context.pass(`declare ${this.renderType(node.returnType)} @${node.name}(${params});\n`);
 

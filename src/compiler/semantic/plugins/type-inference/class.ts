@@ -5,10 +5,9 @@ import type { ParameterExpression } from '../../../../parser/expressions/paramet
 import type { TypeInferenceContext } from '../type-inference.js';
 import type { TypeInferenceAnalyzer } from '../type-inference.js';
 import { i32Type, voidType, type LLVMIRFunction, type LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.js';
-import type { ClassAccessor, ClassMethod, ClassProperty, Statement } from '../../../../parser/statements/index.js';
+import type { ClassAccessor, ClassDeclaration, ClassMethod, ClassProperty, Statement } from '../../../../parser/statements/index.js';
 import { extendWalker, type PipelineRunResult } from '../../../../pipeline/types.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
-import type { ClassDeclaration } from '../../../plugins/statements/class-declaration.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
 import { undefinedType, type ClassType, type Type } from './_types.js';
 import { isAssignableTo } from './_type-match.js';
@@ -107,10 +106,10 @@ export class TypeInferenceClassDeclarationPlugin
             {
                 const signature = {
                     kind: 'function' as const,
-                    params: method.parameters.map(p => ({
+                    parameters: method.parameters.map(p => ({
                         name: p.name,
                         optional: p.optional ?? false,
-                        type: p.paramType,
+                        type: p.declaredType!,
                         rest: p.rest ?? false
                     })),
                     returnType: method.returnType!,
@@ -181,7 +180,7 @@ export class TypeInferenceClassDeclarationPlugin
 
             for (const prop of classDecl.accessors)
             {
-                if (!prop.static)
+                if (!prop.static && prop.body)
                 {
                     context.enterScope(prop.body);
 

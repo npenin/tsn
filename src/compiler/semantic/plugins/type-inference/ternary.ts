@@ -9,9 +9,11 @@ import { extendWalker } from '../../../../pipeline/types.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
 import type { Type } from './_types.js';
-import { applyFacts } from './_narrowing.js';
+import { applyFacts, factsOf, widen } from './_narrowing.js';
+import { isAssignableTo, isImplicitlyConvertible, typesEqual, unionOf } from './_type-match.js';
 
 export class TypeInferenceTernaryExpressionWalkerPlugin
+
     extends extendWalker<'inferType', TypeInferenceContext<any>, LocatedASTNode, Located & TernaryExpression, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, TypeInferenceAnalyzer<any>>('inferType',
         function (expression: LocatedASTNode): expression is Located & TernaryExpression
         {
@@ -26,30 +28,56 @@ export class TypeInferenceTernaryExpressionWalkerPlugin
         {
             augmentResults(context, walker.inferType(expression.first as ExpressionLite as LocatedASTNode, context, walker));
 
-            const facts = context.takeUpcomingFact();
+            const facts = factsOf(context.getType(expression.first));
 
             if (facts.length)
                 applyFacts(context, expression.second as LocatedASTNode, facts, 'whenTrue');
-            augmentResults(context, walker.inferType(expression.second as ExpressionLite as LocatedASTNode, context, walker));
-            if (facts.length)
-                context.exitScope(expression.second as LocatedASTNode);
-
+            try
+            {
+                augmentResults(context, walker.inferType(expression.second as ExpressionLite as LocatedASTNode, context, walker));
+            }
+            finally
+            {
+                if (facts.length)
+                    context.exitScope(expression.second as LocatedASTNode);
+            }
             if (facts.length)
                 applyFacts(context, expression.third as LocatedASTNode, facts, 'whenFalse');
-            augmentResults(context, walker.inferType(expression.third as ExpressionLite as LocatedASTNode, context, walker));
-            if (facts.length)
-                context.exitScope(expression.third as LocatedASTNode);
-
+            try
+            {
+                augmentResults(context, walker.inferType(expression.third as ExpressionLite as LocatedASTNode, context, walker));
+            }
+            finally
+            {
+                if (facts.length)
+                    context.exitScope(expression.third as LocatedASTNode);
+            }
             let inferredType: Type<any> | undefined;
 
-            const secondType = context.getType(expression.second);
-            const thirdType = context.getType(expression.third);
-            // if (secondType && thirdType && JSON.stringify(secondType) === JSON.stringify(thirdType))
-            // {
-            //     inferredType = secondType;
-            // }
-            // else
-            inferredType = secondType ?? thirdType;
+            // widen(): a ternary branch might itself be a narrowing
+            // expression (e.g. `cond ? x instanceof Foo : false`) — the
+            // ternary's OWN type should be the real value type (boolean),
+            // not a leaked NarrowType from one of its branches.
+            const secondType = widen(context.resolveGeneric!(context.getType(expression.second)!))!;
+            const thirdType = widen(context.resolveGeneric!(context.getType(expression.third)!))!;
+            if (!typesEqual(secondType, thirdType))
+            {
+                if (isAssignableTo(thirdType, secondType))
+                    inferredType = unionOf([thirdType, secondType])
+                else if (isImplicitlyConvertible(thirdType, secondType))
+                    inferredType = secondType;
+                else if (isImplicitlyConvertible(secondType, thirdType))
+                    inferredType = thirdType;
+                else
+                    debugger;
+            }
+            else
+                // if (secondType && thirdType && JSON.stringify(secondType) === JSON.stringify(thirdType))
+                // {
+                //     inferredType = secondType;
+                // }
+                // else
+                inferredType = secondType ?? thirdType;
 
             if (inferredType)
                 context.setType(expression, inferredType);

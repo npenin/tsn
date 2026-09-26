@@ -8,6 +8,11 @@ import { Token } from '../helpers/token.js';
 import { BlockExpressionPlugin } from '../helpers/block-plugin.js';
 import type { ParserPlugin } from '../../shared/parser-plugin.js';
 import type { Located } from '../../shared/extensions.js';
+import type { Parser, StringCursor } from '../parser.js';
+import type { ParseContext } from '../../pipeline/index.js';
+import { stringType, type LiteralType } from '../../compiler/semantic/plugins/type-inference/_types.js';
+import { parser } from '@akala/core';
+import type { ExpressionLite } from '../expressions/expression.js';
 
 const singleQuote = new Token("'");
 const doubleQuote = new Token('"');
@@ -33,6 +38,126 @@ export class BacktickStringPlugin extends BlockExpressionPlugin<Located & Consta
 {
     constructor()
     {
-        super(backtick, backtick, { contextMode: 'expressions', readMode: 'string' }, '\\');
+        super(backtick, backtick, { contextMode: 'expressions', readMode: 'templated-string' }, '\\');
+    }
+}
+
+export class SingleQuotedTypeStringPlugin extends BlockExpressionPlugin<Located & LiteralType<any>> implements ParserPlugin<Located & LiteralType<any>>
+{
+    constructor()
+    {
+        super(singleQuote, singleQuote, { contextMode: 'type', readMode: 'string' }, '\\');
+    }
+
+    parse(source: StringCursor, context: ParseContext, parser: Parser<any>)
+    {
+        const exp = super.parse(source, context, parser);
+
+        return context.pass({
+            kind: 'literal',
+            parent: stringType,
+            value: (exp.output as unknown as ConstantExpression<string>).value,
+            loc: exp.output!.loc
+        } as Located & LiteralType<any>);
+    }
+}
+
+export class DoubleQuotedTypeStringPlugin extends BlockExpressionPlugin<Located & LiteralType<any>> implements ParserPlugin<Located & LiteralType<any>>
+{
+    constructor()
+    {
+        super(doubleQuote, doubleQuote, { contextMode: 'type', readMode: 'string' }, '\\');
+    }
+
+    parse(source: StringCursor, context: ParseContext, parser: Parser<any>)
+    {
+        const exp = super.parse(source, context, parser);
+
+        return context.pass({
+            kind: 'literal',
+            parent: stringType,
+            value: (exp.output as unknown as ConstantExpression<string>).value,
+            loc: exp.output!.loc
+        } as Located & LiteralType<any>);
+    }
+}
+
+export class BacktickTypeStringPlugin extends BlockExpressionPlugin<Located & LiteralType<any>> implements ParserPlugin<Located & LiteralType<any>>
+{
+    constructor()
+    {
+        super(backtick, backtick, { contextMode: 'type', readMode: 'templated-string' }, '\\');
+    }
+
+    parse(source: StringCursor, context: ParseContext, parser: Parser<any>)
+    {
+        const exp = super.parse(source, context, parser);
+
+        return context.pass({
+            kind: 'literal',
+            parent: stringType,
+            value: (exp.output as unknown as ConstantExpression<string>).value,
+            loc: exp.output!.loc
+        } as Located & LiteralType<any>);
+    }
+}
+
+export class SingleQuotedTypeDefinitionStringPlugin extends BlockExpressionPlugin<Located & LiteralType<any>> implements ParserPlugin<Located & LiteralType<any>>
+{
+    constructor()
+    {
+        super(singleQuote, singleQuote, { contextMode: 'type-definition', readMode: 'string' }, '\\');
+    }
+
+    parse(source: StringCursor, context: ParseContext, parser: Parser<any>, previous?: ExpressionLite | undefined)
+    {
+        const exp = super.parse(source, context, parser, previous);
+
+        return context.pass({
+            kind: 'literal',
+            parent: stringType,
+            value: (exp.output as unknown as ConstantExpression<string>).value,
+            loc: exp.output!.loc
+        } as Located & LiteralType<any>);
+    }
+}
+
+export class DoubleQuotedTypeDefinitionStringPlugin extends BlockExpressionPlugin<Located & LiteralType<any>> implements ParserPlugin<Located & LiteralType<any>>
+{
+    constructor()
+    {
+        super(doubleQuote, doubleQuote, { contextMode: 'type-definition', readMode: 'string' }, '\\');
+    }
+
+    parse(source: StringCursor, context: ParseContext, parser: Parser<any>, previous?: ExpressionLite | undefined)
+    {
+        const exp = super.parse(source, context, parser, previous);
+
+        return context.pass({
+            kind: 'literal',
+            parent: stringType,
+            value: (exp.output as unknown as ConstantExpression<string>).value,
+            loc: exp.output!.loc
+        } as Located & LiteralType<any>);
+    }
+}
+
+export class BacktickTypeDefinitionStringPlugin extends BlockExpressionPlugin<Located & LiteralType<any>> implements ParserPlugin<Located & LiteralType<any>>
+{
+    constructor()
+    {
+        super(backtick, backtick, { contextMode: 'type-definition', readMode: 'templated-string' }, '\\');
+    }
+
+    parse(source: StringCursor, context: ParseContext, parser: Parser<any>, previous?: ExpressionLite | undefined)
+    {
+        const exp = super.parse(source, context, parser, previous);
+
+        return context.pass({
+            kind: 'literal',
+            parent: stringType,
+            value: (exp.output as unknown as ConstantExpression<string>).value,
+            loc: exp.output!.loc
+        } as Located & LiteralType<any>);
     }
 }

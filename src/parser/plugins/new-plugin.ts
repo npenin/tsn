@@ -14,8 +14,14 @@ import { Token } from '../helpers/token.js';
 import type { ParserPlugin } from '../../shared/parser-plugin.js';
 import type { ParseContext, PipelineRunResult } from '../../pipeline/types.js';
 import type { Located } from '../../shared/extensions.js';
+import type { Type } from '../../compiler/semantic/plugins/type-inference/_types.js';
+import { augmentResults } from '../../pipeline/index.js';
+import type { TypeExpression } from '../types.js';
+import { FunctionDeclarationPlugin } from '../../compiler/plugins/statements/function-declaration.js';
+import { DelimitedPlugin } from './delimited-plugin.js';
+import { machine } from 'node:os';
 
-const newToken = new Token('new');
+export const newToken = new Token('new');
 
 /**
  * Plugin for parsing `new` expressions (constructor calls).
@@ -40,7 +46,7 @@ export class NewPlugin<TType = string> implements ParserPlugin<Located & Instant
         return newToken.can_parse(source, /\s/);
     }
 
-    parse(source: StringCursor, context: ParseContext, parser: Parser<TType>, previous?: Located & ExpressionLite): PipelineRunResult<Located & InstantiateExpression>
+    parse(source: StringCursor, context: ParseContext, parser: Parser<TType>): PipelineRunResult<Located & InstantiateExpression>
     {
         const start = source.getPosition();
         // Consume the `new` keyword
@@ -49,10 +55,18 @@ export class NewPlugin<TType = string> implements ParserPlugin<Located & Instant
             return context.reportUnrecoverableError(`Expected 'new' keyword`, source.getPosition());
         }
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
 
-        const call = parser.parseExpression(source, context)
-        if (!call.success || !call.output || call.output.type !== 'call')
+        // const type = parser.parseType(source, context);
+        // augmentResults(context, type);
+        // if (!type.success)
+        //     return context;
+
+
+
+        const call = parser.parseWithPostfix(source, context, 1)
+        // const call = FunctionDeclarationPlugin.parseFunctionSignature(source, context, parser )
+        if (!call.success || !call.output)
         {
             return context.reportUnrecoverableError(`Expected call expression after 'new'`, source.getPosition());
         }

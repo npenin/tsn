@@ -8,73 +8,173 @@ import { asFailure, type Parser, type StringCursor } from '../parser.js';
 import type { ExpressionLite } from '../expressions/expression.js';
 import { TernaryExpression } from '../expressions/ternary-expression.js';
 import { TernaryOperator } from '../expressions/ternary-operator.js';
-import { Token } from '../helpers/token.js';
 import type { PostfixPlugin } from '../../shared/parser-plugin.js';
+import { describeParsedNode } from '../../shared/parser-plugin.js';
 import type { ParseContext } from '../../pipeline/types.js';
 import type { Located } from '../../shared/extensions.js';
 import { augmentResults } from '../../pipeline/index.js';
+import { anyType, booleanType, unknownType, type Operator, type TernaryOperator as TernaryOperatorDeclaration } from '../../compiler/semantic/plugins/type-inference/_types.js';
+import type { MatchingOperator, OperatorRegistry } from '../../shared/operator-registry.js';
+import { commaToken } from './json-plugin.js';
+import { restDelimiters } from './rest-parameters.js';
 
-const questionMark = new Token('?');
-const colon = new Token(':');
+
+export const ternaryConditionOperator: Operator<any> = {
+    operator: '?,:',
+    associativity: 'left',
+    type: 'delimited',
+    kind: 'function',
+    precedence: 2,
+    follow: /(?![?.])/,
+    parsingModes: ['expressions'],
+    returnType: unknownType,
+    parameters: [{
+        name: 'condition',
+        type: booleanType,
+        optional: false,
+    }, {
+        name: 'trueCase',
+        type: anyType,
+        optional: false,
+    }, {
+        name: 'falseCase',
+        type: anyType,
+        optional: false,
+    }],
+    combine(previous, trueExpr, falseExpr)
+    {
+        return Object.assign(new TernaryExpression<Located & (ExpressionLite)>(
+            previous as any,
+            TernaryOperator.Question,
+            trueExpr as any,
+            falseExpr as any
+        ), { loc: { start: previous.loc?.start, end: falseExpr.loc?.end } }) as any;
+    }
+}
 
 export class TernaryPlugin<TType = string> implements PostfixPlugin<TernaryExpression<any>, TType>
 {
     readonly pluginTypes = ['parser'] as const;
-    /** Low precedence - ternary is right-associative and has very low precedence */
-    readonly precedence = 1;
-
     readonly isPostfix = true;
+
+    private operators?: OperatorRegistry<TType>;
+    private cachedOperators: {
+        offset: number;
+        result: MatchingOperator<TType, TernaryOperatorDeclaration<TType, ExpressionLite>>[] | undefined;
+    } | undefined;
 
     initializeParser(parser: Parser<TType>): void
     {
-        questionMark.registerKeyword(parser);
-        colon.registerKeyword(parser);
+        this.operators = parser.options.operators!;
     }
 
     can_parse(source: StringCursor, context: ParseContext, parser: Parser<TType>, previous?: Located & (ExpressionLite), minPrecedence: number = 0): boolean
     {
-        // Only match in expression mode when we see `?` and have a previous expression
-        return context.currentMode === 'expressions' && previous !== undefined && this.precedence > minPrecedence && questionMark.can_parse(source, /(?!\?)/);
+        if (context.currentMode !== 'expressions' || previous === undefined)
+            return false;
+
+        const view = source.freeze();
+        view.skipWhitespaceAndComments();
+        const allMatches = this.operators?.can_parse<TernaryOperatorDeclaration<TType, ExpressionLite>>(view, context.currentMode);
+        const eligible = allMatches?.filter(group =>
+            group.operators.some(operator => operator.type === 'ternary')
+            && group.operators[0]!.precedence > minPrecedence
+        );
+        this.cachedOperators = {
+            offset: source.offset,
+            result: eligible?.map(match => ({
+                ...match,
+                operators: match.operators.filter(operator => operator.type === 'ternary')
+            }))
+        };
+        return (this.cachedOperators.result?.length ?? 0) > 0;
     }
 
     parse(source: StringCursor, context: ParseContext, parser: Parser<TType>, previous?: Located & (ExpressionLite))
     {
-        if (!previous)
-        {
-            throw new Error(`Ternary operator requires a condition`);
-        }
+        if (!this.cachedOperators || this.cachedOperators.offset !== source.offset)
+            return context.reportUnrecoverableError('Cannot proceed without a cached ternary operator match', source.getPosition());
 
-        // Consume the `?`
-        if (!questionMark.parse(source))
+        source.skipWhitespaceAndComments();
+        const start = source.getPosition();
+        let matchingOperator: MatchingOperator<TType, TernaryOperatorDeclaration<TType, ExpressionLite>> | undefined;
+        for (const candidate of this.cachedOperators.result ?? [])
         {
-            throw new Error(`Expected '?'`);
+            if (candidate.token.parse(source, candidate.follow))
+            {
+                matchingOperator = candidate;
+                break;
+            }
         }
+        if (!previous || !matchingOperator)
+            return context.reportUnrecoverableError(`Ternary operator requires a condition`, source.getPosition());
 
-        source.skipWhitespace();
+        const operator = matchingOperator.operators.length === 1 ? matchingOperator.operators[0] : undefined;
+        const delimiters = operator ? restDelimiters(operator.operator, 1) : undefined;
+        if (!delimiters)
+            return context.reportUnrecoverableError(`Invalid ternary operator`, source.getPosition());
+
+        source.skipWhitespaceAndComments();
 
         // Parse the true branch expression with higher binding power to avoid consuming the `:` 
         // We use precedence 0 to ensure we stop at `:`
-        const trueExpr = parser.parseExpression(source, context, 0);
+        const trueExpressions: ExpressionLite[] = [];
+        const trueExpr = parser.parseExpression(source, context, 1);
         if (!trueExpr.success || !trueExpr.output)
         {
             return asFailure(augmentResults(context, trueExpr));
         }
+        trueExpressions.push(trueExpr.output);
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
+
+        while (!delimiters.ends[0]!.can_parse(source))
+        {
+            source.skipWhitespaceAndComments();
+
+            const rest = parser.parseExpression(source, context, 1);
+            if (!rest.success || !rest.output)
+                throw new Error(`Expected expression after ',' in true branch`);
+
+            trueExpressions.push(rest.output);
+            source.skipWhitespaceAndComments();
+            if (!commaToken.parse(source))
+                throw new Error(`Expected ',' after expression in true branch`);
+        }
 
         // Expect `:` separator
-        if (!colon.parse(source))
+        if (!delimiters.ends[0]!.parse(source))
         {
             throw new Error(`Expected ':' after true branch of ternary`);
         }
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
 
         // Parse the false branch expression with low binding power for right-associativity
-        const falseExpr = parser.parseExpression(source, context, 0);
+        const falseExpressions: ExpressionLite[] = [];
+        const falseExpr = parser.parseExpression(source, context, 1);
         if (!falseExpr.success || !falseExpr.output)
         {
             throw new Error(`Expected expression after ':'`);
+        }
+        falseExpressions.push(falseExpr.output);
+
+        const operands = [previous, trueExpressions, falseExpressions];
+        if (operator?.combine && operator.parameters.at(-1)?.rest)
+        {
+            while (!delimiters.ends[0]!.can_parse(source) && commaToken.parse(source))
+            {
+                source.skipWhitespaceAndComments();
+
+                const rest = parser.parseExpression(source, context, 1);
+                if (!rest.success || !rest.output)
+                    throw new Error(`Expected expression after ','`);
+
+                falseExpressions.push(rest.output);
+                source.skipWhitespaceAndComments();
+            }
+
+            return context.pass(operator.combine(...operands as any));
         }
 
         // Create the ternary expression
@@ -83,6 +183,21 @@ export class TernaryPlugin<TType = string> implements PostfixPlugin<TernaryExpre
             TernaryOperator.Question,
             trueExpr.output as any,
             falseExpr.output as any
-        ), { loc: { start: previous.loc.start, end: falseExpr.output.loc.end } }));
+        ), { loc: { start: start, end: falseExpr.output.loc.end }, overloads: matchingOperator.operators }));
+    }
+
+    describeMatch(source: StringCursor, context: ParseContext, parser: Parser<TType>, previous?: Located & (ExpressionLite), minPrecedence?: number): string
+    {
+        const view = source.freeze();
+        view.skipWhitespaceAndComments();
+        const matches = this.operators?.can_parse<TernaryOperatorDeclaration<TType, ExpressionLite>>(view, context.currentMode) ?? [];
+        if (!matches.length)
+            return `no ternary operator matches '${source.char}' in mode '${context.currentMode}' at offset ${source.offset}`;
+        const claims = matches.map(match =>
+        {
+            const first = match.operators[0]!;
+            return `'${match.token.value}' with ${match.operators.length} overload(s) (precedence ${first.precedence}, modes [${first.parsingModes.join(', ')}]${minPrecedence !== undefined ? `, minPrecedence ${minPrecedence}` : ''})`;
+        }).join('; ');
+        return `live operator lookup in mode '${context.currentMode}' after ${describeParsedNode(previous)}: ${claims}`;
     }
 }

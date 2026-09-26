@@ -7,8 +7,9 @@ import { i64Type, type LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.j
 import { extendWalker } from '../../../../pipeline/types.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
-import { stringType, undefinedType, unknownType, type Type, type UnionType } from './_types.js';
-import { excludeFromUnion } from './_narrowing.js';
+import { ArrayClassType, stringType, undefinedType, unknownType, type Type, type UnionType } from './_types.js';
+import { excludeFromUnion, isAssignableTo, isImplicitlyConvertible, typesEqual } from './_type-match.js';
+import type { ParameterExpression } from '../../../../parser/expressions/index.js';
 
 export class TypeInferenceForStatementWalkerPlugin
     extends extendWalker<'inferType', TypeInferenceContext<any>, LocatedASTNode, Located & ForStatement, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, TypeInferenceAnalyzer<any>>
@@ -36,12 +37,30 @@ export class TypeInferenceForStatementWalkerPlugin
                             context.enterScope(statement);
                             try
                             {
-                                context.registerVariable({
-                                    name: statement.variable,
-                                    type: keyType,
-                                    mutable: true,
-                                    exported: false,
-                                });
+                                if (typeof statement.variable === 'string')
+                                    context.registerVariable({
+                                        name: statement.variable,
+                                        type: keyType,
+                                        mutable: true,
+                                        exported: false,
+                                    });
+                                else
+                                {
+                                    if (statement.variable.newType === '[')
+                                    {
+                                        if (typesEqual(ArrayClassType, keyType) || isAssignableTo(ArrayClassType, keyType) || isImplicitlyConvertible(ArrayClassType, keyType))
+                                        {
+                                            for (const element of statement.variable.init)
+                                                context.registerVariable({
+                                                    name: (element!.source as ParameterExpression<any>).name,
+                                                    type: keyType,
+                                                    mutable: false,
+                                                    exported: false,
+                                                });
+                                        }
+
+                                    }
+                                }
                                 augmentResults(context, walker.inferType(statement.body, context, walker));
                             } finally
                             {
@@ -57,17 +76,35 @@ export class TypeInferenceForStatementWalkerPlugin
                             let elementType = iterableType.kind === 'class' ? iterableType.instanceType.indexSignature ? excludeFromUnion(iterableType.instanceType.indexSignature.valueType, undefinedType) : { kind: 'union', members: Array.from(iterableType.instanceType.properties.values().map(s => s.type)) } as UnionType<any> : unknownType;
 
                             if (elementType.kind === 'typeRef')
-                                elementType = context.lookupVariable(elementType.name)!.type;
+                                elementType = context.lookupVariable(elementType.name!)!.type;
 
                             context.enterScope(statement);
                             try
                             {
-                                context.registerVariable({
-                                    name: statement.variable,
-                                    type: elementType,
-                                    mutable: true,
-                                    exported: false,
-                                });
+                                if (typeof statement.variable === 'string')
+                                    context.registerVariable({
+                                        name: statement.variable,
+                                        type: elementType,
+                                        mutable: true,
+                                        exported: false,
+                                    });
+                                else
+                                {
+                                    if (statement.variable.newType === '[')
+                                    {
+                                        if (typesEqual(ArrayClassType, elementType) || isAssignableTo(ArrayClassType, elementType) || isImplicitlyConvertible(ArrayClassType, elementType))
+                                        {
+                                            for (const element of statement.variable.init)
+                                                context.registerVariable({
+                                                    name: (element!.source as ParameterExpression<any>).name,
+                                                    type: elementType,
+                                                    mutable: false,
+                                                    exported: false,
+                                                });
+                                        }
+
+                                    }
+                                }
                                 augmentResults(context, walker.inferType(statement.body, context, walker));
                             } finally
                             {

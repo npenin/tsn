@@ -1,19 +1,44 @@
 // ─── typecheck.ts ────────────────────────────────────────────────────────────
 
-import type { ExpressionLite } from "../../../../parser/expressions/index.js";
+import { ExpressionType, type BinaryExpression, type ExpressionLite } from "../../../../parser/expressions/index.js";
+import type { TypeInferenceContext } from "../type-inference.js";
 import
 {
     type Type, type PrimitiveType, type PrimitiveKind, type LiteralType, type ObjectType,
-    type FunctionType, type ClassType, type TypeParamRef, type GenericType, type UnionType,
+    type FunctionType, type ClassType, type GenericType, type UnionType,
     type IntersectionType, type TupleType, type EnumType, type TypeReference, type TypeParam, type PropertyDescriptor,
     type ConditionalType,
     type InferType,
     neverType, undefinedType, anyType,
     type NativeType,
     type Operator,
-    type PredicateType
+    type PredicateType,
+    type GenericDeclarationType,
+    type ExplicitOperator,
+    type PrefixOperator,
+    type SuffixOperator,
+    type InfixOperator,
+    type ImplicitOperator
 } from "./_types.js";
 
+
+/** Removes every union member exactly equal to `toExclude` (e.g. drop `undefined`). */
+export function excludeFromUnion<Kind>(type: Type<Kind>, toExclude: Type<Kind>): Type<Kind>
+{
+    const members = type.kind === "union" ? type.members : [type];
+    return unionOf(members.filter(m => !typesEqual(m, toExclude)));
+}
+
+/** Keeps only union members exactly equal to `toPick` (e.g. isolate `undefined`).
+ *  Falls back to `toPick` itself if the union didn't literally contain it —
+ *  still a sound narrowing (e.g. narrowing an `unknown`-typed value against
+ *  `undefined` should still yield `undefined`, not an empty result). */
+export function pickFromUnion<Kind>(type: Type<Kind>, toPick: Type<Kind>): Type<Kind>
+{
+    const members = type.kind === "union" ? type.members : [type];
+    const kept = members.filter(m => typesEqual(m, toPick));
+    return kept.length ? unionOf(kept) : toPick;
+}
 
 // ════════════════════════════════════════════════════════════════════
 //  Cycle guard
@@ -56,9 +81,9 @@ export function scoreArgAgainstParam<T>(arg: Type<T> | undefined, param: Type<T>
     return MatchScore.Incompatible;
 }
 
-type MatchResult<T> = { fn: FunctionType<T>; totalScore: number; genericity: number };
+type MatchResult<T, TFunc extends FunctionType<T>> = { fn: TFunc; totalScore: number; genericity: number };
 
-function tryMatchCandidate<Kind>(fn: FunctionType<Kind>, args: Type<Kind>[]): MatchResult<Kind> | null
+function tryMatchCandidate<Kind, TFunc extends FunctionType<Kind>>(fn: TFunc, args: Type<Kind>[]): MatchResult<Kind, TFunc> | null
 {
     // Optionally infer generic type params first
     const typeEnv: Map<string, Type<Kind>> = fn.typeParams?.length
@@ -68,9 +93,9 @@ function tryMatchCandidate<Kind>(fn: FunctionType<Kind>, args: Type<Kind>[]): Ma
     let totalScore = 0;
     let paramIdx = 0;
 
-    for (let i = 0; i < args.length; i++)
+    for (const element of args)
     {
-        const param = fn.params[paramIdx];
+        const param = fn.parameters[paramIdx];
         if (!param) return null;  // too many args
 
         // For a rest param, the element type is what each arg must match
@@ -88,7 +113,7 @@ function tryMatchCandidate<Kind>(fn: FunctionType<Kind>, args: Type<Kind>[]): Ma
         // just dragged totalScore down by 1 and the candidate stayed in the
         // running. That let findOverload accept/rank calls that don't actually
         // type-check, and made OverloadNotFoundError effectively unreachable.
-        const score = scoreArgAgainstParam(args[i], resolvedType);
+        const score = scoreArgAgainstParam(element, resolvedType);
         if (score === MatchScore.Incompatible) return null;  // this arg fails → candidate eliminated
 
         totalScore += score;
@@ -104,9 +129,9 @@ function inferTypeParams<Kind>(fn: FunctionType<Kind>, args: Type<Kind>[]): Map<
     const env = new Map<string, Type<Kind>>();
     const typeParamNames = new Set(fn.typeParams!.map(tp => tp.name));
 
-    for (let i = 0; i < Math.min(args.length, fn.params.length); i++)
+    for (let i = 0; i < Math.min(args.length, fn.parameters.length); i++)
     {
-        collectTypeParamBindings(fn.params[i]!.type, args[i]!, typeParamNames, env);
+        collectTypeParamBindings(fn.parameters[i]!.type, args[i]!, typeParamNames, env);
     }
 
     return env;
@@ -128,11 +153,11 @@ function collectTypeParamBindings<Kind>(
     // both so neither construction path silently skips inference.
     const isBareOwnTypeParam =
         (paramType.kind === "typeParam" && typeParams.has(paramType.name))
-        || (paramType.kind === "typeRef" && !paramType.typeArgs?.length && typeParams.has(paramType.name));
+        || (paramType.kind === "typeRef" && !paramType.typeArgs?.length && typeParams.has(paramType.name!));
 
     if (isBareOwnTypeParam)
     {
-        const name = paramType.name;
+        const name = paramType.name!;
         // If already inferred, ensure consistency
         const existing = out.get(name);
         if (!existing)
@@ -149,12 +174,13 @@ function collectTypeParamBindings<Kind>(
     // Recurse into composite types, e.g. Array<T>, Fn<T, U>, etc.
     if (paramType.kind === "generic" && argType.kind === "generic")
     {
-        if (!typesEqual(paramType.base, argType.base) || paramType.args.length !== argType.args.length) return;
-        for (let i = 0; i < paramType.args.length; i++)
-        {
-            collectTypeParamBindings(paramType.args[i]!, argType.args[i]!, typeParams, out);
-        }
-        return;
+        throw new Error('Not supported');
+        // if (!typesEqual(paramType.base, argType.base) || paramType.typeParams.length !== argType.typeParams.length) return;
+        // for (let i = 0; i < paramType.typeParams.length; i++)
+        // {
+        //     collectTypeParamBindings(paramType.typeParams[i]!, argType.typeParams[i]!, typeParams, out);
+        // }
+        // return;
     }
 
     // typeRef WITH type args, e.g. Array<T> written as a typeRef instead of
@@ -182,7 +208,8 @@ function isPrim<Kind>(t: Type<Kind>, name: PrimitiveKind): boolean
 /** Unwrap a rest-param type: Array<T> / T[] generic → T, else identity. */
 function restElement<Kind>(t: Type<Kind>): Type<Kind>
 {
-    if (t.kind === "generic" && t.args.length >= 1) return t.args[0]!;
+    // if (t.kind === "generic" && t.typeParams.length >= 1)
+    //     return t.typeParams[0]!;
     if (t.kind === "tuple")
     {
         const r = t.elements.find(e => e.rest);
@@ -198,16 +225,16 @@ function restElement<Kind>(t: Type<Kind>): Type<Kind>
 //  are compared by name (not by shape).
 // ════════════════════════════════════════════════════════════════════
 
-export function typesEqual<Kind>(a: Type<Kind>, b: Type<Kind>, seen: Seen = mkSeen()): boolean
+export function typesEqual<Kind>(a: Type<Kind> | undefined, b: Type<Kind> | undefined, seen: Seen = mkSeen()): boolean
 {
     if (a === b) return true;
-    if (a.kind !== b.kind) return false;
+    if (a?.kind !== b?.kind) return false;
 
-    const key = pair(a, b);
+    const key = pair(a!, b!);
     if (seen.has(key)) return true; // cycle → assume equal
     seen.add(key);
 
-    switch (a.kind)
+    switch (a!.kind)
     {
 
         case "primitive":
@@ -222,13 +249,14 @@ export function typesEqual<Kind>(a: Type<Kind>, b: Type<Kind>, seen: Seen = mkSe
         }
 
         case "typeParam":
-            return a.name === (b as TypeParamRef<Kind>).name;
+            return a.name === (b as TypeParam<Kind>).name;
 
         case "infer":
             return a.name === (b as InferType).name;
 
         case 'narrow':
-            return typesEqual({ kind: 'union', members: [a.trueType, a.falseType] }, b);
+            return typesEqual(a.of, b);
+        // return typesEqual({ kind: 'union', members: [a.trueType, a.falseType] }, b);
 
         case "predicate": {
             const bp = b as PredicateType<Kind>;
@@ -244,24 +272,25 @@ export function typesEqual<Kind>(a: Type<Kind>, b: Type<Kind>, seen: Seen = mkSe
         }
 
         case "generic": {
-            const bg = b as GenericType<Kind>;
+            const bg = b as GenericDeclarationType<Kind>;
             return typesEqual(a.base, bg.base, seen)
-                && a.args.length === bg.args.length
-                && a.args.every((t, i) => typesEqual(t, bg.args[i]!, seen));
+                && a.typeParams.length === bg.typeParams.length
+                && a.typeParams.every((t, i) => typesEqual(t, bg.typeParams[i]!, seen));
         }
 
         case "union": {
-            if (b.kind === 'narrow')
-                return typesEqual(a, { kind: 'union', members: [b.trueType, b.falseType] });
+            if (b!.kind === 'narrow')
+                return typesEqual(a, b.of);
+            // return typesEqual(a, { kind: 'union', members: [b.trueType, b.falseType] });
 
-            if (b.kind === 'union')
+            if (b!.kind === 'union')
             {
                 // Order-independent: every member of A must have a twin in B
                 return a.members.length === b.members.length
                     && a.members.every(m => b.members.some(bm => typesEqual(m, bm, seen)));
             }
 
-            throw new Error('Not implemented union x ' + b.kind);
+            throw new Error('Not implemented union x ' + b!.kind);
         }
 
         case "intersection": {
@@ -304,11 +333,11 @@ export function typesEqual<Kind>(a: Type<Kind>, b: Type<Kind>, seen: Seen = mkSe
 
 function _fnEqual<Kind>(a: FunctionType<Kind>, b: FunctionType<Kind>, seen: Seen): boolean
 {
-    return a.params.length === b.params.length
+    return a.parameters.length === b.parameters.length
         && typesEqual(a.returnType, b.returnType, seen)
-        && a.params.every((p, i) =>
+        && a.parameters.every((p, i) =>
         {
-            const bp = b.params[i]!;
+            const bp = b.parameters[i]!;
             return p.optional === bp.optional
                 && p.rest === bp.rest
                 && typesEqual(p.type, bp.type, seen);
@@ -359,6 +388,12 @@ export function isAssignableTo<Kind>(
     const key = pair(source, target);
     if (seen.has(key)) return true;
     seen.add(key);
+
+    if (source.kind === 'narrow')
+        return isAssignableTo(source.of, target, env, seen);
+
+    if (target.kind === 'narrow')
+        return isAssignableTo(source, target.of, env, seen);
 
     // ── Top/bottom types ───────────────────────────────────────────
     if (isPrim(target, "any") || isPrim(source, "any")) return true;
@@ -476,8 +511,8 @@ export function isAssignableTo<Kind>(
     // should be opt-in per type, encoded as a variance annotation.
     if (source.kind === "generic" && target.kind === "generic")
         return typesEqual(source.base, target.base)
-            && source.args.length === target.args.length
-            && source.args.every((a, i) => typesEqual(a, target.args[i]!));
+            && source.typeParams.length === target.typeParams.length
+            && source.typeParams.every((a, i) => typesEqual(a, target.typeParams[i]!));
 
     // ── Enum ──────────────────────────────────────────────────────
     if (source.kind === "enum")
@@ -503,7 +538,7 @@ export function isAssignableTo<Kind>(
 // A function with FEWER params is assignable to one with MORE: the extra
 //   target params are simply ignored by the source at call time.
 //
-// FIX: the previous version bounded its loop by src.params.length, so once
+// FIX: the previous version bounded its loop by src.parameters.length, so once
 // every SOURCE param had been walked, any remaining TARGET params were never
 // checked at all — even when the source's trailing param is a rest param that
 // is supposed to absorb them. That let e.g. `(...args: number[]) => void` be
@@ -520,16 +555,16 @@ function _fnAssignable<Kind>(
 {
     if (!isAssignableTo(src.returnType, tgt.returnType, env, seen)) return false;
 
-    const srcLast = src.params[src.params.length - 1];
+    const srcLast = src.parameters[src.parameters.length - 1];
     const srcHasRest = !!srcLast?.rest;
     const srcRestType = srcHasRest ? restElement(srcLast!.type) : undefined;
 
-    const maxLen = Math.max(src.params.length, tgt.params.length);
+    const maxLen = Math.max(src.parameters.length, tgt.parameters.length);
 
     for (let i = 0; i < maxLen; i++)
     {
-        const sp = src.params[i];
-        const tp = tgt.params[i];
+        const sp = src.parameters[i];
+        const tp = tgt.parameters[i];
 
         if (!tp)
         {
@@ -685,7 +720,7 @@ function _tupleAssignable<Kind>(
  * operator table, whatever. Left unset, findCastOperator always misses,
  * so isImplicitlyConvertible behaves exactly as before.
  */
-let lookupCastOperators: (<K>(source: Type<K>) => Operator<K>[] | undefined) | undefined = undefined;
+let lookupCastOperators: (<K>(source: Type<K>) => Operator<K, ExpressionLite>[] | undefined) | undefined = undefined;
 
 export function setLookupCastOperators(f: typeof lookupCastOperators)
 {
@@ -708,8 +743,8 @@ export function findCastOperator<Kind>(
 
     return candidates.find(op =>
         op.operator === '<>'
-        && op.params.length === 1
-        && (typesEqual(source, op.params[0]!.type) || isAssignableTo(source, op.params[0]!.type))
+        && op.parameters.length === 1
+        && (typesEqual(source, op.parameters[0]!.type) || isAssignableTo(source, op.parameters[0]!.type))
         && (typesEqual(op.returnType, target) || isAssignableTo(op.returnType, target))
     );
 }
@@ -768,9 +803,9 @@ export function getRestElementType<Kind>(type: Type<Kind>): Type<Kind>
     // Normal case: Array<T>, ReadonlyArray<T>, or any other single-arg generic.
     if (type.kind === "generic")
     {
-        if (type.args.length === 1) return type.args[0]!;
+        if (type.typeParams.length === 1) return type.typeParams[0]!;
         // Multi-arg generics shouldn't appear as rest types, but degrade gracefully.
-        if (type.args.length > 1) return { kind: "union", members: type.args };
+        if (type.typeParams.length > 1) return { kind: "union", members: type.typeParams };
     }
 
     // Tuple spread: [...args: [string, number, boolean]]
@@ -866,6 +901,7 @@ function specializationKey<Kind>(typeArgs: Type<Kind>[]): string
 export function specializeClass<Kind>(
     classType: ClassType<Kind>,
     typeArgs: Type<Kind>[],
+    env: Map<string, Type<Kind>> = new Map(),
 ): ClassType<Kind>
 {
     const typeParams = classType.typeParams ?? [];
@@ -878,7 +914,7 @@ export function specializeClass<Kind>(
     const cached = cacheForClass.get(key);
     if (cached) return cached as ClassType<Kind>;
 
-    const env = new Map<string, Type<Kind>>();
+    // const env = new Map<string, Type<Kind>>();
     for (let i = 0; i < typeParams.length; i++)
     {
         const arg = typeArgs[i] ?? typeParams[i]!.default;
@@ -959,6 +995,7 @@ export function clearSpecializationCaches(): void
 export function specializeFunction<Kind>(
     fnType: FunctionType<Kind>,
     typeArgs: Type<Kind>[],
+    env: Map<string, Type<Kind>> = new Map(),
 ): FunctionType<Kind>
 {
     const typeParams = fnType.typeParams ?? [];
@@ -971,7 +1008,7 @@ export function specializeFunction<Kind>(
     const cached = cacheForFn.get(key);
     if (cached) return cached as FunctionType<Kind>;
 
-    const env = new Map<string, Type<Kind>>();
+    // const env = new Map<string, Type<Kind>>();
     for (let i = 0; i < typeParams.length; i++)
     {
         const arg = typeArgs[i] ?? typeParams[i]!.constraint;
@@ -984,7 +1021,7 @@ export function specializeFunction<Kind>(
 
     try
     {
-        shell.params = fnType.params.map(p =>
+        shell.parameters = fnType.parameters.map(p =>
         {
             const t = subst(p.type, env);
             return t === p.type ? p : { ...p, type: t };
@@ -1025,6 +1062,31 @@ export function specializeTypeRef<Kind>(
     debugger;
 
     return typeRef;
+}
+
+export function specializeGeneric<Kind>(
+    typeRef: GenericDeclarationType<Kind>,
+    typeArgs: (Type<Kind> | undefined)[],
+    env: Map<string, Type<Kind>> = new Map()
+): Type<Kind>
+{
+    const typeParams = typeRef.typeParams ?? [];
+    if (typeParams.length === 0) return typeRef; // non-generic, nothing to bind
+
+    typeParams.forEach((t, i) =>
+    {
+        const result = typeArgs[i] ?? t.default;
+        if (!result)
+            throw new Error(`No type provided for ${typeParams[i]?.name}`);
+        env.set(t.name, result);
+    })
+
+    if (!typeRef.base)
+        throw new Error('No base type to specialize');
+
+    return subst(typeRef.base, env);
+
+    // return typeRef;
 }
 
 /**
@@ -1105,7 +1167,7 @@ export function returnTypeOf<K>(checkType: Type<K>): ConditionalType<K>
         checkType,
         {
             kind: "function",
-            params: [{ name: "args", type: anyType, optional: false, rest: true }],
+            parameters: [{ name: "args", type: anyType, optional: false, rest: true }],
             returnType: inferOf("R"),
         },
         { kind: "typeParam", name: "R" },
@@ -1126,7 +1188,7 @@ export function parametersOf<K>(checkType: Type<K>): ConditionalType<K>
         checkType,
         {
             kind: "function",
-            params: [{ name: "args", type: inferOf("P"), optional: false, rest: true }],
+            parameters: [{ name: "args", type: inferOf("P"), optional: false, rest: true }],
             returnType: anyType,
         },
         { kind: "typeParam", name: "P" },
@@ -1168,11 +1230,11 @@ function subst<Kind>(type: Type<Kind>, env: Map<string, Type<Kind>>): Type<Kind>
 
         // ── Generic<T1, T2, …> — recurse into base and every arg ────────────
         case "generic": {
-            const g = type as GenericType<Kind>;
-            const newBase = subst(g.base, env);
-            const newArgs = substAll(g.args, env);
-            if (newBase === g.base && newArgs === g.args) return type;
-            return { ...g, base: newBase, args: newArgs };
+            const g = type as GenericDeclarationType<Kind>;
+            const newBase = g.base && subst(g.base, env);
+            const newArgs = substAll(g.typeParams, env) as TypeParam<Kind>[];
+            if (newBase === g.base && newArgs === g.typeParams) return type;
+            return { ...g, base: newBase, typeParams: newArgs };
         }
 
         // ── Function — remove shadowed params before recursing ───────────────
@@ -1180,16 +1242,16 @@ function subst<Kind>(type: Type<Kind>, env: Map<string, Type<Kind>>): Type<Kind>
             const f = type as FunctionType<Kind>;
             const inner = removeShadows(env, f.typeParams ?? []);
 
-            const newParams = f.params.map(p =>
+            const newParams = f.parameters.map(p =>
             {
                 const t = subst(p.type, inner);
                 return t === p.type ? p : { ...p, type: t };
             });
             const newReturn = subst(f.returnType, inner);
 
-            if (newParams.every((p, i) => p === f.params[i]) && newReturn === f.returnType)
+            if (newParams.every((p, i) => p === f.parameters[i]) && newReturn === f.returnType)
                 return type;
-            return { ...f, params: newParams, returnType: newReturn };
+            return { ...f, parameters: newParams, returnType: newReturn };
         }
 
         // ── Object — recurse into properties, call signatures, index sig ─────
@@ -1311,16 +1373,27 @@ function subst<Kind>(type: Type<Kind>, env: Map<string, Type<Kind>>): Type<Kind>
                 const resolved = type.base ?? resolveTypeReference?.(type);
 
                 if (resolved?.kind === "class")
-                    return specializeClass(resolved, newArgs);
+                {
+                    const key = specializationKey(newArgs);
+                    let cacheForClass = _classSpecializationCache.get(resolved);
+                    if (!cacheForClass) { cacheForClass = new Map(); _classSpecializationCache.set(resolved, cacheForClass); }
+
+                    const cached = cacheForClass.get(key);
+                    if (cached) return cached as ClassType<Kind>;
+
+                    return specializeClass(resolved, newArgs, env);
+                }
                 if (resolved?.kind === "function")
-                    return specializeFunction(resolved, newArgs);
+                    return specializeFunction(resolved, newArgs, env);
                 if (resolved?.kind === "typeRef" && resolved.typeArgs?.length)
-                    return specializeTypeRef(resolved, newArgs);
+                    return specializeTypeRef(resolved, newArgs, env);
+                if (resolved?.kind === 'generic')
+                    return specializeGeneric(resolved, newArgs, env);
 
                 if (newArgs === type.typeArgs) return type;
                 return { ...type, typeArgs: newArgs };
             }
-            const newType = env.get(type.name);
+            const newType = type.name ? env.get(type.name) : type;
             return newType ?? type;
         }
 
@@ -1336,18 +1409,43 @@ function subst<Kind>(type: Type<Kind>, env: Map<string, Type<Kind>>): Type<Kind>
         case "conditional": {
             const c = type as ConditionalType<Kind>;
 
-            if (c.checkType.kind === "typeParam")
+            const distributionParamName =
+                c.checkType.kind === "typeParam" ? c.checkType.name
+                    : (c.checkType.kind === "typeRef" && !c.checkType.typeArgs?.length) ? c.checkType.name
+                        : undefined;
+
+            if (distributionParamName !== undefined)
             {
-                const bound = env.get(c.checkType.name);
+                const bound = env.get(distributionParamName);
                 if (bound?.kind === "union")
                 {
                     const branches = bound.members.map(member =>
                     {
                         const memberEnv = new Map(env);
-                        memberEnv.set((c.checkType as TypeParamRef<Kind>).name, member);
+                        memberEnv.set(distributionParamName, member);
                         return evalConditionalBranch(c, memberEnv);
                     });
-                    return unionOf(branches);
+                    const union = unionOf(branches);
+                    if (!typesEqual(union, bound))
+                        return union;
+
+                    const checkType = subst(c.checkType, env);
+                    const extendsType = subst(c.extendsType, env);
+
+
+                    const trueEnv = new Map(env);
+                    trueEnv.set(distributionParamName, pickFromUnion(checkType, extendsType));
+
+                    const falseEnv = new Map(env);
+                    falseEnv.set(distributionParamName, excludeFromUnion(checkType, extendsType));
+
+                    return {
+                        kind: 'conditional',
+                        checkType,
+                        extendsType,
+                        falseType: subst(c.falseType, trueEnv),
+                        trueType: subst(c.trueType, falseEnv),
+                    }
                 }
             }
 
@@ -1415,9 +1513,9 @@ function containsInfer<Kind>(type: Type<Kind>, seen: Set<object> = new Set()): b
         case "typeParam":
             return false;
         case "generic":
-            return containsInfer(type.base, seen) || type.args.some(a => containsInfer(a, seen));
+            return type.base && containsInfer(type.base, seen) || type.typeParams.some(a => containsInfer(a, seen));
         case "function":
-            return type.params.some(p => containsInfer(p.type, seen)) || containsInfer(type.returnType, seen);
+            return type.parameters.some(p => containsInfer(p.type, seen)) || containsInfer(type.returnType, seen);
         case "object":
             return [...type.properties.values()].some(p => containsInfer(p.type, seen))
                 || type.callSignatures.some(s => containsInfer(s, seen))
@@ -1487,15 +1585,15 @@ function inferMatch<Kind>(checkType: Type<Kind>, pattern: Type<Kind>, bindings: 
         case "function": {
             if (checkType.kind !== "function") return false;
 
-            const patLast = pattern.params[pattern.params.length - 1];
+            const patLast = pattern.parameters[pattern.parameters.length - 1];
             const patHasRest = !!patLast?.rest;
-            const fixedLen = patHasRest ? pattern.params.length - 1 : pattern.params.length;
+            const fixedLen = patHasRest ? pattern.parameters.length - 1 : pattern.parameters.length;
 
-            if (!patHasRest && checkType.params.length !== pattern.params.length) return false;
-            if (checkType.params.length < fixedLen) return false;
+            if (!patHasRest && checkType.parameters.length !== pattern.parameters.length) return false;
+            if (checkType.parameters.length < fixedLen) return false;
 
             for (let i = 0; i < fixedLen; i++)
-                if (!inferMatch(checkType.params[i]!.type, pattern.params[i]!.type, bindings)) return false;
+                if (!inferMatch(checkType.parameters[i]!.type, pattern.parameters[i]!.type, bindings)) return false;
 
             if (patHasRest)
             {
@@ -1504,7 +1602,7 @@ function inferMatch<Kind>(checkType: Type<Kind>, pattern: Type<Kind>, bindings: 
                     // `(...args: infer P) => ...` — P captures a TUPLE built
                     // from every remaining checkType param, not a single slot.
                     // This is exactly what Parameters<T> needs.
-                    const restElems = checkType.params.slice(fixedLen).map(p => ({ type: p.type, optional: p.optional, rest: false }));
+                    const restElems = checkType.parameters.slice(fixedLen).map(p => ({ type: p.type, optional: p.optional, rest: false }));
                     const tuple: TupleType<Kind> = { kind: "tuple", elements: restElems };
                     const existing = bindings.get(patLast!.type.name);
                     bindings.set(patLast!.type.name, existing ? makeUnion(existing, tuple) : tuple);
@@ -1513,8 +1611,8 @@ function inferMatch<Kind>(checkType: Type<Kind>, pattern: Type<Kind>, bindings: 
                 {
                     // `(...args: any) => ...` (or any other fixed rest element
                     // type) — every remaining param just needs to match it.
-                    for (let i = fixedLen; i < checkType.params.length; i++)
-                        if (!inferMatch(checkType.params[i]!.type, patLast!.type, bindings)) return false;
+                    for (let i = fixedLen; i < checkType.parameters.length; i++)
+                        if (!inferMatch(checkType.parameters[i]!.type, patLast!.type, bindings)) return false;
                 }
             }
 
@@ -1524,8 +1622,8 @@ function inferMatch<Kind>(checkType: Type<Kind>, pattern: Type<Kind>, bindings: 
         case "generic": {
             if (checkType.kind !== "generic") return false;
             if (!typesEqual(checkType.base, pattern.base)) return false;
-            if (checkType.args.length !== pattern.args.length) return false;
-            return checkType.args.every((a, i) => inferMatch(a, pattern.args[i]!, bindings));
+            if (checkType.typeParams.length !== pattern.typeParams.length) return false;
+            return checkType.typeParams.every((a, i) => inferMatch(a, pattern.typeParams[i]!, bindings));
         }
 
         case "tuple": {
@@ -1571,9 +1669,9 @@ function containsTypeParam<Kind>(type: Type<Kind>, seen: Set<object> = new Set()
         case "enum":
             return false;
         case "generic":
-            return containsTypeParam(type.base, seen) || type.args.some(a => containsTypeParam(a, seen));
+            return type.base && containsTypeParam(type.base, seen) || type.typeParams.some(a => containsTypeParam(a, seen));
         case "function":
-            return type.params.some(p => containsTypeParam(p.type, seen)) || containsTypeParam(type.returnType, seen);
+            return type.parameters.some(p => containsTypeParam(p.type, seen)) || containsTypeParam(type.returnType, seen);
         case "object":
             return [...type.properties.values()].some(p => containsTypeParam(p.type, seen))
                 || type.callSignatures.some(s => containsTypeParam(s, seen))
@@ -1637,30 +1735,88 @@ function removeShadows<Kind>(env: Map<string, Type<Kind>>, params: TypeParam<Kin
 
 function isArityCompatible<Kind>(fn: FunctionType<Kind>, argCount: number): boolean
 {
-    const required = fn.params.filter(p => !p.optional && !p.rest).length;
-    const hasRest = fn.params.some(p => p.rest);
-    const max = hasRest ? Infinity : fn.params.length;
+    const required = fn.parameters.filter(p => !p.optional && !p.rest).length;
+    const hasRest = fn.parameters.some(p => p.rest);
+    const max = hasRest ? Infinity : fn.parameters.length;
 
     return argCount >= required && argCount <= max;
 }
 
-export function findOverload<Kind>(
-    functions: FunctionType<Kind>[],
+export function findOverload<Kind, TFunc extends FunctionType<Kind>>(
+    functions: TFunc[],
     ...args: Type<Kind>[]
-): FunctionType<Kind>
+): TFunc
 {
     // Phase 1 — cheap arity filter
     const candidates = functions.filter(f => isArityCompatible(f, args.length));
 
     // Phase 2 — type-check each candidate
-    const matches: MatchResult<Kind>[] = candidates
+    const matches = candidates
         .map(f => tryMatchCandidate(f, args))
-        .filter((r): r is MatchResult<Kind> => r !== null);
+        .filter((r): r is MatchResult<Kind, TFunc> => r !== null);
 
     if (matches.length === 0)
-        throw new Error(`OverloadNotFoundError ${JSON.stringify(functions.map(formatType))}:
-    ${JSON.stringify(args.map(formatType))}`);
+    {
+        for (let i = 0; i < args.length; i++)
+        {
+            if (args[i]!.kind == 'union')
+            {
+                const unionOverload = Array.from(new Set((args[i] as UnionType<Kind>).members.map(member =>
+                {
+                    return findOverload<Kind, TFunc>(functions, ...args.slice(0, i), member, ...args.slice(i + 1)) as TFunc & Partial<Operator<Kind, ExpressionLite>>
+                })));
 
+                const operator = unionOverload.reduce((previous, current) =>
+                {
+                    if (!previous ||
+                        previous.operator !== current.operator ||
+                        previous.type !== current.type ||
+                        previous.assignable !== current.assignable ||
+                        previous.precedence !== current.precedence
+                    )
+                        return undefined;
+                    return current;
+
+                }, unionOverload[0])
+                if (!operator)
+                {
+                    throw new Error(`No operator could be found amongst "${unionOverload.map(op => op.operator)}"`);
+                }
+
+                return {
+                    ...operator,
+                    kind: 'function',
+                    parameters: args.map((t, i) => ({ name: `arg${i}`, type: t })),
+                    returnType: unionOf(unionOverload.map(o => o.returnType)),
+                    //     replace(context: TypeInferenceContext<Kind>, left: ExpressionLite, right: ExpressionLite)
+                    //     {
+                    //         if (right)
+                    //         {
+                    //             return unionOverload.reduce((previous, current) => previous ? {
+                    //                 type: ExpressionType.BinaryExpression,
+                    //                 left: previous,
+                    //                 operator: '&&',
+                    //                 right: {
+                    //                     left,
+                    //                     right,
+                    //                     operator: operator.operator,
+                    //                 }
+                    //             } : {
+                    //                 type: ExpressionType.BinaryExpression,
+                    //                 left: left,
+                    //                 right: right,
+                    //                 operator: operator.operator
+                    //             }, undefined as ExpressionLite | undefined)!;
+                    //         }
+                    //         debugger;
+                    //         throw new Error('Not supported');
+                    //     }
+                };
+            }
+        }
+        throw new Error(`OverloadNotFoundError ${JSON.stringify(functions.map(formatType))}:}
+    ${JSON.stringify(args.map(formatType))}`);
+    }
     // Phase 3 — pick the most specific one. On a raw score tie, prefer the
     // candidate that needed fewer inferred type params: an unconstrained
     // type param always scores Exact against whatever it gets inferred to
@@ -1676,7 +1832,8 @@ export function findOverload<Kind>(
         && matches[0]!.totalScore === matches[1]!.totalScore
         && matches[0]!.genericity === matches[1]!.genericity)
     {
-        throw new Error(`AmbiguousOverloadError: ${JSON.stringify(matches.map(m => formatOperator(m.fn as Operator<any>)))}`);
+        throw new Error(`AmbiguousOverloadError: ${JSON.stringify(matches.map(m => formatType(m.fn)))}
+    ${args.map(formatType)}`);
     }
 
     return matches[0]!.fn;
@@ -1708,26 +1865,7 @@ export function findOverload<Kind>(
 // orientations up front lets the normal scoring/tie-break logic pick
 // whichever genuinely fits, instead of "forward wins if it matches at all."
 
-export function formatOperator(op: Operator<any>)
-{
-    switch (op.type)
-    {
-        case "infix":
-            if (op.params.length !== 2)
-                return formatType(op);
-            return `${formatType(op.params[0]!.type)} ${op.operator} ${formatType(op.params[1]!.type)}`;
-        case "prefix":
-            if (op.params.length !== 1)
-                return formatType(op);
-            return `${op.operator}`;
-        case "suffix":
-            if (op.params.length !== 1)
-                return formatType(op);
-            return `${formatType(op.params[0]!.type)}${op.operator}`;
-    }
-}
-
-export function formatType(t: Type<any> | undefined): string
+export function formatType(t: Type<any> | TypeParam<any> | undefined): string
 {
     if (!t)
         return '"undefined type"';
@@ -1742,15 +1880,37 @@ export function formatType(t: Type<any> | undefined): string
         case "predicate":
             return `${t.paramName} is ${formatType(t.type)}`
         case 'narrow':
-            return `x is ${formatType(t.checkType)} ? ${formatType(t.trueType)} : ${formatType(t.falseType)}`
+            return `x is narrowed ${formatType(t.of)}`;
+        // return `x is ${formatType(t.checkType)} ? ${formatType(t.trueType)} : ${formatType(t.falseType)}`
         case "conditional":
             return `${formatType(t.checkType)} extends ${formatType(t.extendsType)} ? ${formatType(t.trueType)} : ${formatType(t.falseType)}`
         case "function":
-            return t.kind + ': ' + formatType(t.returnType);
+            if ('type' in t)
+            {
+                const op = t as Operator<any, ExpressionLite>;
+                switch (t.type)
+                {
+                    case "infix":
+                        if (op.parameters.length === 2)
+                            return `${formatType(op.parameters[0]!.type)} ${op.operator} ${formatType(op.parameters[1]!.type)}`;
+                        break;
+                    case "prefix":
+                        if (op.parameters.length === 1)
+                            return `${op.operator}`;
+                        break;
+                    case "suffix":
+                        if (op.parameters.length === 1)
+                            return `${formatType(op.parameters[0]!.type)}${op.operator}`;
+                        break;
+                }
+            }
+            if (t.typeParams?.length)
+                return `<${t.typeParams.map(t => formatType(t)).join(', ')}>(${t.parameters.map(t => (t.rest ? '...' : '') + t.name + (t.optional ? '?' : '') + ':' + formatType(t.type)).join(', ')}) => ${formatType(t.returnType)}`
+            return `(${t.parameters.map(t => (t.rest ? '...' : '') + t.name + (t.optional ? '?' : '') + ':' + formatType(t.type)).join(', ')}) => ${formatType(t.returnType)}`
         case "generic":
-            return `${t.kind} ${formatType(t.base)}<${t.args.map(formatType).join(', ')}>`
+            return `${t.kind} ${formatType(t.base)}<${t.typeParams.map(formatType).join(', ')}>`
         case "intersection":
-            return t.members.map(formatType).join(' & ');
+            return `(${t.members.map(formatType).join(' & ')})`;
         case "literal":
             return formatType(t.parent) + '=' + t.value;
         case "object":
@@ -1760,7 +1920,13 @@ export function formatType(t: Type<any> | undefined): string
         case "tuple":
             return `[${Array.from(t.elements.entries().map(([k, p]) => k + ':' + formatType(p.type))).join(', ')}]`
         case "typeParam":
-            return t.name;
+            if (t.constraint && t.default)
+                return `${t.name} extends ${formatType(t.constraint)} = ${formatType(t.default)}`;
+            else if (t.constraint)
+                return `${t.name} extends ${formatType(t.constraint)}`;
+            else
+                return `${t.name}`;
+
         case "typeRef":
             if (t.modulePath)
                 return `import(${t.modulePath}).${t.name}`;
@@ -1770,6 +1936,6 @@ export function formatType(t: Type<any> | undefined): string
                 return `~${formatType(t.base)}`;
             return '~' + t.name
         case "union":
-            return t.members.map(formatType).join(' | ');
+            return `(${t.members.map(formatType).join(' | ')})`;
     }
 }

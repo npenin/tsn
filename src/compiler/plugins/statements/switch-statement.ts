@@ -9,11 +9,13 @@ import { asExpression, asFailure, asStatement, type Parser, type StringCursor } 
 import type { ParseContext } from '../../../pipeline/types.js';
 import { Token } from '../../../parser/helpers/token.js';
 import type { StatementParserPlugin } from '../../../shared/statement-plugin.js';
-import type { Statement, SwitchCase, SwitchStatement } from '../../../parser/statements/index.js';
+import type { BlockStatement, Statement, SwitchCase, SwitchStatement } from '../../../parser/statements/index.js';
 import type { ExpressionLite } from '../../../parser/expressions/expression.js';
 import type { Located } from '../../../shared/extensions.js';
 
 const switchToken = new Token('switch');
+const caseToken = new Token('case');
+const defaultToken = new Token('default');
 
 export class SwitchStatementPlugin implements StatementParserPlugin<SwitchStatement>
 {
@@ -32,81 +34,83 @@ export class SwitchStatementPlugin implements StatementParserPlugin<SwitchStatem
 
     parse(source: StringCursor, context: ParseContext, parser: Parser, previous?: ExpressionLite)
     {
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
 
         const start = source.getPosition();
         switchToken.parse(source);
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
 
         // Expression
         const hasParens = source.read('(');
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
 
-        const expression = asExpression(parser.parseExpression(source, context), context);
+        const expression = asExpression(parser.parseExpression(source, context, 1), context);
         if (!expression.success || !expression.output)
             return expression;
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
         if (hasParens && !source.read(')'))
             return context.reportRecoverableError(`Expected ')'`, source.getPosition());
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
         if (!source.read('{'))
             return context.reportRecoverableError(`Expected '{'`, source.getPosition());
 
         const cases: (Partial<Located> & SwitchCase)[] = [];
         let defaultCase: Statement | undefined;
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments();
         while (!source.read('}'))
         {
             if (source.eof)
                 return context.reportRecoverableError('Unexpected end of file in switch', source.getPosition());
 
-            source.skipWhitespace();
+            source.skipWhitespaceAndComments();
             const caseStart = source.getPosition();
-            if (source.read('default'))
+            if (defaultToken.parse(source))
             {
-                source.skipWhitespace();
+                source.skipWhitespaceAndComments();
                 // Support both '=>' and ':'
                 if (!source.read('=>') && !source.read(':'))
                     return context.reportRecoverableError(`Expected '=>' or ':' after default`, source.getPosition());
 
-                source.skipWhitespace();
+                source.skipWhitespaceAndComments();
                 const defaultCaseResult = asStatement(parser.parseStatement(source, context), context);
                 if (!defaultCaseResult.success || !defaultCaseResult.output)
                     return defaultCaseResult;
                 defaultCase = defaultCaseResult.output;
             }
-            else if (source.read('case ') || source.read('case('))
+            else if (caseToken.parse(source))
             {
-                const hasPatternParens = source.string[source.offset - 1] === '(';
-                if (hasPatternParens)
-                {
-                    source.offset--; // Back up to include '('
-                }
-
-                source.skipWhitespace();
+                source.skipWhitespaceAndComments();
                 const pattern = asExpression(parser.parseExpression(source, context), context);
                 if (!pattern.success || !pattern.output)
                     return pattern;
 
-                source.skipWhitespace();
+                source.skipWhitespaceAndComments();
                 // Support both '=>' and ':'
                 if (!source.read('=>') && !source.read(':'))
                 {
                     return context.reportRecoverableError(`Expected '=>' or ':' after case pattern`, source.getPosition());
                 }
 
-                source.skipWhitespace();
-                const body = asStatement(parser.parseStatement(source, context), context);
-                if (!body.success || !body.output)
-                    return body;
-
+                source.skipWhitespaceAndComments();
+                const body: Statement[] = [];
+                do
+                {
+                    if (caseToken.can_parse(source) || defaultToken.can_parse(source) || source.char === '}')
+                        break;
+                    const stmt = parser.parseStatement(source, context);
+                    if (!stmt.success)
+                        break;
+                    body.push(stmt.output!);
+                    source.skipWhitespaceAndComments();
+                }
+                while (true);
                 cases.push({
                     pattern: pattern.output,
-                    body: body.output,
+                    body,
                     loc: { start: caseStart, end: source.getPosition() },
                 });
             } else
@@ -114,11 +118,16 @@ export class SwitchStatementPlugin implements StatementParserPlugin<SwitchStatem
                 return context.reportRecoverableError(`Expected 'case' or 'default' in switch`, source.getPosition());
             }
 
-            source.skipWhitespace();
+            source.skipWhitespaceAndComments();
             // Optional comma between cases
-            source.read(',');
-            source.skipWhitespace();
+            // source.read(',');
+            // source.skipWhitespace();
         }
+
+        source.skipWhitespaceAndComments();
+
+        // if (!source.read('}'))
+        // return context.reportRecoverableError('Expected } to complete the switch statement');
 
         const statement: Located & SwitchStatement = {
             statementKind: 'switch',

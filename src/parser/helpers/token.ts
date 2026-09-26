@@ -20,27 +20,69 @@ export class Token
         return null;
     }
 
-    public registerKeyword<TType>(parser: Parser<TType>): void
+    public registerKeyword<TType>(parser: Parser<TType>, nonReserved?: boolean): void
     {
         // Register this token and its aliases as reserved keywords
-        parser.reservedKeywords.add(this.value);
+        if (nonReserved)
+            parser.nonReservedKeywords.add(this.value);
+        else
+            parser.reservedKeywords.add(this.value);
         if (this.aliases?.length)
             for (const alias of this.aliases)
             {
-                parser.reservedKeywords.add(alias);
+                if (nonReserved)
+                    parser.nonReservedKeywords.add(alias);
+                else
+                    parser.reservedKeywords.add(alias);
             }
     }
 
     /** Convenience boolean check for peeking. */
     can_parse(source: StringCursor, follow?: RegExp): boolean
     {
+        if (this.aliases.length === 0 && this.value.length === 1 && !follow)
+            return source.char === this.value;
         return this.peek(source, follow) !== null;
     }
 
     /** Consume token on the live cursor. */
-    parse(source: StringCursor, follow?: RegExp): string
+    parse(source: StringCursor, follow?: RegExp): string | false
     {
-        return consume(source, [this.value, ...this.aliases], follow) as string;
+        if (this.aliases.length === 0)
+        {
+            if (source.read(this.value) && (!follow || source.exec(follow)))
+                return this.value;
+            return false;
+        }
+        return consume(source, [this.value, ...this.aliases], follow);
+    }
+
+    /** Consume token on the live cursor. */
+    parseUntil(source: StringCursor, follow?: RegExp): string
+    {
+        if (this.aliases.length)
+            throw new Error('Cannot parse with aliases');
+
+        let tokenOffset = 0;
+        const start = source.offset;
+        do
+        {
+            if (source.char == this.value[tokenOffset])
+            {
+                tokenOffset++;
+                source.offset++;
+                if (tokenOffset == this.value.length)
+                    break;
+            }
+            else
+            {
+                tokenOffset = 0;
+                source.offset++;
+            }
+        }
+        while (true);
+
+        return source.string.substring(start, source.offset - this.value.length);
     }
 }
 
@@ -48,7 +90,7 @@ const defaultFollow = /[^\w]/;
 
 function consume(source: StringCursor, tokens: string[], follow?: RegExp): string | false
 {
-    source.skipWhitespace();
+    // source.skipWhitespaceAndComments();
 
     for (const token of tokens)
     {

@@ -129,7 +129,7 @@ export class VariableDeclarationPlugin<TNative> implements StatementParserPlugin
         const isExported = previous && 'statementKind' in previous && previous?.statementKind === 'export-declaration';
 
         const isConst = constToken.parse(source);
-        if (!isConst && !letToken.parse(source))
+        if (context.currentMode !== 'parameter' && !isConst && !letToken.parse(source))
         {
             return context.reportRecoverableError(`Expected 'let' or 'const'`, source.getPosition());
         }
@@ -198,7 +198,9 @@ export class VariableDeclarationPlugin<TNative> implements StatementParserPlugin
         //     initializer = initializerResult.output;
         // }
 
+        parser.enterMode('expressions', context);
         const decl = VariableDeclarationPlugin.parse(source, context, parser);
+        parser.exitMode('expressions', context);
         if (!decl.success)
             return decl;
         if (!decl.output)

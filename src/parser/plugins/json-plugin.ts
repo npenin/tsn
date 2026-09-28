@@ -58,8 +58,10 @@ export class NewArrayPlugin<TNative = string> implements ParserPlugin<Located & 
     can_parse(source: StringCursor, context: ParseContext, parser: Parser<TNative>, previous?: ExpressionLite): boolean
     {
         // Only match in expression mode when we see `new` keyword and no previous expression
-        if (context.currentMode !== 'expressions' && context.currentMode !== 'type') return false;
-        if (previous) return false;
+        if (context.currentMode !== 'expressions' && context.currentMode !== 'type' && context.currentMode !== 'parameter')
+            return false;
+        if (previous)
+            return false;
         return context.currentMode === 'type' && ReadonlyToken.can_parse(source) || newArrayStartToken.can_parse(source);
     }
 
@@ -119,7 +121,7 @@ export class NewArrayPlugin<TNative = string> implements ParserPlugin<Located & 
             else if (newArrayEndToken.parse(source))
                 break;
         }
-        if (context.currentMode === 'expressions')
+        if (context.currentMode !== 'type')
         {
             const array = new NewExpression(...arrayMembers);
             array.newType = '['
@@ -156,7 +158,7 @@ export class NewObjectPlugin<TNative = string> implements ParserPlugin<Located &
     can_parse(source: StringCursor, context: ParseContext, parser: Parser<TNative>, previous?: ExpressionLite, minPrecedence?: number): boolean
     {
         // Only match in expression mode when we see `new` keyword and no previous expression
-        if (context.currentMode !== 'expressions' && context.currentMode !== 'type')
+        if (context.currentMode !== 'expressions' && context.currentMode !== 'type' && context.currentMode !== 'parameter')
             return false;
         if (previous || context.currentMode === 'expressions' && minPrecedence === 0 || context.originalMode) return false;
         const view = source.freeze();

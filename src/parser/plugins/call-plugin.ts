@@ -88,7 +88,7 @@ export const optionalCallOperator: Operator<any> = {
 }
 
 export const genericCallOperator: Operator<any> = {
-    operator: '<,>(,)',
+    operator: '<,> (,)',
     associativity: 'left',
     follow: /(?![<=])/,
     type: 'delimited',

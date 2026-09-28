@@ -8,6 +8,41 @@ export interface RestDelimiters
     ends: Token[];
 }
 
+export function canParseDelimitedEnd(source: StringCursor, end: Token | undefined): boolean
+{
+    if (!end)
+        return false;
+    if (!/\s/.test(end.value))
+        return end.can_parse(source);
+
+    return readWhitespaceDelimitedToken(source.freeze(), end.value);
+}
+
+export function parseDelimitedEnd(source: StringCursor, end: Token): boolean
+{
+    if (!/\s/.test(end.value))
+        return !!end.parse(source);
+
+    return readWhitespaceDelimitedToken(source, end.value);
+}
+
+function readWhitespaceDelimitedToken(source: StringCursor, value: string): boolean
+{
+    const startOffset = source.offset;
+    const tokens = value.trim().split(/\s+/);
+    for (const [index, token] of tokens.entries())
+    {
+        if (index > 0)
+            source.skipWhitespaceAndComments();
+        if (!source.read(token))
+        {
+            source.offset = startOffset;
+            return false;
+        }
+    }
+    return true;
+}
+
 export function delimitedOperatorDelimiters(operator: string, partCount: number): RestDelimiters | undefined
 {
     const parts = operator.split(',');
@@ -42,7 +77,7 @@ export function hasDelimitedEndAhead(
         const newOffset = findDelimitedEnd(view, offset, end.value, parser);
         if (newOffset < 0 || (!restParameters[index] && newOffset == offset))
             return false;
-        offset = newOffset + end.value.length;
+        offset = offsetAfterDelimitedEnd(view, newOffset, end.value);
     }
     return true;
 }
@@ -60,17 +95,19 @@ function findDelimitedEnd(
     const eventPattern = createDelimitedEventPattern(delimiter, pairs, parser.endOfStatement);
 
     source.offset = offset;
-    while (source.offset <= maxOffset - delimiter.length)
+    while (source.offset <= maxOffset - 1)
     {
         const event = source.readUntil(eventPattern);
-        if (!event || source.offset > maxOffset - delimiter.length)
+        if (!event || source.offset > maxOffset - 1)
             break;
 
         const value = event[0]!;
         if (nesting.length === 0 && parser.endOfStatement.test(value))
             return -1;
 
-        if (nesting.length === 0 && value === delimiter)
+        if (nesting.length === 0 && (/[\s]/.test(delimiter)
+            ? canReadDelimitedToken(source.freeze(), delimiter)
+            : value === delimiter))
             return source.offset;
 
         if (isIgnoredLexicalEvent(value, pairs))
@@ -105,9 +142,25 @@ function findDelimitedEnd(
     return -1;
 }
 
+function canReadDelimitedToken(source: StringCursor, delimiter: string): boolean
+{
+    return /\s/.test(delimiter)
+        ? readWhitespaceDelimitedToken(source, delimiter)
+        : source.read(delimiter);
+}
+
+function offsetAfterDelimitedEnd(source: StringCursor, offset: number, delimiter: string): number
+{
+    source.offset = offset;
+    canReadDelimitedToken(source, delimiter);
+    return source.offset;
+}
+
 function createDelimitedEventPattern(delimiter: string, pairs: ReadonlyMap<string, string>, endOfStatement: RegExp): RegExp
 {
     const tokens = new Set([delimiter, ...pairs.keys(), ...pairs.values()]);
+    for (const token of delimiter.trim().split(/\s+/))
+        tokens.add(token);
     const tokenPattern = [...tokens]
         .sort((left, right) => right.length - left.length)
         .map(escapeRegex)

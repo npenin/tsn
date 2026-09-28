@@ -6,7 +6,7 @@ import { CachedParserPlugin, type PostfixPlugin } from '../../shared/parser-plug
 import type { ExpressionLite } from '../expressions/expression.js';
 import { commaToken } from './json-plugin.js';
 import { type Parser, type StringCursor } from '../parser.js';
-import { delimitedOperatorDelimiters, hasDelimitedEndAhead } from './rest-parameters.js';
+import { canParseDelimitedEnd, delimitedOperatorDelimiters, hasDelimitedEndAhead, parseDelimitedEnd } from './rest-parameters.js';
 import { escapeRegex } from '../helpers/_uncategorized.js';
 import { SpreadExpression } from '../expressions/index.js';
 
@@ -107,7 +107,7 @@ export class DelimitedPlugin<TNative = string> extends CachedParserPlugin<Matchi
             const end = delimiters.ends[partIndex]!;
 
             source.skipWhitespaceAndComments();
-            if (!end?.can_parse(source))
+            if (!canParseDelimitedEnd(source, end))
             {
                 const first = this.parsePart(source, context, parser, parameter);
                 if (!first.success || !first.output)
@@ -119,7 +119,7 @@ export class DelimitedPlugin<TNative = string> extends CachedParserPlugin<Matchi
                 {
                     source.skipWhitespaceAndComments();
 
-                    if (end?.can_parse(source))
+                    if (canParseDelimitedEnd(source, end))
                         break;
 
                     const value = this.parsePart(source, context, parser, parameter);
@@ -133,7 +133,7 @@ export class DelimitedPlugin<TNative = string> extends CachedParserPlugin<Matchi
             if (!end && parameter.rest)
                 return context.reportUnrecoverableError('Invalid operator definition');
 
-            if (end && !end.parse(source))
+            if (end && !parseDelimitedEnd(source, end))
                 return context.reportUnrecoverableError(`Expected delimiter '${end.value}'`, source.getPosition());
             parts.push(parameter.rest ? values : values[0]!);
         }

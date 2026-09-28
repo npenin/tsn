@@ -8,7 +8,7 @@ import { asExpression, asFailure, type Parser, type StringCursor } from '../../.
 import type { ParseContext, PipelineRunResult } from '../../../pipeline/types.js';
 import { Token } from '../../../parser/helpers/token.js';
 import type { ExpressionLite } from '../../../parser/expressions/expression.js';
-import type { BlockStatement, ClassDeclaration, ExpressionStatement, FunctionDeclaration, IfStatement, ParameterDeclaration } from '../../../parser/statements/index.js';
+import type { BlockStatement, ClassDeclaration, ExpressionStatement, FunctionDeclaration, IfStatement, ParameterDeclaration, VariableDeclarationTarget } from '../../../parser/statements/index.js';
 import type { Located } from '../../../shared/extensions.js';
 import type { BinaryExpression } from '../../../parser/expressions/binary-expression.js';
 import { ExpressionType, ParameterExpression } from '../../../parser/expressions/index.js';
@@ -189,112 +189,123 @@ export class FunctionDeclarationPlugin<TNative> implements ParserPlugin<Function
 
         if (!source.read(')'))
         {
-            while (true)
+            parser.enterMode('parameter', context);
+            try
             {
-                const mutable = source.read('mut ');
-                if (mutable) source.skipWhitespaceAndComments();
-
-                let memberVisibility: Modifiers | undefined;
-                if (options?.allowMemberVisibility)
+                while (true)
                 {
-                    memberVisibility = parseModifiers(source, { visibility: true });
+                    const mutable = source.read('mut ');
+                    if (mutable) source.skipWhitespaceAndComments();
+
+                    let memberVisibility: Modifiers | undefined;
+                    if (options?.allowMemberVisibility)
+                    {
+                        memberVisibility = parseModifiers(source, { visibility: true });
+                        source.skipWhitespaceAndComments();
+                    }
+
+                    if (options?.allowReadonly && source.read('readonly'))
+                    {
+                        if (!memberVisibility)
+                            memberVisibility = { visibility: 'private', isStatic: false, isReadonly: true, isAbstract: false, isAsync: false };
+                        else
+                            memberVisibility.isReadonly = true;
+                        source.skipWhitespaceAndComments();
+                    }
+
+                    // Check for rest parameter marker (...)
+                    let rest = source.read('...');
+                    if (rest) source.skipWhitespaceAndComments();
+
+                    let decl: PipelineRunResult<{ optional: boolean, name: VariableDeclarationTarget<TNative>, declaredType: Type<TNative> | undefined, initializer: ExpressionLite | undefined }>;
+
+                    decl = VariableDeclarationPlugin.parse(source, context, parser);
+
+                    if (!decl.success)
+                        return asFailure(decl);
+
+                    if (!decl.output)
+                        return context.reportUnrecoverableError('No declaration could be parsed');
+                    // const paramName = parser.readIdentifier(source);
+                    // if (!paramName)
+                    // {
+                    //     return context.reportRecoverableError(`Expected parameter name`, source.getPosition());
+                    // }
+
+                    // source.skipWhitespaceAndComments();
+
+                    // // Check for optional parameter marker (?)
+                    // let optional = source.read('?');
+                    // if (optional) source.skipWhitespaceAndComments();
+
+                    // let paramType: PipelineRunResult<Type<TNative>> | undefined;
+                    // if (source.read(':'))
+                    // {
+                    //     source.skipWhitespaceAndComments();
+
+                    //     paramType = parser.parseType(source, context);
+                    //     if (!paramType.success || !paramType.output)
+                    //         return asFailure(paramType);
+                    // }
+                    // source.skipWhitespaceAndComments();
+
+                    // // Check for default value
+                    // let defaultValue: ExpressionLite | undefined;
+                    // if (source.read('='))
+                    // {
+                    //     source.skipWhitespaceAndComments();
+                    //     optional = true; // Parameters with default values are implicitly optional
+                    //     const defaultValueResult = asExpression(parser.parseExpression(source, context), context);
+                    //     if (!defaultValueResult.success || !defaultValueResult.output)
+                    //         return asFailure(defaultValueResult);
+                    //     defaultValue = defaultValueResult.output;
+                    //     source.skipWhitespaceAndComments();
+                    // }
+
+                    if (memberVisibility)
+                        if (typeof decl.output.name !== 'string')
+                            return context.reportRecoverableError('A class property cannot be a destructured property');
+                        else
+                            options?.parent?.properties.push({
+                                statementKind: 'class-property',
+                                name: decl.output!.name,
+                                type: decl.output.declaredType ?? unknownType,
+                                visibility: memberVisibility.visibility ?? 'public',
+                                static: memberVisibility.isStatic ?? false,
+                                readonly: memberVisibility.isReadonly ?? false,
+                                optional: decl.output.optional,
+                                initializer: decl.output.initializer
+                            });
+
+                    parameters.push({
+                        name: decl.output.name,
+                        type: 'parameter-declaration',
+                        declaredType: decl?.output.declaredType,
+                        mutable: mutable && !memberVisibility?.isReadonly,
+                        optional: decl.output.optional,
+                        exported: false,
+                        rest,
+                        initializer: decl.output.initializer
+                    });
+
                     source.skipWhitespaceAndComments();
-                }
+                    if (source.read(','))
+                    {
+                        source.skipWhitespaceAndComments();
+                        if (source.read(')'))
+                            break;
+                        continue;
+                    }
 
-                if (options?.allowReadonly && source.read('readonly'))
-                {
-                    if (!memberVisibility)
-                        memberVisibility = { visibility: 'private', isStatic: false, isReadonly: true, isAbstract: false, isAsync: false };
-                    else
-                        memberVisibility.isReadonly = true;
-                    source.skipWhitespaceAndComments();
-                }
-
-                // Check for rest parameter marker (...)
-                let rest = source.read('...');
-                if (rest) source.skipWhitespaceAndComments();
-
-                const decl = VariableDeclarationPlugin.parse(source, context, parser);
-                if (!decl.success)
-                    return asFailure(decl);
-
-                if (!decl.output)
-                    return context.reportUnrecoverableError('No declaration could be parsed');
-                // const paramName = parser.readIdentifier(source);
-                // if (!paramName)
-                // {
-                //     return context.reportRecoverableError(`Expected parameter name`, source.getPosition());
-                // }
-
-                // source.skipWhitespaceAndComments();
-
-                // // Check for optional parameter marker (?)
-                // let optional = source.read('?');
-                // if (optional) source.skipWhitespaceAndComments();
-
-                // let paramType: PipelineRunResult<Type<TNative>> | undefined;
-                // if (source.read(':'))
-                // {
-                //     source.skipWhitespaceAndComments();
-
-                //     paramType = parser.parseType(source, context);
-                //     if (!paramType.success || !paramType.output)
-                //         return asFailure(paramType);
-                // }
-                // source.skipWhitespaceAndComments();
-
-                // // Check for default value
-                // let defaultValue: ExpressionLite | undefined;
-                // if (source.read('='))
-                // {
-                //     source.skipWhitespaceAndComments();
-                //     optional = true; // Parameters with default values are implicitly optional
-                //     const defaultValueResult = asExpression(parser.parseExpression(source, context), context);
-                //     if (!defaultValueResult.success || !defaultValueResult.output)
-                //         return asFailure(defaultValueResult);
-                //     defaultValue = defaultValueResult.output;
-                //     source.skipWhitespaceAndComments();
-                // }
-
-                if (memberVisibility)
-                    if (typeof decl.output.name !== 'string')
-                        return context.reportRecoverableError('A class property cannot be a destructured property');
-                    else
-                        options?.parent?.properties.push({
-                            statementKind: 'class-property',
-                            name: decl.output!.name,
-                            type: decl.output.declaredType ?? unknownType,
-                            visibility: memberVisibility.visibility ?? 'public',
-                            static: memberVisibility.isStatic ?? false,
-                            readonly: memberVisibility.isReadonly ?? false,
-                            optional: decl.output.optional,
-                            initializer: decl.output.initializer
-                        });
-
-                parameters.push({
-                    name: decl.output.name,
-                    type: 'parameter-declaration',
-                    declaredType: decl?.output.declaredType,
-                    mutable: mutable && !memberVisibility?.isReadonly,
-                    optional: decl.output.optional,
-                    exported: false,
-                    rest,
-                    initializer: decl.output.initializer
-                });
-
-                source.skipWhitespaceAndComments();
-                if (source.read(','))
-                {
-                    source.skipWhitespaceAndComments();
                     if (source.read(')'))
                         break;
-                    continue;
+
+                    return context.reportRecoverableError(`Expected ')' or ',' after parameter`, source.getPosition());
                 }
-
-                if (source.read(')'))
-                    break;
-
-                return context.reportRecoverableError(`Expected ')' or ',' after parameter`, source.getPosition());
+            }
+            finally
+            {
+                parser.exitMode('parameter', context);
             }
         }
 

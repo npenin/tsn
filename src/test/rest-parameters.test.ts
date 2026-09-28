@@ -2,7 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { Parser, StringCursor } from '../parser/parser.js';
-import { hasDelimitedEndAhead } from '../parser/plugins/rest-parameters.js';
+import { canParseDelimitedEnd, delimitedOperatorDelimiters, hasDelimitedEndAhead, parseDelimitedEnd } from '../parser/plugins/rest-parameters.js';
 
 function parserWithDelimiters(endOfStatement: RegExp = /[;\n]/g): Parser
 {
@@ -23,7 +23,28 @@ describe('Delimited operator lookahead', () =>
     it('recognizes ordinary and generic calls', () =>
     {
         assert.equal(probe('(value)', '(,)', 1), true);
-        assert.equal(probe('<number>(value)', '<,>(,)', 2, [true, true]), true);
+        assert.equal(probe('<number>(value)', '<,> (,)', 2, [true, true]), true);
+        assert.equal(probe('<number> (value)', '<,> (,)', 2, [true, true]), true);
+        assert.equal(probe('<number> /* comment */ (value)', '<,> (,)', 2, [true, true]), true);
+        assert.equal(probe('<number> (value)', '<,>(,)', 2, [true, true]), false);
+    });
+
+    it('allows whitespace only when included in the operator delimiter', () =>
+    {
+        const flexibleEnd = delimitedOperatorDelimiters('<,> (,)', 2)!.ends[0]!;
+        const exactEnd = delimitedOperatorDelimiters('<,>(,)', 2)!.ends[0]!;
+
+        for (const source of ['> (', '> /* comment */ ('])
+        {
+            const cursor = new StringCursor(source);
+            assert.equal(canParseDelimitedEnd(cursor, flexibleEnd), true);
+            assert.equal(parseDelimitedEnd(cursor, flexibleEnd), true);
+            assert.equal(cursor.offset, source.length);
+            assert.equal(canParseDelimitedEnd(new StringCursor(source), exactEnd), false);
+        }
+
+        assert.equal(canParseDelimitedEnd(new StringCursor('>('), flexibleEnd), true);
+        assert.equal(canParseDelimitedEnd(new StringCursor('>('), exactEnd), true);
     });
 
     it('recognizes ternaries and conditional types', () =>

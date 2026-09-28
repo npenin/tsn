@@ -11,7 +11,7 @@ export class IdentifierPlugin implements ParserPlugin<Located & ParameterExpress
     readonly pluginTypes = ['parser'] as const;
     can_parse(source: StringCursor, context: ParseContext, parser: Parser, previous?: ExpressionLite, minPrecedence?: number): boolean
     {
-        if (context.currentMode !== 'expressions') return false;
+        if (context.currentMode !== 'expressions' && context.currentMode !== 'parameter') return false;
 
         if (!parser.identifier) return false;
 

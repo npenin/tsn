@@ -136,7 +136,7 @@ export class LambdaPlugin<TNative> extends CachedParserPlugin<Located & { isAsyn
 
             // Body
 
-            const bodyResult = asStatement(parser.parseStatement(source, context), context);
+            const bodyResult = asStatement(parser.parseStatement(source, context, 1), context);
             if (!bodyResult.success || !bodyResult.output)
                 return asFailure<FunctionDeclaration<TNative>>(bodyResult);
 

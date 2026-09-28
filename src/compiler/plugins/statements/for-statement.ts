@@ -154,7 +154,7 @@ export class ForStatementPlugin<TNative> implements StatementParserPlugin<ForSta
         source.skipWhitespaceAndComments();
 
         // Parse body
-        const body = asStatement(parser.parseStatement(source, context), context);
+        const body = asStatement(parser.parseStatement(source, context, 1), context);
         if (!body.success || !body.output)
             return context.reportRecoverableError(`Expected statement after 'for in/of'`, source.getPosition());
 
@@ -190,7 +190,7 @@ export class ForStatementPlugin<TNative> implements StatementParserPlugin<ForSta
         let initializer: Partial<Located> & Statement | undefined;
         if (!forInstructionSplit.can_parse(source))
         {
-            const initializerResult = asStatement(parser.parseStatement(source, context), context);
+            const initializerResult = asStatement(parser.parseStatement(source, context, 1), context);
             if (!initializerResult.success || !initializerResult.output)
                 return context.reportRecoverableError(`Expected initializer statement in for loop`, source.getPosition());
             initializer = initializerResult.output;
@@ -237,7 +237,7 @@ export class ForStatementPlugin<TNative> implements StatementParserPlugin<ForSta
         source.skipWhitespaceAndComments();
 
         // Parse body
-        const body = asStatement(parser.parseStatement(source, context), context);
+        const body = asStatement(parser.parseStatement(source, context, 1), context);
         if (!body.success || !body.output)
             return context.reportRecoverableError(`Expected statement after 'for'`, source.getPosition());
 

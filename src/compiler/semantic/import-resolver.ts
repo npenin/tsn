@@ -19,6 +19,7 @@ import { llvmToType, type LLVMIRType } from '../../llvm-adapter/llvm-ir-ast.js';
 import type { FunctionType, Type } from './plugins/type-inference/_types.js';
 import type { TypeInferenceContext } from './index.js';
 import { StringCursor } from '../../parser/parser.js';
+import type { SourcePosition } from '../../parser/types.js';
 
 /**
  * Info about a discovered import
@@ -33,6 +34,8 @@ export interface ImportInfo
 
     /** Imported symbols and their aliases */
     imports: ImportSpecifier[];
+
+    position: SourcePosition;
 }
 
 export function resolveImportPath(importPath: string, baseDir: string): string
@@ -175,7 +178,8 @@ export class ImportResolverAnalyzer
                 const importInfo = {
                     importPath: importDecl.from,
                     resolvedPath,
-                    imports: importDecl.imports
+                    imports: importDecl.imports,
+                    position: statement.loc!.start
                 };
                 context.discoveredImports.push(importInfo);
 
@@ -199,7 +203,12 @@ export class ImportResolverAnalyzer
         {
             // if (i.resolvedPath === 'std:libc')
             // {
-            augmentResults(context, ImportResolverAnalyzer.importModule(i.resolvedPath, parseOptions));
+            const mdule = ImportResolverAnalyzer.importModule(i.resolvedPath, parseOptions);
+            if (!mdule.success && mdule.diagnostics.length === 1 && mdule.diagnostics[0]!.code === i.resolvedPath)
+            {
+                context.reportRecoverableError(`No module found for import: ${i.importPath}`, i.position);
+            }
+            augmentResults(context, mdule);
             // }
         });
 
@@ -334,14 +343,23 @@ export class ImportResolverAnalyzer
         const context = new DefaultPipelineContext(options.phases[0] ?? 'parse', {});
         options.compiledModules!.set(absolutePath, context);
 
-        const program = new PipelineRunner({
-            ...options,
-            phases: options.phases,
-            source: absolutePath,
-            loader: options.loader,
-            compiledModules,
-        }).run<Program>(new StringCursor(readFileSync(absolutePath, { encoding: 'utf-8' }), absolutePath), context as any)
-
+        let program: PipelineRunResult<Program>;
+        try
+        {
+            program = new PipelineRunner({
+                ...options,
+                phases: options.phases,
+                source: absolutePath,
+                loader: options.loader,
+                compiledModules,
+            }).run<Program>(new StringCursor(readFileSync(absolutePath, { encoding: 'utf-8' }), absolutePath), context as any)
+        }
+        catch (e)
+        {
+            if (e && typeof e === 'object' && 'code' in e && e.code === 'ENOENT')
+                return context.reportRecoverableErrorWithCode(absolutePath, 'No such module could be found named ' + absolutePath);
+            throw e;
+        }
         // const program = compiler.compile(, absolutePath, true);
         augmentResults(mdule, program);
         const inferredModuleContext = program.executedPhases?.inferType as TypeInferenceContext<TNative> | undefined;

@@ -362,9 +362,17 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
         this.plugins.forEach(plugin => (plugin as ParserPlugin<any, TNative>).initializeParser?.(this));
         this.options.operators!.initializeParser(this);
         this.modes.push('program');
-        return Object.assign(new DefaultPipelineContext('parse'), {
+        const context = new DefaultPipelineContext('parse');
+        return Object.assign(context, {
             currentMode: this.currentMode!,
-            sourceFileName: options.source
+            originalMode: undefined,
+            sourceFileName: options.source,
+            clone(originalMode: string)
+            {
+                const result = DefaultPipelineContext.prototype.clone.call(this) as unknown as ParseContext;
+                result.originalMode = originalMode;
+                return result;
+            }
         });
     }
 
@@ -413,6 +421,7 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
 
     parseWithPostfix<T>(source: StringCursor, context: ParseContext, minPrecedence: number, previous?: Partial<Located> & T): PipelineRunResult<Partial<Located> & T>
     {
+        context.originalMode = undefined;
         // First, parse a prefix expression (atom or prefix operator)
         let result = this.parse(source, context, this, previous, minPrecedence);
         if (!result.success)
@@ -503,15 +512,15 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
 
     public canHandle(source: StringCursor, context: ParseContext, mode?: string, previous?: Partial<Located> & (ExpressionLite), minPrecedence?: number): boolean
     {
+        const originalMode = context.currentMode;
         if (mode)
         {
             this.modes.push(mode);
-
             context.currentMode = mode;
         }
         try
         {
-            const walker = this.walker(source, context.clone(), this, previous, minPrecedence);
+            const walker = this.walker(source, context.clone(originalMode), this, previous, minPrecedence);
             return !!walker?.success && !!walker.output;
         }
         finally
@@ -540,7 +549,7 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
             source.skipWhitespaceAndComments();
             if (source.eof) break;
 
-            const statement = this.parseStatement(source, context);
+            const statement = this.parseStatement(source, context, 0);
             augmentResults(context, statement);
             if (!statement.success)
                 return context;
@@ -559,11 +568,11 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
         return context.pass(pgm);
     }
 
-    parseStatement(source: StringCursor, context: ParseContext): PipelineRunResult<Partial<Located> & Statement>
+    parseStatement(source: StringCursor, context: ParseContext, minPrecedence: number): PipelineRunResult<Partial<Located> & Statement>
     {
         this.enterMode('statements', context);
 
-        const result = this.parse(source, context, this);
+        const result = this.parse(source, context, this, undefined, minPrecedence);
         if (!result.success)
             return result as unknown as PipelineRunResult<Partial<Located> & Statement>;
         const statementResult = asStatement<Partial<Located> & (ExpressionLite), Partial<Located> & Statement>(result.output!, context);
@@ -777,9 +786,6 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
 
         if (!plugin?.success)
             return asFailure(augmentResults(context, plugin));
-
-        if (!plugin.output?.parse)
-            debugger;
 
         // const span = source.getPosition();
         const parseResult = plugin.output!.parse(source, context, walker ?? this, previous);

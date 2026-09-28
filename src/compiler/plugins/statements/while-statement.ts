@@ -52,7 +52,7 @@ export class WhileStatementPlugin implements StatementParserPlugin<WhileStatemen
 
         source.skipWhitespaceAndComments();
 
-        const body = parser.parseStatement(source, context);
+        const body = parser.parseStatement(source, context, 1);
         if (!body.success || !body.output)
             return body;
 

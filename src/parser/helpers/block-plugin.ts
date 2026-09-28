@@ -40,7 +40,7 @@ export abstract class BlockStatementPlugin<TType> implements ParserPlugin<Locate
         while (!source.eof && !this.endToken.parse(source))
         {
             source.skipWhitespaceAndComments();
-            const statementResult = asStatement(parser.parseStatement(source, context), context);
+            const statementResult = asStatement(parser.parseStatement(source, context, 1), context);
             if (!statementResult.success || !statementResult.output)
                 return statementResult;
             block.push(statementResult.output);

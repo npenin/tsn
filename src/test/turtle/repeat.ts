@@ -75,7 +75,7 @@ export class RepeatCommandPlugin implements StatementPlugin<Located & RepeatStat
                 break;
             }
 
-            const stmt = asStatement(parser.parseStatement(source, context), context);
+            const stmt = asStatement(parser.parseStatement(source, context, 1), context);
 
             if (!stmt.success || !stmt.output)
                 return stmt;

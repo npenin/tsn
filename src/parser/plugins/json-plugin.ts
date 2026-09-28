@@ -158,7 +158,7 @@ export class NewObjectPlugin<TNative = string> implements ParserPlugin<Located &
         // Only match in expression mode when we see `new` keyword and no previous expression
         if (context.currentMode !== 'expressions' && context.currentMode !== 'type')
             return false;
-        if (previous || minPrecedence === undefined) return false;
+        if (previous || context.currentMode === 'expressions' && minPrecedence === 0 || context.originalMode) return false;
         const view = source.freeze();
         if (!newObjectStartToken.parse(view))
             return false;
@@ -322,7 +322,7 @@ export class NewObjectPlugin<TNative = string> implements ParserPlugin<Located &
                         // Parse body
                         if (readMode === 'expressions')
                         {
-                            const bodyResult = asStatement(parser.parseStatement(source, context), context);
+                            const bodyResult = asStatement(parser.parseStatement(source, context, 1), context);
                             if (!bodyResult.success || !bodyResult.output)
                                 return asFailure(bodyResult);
 

@@ -58,7 +58,7 @@ export class IfStatementPlugin implements StatementParserPlugin<Located & IfStat
         source.skipWhitespaceAndComments();
 
         // Then branch
-        const thenBranch = asStatement(parser.parseStatement(source, context), context);
+        const thenBranch = asStatement(parser.parseStatement(source, context, 1), context);
         if (!thenBranch.success || !thenBranch.output)
             return asFailure(thenBranch);
 
@@ -69,7 +69,7 @@ export class IfStatementPlugin implements StatementParserPlugin<Located & IfStat
         if (source.read('else'))
         {
             source.skipWhitespaceAndComments();
-            elseBranch = asStatement(parser.parseStatement(source, context), context);
+            elseBranch = asStatement(parser.parseStatement(source, context, 1), context);
             if (!elseBranch.success || !elseBranch.output)
                 return asFailure(elseBranch);
         }

@@ -32,22 +32,22 @@ export interface ImportSpecifier
     readonly typeOnly: boolean;
 }
 
-export class ImportDeclarationPlugin<TType> implements StatementParserPlugin<Located & ImportDeclaration, TType>
+export class ImportDeclarationPlugin<TNative> implements StatementParserPlugin<Located & ImportDeclaration, TNative>
 {
     readonly pluginTypes = ['parser'] as const;
 
-    initializeParser(parser: Parser<TType>): void
+    initializeParser(parser: Parser<TNative>): void
     {
         importToken.registerKeyword(parser, true);
     }
 
-    can_parse(source: StringCursor, context: ParseContext, parser: Parser<TType>, previous?: ExpressionLite): boolean
+    can_parse(source: StringCursor, context: ParseContext, parser: Parser<TNative>, previous?: ExpressionLite): boolean
     {
         return (context.currentMode === 'declaration' || context.currentMode === 'statements')
             && importToken.can_parse(source, /\s/);
     }
 
-    parse(source: StringCursor, context: ParseContext, parser: Parser<TType>)
+    parse(source: StringCursor, context: ParseContext, parser: Parser<TNative>)
     {
         source.skipWhitespaceAndComments();
 

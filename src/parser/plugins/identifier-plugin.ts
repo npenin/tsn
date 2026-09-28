@@ -18,7 +18,7 @@ export class IdentifierPlugin implements ParserPlugin<Located & ParameterExpress
         if (previous)
             return false;
 
-        return parser.canParseNonKeyword(source, { onlyReserved: !!minPrecedence, allowTrailingWhiteSpace: true });
+        return parser.canParseNonKeyword(source, { onlyReserved: minPrecedence !== 0, allowTrailingWhiteSpace: true });
     }
     parse(source: StringCursor, context: ParseContext, parser: Parser, previous?: Located & (ExpressionLite))
     {

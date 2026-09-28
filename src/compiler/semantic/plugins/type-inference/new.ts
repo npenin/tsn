@@ -12,7 +12,6 @@ import { ArrayClassType, neverType, undefinedType, unknownType, type Type } from
 import type { ConstantExpression } from '../../../../parser/expressions/constant-expression.js';
 import { isAssignableTo } from './_type-match.js';
 import type { ParameterExpression } from '../../../../parser/expressions/index.js';
-import { subtle } from 'crypto';
 
 export class TypeInferenceNewExpressionWalkerPlugin
     extends extendWalker<'inferType', TypeInferenceContext<any>, LocatedASTNode, Located & NewExpression<any>, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, TypeInferenceAnalyzer<any>>('inferType',

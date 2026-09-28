@@ -11,7 +11,6 @@ import type { ClassProperty } from '../../../parser/statements/class-member-type
 import { parseModifiers } from './class-member-utils.js';
 import type { Located } from '../../../shared/extensions.js';
 import type { Type } from '../../semantic/plugins/type-inference/_types.js';
-import { ExpressionVisitor } from '@akala/core/expressions';
 
 export class ClassPropertyPlugin<TNative = string> implements StatementParserPlugin<ClassProperty<Type<TNative>>, TNative>
 {

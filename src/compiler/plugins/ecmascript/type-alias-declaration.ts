@@ -11,6 +11,8 @@ import type { Located } from '../../../shared/extensions.js';
 import type { Type } from '../../semantic/plugins/type-inference/_types.js';
 import { TypeToken } from '../statements/type-alias-declaration.js';
 import { augmentResults } from '../../../pipeline/index.js';
+import { parser } from '@akala/core';
+import { extractPattern } from '../../../parser/helpers/_uncategorized.js';
 
 // const TypeToken = new Token('type ');
 
@@ -30,9 +32,9 @@ export class TypeAliasDeclarationPlugin<TType> implements StatementParserPlugin<
         TypeToken.registerKeyword(parser, true);
     }
 
-    can_parse(source: StringCursor, context: ParseContext): boolean
+    can_parse(source: StringCursor, context: ParseContext, parser: Parser<TType>): boolean
     {
-        return (context.currentMode === 'statements' || context.currentMode === 'exports') && TypeToken.can_parse(source, /\s/);
+        return (context.currentMode === 'statements' || context.currentMode === 'exports') && TypeToken.can_parse(source, new RegExp(String.raw`\s` + extractPattern(parser.identifier!)));
     }
 
     parse(source: StringCursor, context: ParseContext, parser: Parser<TType>)

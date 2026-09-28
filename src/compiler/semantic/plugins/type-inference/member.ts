@@ -8,10 +8,10 @@ import { extendWalker, type PipelineRunResult } from '../../../../pipeline/types
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
 import { anyType, numberType, unknownType, type ClassType, type Type, type TypeReference } from './_types.js';
-import type { ConstantExpression } from '@akala/core/expressions';
 import { isAssignableTo, isImplicitlyConvertible } from './_type-match.js';
 import type { SourceSpan } from '../../../../parser/types.js';
 import { StringClassType } from './_types.js'
+import type { ConstantExpression } from '../../../../parser/expressions/index.js';
 
 export class TypeInferenceMemberExpressionWalkerPlugin
     extends extendWalker<'inferType', TypeInferenceContext<Type<any>>, LocatedASTNode, Located & MemberExpression<any, any, any>, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, TypeInferenceAnalyzer<any>>('inferType',

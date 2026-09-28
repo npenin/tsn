@@ -243,6 +243,8 @@ export interface ParseContext extends PipelineContext<'parse'>
 {
     sourceFileName?: string | undefined;
     currentMode: string;
+    originalMode?: string | undefined;
+    clone(originalModel?: string): this;
 }
 
 export abstract class PhaseHolder<TNative,

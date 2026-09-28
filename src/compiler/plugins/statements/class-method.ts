@@ -14,7 +14,6 @@ import type { TypeExpression } from '../../../parser/types.js';
 import { undefinedType, unknownType, type Type } from '../../semantic/plugins/type-inference/_types.js';
 import type { ParserPlugin } from '../../../shared/parser-plugin.js';
 import { FunctionDeclarationPlugin, type FunctionSignatureParseResult } from './function-declaration.js';
-import { sign } from 'crypto';
 import { BraceBlockStatementPlugin } from './block-statement.js';
 import { augmentResults } from '../../../pipeline/index.js';
 

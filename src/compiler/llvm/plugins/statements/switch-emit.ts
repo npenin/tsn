@@ -75,9 +75,12 @@ export class SwitchStatementEmitPlugin extends LLVMEmitPlugin<Located & SwitchSt
         if (statement.defaultCase)
         {
             block.instructions.push({ kind: 'label', text: defaultLabel });
-            const defaultResult = walker.emit(statement.defaultCase as Located & Statement, context, walker);
-            if (!defaultResult.success)
-                return defaultResult;
+            for (const stmt of statement.defaultCase)
+            {
+                const bodyResult = walker.emit(stmt, context, walker);
+                if (!bodyResult.success)
+                    return bodyResult;
+            }
             block.instructions.push({ kind: 'br', label: endLabel });
         }
 

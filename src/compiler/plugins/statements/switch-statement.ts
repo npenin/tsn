@@ -58,7 +58,7 @@ export class SwitchStatementPlugin implements StatementParserPlugin<SwitchStatem
             return context.reportRecoverableError(`Expected '{'`, source.getPosition());
 
         const cases: (Partial<Located> & SwitchCase)[] = [];
-        let defaultCase: Statement | undefined;
+        let defaultCase: Statement[] | undefined;
 
         source.skipWhitespaceAndComments();
         while (!source.read('}'))
@@ -76,10 +76,19 @@ export class SwitchStatementPlugin implements StatementParserPlugin<SwitchStatem
                     return context.reportRecoverableError(`Expected '=>' or ':' after default`, source.getPosition());
 
                 source.skipWhitespaceAndComments();
-                const defaultCaseResult = asStatement(parser.parseStatement(source, context), context);
-                if (!defaultCaseResult.success || !defaultCaseResult.output)
-                    return defaultCaseResult;
-                defaultCase = defaultCaseResult.output;
+                const body: Statement[] = [];
+                do
+                {
+                    if (caseToken.can_parse(source) || defaultToken.can_parse(source) || source.char === '}')
+                        break;
+                    const stmt = parser.parseStatement(source, context, 1);
+                    if (!stmt.success)
+                        break;
+                    body.push(stmt.output!);
+                    source.skipWhitespaceAndComments();
+                }
+                while (true);
+                defaultCase = body;
             }
             else if (caseToken.parse(source))
             {
@@ -101,7 +110,7 @@ export class SwitchStatementPlugin implements StatementParserPlugin<SwitchStatem
                 {
                     if (caseToken.can_parse(source) || defaultToken.can_parse(source) || source.char === '}')
                         break;
-                    const stmt = parser.parseStatement(source, context);
+                    const stmt = parser.parseStatement(source, context, 1);
                     if (!stmt.success)
                         break;
                     body.push(stmt.output!);

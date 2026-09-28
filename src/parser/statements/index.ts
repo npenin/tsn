@@ -138,7 +138,7 @@ export interface SwitchStatement extends Statement
     readonly statementKind: 'switch';
     readonly expression: ExpressionLite;
     readonly cases: SwitchCase[];
-    readonly defaultCase: Statement | undefined;
+    readonly defaultCase: Statement[] | undefined;
 }
 
 export interface SwitchCase

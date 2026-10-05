@@ -6,8 +6,8 @@ import type { ISemanticContext } from "../../../shared/ISemanticContext.js";
  */
 export interface TypeInferenceContext<TNative, TPhase extends PhaseName = 'inferType'> extends ISemanticContext<TNative, TPhase>
 {
-    resolveGeneric?<TType1 extends Type<TNative>>(func: TType1, ...args: (Partial<Located> & ExpressionLite)[] | Type<TNative>[]): TType1;
-    findOverload?(loc: Partial<Located>, functions: { parameters: { type: Type<TNative> }[] }[], ...args: ExpressionLite[]): { returnType: Type<TNative> };
+    resolveGeneric?<TType1 extends Type<TNative>>(func: TType1, ...args: (ExpressionLite)[] | Type<TNative>[]): TType1;
+    findOverload?(loc: MaybeLocated, functions: { parameters: { type: Type<TNative> }[] }[], ...args: ExpressionLite[]): { returnType: Type<TNative> };
     functionStack?: { name: string, modifiers: Partial<Modifiers>, returnTypes: (Type<TNative> | undefined)[] }[];
     modules: Map<string, PipelineRunResult<CompiledModuleInfo<TNative>>>;
     operators: OperatorRegistry<TNative>;
@@ -38,7 +38,7 @@ import { TypeInferenceForStatementWalkerPlugin } from './type-inference/for-stat
 import type { LLVMIRType } from '../../../llvm-adapter/llvm-ir-ast.js';
 import { SemanticContext } from '../../../shared/SemanticContext.js';
 import { PhaseHolder, type PipelineContext, type PipelineRunResult } from '../../../pipeline/types.js';
-import type { Located, LocatedASTNode } from '../../../shared/extensions.js';
+import type { Located, LocatedASTNode, MaybeLocated } from '../../../shared/extensions.js';
 import { ExpressionType, TernaryExpression, type ExpressionLite, type IdentifierExpression } from '../../../parser/expressions/index.js';
 import type { ExtensionLoader } from '../../../shared/extension-loader.js';
 import type { Program } from '../../../parser/statements/index.js';
@@ -50,7 +50,7 @@ import { booleanType, BuiltInTypes, neverType, undefinedType, type FunctionType,
 // import { operators as i1Operators } from "../../plugins/ecmascript-base/i1.js";
 // import { operators as u8Operators } from "../../plugins/ecmascript-base/u8.js";
 import { findOverload, setLookupCastOperators, specializeClass, specializeFunction, specializeTypeRef, substituteTypeParams } from "./type-inference/_type-match.js";
-import type { CompiledModuleInfo, ImportResolverContext } from "../import-resolver.js";
+import type { CompiledModuleInfo, ImportResolverContext } from "./resolve-import/root.js";
 import type { CompilationOptions } from "../../index.js";
 import { TypeInferenceOperatorWalkerPlugin, TypeInferenceTypeExpressionWalkerPlugin } from "./type-inference/type-expression.js";
 import type { VariableInfo } from "../../../parser/types.js";
@@ -59,6 +59,7 @@ import { TypeInferenceIfStatementWalkerPlugin } from "./type-inference/if-statem
 import { OperatorRegistry } from "../../../shared/operator-registry.js";
 import type { NarrowingFact } from "./type-inference/_narrowing.js";
 import { parseModifiers, type Modifiers } from "../../plugins/statements/class-member-utils.js";
+import { TypeInferenceSpreadPlugin } from "./type-inference/spread.js";
 
 // ============================================================================
 // Type Inference Analyzer
@@ -351,6 +352,7 @@ export class TypeInferenceAnalyzer<TNative>
         this.pluginOverrideRegistry.registerPlugin(new TypeInferenceUnaryExpressionWalkerPlugin());
         this.pluginOverrideRegistry.registerPlugin(new TypeInferenceTernaryExpressionWalkerPlugin());
         this.pluginOverrideRegistry.registerPlugin(new TypeInferenceAssignmentExpressionWalkerPlugin());
+        this.pluginOverrideRegistry.registerPlugin(new TypeInferenceSpreadPlugin());
         this.pluginOverrideRegistry.registerPlugin(new TypeInferenceMemberExpressionWalkerPlugin() as any);
         this.pluginOverrideRegistry.registerPlugin(new TypeInferenceConstantExpressionWalkerPlugin());
         this.pluginOverrideRegistry.registerPlugin(new TypeInferenceClassDeclarationPlugin());

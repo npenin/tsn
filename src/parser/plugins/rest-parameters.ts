@@ -71,44 +71,50 @@ export function hasDelimitedEndAhead(
         return false;
 
     const view = source.freeze();
-    let offset = source.offset + delimiters.start.value.length;
+    view.offset += delimiters.start.value.length;
+    const offset = view.offset;
     for (const [index, end] of delimiters.ends.entries())
     {
-        const newOffset = findDelimitedEnd(view, offset, end.value, parser);
-        if (newOffset < 0 || (!restParameters[index] && newOffset == offset))
+        const found = findDelimitedEnd(view, end.value, parser);
+        if (!found || (!restParameters[index] && view.offset == offset))
             return false;
-        offset = offsetAfterDelimitedEnd(view, newOffset, end.value);
+        canReadDelimitedToken(view, end.value);
     }
     return true;
 }
 
 function findDelimitedEnd(
     source: StringCursor,
-    offset: number,
     delimiter: string,
     parser: Parser<any>,
-): number
+): boolean
 {
     const nesting: string[] = [];
     const pairs = parser.delimiterPairs;
-    const maxOffset = Math.min(source.length, offset + 10000);
+    // const maxOffset = Math.min(source.length, offset + 10000);
     const eventPattern = createDelimitedEventPattern(delimiter, pairs, parser.endOfStatement);
 
-    source.offset = offset;
-    while (source.offset <= maxOffset - 1)
+    // source.offset = offset;
+    while (true)
     {
         const event = source.readUntil(eventPattern);
-        if (!event || source.offset > maxOffset - 1)
+        if (!event)// || source.offset > maxOffset - 1)
             break;
 
         const value = event[0]!;
-        if (nesting.length === 0 && parser.endOfStatement.test(value))
-            return -1;
+        // if (isLexicalModeEvent(value, parser.lexicalModes))
+        // {
+        //     source.offset += value.length;
+        //     continue;
+        // }
 
-        if (nesting.length === 0 && (/[\s]/.test(delimiter)
+        if (nesting.length === 0 && parser.endOfStatement.test(value))
+            return false;
+
+        if (nesting.length === 0 && (/\s/.test(delimiter)
             ? canReadDelimitedToken(source.freeze(), delimiter)
             : value === delimiter))
-            return source.offset;
+            return true;
 
         if (isIgnoredLexicalEvent(value, pairs))
         {
@@ -119,10 +125,11 @@ function findDelimitedEnd(
         const close = pairs.get(value);
         if (close)
         {
-            if (close === value && nesting.at(-1) === value)
-                nesting.pop();
-            else
-                nesting.push(close);
+            if (!close.exclusive)
+                if (close.end === value && nesting.at(-1) === value)
+                    nesting.pop();
+                else
+                    nesting.push(close.end);
             source.offset += value.length;
             continue;
         }
@@ -130,7 +137,7 @@ function findDelimitedEnd(
         if (pairsHasClose(pairs, value))
         {
             if (nesting.at(-1) !== value)
-                return -1;
+                return false;
             nesting.pop();
             source.offset += value.length;
             continue;
@@ -139,7 +146,7 @@ function findDelimitedEnd(
         source.offset += value.length;
     }
 
-    return -1;
+    return false;
 }
 
 function canReadDelimitedToken(source: StringCursor, delimiter: string): boolean
@@ -151,35 +158,48 @@ function canReadDelimitedToken(source: StringCursor, delimiter: string): boolean
 
 function offsetAfterDelimitedEnd(source: StringCursor, offset: number, delimiter: string): number
 {
-    source.offset = offset;
     canReadDelimitedToken(source, delimiter);
     return source.offset;
 }
 
-function createDelimitedEventPattern(delimiter: string, pairs: ReadonlyMap<string, string>, endOfStatement: RegExp): RegExp
+function createDelimitedEventPattern(delimiter: string, pairs: ReadonlyMap<string, { end: string, exclusive: boolean }>, endOfStatement: RegExp): RegExp
 {
-    const tokens = new Set([delimiter, ...pairs.keys(), ...pairs.values()]);
+    const tokens = new Set([escapeRegex(delimiter)]);
+
+    for (const e of pairs.entries())
+    {
+        if (e[1].exclusive)
+        {
+            tokens.add('(?:' + escapeRegex(e[0]) + `((?:(?:\\\\[^${escapeRegex(e[1].end)}])|(?:\\\\${escapeRegex(e[1].end)})|[^${escapeRegex(e[1].end)}])*)` + escapeRegex(e[1].end) + ')');
+        }
+        else
+        {
+            tokens.add(escapeRegex(e[0]));
+            tokens.add(escapeRegex(e[1].end));
+        }
+    }
     for (const token of delimiter.trim().split(/\s+/))
-        tokens.add(token);
+        tokens.add(escapeRegex(token));
     const tokenPattern = [...tokens]
         .sort((left, right) => right.length - left.length)
-        .map(escapeRegex)
+        // .map(escapeRegex)
         .join('|');
-    const source = String.raw`(?:\/\/[^\n]*|\/\*[\s\S]*?\*\/|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|\x60(?:\\.|[^\x60\\])*\x60|${endOfStatement.source}|${tokenPattern})`;
+    // const modePattern = modes.map(pattern => `(?:${pattern.source})`).join('|');
+    const source = String.raw`(?:\/\/[^\n]*|\/\*[\s\S]*?\*\/|${endOfStatement.source}|${tokenPattern})`;
     return new RegExp(source, 'g');
 }
 
-function isIgnoredLexicalEvent(value: string, pairs: ReadonlyMap<string, string>): boolean
+function isIgnoredLexicalEvent(value: string, pairs: ReadonlyMap<string, { end: string, exclusive: boolean }>): boolean
 {
     if (value.startsWith('//') || value.startsWith('/*'))
         return true;
     return !pairs.has(value) && !pairsHasClose(pairs, value);
 }
 
-function pairsHasClose(pairs: ReadonlyMap<string, string>, character: string): boolean
+function pairsHasClose(pairs: ReadonlyMap<string, { end: string, exclusive: boolean }>, character: string): boolean
 {
     for (const close of pairs.values())
-        if (close === character)
+        if (close.end === character)
             return true;
     return false;
 }

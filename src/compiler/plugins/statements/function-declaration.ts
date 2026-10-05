@@ -5,11 +5,11 @@
 
 
 import { asExpression, asFailure, type Parser, type StringCursor } from '../../../parser/parser.js';
-import type { ParseContext, PipelineRunResult } from '../../../pipeline/types.js';
+import type { NoPhaseSupport, ParseContext, PipelineContext, PipelineRunResult } from '../../../pipeline/types.js';
 import { Token } from '../../../parser/helpers/token.js';
 import type { ExpressionLite } from '../../../parser/expressions/expression.js';
-import type { BlockStatement, ClassDeclaration, ExpressionStatement, FunctionDeclaration, IfStatement, ParameterDeclaration, VariableDeclarationTarget } from '../../../parser/statements/index.js';
-import type { Located } from '../../../shared/extensions.js';
+import type { BlockStatement, ClassDeclaration, ExpressionStatement, FunctionDeclaration, IfStatement, ParameterDeclaration, Statement, VariableDeclarationTarget } from '../../../parser/statements/index.js';
+import type { Located, MaybeLocated } from '../../../shared/extensions.js';
 import type { BinaryExpression } from '../../../parser/expressions/binary-expression.js';
 import { ExpressionType, ParameterExpression } from '../../../parser/expressions/index.js';
 import { BuiltInTypes, unknownType, type Type, type TypeParam } from '../../semantic/plugins/type-inference/_types.js';
@@ -21,7 +21,8 @@ import { BraceBlockStatementPlugin } from './block-statement.js';
 import { TypeDefinitionGenericPlugin } from '../../../parser/plugins/type-definition/generic-plugin.js';
 import { VariableDeclarationPlugin } from './variable-declaration.js';
 
-const token = new Token('function')
+const token = new Token('function');
+const async = new Token('async');
 
 export type FunctionSignatureParseResult<TNative> = PipelineRunResult<{ typeParams: TypeParam<TNative>[] | undefined, parameters: ParameterDeclaration<TNative>[]; returnType: Type<TNative> | undefined }>;
 
@@ -36,14 +37,14 @@ export class FunctionDeclarationPlugin<TNative> implements ParserPlugin<Function
 
     can_parse(source: StringCursor, context: ParseContext, parser: Parser<TNative>, previous?: ExpressionLite): boolean
     {
-        if (!(context.currentMode === 'expressions' || context.currentMode === 'exports'))
+        if (context.currentMode !== 'expressions' && context.currentMode !== 'exports')
             return false;
 
         const view = source.freeze();
         parseModifiers(view)
 
         view.skipWhitespaceAndComments();
-        return token.can_parse(view);
+        return !!token.parse(view, /\s/);
     }
 
     parse(source: StringCursor, context: ParseContext, parser: Parser<TNative>)
@@ -61,7 +62,7 @@ export class FunctionDeclarationPlugin<TNative> implements ParserPlugin<Function
         const name = parser.readIdentifier(source) ?? `anonymous<${crypto.randomUUID()}>`;
 
         parser.enterMode('type-definition', context);
-        const gen = parser.parsePostFix<Partial<Located> & Type<TNative>>(source, context, 1, { kind: 'typeRef', name: name });
+        const gen = parser.parsePostFix<MaybeLocated & Type<TNative>>(source, context, 1, { kind: 'typeRef', name: name });
         parser.exitMode('type-definition', context);
 
 
@@ -88,8 +89,9 @@ export class FunctionDeclarationPlugin<TNative> implements ParserPlugin<Function
         }
 
         // Body
-        const block = new BraceBlockStatementPlugin<TNative>();
-        const bodyResult = block.parse(source, context, parser);
+        parser.enterMode('statements', context);
+        const bodyResult = parser.parseWith(BraceBlockStatementPlugin, source, context);
+        parser.exitMode('statements', context);
         if (!bodyResult.success || !bodyResult.output)
             return asFailure<FunctionDeclaration<TNative>>(bodyResult);
 
@@ -153,7 +155,7 @@ export class FunctionDeclarationPlugin<TNative> implements ParserPlugin<Function
         options?: { name?: string | undefined, allowReadonly?: boolean; allowMemberVisibility?: boolean; parent?: ClassDeclaration<TNative>; parseReturnType?: boolean }
     ): PipelineRunResult<{ typeParams: TypeParam<TNative>[] | undefined, parameters: ParameterDeclaration<TNative>[]; returnType: Type<TNative> | undefined }>
     {
-        let gen: PipelineRunResult<Partial<Located> & Type<TNative>> | undefined;
+        let gen: PipelineRunResult<MaybeLocated & Type<TNative>> | undefined;
         if (options?.name)
         {
             parser.enterMode('type-definition', context);
@@ -331,5 +333,17 @@ export class FunctionDeclarationPlugin<TNative> implements ParserPlugin<Function
         if (!signature.success)
             return asFailure(signature);
         return context.pass(signature.output!.parameters);
+    }
+
+    public can_walk(statement: FunctionDeclaration<TNative>, context: PipelineContext<any>, composer: NoPhaseSupport<ExpressionLite | Statement>): boolean
+    {
+        return statement.type === 'function-declaration';
+    }
+
+    public walk(statement: FunctionDeclaration<TNative>, context: PipelineContext<any>, composer: NoPhaseSupport<ExpressionLite | Statement>): PipelineRunResult
+    {
+        if (statement.body)
+            return composer.walk(statement.body, context, composer);
+        return context;
     }
 }

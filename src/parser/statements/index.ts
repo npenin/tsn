@@ -5,7 +5,7 @@
 
 import type { Modifiers } from "../../compiler/plugins/statements/class-member-utils.js";
 import type { Type, TypeParam } from "../../compiler/semantic/plugins/type-inference/_types.js";
-import type { Located } from "../../shared/extensions.js";
+import type { Located, MaybeLocated } from "../../shared/extensions.js";
 import type { ExpressionLite } from "../expressions/expression.js";
 import type { NewExpression } from "../expressions/new-expression.js";
 import type { TypeExpression, SourceSpan } from "../types.js";
@@ -16,7 +16,7 @@ export type { ClassProperty, ClassMethod, ClassAccessor } from "./class-member-t
  * Base statement interface - all statements must support the visitor pattern.
  * Each statement has an accept method that takes a visitor and context for code generation.
  */
-export interface Statement extends Partial<Located>
+export interface Statement extends MaybeLocated
 {
     readonly statementKind: string;
     // readonly span?: SourceSpan;
@@ -169,6 +169,7 @@ export interface BlockStatement<TStatement extends Statement = Statement> extend
 {
     readonly statementKind: 'block';
     readonly statements: TStatement[];
+    readonly variableDeclarationGroup?: boolean;
 }
 
 export interface ExpressionStatement<TExpression extends ExpressionLite = ExpressionLite> extends Statement

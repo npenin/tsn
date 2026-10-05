@@ -23,6 +23,7 @@ export { MemberPlugin } from './member-plugin.js';
 export { IndexerPlugin } from './indexer-plugin.js';
 export { NewPlugin } from './new-plugin.js';
 export { NonNullAssertionPlugin } from './non-null-assertion-plugin.js';
+export { DynamicImportPlugin } from './dynamic-import-plugin.js';
 // export { TypeUnionPlugin } from './type/union-plugin.js';
 export { ArrayTypePlugin } from './type/array-plugin.js';
 export { NewArrayPlugin, NewObjectPlugin } from './json-plugin.js';

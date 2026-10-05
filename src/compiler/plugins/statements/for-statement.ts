@@ -14,9 +14,7 @@ import { Token } from '../../../parser/helpers/token.js';
 import type { StatementParserPlugin } from '../../../shared/statement-plugin.js';
 import type { ForStatement, TraditionalForStatement, ForInStatement, ForOfStatement, Statement, VariableDeclaration } from '../../../parser/statements/index.js';
 import type { Located } from '../../../shared/extensions.js';
-import type { SourcePosition, SourceSpan } from '../../../parser/types.js';
-import { isContext } from 'node:vm';
-import { augmentResults } from '../../../pipeline/index.js';
+import type { SourcePosition } from '../../../parser/types.js';
 
 const forToken = new Token('for');
 const openParen = new Token('(');
@@ -106,7 +104,7 @@ export class ForStatementPlugin<TNative> implements StatementParserPlugin<ForSta
         return inToken.can_parse(source) || ofToken.can_parse(source) ? varMatch.output as VariableDeclaration<TNative> : false;
     }
 
-    private parseForInOrOf(source: StringCursor, context: ParseContext, parser: Parser<TNative>, start: SourcePosition, varDecl: VariableDeclaration<TNative>): PipelineRunResult<Partial<Located> & (ForInStatement | ForOfStatement)>
+    private parseForInOrOf(source: StringCursor, context: ParseContext, parser: Parser<TNative>, start: SourcePosition, varDecl: VariableDeclaration<TNative>): PipelineRunResult<(ForInStatement | ForOfStatement)>
     {
         source.skipWhitespaceAndComments();
 
@@ -187,7 +185,7 @@ export class ForStatementPlugin<TNative> implements StatementParserPlugin<ForSta
         source.skipWhitespaceAndComments();
 
         // Parse initializer
-        let initializer: Partial<Located> & Statement | undefined;
+        let initializer: Statement | undefined;
         if (!forInstructionSplit.can_parse(source))
         {
             const initializerResult = asStatement(parser.parseStatement(source, context, 1), context);

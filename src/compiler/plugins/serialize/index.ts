@@ -15,7 +15,7 @@ export class ProgramSerializePlugin<TNative> extends PhaseHolder<
     Program,
     string[],
     string[],
-    Partial<Located> & ExpressionLite>
+    ExpressionLite>
     implements SerializePlugin<LocatedASTNode>
 {
     /**

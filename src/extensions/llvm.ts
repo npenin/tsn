@@ -65,7 +65,7 @@ import { InterfaceDeclarationEmitPlugin } from '../compiler/llvm/plugins/stateme
 import { TypeAliasDeclarationEmitPlugin } from '../compiler/llvm/plugins/statements/type-alias-declaration-emit.js';
 import type { Extension } from '../shared/extension-loader.js';
 import type { LLVMIRType } from '../llvm-adapter/llvm-ir-ast.js';
-import { ImportResolverAnalyzer } from '../compiler/semantic/import-resolver.js';
+import { ImportResolverAnalyzer } from '../compiler/semantic/plugins/resolve-import/root.js';
 // import { StrictEqualOperatorPlugin } from '../compiler/llvm/plugins/operators/strict-equal-emit.js';
 // import { StrictNotEqualOperatorPlugin } from '../compiler/llvm/plugins/operators/strict-not-equal-emit.js';
 import { LifetimeAnalyzer } from '../compiler/semantic/walkers/lifetime.js';

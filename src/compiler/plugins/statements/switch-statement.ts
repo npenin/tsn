@@ -11,7 +11,7 @@ import { Token } from '../../../parser/helpers/token.js';
 import type { StatementParserPlugin } from '../../../shared/statement-plugin.js';
 import type { BlockStatement, Statement, SwitchCase, SwitchStatement } from '../../../parser/statements/index.js';
 import type { ExpressionLite } from '../../../parser/expressions/expression.js';
-import type { Located } from '../../../shared/extensions.js';
+import type { Located, MaybeLocated } from '../../../shared/extensions.js';
 
 const switchToken = new Token('switch');
 const caseToken = new Token('case');
@@ -57,7 +57,7 @@ export class SwitchStatementPlugin implements StatementParserPlugin<SwitchStatem
         if (!source.read('{'))
             return context.reportRecoverableError(`Expected '{'`, source.getPosition());
 
-        const cases: (Partial<Located> & SwitchCase)[] = [];
+        const cases: (MaybeLocated & SwitchCase)[] = [];
         let defaultCase: Statement[] | undefined;
 
         source.skipWhitespaceAndComments();

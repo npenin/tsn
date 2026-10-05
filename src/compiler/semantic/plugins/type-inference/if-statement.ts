@@ -87,7 +87,7 @@ export class TypeInferenceIfStatementWalkerPlugin
  *  never the reverse. ADAPT: assumes statementKind values 'return'/'throw'/
  *  'continue'/'break'/'block'/'if', and a Block's statements live in
  *  `.statements` — adjust to your actual Statement AST. */
-function blockAlwaysTerminates(stmt: Partial<Located> & Statement): boolean
+function blockAlwaysTerminates(stmt: Statement): boolean
 {
     const s = stmt as any;
     switch (s.statementKind)

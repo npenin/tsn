@@ -2,7 +2,7 @@
  * Semantic analysis module exports.
  */
 
-export * from './import-resolver.js';
+export * from './plugins/resolve-import/root.js';
 export * from './ownership.js';
 export * from './plugins/type-inference.js';
 export * from '../llvm/plugins/string-usage.js';

@@ -88,7 +88,7 @@ import { TypeGenericPlugin } from '../parser/plugins/type/generic-plugin.js';
 import { TypeNewObjectPlugin } from '../parser/plugins/type/json-plugin.js';
 import { operatorPlugin } from '../shared/operator-registry.js';
 import { ExpressionType, MemberExpression, TernaryExpression, UnaryExpression, type ExpressionLite, type TypedExpression } from '../parser/expressions/index.js';
-import type { Located } from '../shared/extensions.js';
+import type { Located, MaybeLocated } from '../shared/extensions.js';
 import { anyType, booleanType, BuiltInTypes, MandatoryType, neverType, nullType, numberType, stringType, undefinedType, unknownType, voidType, type DelimitedOperator, type Operator, type Type, type UnionType } from '../compiler/semantic/plugins/type-inference/_types.js';
 import { typesEqual } from '../compiler/semantic/plugins/type-inference/_type-match.js';
 import { LambdaPlugin } from '../compiler/plugins/ecmascript/lambda.js';
@@ -104,6 +104,8 @@ import { RegexPlugin } from '../parser/plugins/regex-plugin.js'
 import { callOperator, optionalCallOperator } from '../parser/plugins/call-plugin.js';
 import { genericCallOperator } from '../parser/plugins/call-plugin.js';
 import { DelimitedPlugin } from '../parser/plugins/delimited-plugin.js';
+import { DynamicImportPlugin } from '../parser/plugins/dynamic-import-plugin.js';
+import { SpreadWalkerPlugin } from '../compiler/semantic/plugins/expressions/spread-walker-plugin.js';
 
 /**
  * TypeScript extension - TypeScript/ECMAScript language features.
@@ -128,6 +130,7 @@ export const TypeScriptExtension: Extension<any> = {
         new DoubleQuotedTypeDefinitionStringPlugin(),
         new SingleQuotedTypeDefinitionStringPlugin(),
         new BacktickTypeDefinitionStringPlugin(),
+        new SpreadWalkerPlugin(),
         new RegexPlugin(),
         operatorPlugin(...stringOperators),
         operatorPlugin(...booleanOperators),
@@ -136,6 +139,7 @@ export const TypeScriptExtension: Extension<any> = {
         // new IndexerPlugin(),
         // new CallPlugin(),
         new DelimitedPlugin(),
+        new DynamicImportPlugin<any>(),
         new TernaryPlugin(),
         new NewPlugin(),
         new LambdaPlugin(),
@@ -159,7 +163,7 @@ export const TypeScriptExtension: Extension<any> = {
             type: 'delimited',
             associativity: 'left',
             parsingModes: ['expressions', 'type'],
-            precedence: 5,
+            precedence: 100,
             kind: 'function',
             typeParams: [
                 { kind: 'typeParam', name: 'TIn' },
@@ -195,7 +199,7 @@ export const TypeScriptExtension: Extension<any> = {
                 if (leftType.kind === 'object')
                     return leftType.properties.get(rightKey!)?.type;
             }
-        } as DelimitedOperator<any, Partial<Located> & TypedExpression<any>>, {
+        } as DelimitedOperator<any, MaybeLocated & TypedExpression<any>>, {
             operator: 'as',
             type: 'infix',
             associativity: 'left',
@@ -392,7 +396,7 @@ export const TypeScriptExtension: Extension<any> = {
                 kind: 'infer',
                 name: 'TOut',
             }
-        } as Operator<any, Partial<Located> & Type<any>>,
+        } as Operator<any, MaybeLocated & Type<any>>,
             {
                 operator: '??',
                 type: 'infix',
@@ -689,7 +693,7 @@ export const TypeScriptExtension: Extension<any> = {
                         falseType: falseCase
                     } as Type<any>
                 }
-            } as DelimitedOperator<any, Partial<Located> & Type<any>>,
+            } as DelimitedOperator<any, MaybeLocated & Type<any>>,
         ),
         // new AsOperatorPlugin(),
         // new SatisfiesOperatorPlugin(),

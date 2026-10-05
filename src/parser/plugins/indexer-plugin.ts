@@ -26,7 +26,7 @@ export class IndexerPlugin<TType> implements PostfixPlugin<ExpressionLite, TType
     {
         openBracket.registerKeyword(parser);
         closeBracket.registerKeyword(parser);
-        parser.registerDelimiterPair(openBracket.value, closeBracket.value);
+        parser.registerDelimiterPair(openBracket.value, closeBracket.value, false);
     }
 
     can_parse(source: StringCursor, context: ParseContext, parser: Parser<TType>, previous?: ExpressionLite): boolean

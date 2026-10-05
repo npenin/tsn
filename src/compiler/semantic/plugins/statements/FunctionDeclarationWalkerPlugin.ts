@@ -14,6 +14,8 @@ export class FunctionDeclarationWalkerPlugin
 
     walk(statement: FunctionDeclaration<any>, context: PipelineContext<any>, composer: NoPhaseSupport<ExpressionLite | Statement>): PipelineRunResult
     {
-        return composer.walk(statement.body, context, composer);
+        if (statement.body)
+            return composer.walk(statement.body, context, composer);
+        return context;
     }
 }

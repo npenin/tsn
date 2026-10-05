@@ -8,8 +8,8 @@ import type { ExpressionLite } from '../../../../parser/expressions/expression.j
 import { Compiler } from '../../../compiler.js';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { CompiledModuleInfo, ImportResolverContext } from '../../import-resolver.js';
-import { ImportResolverAnalyzer, resolveImportPath } from '../../import-resolver.js';
+import type { CompiledModuleInfo, ImportResolverContext } from '../resolve-import/root.js';
+import { ImportResolverAnalyzer, resolveImportPath } from '../resolve-import/root.js';
 
 export class TypeInferenceImportStatementPlugin
     extends extendWalker<'inferType', TypeInferenceContext<Type<any>>, LocatedASTNode, Located & ImportDeclaration, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, TypeInferenceAnalyzer<any>>('inferType', function (expression: LocatedASTNode): expression is Located & ImportDeclaration

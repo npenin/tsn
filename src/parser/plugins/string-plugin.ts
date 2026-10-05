@@ -11,8 +11,8 @@ import type { Located } from '../../shared/extensions.js';
 import type { Parser, StringCursor } from '../parser.js';
 import type { ParseContext } from '../../pipeline/index.js';
 import { stringType, type LiteralType } from '../../compiler/semantic/plugins/type-inference/_types.js';
-import { parser } from '@akala/core';
 import type { ExpressionLite } from '../expressions/expression.js';
+import { TaggedTemplateExpression } from '../expressions/tagged-template-expression.js';
 
 const singleQuote = new Token("'");
 const doubleQuote = new Token('"');
@@ -34,11 +34,24 @@ export class DoubleQuotedStringPlugin extends BlockExpressionPlugin<Located & Co
     }
 }
 
-export class BacktickStringPlugin extends BlockExpressionPlugin<Located & ConstantExpression<string>> implements ParserPlugin
+export class BacktickStringPlugin extends BlockExpressionPlugin<Located & (ConstantExpression<string> | TaggedTemplateExpression), string, ExpressionLite> implements ParserPlugin
 {
+    readonly isPostfix = true;
+
     constructor()
     {
         super(backtick, backtick, { contextMode: 'expressions', readMode: 'templated-string' }, '\\');
+    }
+
+    parse(source: StringCursor, context: ParseContext, parser: Parser<any>, previous?: ExpressionLite)
+    {
+        const parsed = super.parse(source, context, parser, previous);
+        if (!parsed.success || !parsed.output || !previous)
+            return parsed;
+
+        return context.pass(Object.assign(new TaggedTemplateExpression(previous, parsed.output), {
+            loc: { start: previous.loc?.start ?? parsed.output.loc?.start!, end: parsed.output.loc?.end ?? source.getPosition() }
+        }));
     }
 }
 
@@ -142,7 +155,7 @@ export class DoubleQuotedTypeDefinitionStringPlugin extends BlockExpressionPlugi
     }
 }
 
-export class BacktickTypeDefinitionStringPlugin extends BlockExpressionPlugin<Located & LiteralType<any>> implements ParserPlugin<Located & LiteralType<any>>
+export class BacktickTypeDefinitionStringPlugin extends BlockExpressionPlugin<Located & LiteralType<any>, any, ExpressionLite> implements ParserPlugin<Located & LiteralType<any>>
 {
     constructor()
     {

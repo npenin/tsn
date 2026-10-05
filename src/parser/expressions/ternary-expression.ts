@@ -17,7 +17,7 @@ export class TernaryExpression<T extends ExpressionLite = StrictExpressions> ext
     /**
      * The condition expression that determines which branch to take.
      */
-    public readonly first: T;
+    public first: T;
 
     /**
      * The ternary operator (always '?' in valid expressions).
@@ -27,12 +27,12 @@ export class TernaryExpression<T extends ExpressionLite = StrictExpressions> ext
     /**
      * The expression to evaluate if the condition is truthy.
      */
-    public readonly second: T;
+    public second: T;
 
     /**
      * The expression to evaluate if the condition is falsy.
      */
-    public readonly third: T;
+    public third: T;
 
     /**
      * Creates a new TernaryExpression instance.

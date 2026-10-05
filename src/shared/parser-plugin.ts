@@ -3,7 +3,7 @@ import type { ExpressionLite } from "../parser/expressions/expression.js";
 import type { Parser, StringCursor } from "../parser/parser.js";
 import type { Statement } from "../parser/statements/index.js";
 import type { IsSupported, ParseContext, PhaseSupport, PipelineRunResult, SupportedWalk } from "../pipeline/types.js";
-import type { ASTNode, Located, LocatedASTNode } from "./extensions.js";
+import type { ASTNode, Located, LocatedASTNode, MaybeLocated } from "./extensions.js";
 import type { MatchingOperator } from "./operator-registry.js";
 
 export type WithSpan<T> = T & { span: { line: number, column: number } };
@@ -15,7 +15,7 @@ export type WithSpan<T> = T & { span: { line: number, column: number } };
  * The composer parameter carries the previous expression for postfix parsing.
  */
 export interface ParserPlugin<
-    TOutput extends Partial<Located> = LocatedASTNode,
+    TOutput extends MaybeLocated = LocatedASTNode,
     TType = string,
 >
     extends PhaseSupport<'parse',
@@ -28,6 +28,9 @@ export interface ParserPlugin<
         Parser<TType>>
 {
     initializeParser?(parser: Parser<TType>): void;
+
+    /** Higher values win when multiple parser plugins match; equal precedence remains ambiguous. */
+    precedence?: number;
 
     isPostfix?: boolean;
 
@@ -52,8 +55,9 @@ export interface PostfixPlugin<TExpression, TNative = string>
 
 export abstract class CachedParserPlugin<
     TCache,
-    TOutput extends Partial<Located> = LocatedASTNode,
+    TOutput extends MaybeLocated = LocatedASTNode,
     TNative = string,
+    TPrevious extends MaybeLocated = MaybeLocated
 >
     implements ParserPlugin<TOutput, TNative>
 {
@@ -74,8 +78,8 @@ export abstract class CachedParserPlugin<
         return this.cache.get(CachedParserPlugin.cacheKey(sourcePath, offset, mode))
     }
 
-    abstract can_parse(source: StringCursor, context: ParseContext, parser: Parser<TNative>, previous?: TOutput, minPrecedence?: number): boolean;
-    abstract parse(source: StringCursor, context: ParseContext, parser: Parser<TNative>, previous?: TOutput, minPrecedence?: number): PipelineRunResult<Located & TOutput>;
+    abstract can_parse(source: StringCursor, context: ParseContext, parser: Parser<TNative>, previous?: TPrevious, minPrecedence?: number): boolean;
+    abstract parse(source: StringCursor, context: ParseContext, parser: Parser<TNative>, previous?: TPrevious, minPrecedence?: number): PipelineRunResult<Located & TOutput>;
 
 }
 

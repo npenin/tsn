@@ -23,6 +23,7 @@ import { ExpressionType } from '../parser/expressions/expression-type.js';
 import type { AssignmentExpression } from '../parser/expressions/assignment-expression.js';
 import type { ExpressionLite } from '../parser/expressions/index.js';
 import { ConstantWalkerPlugin } from '../compiler/semantic/plugins/expressions/constant-walker-plugin.js';
+import { StatementDeclarationPlugin } from '../compiler/plugins/statements/statement-declaration.js';
 
 /**
  * Base extension - minimal core language features.
@@ -43,6 +44,7 @@ export const BaseExtension: Extension<any> = {
         new ParenthesisPlugin(),
 
         new ProgramWalkerPlugin(),
+        new StatementDeclarationPlugin(),
         new ExpressionStatementWalkerPlugin(),
         new StringLiteralWalkerPlugin(),
         new IdentifierWalkerPlugin(),

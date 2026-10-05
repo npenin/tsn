@@ -1,6 +1,7 @@
 import { describeMultipleMatches } from "../shared/parser-plugin.js";
 import type { Parser, StringCursor } from "../parser/parser.js";
 import type { ParseContext, PhaseName, PhaseSupport, PipelineContext, PipelineRunResult } from "./types.js";
+import type { Located } from "../shared/extensions.js";
 
 export class PluginRegistry<TPhase extends PhaseName,
     TContext extends PipelineContext<TPhase> = PipelineContext<TPhase>,
@@ -26,6 +27,13 @@ export class PluginRegistry<TPhase extends PhaseName,
 
         if (matches.length > 1)
         {
+            const prioritizedMatches = matches as Array<typeof matches[number] & { precedence?: number }>;
+            const highestPrecedence = Math.max(...prioritizedMatches.map(match => match.precedence ?? 0));
+            const preferredMatches = prioritizedMatches.filter(match => (match.precedence ?? 0) === highestPrecedence);
+
+            if (preferredMatches.length === 1)
+                return context.pass(preferredMatches[0]!);
+
             if (matches.length > 2 ||
                 (`can_${this.phase}` in matches[0]! && `can_${this.phase}` in matches[1]!))
             {
@@ -54,7 +62,7 @@ ${'^'.padStart(position.column)}
 No plugin handled the input (${source.char}) at phase ${this.phase}`, position);
             }
             else
-                return context.reportUnrecoverableError(`No plugin handled the input (${typeof expression == 'object' && expression}) at phase ${this.phase}`);
+                return context.reportUnrecoverableError(`No plugin handled the input (${typeof expression == 'object' && expression}) at phase ${this.phase}`, expression && typeof expression == 'object' && 'loc' in expression ? (expression as Located).loc : undefined);
 
         return context.pass(matches[0]!);
     }

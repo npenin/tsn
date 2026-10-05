@@ -19,7 +19,6 @@ import { augmentResults } from '../../pipeline/index.js';
 import type { TypeExpression } from '../types.js';
 import { FunctionDeclarationPlugin } from '../../compiler/plugins/statements/function-declaration.js';
 import { DelimitedPlugin } from './delimited-plugin.js';
-import { machine } from 'node:os';
 
 export const newToken = new Token('new');
 

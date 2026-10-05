@@ -10,7 +10,7 @@
 import { formatType } from "../../../compiler/semantic/plugins/type-inference/_type-match.js";
 import { ArrayClassType, type Type } from "../../../compiler/semantic/plugins/type-inference/_types.js";
 import type { ParseContext } from "../../../pipeline/types.js";
-import type { Located } from "../../../shared/extensions.js";
+import type { Located, MaybeLocated } from "../../../shared/extensions.js";
 import type { PostfixPlugin } from "../../../shared/parser-plugin.js";
 import type { ExpressionLite } from "../../expressions/expression.js";
 import { Token } from "../../helpers/token.js";
@@ -39,7 +39,7 @@ export class ArrayTypeDefinitionPlugin<NativeKind> implements PostfixPlugin<Type
         if (!previous)
             context.reportUnrecoverableError(`Array type requires a base type`);
 
-        const baseType = previous as unknown as Partial<Located> & (Type<NativeKind>);
+        const baseType = previous as MaybeLocated & (Type<NativeKind>);
         const start = source.getPosition();
 
         source.skipWhitespaceAndComments();

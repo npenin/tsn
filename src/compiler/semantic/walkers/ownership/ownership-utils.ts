@@ -42,7 +42,7 @@ export function checkMove<TType>(expression: ExpressionLite, context: ISemanticC
     }
 }
 
-export function checkBorrow<TType>(expression: Partial<Located> & (ExpressionLite), context: ISemanticContext<TType>): void
+export function checkBorrow<TType>(expression: (ExpressionLite), context: ISemanticContext<TType>): void
 {
     if (expression.type === ExpressionType.ParameterExpression)
     {

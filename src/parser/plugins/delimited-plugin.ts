@@ -45,6 +45,7 @@ export class DelimitedPlugin<TNative = string> extends CachedParserPlugin<Matchi
             operators: group.operators.filter(operator =>
                 operator.type === 'delimited'
                 && operator.precedence > minPrecedence
+                && (!operator.appliesTo || operator.appliesTo(previous))
                 && hasDelimitedEndAhead(
                     view,
                     operator.operator,
@@ -60,7 +61,7 @@ export class DelimitedPlugin<TNative = string> extends CachedParserPlugin<Matchi
             source.offset,
             context.currentMode,
             eligible);
-        return (this.getMatches!(context.sourceFileName, source.offset, context.currentMode)?.length ?? 0) > 0;
+        return (eligible.length ?? 0) > 0;
     }
 
     parse(
@@ -156,6 +157,7 @@ export class DelimitedPlugin<TNative = string> extends CachedParserPlugin<Matchi
 
         try
         {
+            const start = source.getPosition();
             const spread = parameter.rest && source.read('...');
 
             const result = parser.parseWithPostfix<ExpressionLite>(source, context, 1);

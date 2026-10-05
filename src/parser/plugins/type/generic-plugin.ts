@@ -12,7 +12,7 @@ import { formatType } from "../../../compiler/semantic/plugins/type-inference/_t
 import type { Type, TypeReference } from "../../../compiler/semantic/plugins/type-inference/_types.js";
 import { augmentResults } from "../../../pipeline/index.js";
 import type { ParseContext } from "../../../pipeline/types.js";
-import type { Located } from "../../../shared/extensions.js";
+import type { Located, MaybeLocated } from "../../../shared/extensions.js";
 import { type PostfixPlugin } from "../../../shared/parser-plugin.js";
 import { Token } from "../../helpers/token.js";
 import { type Parser, type StringCursor } from "../../parser.js";
@@ -20,7 +20,7 @@ import { type Parser, type StringCursor } from "../../parser.js";
 export const genericTypeStart = new Token('<');
 export const genericTypeEnd = new Token('>');
 
-export class TypeGenericPlugin<TNative> implements PostfixPlugin<Partial<Located> & Type<TNative>, TNative>
+export class TypeGenericPlugin<TNative> implements PostfixPlugin<MaybeLocated & Type<TNative>, TNative>
 {
     readonly isPostfix = true;
 

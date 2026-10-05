@@ -43,7 +43,7 @@ export class ImportDeclarationPlugin<TNative> implements StatementParserPlugin<L
 
     can_parse(source: StringCursor, context: ParseContext, parser: Parser<TNative>, previous?: ExpressionLite): boolean
     {
-        return (context.currentMode === 'declaration' || context.currentMode === 'statements')
+        return (context.currentMode === 'declaration')
             && importToken.can_parse(source, /\s/);
     }
 
@@ -160,7 +160,7 @@ export class ImportDeclarationPlugin<TNative> implements StatementParserPlugin<L
                     source.skipWhitespaceAndComments();
 
                     let alias: string | undefined;
-                    if (source.read(' as '))
+                    if (source.read('as'))
                     {
                         source.skipWhitespaceAndComments();
 
@@ -178,7 +178,9 @@ export class ImportDeclarationPlugin<TNative> implements StatementParserPlugin<L
                     {
                         source.offset++;
                         source.skipWhitespaceAndComments();
+                        continue;
                     }
+                    break;
                 }
 
                 if (!source.read('}'))

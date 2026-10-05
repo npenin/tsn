@@ -11,8 +11,8 @@ import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
 import { Compiler } from '../../../compiler.js';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { CompiledModuleInfo, ImportResolverContext } from '../../../semantic/import-resolver.js';
-import { ImportResolverAnalyzer, registerCompiledModule, resolveImportPath } from '../../../semantic/import-resolver.js';
+import type { CompiledModuleInfo, ImportResolverContext } from '../../../semantic/plugins/resolve-import/root.js';
+import { ImportResolverAnalyzer, registerCompiledModule, resolveImportPath } from '../../../semantic/plugins/resolve-import/root.js';
 import { asFailure } from '../../../../parser/parser.js';
 
 export class TypeInferenceImportStatementPlugin

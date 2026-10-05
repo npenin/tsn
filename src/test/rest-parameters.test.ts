@@ -3,13 +3,17 @@ import assert from 'node:assert/strict';
 
 import { Parser, StringCursor } from '../parser/parser.js';
 import { canParseDelimitedEnd, delimitedOperatorDelimiters, hasDelimitedEndAhead, parseDelimitedEnd } from '../parser/plugins/rest-parameters.js';
+import { DoubleQuotedStringPlugin } from '../parser/plugins/string-plugin.js';
+import { RegexPlugin } from '../parser/plugins/regex-plugin.js';
+import { DefaultPipelineContext } from '../pipeline/context.js';
+import type { ParseContext } from '../pipeline/types.js';
 
 function parserWithDelimiters(endOfStatement: RegExp = /[;\n]/g): Parser
 {
     const parser = new Parser({}, /[a-zA-Z_]\w*/g, endOfStatement);
-    parser.registerDelimiterPair('(', ')');
-    parser.registerDelimiterPair('[', ']');
-    parser.registerDelimiterPair('{', '}');
+    parser.registerDelimiterPair('(', ')', false);
+    parser.registerDelimiterPair('[', ']', false);
+    parser.registerDelimiterPair('{', '}', false);
     return parser;
 }
 
@@ -57,6 +61,35 @@ describe('Delimited operator lookahead', () =>
     {
         assert.equal(probe('({ value: 1 })', '(,)', 1), true);
         assert.equal(probe('([a, { b: 2 }])', '(,)', 1), true);
+    });
+
+    it('ignores quote delimiters inside regex literals', () =>
+    {
+        const parser = parserWithDelimiters();
+        parser.registerPlugin(new DoubleQuotedStringPlugin());
+        parser.registerPlugin(new RegexPlugin());
+
+        assert.equal(hasDelimitedEndAhead(new StringCursor('(/"/g)'), '(,)', 1, [], parser), true);
+        assert.equal(hasDelimitedEndAhead(new StringCursor('(/\\//g)'), '(,)', 1, [], parser), true);
+        assert.equal(hasDelimitedEndAhead(new StringCursor('(/[)/g)'), '(,)', 1, [], parser), true);
+        assert.equal(hasDelimitedEndAhead(new StringCursor('(/[/)]/g)'), '(,)', 1, [], parser), true);
+        assert.equal(hasDelimitedEndAhead(new StringCursor('(/[)]/g'), '(,)', 1, [], parser), false);
+    });
+
+    it('parses regex literals with slash characters in a character class', () =>
+    {
+        const parser = parserWithDelimiters();
+        const plugin = new RegexPlugin();
+        parser.registerPlugin(plugin);
+        const context = Object.assign(new DefaultPipelineContext('parse'), { currentMode: 'expressions' }) as ParseContext;
+
+        for (const source of ['/[/]/g', '/[/)]/g', '/[\\/]/g'])
+        {
+            const result = parser.parseWith(plugin, new StringCursor(source), context);
+            assert.equal(result.success, true);
+            assert.equal(result.output?.value.source, source.slice(1, source.lastIndexOf('/')));
+            assert.equal(result.output?.value.flags, 'g');
+        }
     });
 
     it('stops at a statement terminator only at the outermost level', () =>

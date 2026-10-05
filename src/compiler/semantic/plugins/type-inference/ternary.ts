@@ -34,7 +34,10 @@ export class TypeInferenceTernaryExpressionWalkerPlugin
                 applyFacts(context, expression.second as LocatedASTNode, facts, 'whenTrue');
             try
             {
-                augmentResults(context, walker.inferType(expression.second as ExpressionLite as LocatedASTNode, context, walker));
+                const second = walker.inferType(expression.second as ExpressionLite as LocatedASTNode, context, walker);
+                augmentResults(context, second);
+                if (second.output)
+                    expression.second = second.output as any;
             }
             finally
             {
@@ -45,7 +48,10 @@ export class TypeInferenceTernaryExpressionWalkerPlugin
                 applyFacts(context, expression.third as LocatedASTNode, facts, 'whenFalse');
             try
             {
-                augmentResults(context, walker.inferType(expression.third as ExpressionLite as LocatedASTNode, context, walker));
+                const third = walker.inferType(expression.third as ExpressionLite as LocatedASTNode, context, walker);
+                augmentResults(context, third);
+                if (third.output)
+                    expression.third = third.output as any;
             }
             finally
             {

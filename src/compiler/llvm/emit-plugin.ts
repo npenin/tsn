@@ -38,8 +38,8 @@ export abstract class EmitPlugin<
 >
     implements IEmitPlugin<TOutput, TInput, TContext, TRoot>
 {
-    abstract can_emit(node: LocatedASTNode, context: TContext, root: TRoot, previous?: Partial<Located> & ExpressionLite | undefined): boolean;
-    abstract emit(node: Partial<Located> & TInput, context: TContext, root: TRoot, previous?: Partial<Located> & ExpressionLite | undefined): PipelineRunResult<TOutput>;
+    abstract can_emit(node: LocatedASTNode, context: TContext, root: TRoot, previous?: ExpressionLite | undefined): boolean;
+    abstract emit(node: TInput, context: TContext, root: TRoot, previous?: ExpressionLite | undefined): PipelineRunResult<TOutput>;
     // can_walk(node: LocatedASTNode, context: PipelineContext<any>, root: ASTNoPhaseSupport, previous?: Located & (ExpressionLite) | undefined): boolean
     // {
     //     if (context.currentPhase === 'emit')

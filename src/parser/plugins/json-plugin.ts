@@ -15,7 +15,7 @@ import { NewExpression } from '../expressions/new-expression.js';
 import { MemberExpression } from '../expressions/member-expression.js';
 import { ExpressionType } from '../expressions/expression-type.js';
 import type { ParseContext, PipelineRunResult } from '../../pipeline/types.js';
-import type { Located } from '../../shared/extensions.js';
+import type { Located, MaybeLocated } from '../../shared/extensions.js';
 import { FunctionDeclarationPlugin } from '../../compiler/plugins/statements/function-declaration.js';
 import { augmentResults } from '../../pipeline/runner.js';
 import type { BlockStatement, ClassMethod, FunctionDeclaration, FunctionSignature } from '../statements/index.js';
@@ -52,7 +52,7 @@ export class NewArrayPlugin<TNative = string> implements ParserPlugin<Located & 
     {
         newArrayStartToken.registerKeyword(parser);
         newArrayEndToken.registerKeyword(parser);
-        parser.registerDelimiterPair(newArrayStartToken.value, newArrayEndToken.value);
+        parser.registerDelimiterPair(newArrayStartToken.value, newArrayEndToken.value, false);
     }
 
     can_parse(source: StringCursor, context: ParseContext, parser: Parser<TNative>, previous?: ExpressionLite): boolean
@@ -75,10 +75,10 @@ export class NewArrayPlugin<TNative = string> implements ParserPlugin<Located & 
             else
             {
                 source.skipWhitespaceAndComments();
-                const obj = parser.parseWithPostfix<Partial<Located> & Type<TNative>>(source, context, 0);
+                const obj = parser.parseWithPostfix<MaybeLocated & Type<TNative>>(source, context, 0);
                 if (!obj.success)
                     return obj;
-                if (obj.output?.kind !== 'typeRef' || obj.output.base !== ArrayClassType)
+                if (obj.output?.kind !== 'tuple' && (obj.output?.kind !== 'typeRef' || obj.output.base !== ArrayClassType))
                     return context.reportRecoverableError('readonly can only be used with arrays');
 
                 return obj;
@@ -131,7 +131,10 @@ export class NewArrayPlugin<TNative = string> implements ParserPlugin<Located & 
         {
             return context.pass<Type<TNative>>({
                 kind: 'tuple',
-                elements: arrayMembers.map(m => ({ rest: (m.source as ExpressionLite).type === 'spread', type: m.source as unknown as Type<TNative> })),
+                elements: arrayMembers.map(m => ({
+                    rest: (m.source as ExpressionLite).type === 'spread',
+                    type: m.source as unknown as Type<TNative>
+                }))
             })
         }
     }
@@ -152,7 +155,7 @@ export class NewObjectPlugin<TNative = string> implements ParserPlugin<Located &
         newObjectStartToken.registerKeyword(parser);
         newObjectEndToken.registerKeyword(parser);
         colonToken.registerKeyword(parser);
-        parser.registerDelimiterPair(newObjectStartToken.value, newObjectEndToken.value);
+        parser.registerDelimiterPair(newObjectStartToken.value, newObjectEndToken.value, false);
     }
 
     can_parse(source: StringCursor, context: ParseContext, parser: Parser<TNative>, previous?: ExpressionLite, minPrecedence?: number): boolean

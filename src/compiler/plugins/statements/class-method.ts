@@ -16,6 +16,7 @@ import type { ParserPlugin } from '../../../shared/parser-plugin.js';
 import { FunctionDeclarationPlugin, type FunctionSignatureParseResult } from './function-declaration.js';
 import { BraceBlockStatementPlugin } from './block-statement.js';
 import { augmentResults } from '../../../pipeline/index.js';
+import type { ConstantExpression } from '../../../parser/expressions/index.js';
 
 export class ClassMethodPlugin<TNative = string> implements ParserPlugin<ClassMethod<TNative> | FunctionSignature<TNative>, TNative>
 {
@@ -41,10 +42,28 @@ export class ClassMethodPlugin<TNative = string> implements ParserPlugin<ClassMe
 
 
         // Try to read an identifier
-        const identifier = parser.readIdentifier(view);
+        let identifier = parser.readIdentifier(view);
         if (!identifier)
         {
-            return false;
+            if (view.read('['))
+            {
+                const ccontext = context.clone();
+                parser.enterMode('expressions', ccontext);
+                const exp = parser.parse(view, ccontext, parser);
+                parser.exitMode('expressions', ccontext);
+                // augmentResults(context, exp);
+                if (!exp.success)
+                    return false;
+                if (exp.output && 'type' in exp.output && exp.output.type === 'const')
+                    if (view.read(']'))
+                        identifier = (exp.output as ConstantExpression<string>).value;
+                    else
+                        return false;
+                else
+                    return false;
+            }
+            else
+                return false;
         }
         view.skipWhitespaceAndComments();
 
@@ -74,10 +93,28 @@ export class ClassMethodPlugin<TNative = string> implements ParserPlugin<ClassMe
         // Parse visibility and static modifiers
         const modifiers = parseModifiers(source, { visibility: true });
 
-        const name = parser.readIdentifier(source);
+        let name = parser.readIdentifier(source);
         if (!name)
         {
-            return context.reportRecoverableError(`Expected method name`, source.getPosition());
+            if (source.read('['))
+            {
+                parser.enterMode('expressions', context);
+                const exp = parser.parse(source, context, parser);
+                parser.exitMode('expressions', context);
+                // augmentResults(context, exp);
+                if (!exp.success)
+                    return exp;
+                if (exp.output && 'type' in exp.output && exp.output.type === 'const')
+                    if (source.read(']'))
+                        name = (exp.output as ConstantExpression<string>).value;
+                    else
+                        return context.reportRecoverableError(`Expected method name`, source.getPosition());
+                else
+                    return context.reportRecoverableError(`Expected method name`, source.getPosition());
+            }
+            else
+
+                return context.reportRecoverableError(`Expected method name`, source.getPosition());
         }
 
         source.skipWhitespaceAndComments();

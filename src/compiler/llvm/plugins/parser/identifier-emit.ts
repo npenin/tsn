@@ -6,7 +6,7 @@ import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 import type { Statement } from '../../../../parser/statements/index.js';
 import { type LLVMVariable } from '../../codeGenerator.js';
 import { i32Type, type LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.js';
-import type { Located, LocatedASTNode, PhaseSupport, PipelineContext } from '../../../../index.js';
+import type { Located, LocatedASTNode, MaybeLocated, PhaseSupport, PipelineContext } from '../../../../index.js';
 import type { TypeInference, TypeInferenceContext } from '../../../semantic/plugins/type-inference.js';
 import type { NativeType, Type } from '../../../semantic/plugins/type-inference/_types.js';
 
@@ -43,7 +43,7 @@ export class IdentifierEmitPlugin implements ILLVMEmitPlugin<Located & Parameter
         if (variable)
         {
             if (variable.type.kind !== 'native')
-                context.reportUnrecoverableError(`Variable ${String(variable.name)} is not native`, (variable.type as Partial<Located>).loc);
+                context.reportUnrecoverableError(`Variable ${String(variable.name)} is not native`, (variable.type as MaybeLocated).loc);
             context.setType(expression, variable.type);
             return context.pass((variable.type as NativeType<LLVMIRType>).native);
         }

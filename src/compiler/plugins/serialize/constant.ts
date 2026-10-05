@@ -5,7 +5,7 @@ import type { SerializePlugin } from "./_shared.js";
 
 
 export class NarrowKeyConstantPlugin
-    extends extendWalker<'serialize', PipelineContext<'serialize'>, LocatedASTNode, ConstantExpression<any>, string[], string[], Partial<Located> & ExpressionLite, SerializePlugin<LocatedASTNode>>(
+    extends extendWalker<'serialize', PipelineContext<'serialize'>, LocatedASTNode, ConstantExpression<any>, string[], string[], ExpressionLite, SerializePlugin<LocatedASTNode>>(
         'serialize',
         (expr): expr is ConstantExpression<any> => 'type' in expr && expr.type === ExpressionType.ConstantExpression,
         (expr, context, composer) =>

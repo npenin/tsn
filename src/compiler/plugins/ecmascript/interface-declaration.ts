@@ -7,7 +7,7 @@ import { Token } from '../../../parser/helpers/token.js';
 import type { StatementParserPlugin } from '../../../shared/statement-plugin.js';
 import type { ClassAccessor, FunctionDeclaration, FunctionSignature, InterfaceDeclaration, MethodSignature, PropertyDeclaration, Statement } from '../../../parser/statements/index.js';
 import type { ParseContext, PipelineRunResult } from '../../../pipeline/types.js';
-import type { Located } from '../../../shared/extensions.js';
+import type { Located, MaybeLocated } from '../../../shared/extensions.js';
 import { augmentResults } from '../../../pipeline/runner.js';
 import type { GenericDeclarationType, Type, TypeParam, TypeReference } from '../../semantic/plugins/type-inference/_types.js';
 import { FunctionDeclarationPlugin } from '../statements/function-declaration.js';
@@ -28,7 +28,7 @@ export class InterfaceDeclarationPlugin<TNative> implements StatementParserPlugi
         return (context.currentMode === 'declaration' || context.currentMode === 'exports') && interfaceToken.can_parse(source);
     }
 
-    public static readNamedType<TNative>(source: StringCursor, context: ParseContext, parser: Parser<TNative>): PipelineRunResult<GenericDeclarationType<TNative> | TypeReference<TNative>>
+    private static readNamedType<TNative>(source: StringCursor, context: ParseContext, parser: Parser<TNative>): PipelineRunResult<GenericDeclarationType<TNative> | TypeReference<TNative>>
     {
         const name = parser.readIdentifier(source);
         if (!name)
@@ -185,13 +185,13 @@ export class InterfaceDeclarationPlugin<TNative> implements StatementParserPlugi
             // Parse colon
             if (!source.read(':'))
             {
-                let type: Type<TNative> & Partial<Located> = { kind: 'typeRef', name: memberName };
+                let type: Type<TNative> & MaybeLocated = { kind: 'typeRef', name: memberName };
                 if (!accessor)
                 {
                     parser.enterMode('type-definition', context);
                     try
                     {
-                        const typeResult = parser.parsePostFix<Partial<Located> & Type<TNative>>(source, context, 1, type)
+                        const typeResult = parser.parsePostFix<MaybeLocated & Type<TNative>>(source, context, 1, type)
                         if (typeResult.success)
                             type = typeResult.output!;
                     }
@@ -269,6 +269,9 @@ export class InterfaceDeclarationPlugin<TNative> implements StatementParserPlugi
             });
 
             // Expect semicolon or comma
+            if (source.read(','))
+                continue;
+
             parser.tryReadEndOfStatement(source)
             // return context;
         }

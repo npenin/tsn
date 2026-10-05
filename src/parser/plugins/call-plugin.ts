@@ -7,7 +7,7 @@
 import type { ExpressionLite, StrictExpressions, TypedExpression } from '../expressions/expression.js';
 import { CallExpression } from '../expressions/call-expression.js';
 import type { MemberExpression } from '../expressions/member-expression.js';
-import type { Located } from '../../shared/extensions.js';
+import type { Located, MaybeLocated } from '../../shared/extensions.js';
 import { anyType, unknownType, type Operator } from '../../compiler/semantic/plugins/type-inference/_types.js';
 import type { ParameterExpression } from '../expressions/index.js';
 
@@ -29,9 +29,13 @@ export const callOperator: Operator<any> = {
         optional: false,
         rest: true,
     }],
+    appliesTo(previous: ExpressionLite)
+    {
+        return previous.type !== 'const';
+    },
     combine(source, args)
     {
-        const previous = source as unknown as Partial<Located> & ExpressionLite;
+        const previous = source as unknown as ExpressionLite;
 
         if (previous.type == 'member')
             return Object.assign(new CallExpression<any, any>(
@@ -39,7 +43,7 @@ export const callOperator: Operator<any> = {
                 (previous as MemberExpression<any, any, any>).member,
                 args as unknown as StrictExpressions[],
                 false
-            ), { loc: { start: ((previous as MemberExpression<any, any, any>).member as Partial<Located>).loc?.start, end: (args as any)[(args as any).length - 1]?.loc?.end } }) as any;
+            ), { loc: { start: ((previous as MemberExpression<any, any, any>).member as MaybeLocated).loc?.start, end: (args as any)[(args as any).length - 1]?.loc?.end } }) as any;
         return Object.assign(new CallExpression<any, any>(
             null as any,
             previous as TypedExpression<any>,
@@ -69,7 +73,7 @@ export const optionalCallOperator: Operator<any> = {
     }],
     combine(source, args)
     {
-        const previous = source as unknown as Partial<Located> & ExpressionLite;
+        const previous = source as unknown as MaybeLocated & ExpressionLite;
 
         if (previous.type == 'member')
             return Object.assign(new CallExpression<any, any>(
@@ -77,7 +81,7 @@ export const optionalCallOperator: Operator<any> = {
                 (previous as MemberExpression<any, any, any>).member,
                 args as unknown as StrictExpressions[],
                 true
-            ), { loc: { start: ((previous as MemberExpression<any, any, any>).member as Partial<Located>).loc?.start, end: (args as any)[(args as any).length - 1]?.loc?.end } }) as any;
+            ), { loc: { start: ((previous as MemberExpression<any, any, any>).member as MaybeLocated).loc?.start, end: (args as any)[(args as any).length - 1]?.loc?.end } }) as any;
         return Object.assign(new CallExpression<any, any>(
             null as any,
             previous as TypedExpression<any>,
@@ -114,7 +118,7 @@ export const genericCallOperator: Operator<any> = {
     }],
     combine(source, types, args)
     {
-        const previous = source as unknown as Partial<Located> & ExpressionLite;
+        const previous = source as unknown as MaybeLocated & ExpressionLite;
 
         if (previous.type == 'member')
             return Object.assign(new CallExpression<any, any>(
@@ -122,7 +126,7 @@ export const genericCallOperator: Operator<any> = {
                 (previous as MemberExpression<any, any, any>).member,
                 args as unknown as StrictExpressions[],
                 false
-            ), { loc: { start: ((previous as MemberExpression<any, any, any>).member as Partial<Located>).loc?.start, end: (args as any)[(args as any).length - 1]?.loc?.end } }) as any;
+            ), { loc: { start: ((previous as MemberExpression<any, any, any>).member as MaybeLocated).loc?.start, end: (args as any)[(args as any).length - 1]?.loc?.end } }) as any;
         return Object.assign(new CallExpression<any, any>(
             null as any,
             previous as TypedExpression<any>,

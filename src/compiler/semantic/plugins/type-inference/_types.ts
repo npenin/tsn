@@ -1,7 +1,7 @@
 import { i32Type, u32Type, u8Type, type LLVMIRType } from "../../../../llvm-adapter/llvm-ir-ast.js";
 import type { ExpressionLite } from "../../../../parser/expressions/index.js";
 import type { VariableDeclarationTarget } from "../../../../parser/statements/index.js";
-import type { Located } from "../../../../shared/extensions.js";
+import type { Located, MaybeLocated } from "../../../../shared/extensions.js";
 import type { TypeInferenceContext } from "../type-inference.js";
 import type { NarrowingFact } from "./_narrowing.js";
 
@@ -72,7 +72,7 @@ export function isType(t: unknown): t is Type<any>
     return typeof t === 'object' && !!t && 'kind' in t && typeof t.kind === 'string';
 }
 
-export type BaseOperator<TNativeKind, TCombine extends Partial<Located>> = {
+export type BaseOperator<TNativeKind, TCombine extends MaybeLocated> = {
     operator: string,
     replace?(context: TypeInferenceContext<Type<TNativeKind>>, ...args: ExpressionLite[]): ExpressionLite,
     combine?<T extends TCombine>(...args: T[]): T,
@@ -80,6 +80,7 @@ export type BaseOperator<TNativeKind, TCombine extends Partial<Located>> = {
     parsingModes: string[],
     follow?: RegExp,
     assignable?: boolean,
+    appliesTo?(previous: MaybeLocated): boolean,
     // Shared across EVERY operator kind — infix, prefix, etc. Takes the
     // operand type(s) (already-widened value types, or a NarrowType if the
     // caller wants this operator to see an existing narrowing — see boolean.ts's
@@ -92,34 +93,34 @@ export type BaseOperator<TNativeKind, TCombine extends Partial<Located>> = {
     ): Type<TNativeKind> | undefined,
 } & FunctionType<TNativeKind> & ExpressionLite;
 
-export type ImplicitOperator<TNativeKind, TCombine extends Partial<Located>> = BaseOperator<TNativeKind, TCombine> & {
+export type ImplicitOperator<TNativeKind, TCombine extends MaybeLocated> = BaseOperator<TNativeKind, TCombine> & {
     type: 'implicit'
 }
 
-export type ExplicitOperator<TNativeKind, TCombine extends Partial<Located>> = BaseOperator<TNativeKind, TCombine> & {
+export type ExplicitOperator<TNativeKind, TCombine extends MaybeLocated> = BaseOperator<TNativeKind, TCombine> & {
     type: 'explicit'
 }
-export type PrefixOperator<TNativeKind, TCombine extends Partial<Located>> = BaseOperator<TNativeKind, TCombine> & {
+export type PrefixOperator<TNativeKind, TCombine extends MaybeLocated> = BaseOperator<TNativeKind, TCombine> & {
     type: 'prefix',
     associativity: 'right',
 }
-export type TernaryOperator<TNativeKind, TCombine extends Partial<Located>> = BaseOperator<TNativeKind, TCombine> & {
+export type TernaryOperator<TNativeKind, TCombine extends MaybeLocated> = BaseOperator<TNativeKind, TCombine> & {
     type: 'ternary',
     associativity: Associativity,
 }
-export type DelimitedOperator<TNativeKind, TCombine extends Partial<Located>> = BaseOperator<TNativeKind, TCombine> & {
+export type DelimitedOperator<TNativeKind, TCombine extends MaybeLocated> = BaseOperator<TNativeKind, TCombine> & {
     type: 'delimited',
     associativity: 'left',
     combine<T extends TCombine>(...args: T[]): T,
 }
-export type SuffixOperator<TNativeKind, TCombine extends Partial<Located>> = BaseOperator<TNativeKind, TCombine> & {
+export type SuffixOperator<TNativeKind, TCombine extends MaybeLocated> = BaseOperator<TNativeKind, TCombine> & {
     type: 'suffix',
     associativity: 'left',
 }
 
 export type Associativity = 'left' | 'right';
 
-export type InfixOperator<TNativeKind, TCombine extends Partial<Located>> = BaseOperator<TNativeKind, TCombine> & {
+export type InfixOperator<TNativeKind, TCombine extends MaybeLocated> = BaseOperator<TNativeKind, TCombine> & {
     type: 'infix',
     commutative?: boolean,
     associative?: boolean,
@@ -138,7 +139,7 @@ export type InfixOperator<TNativeKind, TCombine extends Partial<Located>> = Base
     shortCircuit?: 'whenTrue' | 'whenFalse',
 }
 
-export type Operator<TNativeKind, TCombine extends Partial<Located> = ExpressionLite> =
+export type Operator<TNativeKind, TCombine extends MaybeLocated = ExpressionLite> =
     ImplicitOperator<TNativeKind, TCombine>
     | ExplicitOperator<TNativeKind, TCombine>
     | TernaryOperator<TNativeKind, TCombine>

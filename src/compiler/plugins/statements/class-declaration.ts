@@ -12,7 +12,7 @@ import type { StatementParserPlugin } from '../../../shared/statement-plugin.js'
 import type { ExpressionLite } from '../../../parser/expressions/expression.js';
 import type { ClassDeclaration, Statement } from '../../../parser/statements/index.js';
 import type { ClassProperty, ClassMethod, ClassAccessor } from '../../../parser/statements/class-member-types.js';
-import type { Located } from '../../../shared/extensions.js';
+import type { Located, MaybeLocated } from '../../../shared/extensions.js';
 import type { Type } from '../../semantic/plugins/type-inference/_types.js';
 import type { TypeExpression } from '../../../parser/types.js';
 
@@ -90,7 +90,7 @@ export class ClassDeclarationPlugin<TNative> implements StatementParserPlugin<Lo
         source.skipWhitespaceAndComments();
 
         parser.enterMode('type-definition', context);
-        const gen = parser.parsePostFix<Partial<Located> & Type<TNative>>(source, context, 1, { kind: 'typeRef', name: name });
+        const gen = parser.parsePostFix<MaybeLocated & Type<TNative>>(source, context, 1, { kind: 'typeRef', name: name });
         parser.exitMode('type-definition', context);
 
         const bases: ExpressionLite[] = [];

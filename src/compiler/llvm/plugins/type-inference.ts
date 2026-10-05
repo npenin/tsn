@@ -28,6 +28,7 @@ import { TypeInferenceImportStatementPlugin } from './type-inference/import.js';
 import type { CompilationOptions } from '../../types.js';
 import type { Type } from '../../semantic/plugins/type-inference/_types.js';
 import type { NarrowingFact } from '../../semantic/plugins/type-inference/_narrowing.js';
+import { TypeInferenceSpreadPlugin } from '../../semantic/plugins/type-inference/spread.js';
 
 // ============================================================================
 // Type Inference Analyzer

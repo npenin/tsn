@@ -35,7 +35,7 @@ export function initializeClassMemberTokens<TType>(parser: Parser<TType>): void
     ReadonlyToken.registerKeyword(parser, true);
     GetToken.registerKeyword(parser, true);
     SetToken.registerKeyword(parser, true);
-    ConstructorToken.registerKeyword(parser);
+    ConstructorToken.registerKeyword(parser, true);
     AbstractToken.registerKeyword(parser);
     AsyncToken.registerKeyword(parser, true);
     AwaitToken.registerKeyword(parser);

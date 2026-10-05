@@ -8,7 +8,7 @@ import { asExpression, asFailure, type Parser, type StringCursor } from '../../.
 import type { ParseContext } from '../../../pipeline/types.js';
 import { Token } from '../../../parser/helpers/token.js';
 import type { StatementParserPlugin } from '../../../shared/statement-plugin.js';
-import type { ExpressionStatement, Statement, VariableDeclaration, VariableDeclarationTarget } from '../../../parser/statements/index.js';
+import type { BlockStatement, ExpressionStatement, Statement, VariableDeclaration, VariableDeclarationTarget } from '../../../parser/statements/index.js';
 import type { TypeExpression } from '../../../parser/types.js';
 import type { ExpressionLite } from '../../../parser/expressions/expression.js';
 import { NewExpression } from '../../../parser/expressions/new-expression.js';
@@ -22,7 +22,7 @@ export const constToken = new Token('const');
 const assignToken = new Token('=');
 const exportToken = new Token('export');
 
-export class VariableDeclarationPlugin<TNative> implements StatementParserPlugin<VariableDeclaration<TNative>, TNative>
+export class VariableDeclarationPlugin<TNative> implements StatementParserPlugin<Statement, TNative>
 {
     readonly pluginTypes = ['parser'] as const;
 
@@ -198,17 +198,45 @@ export class VariableDeclarationPlugin<TNative> implements StatementParserPlugin
         //     initializer = initializerResult.output;
         // }
 
-        parser.enterMode('expressions', context);
-        const decl = VariableDeclarationPlugin.parse(source, context, parser);
-        parser.exitMode('expressions', context);
-        if (!decl.success)
-            return decl;
-        if (!decl.output)
-            return context.reportUnrecoverableError('No variable declaration could be parsed');
+        const declarations: (Located & VariableDeclaration<TNative>)[] = [];
+        let nextStart = start;
+        while (true)
+        {
+            parser.enterMode('expressions', context);
+            const decl = VariableDeclarationPlugin.parse(source, context, parser);
+            parser.exitMode('expressions', context);
+            if (!decl.success)
+                return decl;
+            if (!decl.output)
+                return context.reportUnrecoverableError('No variable declaration could be parsed');
 
-        source.skipWhitespaceAndComments();
-        parser.tryReadEndOfStatement(source)
-        // return context;
+            const declarationEnd = source.getPosition();
+            declarations.push({
+                statementKind: 'variable-declaration',
+                name: decl.output.name,
+                mutable,
+                optional: decl.output.optional,
+                exported: !!isExported,
+                declaredType: decl.output.declaredType,
+                initializer: decl.output.initializer,
+                loc: { start: nextStart, end: declarationEnd }
+            });
+
+            source.skipWhitespaceAndComments();
+            if (!source.read(','))
+                break;
+            source.skipWhitespaceAndComments();
+            nextStart = source.getPosition();
+        }
+
+        parser.tryReadEndOfStatement(source);
+        const declarationGroup = {
+            statementKind: 'block',
+            statements: declarations,
+            variableDeclarationGroup: true,
+            loc: { start, end: source.getPosition() }
+        } satisfies BlockStatement<Statement>;
+        const statement: Statement = declarations.length === 1 ? declarations[0]! : declarationGroup;
 
         // // Register the variable in the current scope immediately during parsing
         // // This allows identifier expressions to look up the variable
@@ -227,17 +255,6 @@ export class VariableDeclarationPlugin<TNative> implements StatementParserPlugin
         //     };
         //     currentScope.variables.set(name, varInfo);
         // }
-
-        const statement: Located & VariableDeclaration<TNative> = {
-            statementKind: 'variable-declaration',
-            name: decl.output!.name,
-            mutable,
-            optional: decl.output.optional,
-            exported: !!isExported,
-            declaredType: decl.output!.declaredType,
-            initializer: decl.output!.initializer,
-            loc: { start, end: source.getPosition() }
-        };
 
         return context.pass(statement);
     }

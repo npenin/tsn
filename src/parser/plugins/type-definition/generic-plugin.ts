@@ -14,7 +14,7 @@ import type { Type, TypeParam } from "../../../compiler/semantic/plugins/type-in
 import { i32Type, i8Type, type LLVMIRType } from "../../../llvm-adapter/llvm-ir-ast.js";
 import { augmentResults } from "../../../pipeline/index.js";
 import type { ParseContext, PipelineRunResult } from "../../../pipeline/types.js";
-import type { Located } from "../../../shared/extensions.js";
+import type { Located, MaybeLocated } from "../../../shared/extensions.js";
 import { type PostfixPlugin, type ParserPlugin } from "../../../shared/parser-plugin.js";
 import type { ExpressionLite } from "../../expressions/expression.js";
 import { Token } from "../../helpers/token.js";
@@ -26,7 +26,7 @@ import { commaToken } from "../json-plugin.js";
 const genericTypeStart = new Token('<');
 const genericTypeEnd = new Token('>');
 
-export class TypeDefinitionGenericPlugin<TNative> implements PostfixPlugin<Partial<Located> & Type<TNative>, TNative>
+export class TypeDefinitionGenericPlugin<TNative> implements PostfixPlugin<MaybeLocated & Type<TNative>, TNative>
 {
     readonly isPostfix = true;
 

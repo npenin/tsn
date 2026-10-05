@@ -1,7 +1,7 @@
 import { PluginRegistry } from '../pipeline/plugin-registry.js';
 import type { CompilationOptions } from '../compiler/types.js';
 import type { ParseContext, PhaseName, PhaseSupport, PipelineContext, PipelineRunResult } from '../pipeline/types.js';
-import type { Located, LocatedASTNode } from '../shared/extensions.js';
+import type { Located, LocatedASTNode, MaybeLocated } from '../shared/extensions.js';
 import { describeMultipleMatches, type ParserPlugin, type PostfixPlugin } from '../shared/parser-plugin.js';
 import type { ExpressionLite } from './expressions/expression.js';
 import type { ExpressionStatement, Program, Statement } from './statements/index.js';
@@ -56,7 +56,7 @@ function unwrapParsedNode<TExpression extends ExpressionLite, TStatement extends
     };
 }
 
-// export function asCompilerType<TType, TExpression extends ExpressionLite, TStatement extends Statement>(statement: ParsedNodeLike<TExpression, TStatement>, context: PipelineContext<PhaseName>): PipelineRunResult<Partial<Located> & (TypeExpression<TType>)>
+// export function asCompilerType<TType, TExpression extends ExpressionLite, TStatement extends Statement>(statement: ParsedNodeLike<TExpression, TStatement>, context: PipelineContext<PhaseName>): PipelineRunResult<MaybeLocated & (TypeExpression<TType>)>
 // {
 //     const expressionResult = asExpression<TExpression, TStatement>(statement, context);
 //     if (!expressionResult.success || !expressionResult.output)
@@ -67,11 +67,11 @@ function unwrapParsedNode<TExpression extends ExpressionLite, TStatement extends
 
 //     return expressionResult as unknown as PipelineRunResult<Located & TypeExpression<TType>>;
 // }
-export function asExpression<TExpression extends ExpressionLite, TStatement extends Statement>(statement: ParsedNodeLike<TExpression, TStatement>, context?: PipelineContext<PhaseName>): PipelineRunResult<Partial<Located> & TExpression>
+export function asExpression<TExpression extends ExpressionLite, TStatement extends Statement>(statement: ParsedNodeLike<TExpression, TStatement>, context?: PipelineContext<PhaseName>): PipelineRunResult<TExpression>
 {
     const unwrapped = unwrapParsedNode(statement);
     if (!unwrapped.success || !unwrapped.output)
-        return unwrapped as unknown as PipelineRunResult<Partial<Located> & TExpression>;
+        return unwrapped as PipelineRunResult<TExpression>;
 
     if ('statementKind' in unwrapped.output)
         return context?.reportUnrecoverableError('Statement is not an expression') ?? {
@@ -80,9 +80,9 @@ export function asExpression<TExpression extends ExpressionLite, TStatement exte
             }]
         };
 
-    return unwrapped as PipelineRunResult<Partial<Located> & TExpression>;
+    return unwrapped as PipelineRunResult<MaybeLocated & TExpression>;
 }
-export function asStatement<TExpression extends Partial<Located> & ExpressionLite, TStatement extends Partial<Located> & Statement>(statement: ParsedNodeLike<TExpression, TStatement>, context: PipelineContext<PhaseName>): PipelineRunResult<TStatement>
+export function asStatement<TExpression extends MaybeLocated & ExpressionLite, TStatement extends MaybeLocated & Statement>(statement: ParsedNodeLike<TExpression, TStatement>, context: PipelineContext<PhaseName>): PipelineRunResult<TStatement>
 {
     const unwrapped = unwrapParsedNode(statement);
     if (!unwrapped.success || !unwrapped.output)
@@ -105,6 +105,40 @@ export class StringCursor implements Cursor
     {
         return { line: this.getLineNo(), column: this.getColumn(), offset: this.offset, source: this.source };
     }
+
+    public isAt(position: string)
+    {
+        const anchors = position.split(':');
+        let file: string | undefined;
+        let line: number | undefined;
+        let column: number | undefined;
+        let offset = 0;
+        if (Number.isNaN(Number(anchors)))
+            file = anchors[offset++]!;
+        if (offset < anchors.length)
+            line = Number(anchors[offset++]);
+        if (offset < anchors.length)
+            column = Number(anchors[offset++]);
+
+        if (file && !this.source?.endsWith(file))
+            return false;
+        if (line === undefined)
+            return true;
+        const actualLine = this.getLineNo();
+
+        if (actualLine !== line)
+            return false;
+
+        if (column === undefined)
+            return true;
+
+        const actualColumn = this.getColumn();
+        if (actualColumn !== column)
+            return false;
+
+        return true;
+    }
+
     /**
      * Gets the length of the string being parsed.
      */
@@ -355,7 +389,7 @@ export class StringCursor implements Cursor
     }
 }
 
-export class Parser<TNative = string> extends PluginRegistry<'parse', ParseContext, StringCursor, Partial<Located>, Partial<Located>, Partial<Located>, Parser<TNative>>
+export class Parser<TNative = string> extends PluginRegistry<'parse', ParseContext, StringCursor, MaybeLocated, MaybeLocated, MaybeLocated, Parser<TNative>>
 {
     public createContext(_context: PipelineContext<'parse'>, _loader: ExtensionLoader<TNative>, options: CompilationOptions<TNative>): ParseContext
     {
@@ -419,21 +453,21 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
         return undefined;
     }
 
-    parseWithPostfix<T>(source: StringCursor, context: ParseContext, minPrecedence: number, previous?: Partial<Located> & T): PipelineRunResult<Partial<Located> & T>
+    parseWithPostfix<T>(source: StringCursor, context: ParseContext, minPrecedence: number, previous?: MaybeLocated & T): PipelineRunResult<MaybeLocated & T>
     {
         context.originalMode = undefined;
         // First, parse a prefix expression (atom or prefix operator)
         let result = this.parse(source, context, this, previous, minPrecedence);
         if (!result.success)
-            return result as unknown as PipelineRunResult<Partial<Located> & T>;
+            return result as unknown as PipelineRunResult<MaybeLocated & T>;
 
         if (result.output && 'type' in result.output && result.output.type === 'comment')
-            return result as unknown as PipelineRunResult<Partial<Located> & T>;
+            return result as unknown as PipelineRunResult<MaybeLocated & T>;
 
-        return this.parsePostFix(source, context, minPrecedence, result.output! as unknown as Partial<Located> & T);
+        return this.parsePostFix(source, context, minPrecedence, result.output! as unknown as MaybeLocated & T);
     }
 
-    canParseWith<TOutput extends Partial<Located>>(
+    canParseWith<TOutput extends MaybeLocated>(
         plugin: ParserPlugin<TOutput, TNative> | ParserPluginConstructor<ParserPlugin<TOutput, TNative>>,
         source: StringCursor,
         context: ParseContext,
@@ -454,7 +488,7 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
         return context.pass(registeredPlugin.can_parse(source, context, this, previous, minPrecedence) ? registeredPlugin as ParserPlugin<TOutput, TNative> : undefined);
     }
 
-    parseWith<TOutput extends Partial<Located>>(
+    parseWith<TOutput extends MaybeLocated>(
         plugin: ParserPlugin<TOutput, TNative> | ParserPluginConstructor<ParserPlugin<TOutput, TNative>>,
         source: StringCursor,
         context: ParseContext,
@@ -469,7 +503,7 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
         return registeredPlugin.output?.parse(source, context, this, previous, minPrecedence) as PipelineRunResult<TOutput>;
     }
 
-    parsePostFix<T extends Partial<Located>>(source: StringCursor, context: ParseContext, minPrecedence: number, left: T): PipelineRunResult<T>
+    parsePostFix<T extends MaybeLocated>(source: StringCursor, context: ParseContext, minPrecedence: number, left: T): PipelineRunResult<T>
     {
         // Then, parse infix operators with Pratt parsing
         while (!source.eof)
@@ -497,7 +531,7 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
         return result;
     }
 
-    parseType(source: StringCursor, context: ParseContext, minPrecedence: number = 0, previous?: Partial<Located> & Type<TNative>): PipelineRunResult<Partial<Located> & Type<TNative>>
+    parseType(source: StringCursor, context: ParseContext, minPrecedence: number = 0, previous?: MaybeLocated & Type<TNative>): PipelineRunResult<MaybeLocated & Type<TNative>>
     {
         this.enterMode('type', context);
         try
@@ -510,7 +544,7 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
         }
     }
 
-    public canHandle(source: StringCursor, context: ParseContext, mode?: string, previous?: Partial<Located> & (ExpressionLite), minPrecedence?: number): boolean
+    public canHandle(source: StringCursor, context: ParseContext, mode?: string, previous?: MaybeLocated & (ExpressionLite), minPrecedence?: number): boolean
     {
         const originalMode = context.currentMode;
         if (mode)
@@ -532,7 +566,20 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
         }
     }
 
-    parseProgram(source: StringCursor, context: ParseContext): PipelineRunResult<Partial<Located> & Program<Statement>>
+    public parseInMode<T extends MaybeLocated>(mode: string, source: StringCursor, context: ParseContext, previous?: T, minPrecedence?: number): PipelineRunResult<T>
+    {
+        try
+        {
+            this.enterMode(mode, context);
+            return this.parse<T>(source, context, this, previous, minPrecedence);
+        }
+        finally
+        {
+            this.exitMode(mode, context);
+        }
+    }
+
+    parseProgram(source: StringCursor, context: ParseContext): PipelineRunResult<MaybeLocated & Program<Statement>>
     {
         const statements: Statement[] = [];
         if (context instanceof DefaultPipelineContext && context.addDiag == DefaultPipelineContext.prototype.addDiag)
@@ -549,11 +596,14 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
             source.skipWhitespaceAndComments();
             if (source.eof) break;
 
-            const statement = this.parseStatement(source, context, 0);
+            const statement = this.parseInMode<Statement>('declaration', source, context, undefined, 0);
             augmentResults(context, statement);
             if (!statement.success)
                 return context;
-            statements.push(statement.output!);
+            if (statement.output!.statementKind === 'block' && 'variableDeclarationGroup' in statement.output! && statement.output!.variableDeclarationGroup)
+                statements.push(...(statement.output! as import('./statements/index.js').BlockStatement).statements);
+            else
+                statements.push(statement.output!);
 
             source.skipWhitespaceAndComments();
         }
@@ -562,20 +612,20 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
             statementKind: 'program',
             statements,
             loc: { start: { line: 0, column: 0, offset: 0 }, end: source.getPosition() }
-        } as Located & Program<Partial<Located> & Statement>;
+        } as Located & Program<MaybeLocated & Statement>;
 
         this.options.compiledModules!.get(context.sourceFileName!)!.output = { program: pgm, exports: {}, imports: {} };
         return context.pass(pgm);
     }
 
-    parseStatement(source: StringCursor, context: ParseContext, minPrecedence: number): PipelineRunResult<Partial<Located> & Statement>
+    parseStatement(source: StringCursor, context: ParseContext, minPrecedence: number): PipelineRunResult<MaybeLocated & Statement>
     {
         this.enterMode('statements', context);
 
         const result = this.parse(source, context, this, undefined, minPrecedence);
         if (!result.success)
-            return result as unknown as PipelineRunResult<Partial<Located> & Statement>;
-        const statementResult = asStatement<Partial<Located> & (ExpressionLite), Partial<Located> & Statement>(result.output!, context);
+            return result as unknown as PipelineRunResult<MaybeLocated & Statement>;
+        const statementResult = asStatement<MaybeLocated & (ExpressionLite), MaybeLocated & Statement>(result.output!, context);
         if (!statementResult.success || !statementResult.output)
             return statementResult// as unknown as PipelineRunResult<Located & Statement>;
 
@@ -626,13 +676,13 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
         return this.tryReadEndOfStatement(source, context);
     }
 
-    public registerPlugin(plugin: ParserPlugin<Partial<Located> & (ExpressionLite | Statement), TNative>): void
+    public registerPlugin(plugin: ParserPlugin<MaybeLocated & (ExpressionLite | Statement), TNative>): void
     {
         super.registerPlugin(plugin);
         plugin.initializeParser?.(this);
     }
 
-    public registerPlugins(plugins: Array<ParserPlugin<Partial<Located> & (ExpressionLite | Statement), TNative>>): void
+    public registerPlugins(plugins: Array<ParserPlugin<MaybeLocated & (ExpressionLite | Statement), TNative>>): void
     {
         for (const plugin of plugins)
         {
@@ -647,13 +697,13 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
 
     public readonly reservedKeywords: Set<string> = new Set();
     public readonly nonReservedKeywords: Set<string> = new Set();
-    public readonly delimiterPairs: Map<string, string> = new Map();
+    public readonly delimiterPairs: Map<string, { end: string, exclusive: boolean }> = new Map();
+    public readonly lexicalModes: RegExp[] = [];
 
-    public registerDelimiterPair(open: string, close: string): void
+    public registerDelimiterPair(open: string, close: string, exclusive: boolean): void
     {
-        this.delimiterPairs.set(open, close);
+        this.delimiterPairs.set(open, { end: close, exclusive });
     }
-
 
     private readonly modes: string[] = ['expressions'];
 
@@ -711,7 +761,7 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
     /**
      * Find an infix plugin that can parse at current position with sufficient precedence.
      */
-    private findPostfixPlugin(source: StringCursor, context: ParseContext, minPrecedence: number, previous: Partial<Located> | undefined): PipelineRunResult<PostfixPlugin<any, TNative> | undefined>
+    private findPostfixPlugin(source: StringCursor, context: ParseContext, minPrecedence: number, previous: MaybeLocated | undefined): PipelineRunResult<PostfixPlugin<any, TNative> | undefined>
     {
         const plugin: PostfixPlugin<any, TNative>[] = this.can_walk(source, context, this, previous as any, minPrecedence).filter(p => this.isPostfixPlugin(p));
 
@@ -758,7 +808,7 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
         return typeof plugin === 'object' && plugin !== null && (plugin.isPostfix ?? false);
     }
 
-    private parser(source: StringCursor, context: ParseContext, walker: Parser<TNative>, previous?: Partial<Located>, minPrecedence?: number)
+    private parser(source: StringCursor, context: ParseContext, walker: Parser<TNative>, previous?: MaybeLocated, minPrecedence?: number)
     {
         const plugin = this.walker(source, context, walker, previous, minPrecedence);
 
@@ -770,7 +820,7 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
 
         return plugin;
     }
-    public can_parse(source: StringCursor, context: ParseContext, walker: Parser<TNative>, previous?: Partial<Located>, minPrecedence?: number): boolean
+    public can_parse(source: StringCursor, context: ParseContext, walker: Parser<TNative>, previous?: MaybeLocated, minPrecedence?: number): boolean
     {
         return this.parser(source, context, walker, previous, minPrecedence)?.success ?? false;
     }
@@ -778,7 +828,7 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
     readonly phaseRoot = 'parse';
 
 
-    public parse<T extends Partial<Located> = LocatedASTNode>(source: StringCursor, context: ParseContext, walker: Parser<TNative>, previous?: Partial<Located>, minPrecedence?: number): PipelineRunResult<T>
+    public parse<T extends MaybeLocated = LocatedASTNode>(source: StringCursor, context: ParseContext, walker: Parser<TNative>, previous?: MaybeLocated, minPrecedence?: number): PipelineRunResult<T>
     {
         if (context.currentMode === 'program')
             return this.parseProgram(source, context) as unknown as PipelineRunResult<T>;

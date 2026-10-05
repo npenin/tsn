@@ -39,7 +39,7 @@ export class ExportDeclarationPlugin<TType> implements StatementParserPlugin<Exp
 
     can_parse(source: StringCursor, context: ParseContext, parser: Parser<TType>, previous?: Located & ExpressionLite): boolean
     {
-        return context.currentMode === 'statements' && exportToken.can_parse(source, /\s/);
+        return context.currentMode === 'declaration' && exportToken.can_parse(source, /\s/);
     }
 
     parse(source: StringCursor, context: ParseContext, parser: Parser<TType>)

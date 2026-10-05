@@ -10,7 +10,7 @@ import type { Program } from "../parser/statements/index.js";
 import type { PhaseName, PipelineRunResult } from "../pipeline/types.js";
 import type { ExtensionLoader } from "../shared/extension-loader.js";
 import type { OperatorRegistry } from "../shared/operator-registry.js";
-import type { CompiledModuleInfo } from "./semantic/import-resolver.js";
+import type { CompiledModuleInfo } from "./semantic/plugins/resolve-import/root.js";
 import type { Type } from "./semantic/plugins/type-inference/_types.js";
 
 

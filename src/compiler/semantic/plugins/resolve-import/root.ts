@@ -8,18 +8,20 @@
 import path from 'node:path';
 import fs, { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import type { FunctionDeclaration, Program } from '../../parser/statements/index.js';
-import type { ImportDeclaration, ImportSpecifier } from '../plugins/statements/import-declaration.js';
-import { isStandardLibrary, StandardLibraries } from '../llvm/plugins/stdlib-handler.js';
-import { augmentResults, DefaultPipelineContext, PhaseHolder, PipelineRunner, type PhaseName, type PipelineContext, type PipelineRunResult } from '../../pipeline/index.js';
-import type { Located, LocatedASTNode } from '../../shared/extensions.js';
-import type { ExtensionLoader } from '../../shared/extension-loader.js';
-import type { CompilationOptions } from '../types.js';
-import { llvmToType, type LLVMIRType } from '../../llvm-adapter/llvm-ir-ast.js';
-import type { FunctionType, Type } from './plugins/type-inference/_types.js';
-import type { TypeInferenceContext } from './index.js';
-import { StringCursor } from '../../parser/parser.js';
-import type { SourcePosition } from '../../parser/types.js';
+import type { FunctionDeclaration, Program } from '../../../../parser/statements/index.js';
+import type { ImportSpecifier } from '../../../plugins/statements/import-declaration.js';
+import { isStandardLibrary, StandardLibraries } from '../../../llvm/plugins/stdlib-handler.js';
+import { augmentResults, DefaultPipelineContext, PhaseHolder, PipelineRunner, type PhaseName, type PipelineContext, type PipelineRunResult, type PhaseSupport } from '../../../../pipeline/index.js';
+import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
+import type { ExtensionLoader } from '../../../../shared/extension-loader.js';
+import type { CompilationOptions } from '../../../types.js';
+import { llvmToType, type LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import type { FunctionType, Type } from '../type-inference/_types.js';
+import type { TypeInferenceContext } from '../../index.js';
+import { StringCursor } from '../../../../parser/parser.js';
+import type { SourcePosition } from '../../../../parser/types.js';
+import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
+import type { BinaryExpression } from '../../../../parser/expressions/index.js';
 
 /**
  * Info about a discovered import
@@ -36,6 +38,106 @@ export interface ImportInfo
     imports: ImportSpecifier[];
 
     position: SourcePosition;
+}
+
+interface ImportReference
+{
+    importPath: string;
+    imports: ImportSpecifier[];
+}
+
+function getImportReference(node: Record<string, any>): ImportReference | undefined
+{
+    if (node.statementKind === 'import-declaration' && typeof node.from === 'string')
+        return { importPath: node.from, imports: node.imports ?? [] };
+
+    if (node.kind === 'typeRef' && typeof node.modulePath === 'string' && typeof node.name === 'string')
+        return { importPath: node.modulePath, imports: [{ name: node.name, alias: undefined, typeOnly: true }] };
+
+    const moduleSpecifier = node.arguments?.[0];
+    if (node.type === ExpressionType.CallExpression
+        && node.method?.type === ExpressionType.ConstantExpression
+        && node.method.value === 'import'
+        && moduleSpecifier?.type === ExpressionType.ConstantExpression
+        && typeof moduleSpecifier.value === 'string')
+    {
+        return { importPath: moduleSpecifier.value, imports: [] };
+    }
+}
+
+function getImportReferences(node: Record<string, any>): ImportReference[]
+{
+    const references = [getImportReference(node)].filter((reference): reference is ImportReference => !!reference);
+    const types = [node.returnType, node.declaredType, node.type, ...(node.parameters ?? []).map((parameter: any) => parameter.type)];
+    if (node.type === 'function-declaration' || node.statementKind === 'class-method'
+        || node.statementKind === 'variable-declaration' || node.statementKind === 'type-alias-declaration'
+        || node.statementKind === 'class-property' || node.statementKind === 'class-accessor')
+    {
+        for (const type of types)
+        {
+            const reference = type && typeof type === 'object' ? getImportReference(type) : undefined;
+            if (reference)
+                references.push(reference);
+        }
+    }
+    return references;
+}
+
+function recordImport(context: ImportResolverContext<any>, importPath: string, imports: ImportSpecifier[], position?: SourcePosition): void
+{
+    const resolvedPath = resolveImportPath(importPath, context.baseDir ?? process.cwd());
+    const importInfo: ImportInfo = {
+        importPath,
+        resolvedPath,
+        imports,
+        position: position ?? { line: 0, column: 0, offset: 0 }
+    };
+    context.discoveredImports ??= [];
+    context.discoveredImports.push(importInfo);
+    context.options.compiledModules!.get(context.options.source!)!.output!.imports[importPath] = importInfo;
+}
+
+export class ImportResolverWalkPlugin implements PhaseSupport<'resolveImport', ImportResolverContext<any>, LocatedASTNode, LocatedASTNode, LocatedASTNode, LocatedASTNode>
+{
+    can_resolveImport(node: LocatedASTNode): node is LocatedASTNode
+    {
+        const candidate = node as Record<string, any>;
+        return getImportReferences(candidate).length > 0 || candidate.kind === 'typeRef';
+    }
+
+    resolveImport(node: LocatedASTNode, context: ImportResolverContext<any>, composer: any): PipelineRunResult<LocatedASTNode>
+    {
+        const candidate = node as Record<string, any>;
+        for (const reference of getImportReferences(candidate))
+            recordImport(context, reference.importPath, reference.imports, candidate.loc?.start);
+
+        if (candidate.type === ExpressionType.CallExpression)
+        {
+            for (const argument of candidate.arguments ?? [])
+                augmentResults(context, composer.walk(argument, context, composer));
+        }
+        else if (candidate.kind === 'typeRef')
+        {
+            for (const child of [candidate.base, ...(candidate.typeArgs ?? []), ...(candidate.typeParams ?? [])])
+                if (child && typeof child === 'object' && child.kind === 'typeRef')
+                    augmentResults(context, composer.walk(child, context, composer));
+        }
+        else if (candidate.type === 'function-declaration' || candidate.statementKind === 'class-method')
+        {
+            if (candidate.body)
+                augmentResults(context, composer.walk(candidate.body, context, composer));
+        }
+        else if (candidate.statementKind === 'variable-declaration' && candidate.initializer)
+        {
+            augmentResults(context, composer.walk(candidate.initializer, context, composer));
+        }
+        else if ((candidate.statementKind === 'class-property' || candidate.statementKind === 'class-accessor') && candidate.initializer)
+        {
+            augmentResults(context, composer.walk(candidate.initializer, context, composer));
+        }
+
+        return context;
+    }
 }
 
 export function resolveImportPath(importPath: string, baseDir: string): string
@@ -132,7 +234,7 @@ export interface ImportResolverContext<TNative> extends PipelineContext<'resolve
  * The actual file loading and compilation happens during the compilation phase.
  */
 export class ImportResolverAnalyzer
-    extends PhaseHolder<Type<LLVMIRType>, 'resolveImport', ImportResolverContext<Type<LLVMIRType>>, LocatedASTNode, Located & Program, LocatedASTNode>
+    extends PhaseHolder<LLVMIRType, 'resolveImport', ImportResolverContext<Type<LLVMIRType>>, LocatedASTNode, Located & Program, LocatedASTNode>
 // implements SemanticAnalyzer<TType, ImportResolverContext>
 {
     public readonly phaseRoot = 'resolveImport';
@@ -140,6 +242,22 @@ export class ImportResolverAnalyzer
     constructor()
     {
         super('resolveImport');
+    }
+
+    firstTimeInitialize(loader: ExtensionLoader<LLVMIRType>): void
+    {
+        super.firstTimeInitialize(loader);
+        this.pluginOverrideRegistry.registerPlugin({
+            can_resolveImport(node): node is BinaryExpression
+            {
+                return node && 'type' in node && node.type === 'binary' && (node as BinaryExpression<any>).operator === 'as';
+            },
+            resolveImport(node: BinaryExpression, context, composer)
+            {
+                return composer.resolveImport(node.left, context, composer);
+            }
+        });
+        this.pluginOverrideRegistry.registerPlugin(new ImportResolverWalkPlugin() as unknown as PhaseSupport<'resolveImport', ImportResolverContext<Type<LLVMIRType>>, LocatedASTNode, Located & Program, LocatedASTNode, LocatedASTNode>);
     }
 
     createContext(context: PipelineContext<any>, loader: ExtensionLoader<Type<LLVMIRType>>, options: CompilationOptions<Type<LLVMIRType>>): ImportResolverContext<Type<LLVMIRType>>
@@ -166,35 +284,9 @@ export class ImportResolverAnalyzer
             context.baseDir = context.options.source ? path.dirname(context.options.source) : process.cwd();
         }
 
-        // Find all import declarations
         for (const statement of node.statements)
         {
-            if (statement.statementKind === 'import-declaration')
-            {
-                const importDecl = statement as Located & (ImportDeclaration);
-                const resolvedPath = this.resolveImportPath(importDecl.from, context.baseDir);
-                // if (isStandardLibrary(resolvedPath))
-                // {
-                const importInfo = {
-                    importPath: importDecl.from,
-                    resolvedPath,
-                    imports: importDecl.imports,
-                    position: statement.loc!.start
-                };
-                context.discoveredImports.push(importInfo);
-
-                context.options.compiledModules!.get(context.options.source)!.output!.imports[importDecl.from] = importInfo;
-
-                // }
-                // else
-                //     context.discoveredImports.push({
-                //         importPath: importDecl.from,
-                //         resolvedPath,
-                //         imports: importDecl.imports 
-                //     });
-
-                // context.reportWarning(`Discovered import: ${importDecl.from} -> ${resolvedPath}`, importDecl.loc);
-            }
+            augmentResults(context, this.walk(statement, context, this));
         }
 
         const parseOptions = { ...context.options, phases: context.options.phases.slice(0, context.options.phases.indexOf(context.currentPhase) + 1) };
@@ -274,7 +366,7 @@ export class ImportResolverAnalyzer
         return importInfo.imports.length === 0 || importInfo.imports.some(specifier => !specifier.typeOnly);
     }
 
-    public static importModule<TNative>(absolutePath: string, options: CompilationOptions<TNative>): PipelineRunResult<CompiledModuleInfo<TNative>> 
+    public static importModule<TNative>(absolutePath: string, options: CompilationOptions<TNative>): PipelineRunResult<CompiledModuleInfo<TNative>>
     {
         const compiledModules = options.compiledModules!;
 

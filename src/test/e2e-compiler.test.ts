@@ -406,6 +406,30 @@ describe('End-to-End Compiler Tests', () =>
             assert.strictEqual(program.statements[0]!.statementKind, 'variable-declaration');
         });
 
+        it('should parse multiple variable declarations in one statement', () =>
+        {
+            const compiler = new Compiler({ target: CompilationTarget.LLVM_IR }, loader, loader.parser);
+            const cursor = new StringCursor('let x = 10, y: number = 20;');
+            const program = compiler.parser.parseProgram(cursor, createStatementParseContext());
+
+            assert.strictEqual(program.statements.length, 2);
+            assert.strictEqual((program.statements[0] as any).name, 'x');
+            assert.strictEqual((program.statements[1] as any).name, 'y');
+        });
+
+        it('should flatten multiple declarations inside a block', () =>
+        {
+            const compiler = new Compiler({ target: CompilationTarget.LLVM_IR }, loader, loader.parser);
+            const cursor = new StringCursor('{ let x = 10, y = 20; }');
+            const program = compiler.parser.parseProgram(cursor, createStatementParseContext());
+            const block = program.statements[0] as any;
+
+            assert.strictEqual(block.statementKind, 'block');
+            assert.strictEqual(block.statements.length, 2);
+            assert.strictEqual(block.statements[0].name, 'x');
+            assert.strictEqual(block.statements[1].name, 'y');
+        });
+
         it('should compile simple variable declaration and usage', () =>
         {
             const result = compileToLLVM('let x = 10; return x;');

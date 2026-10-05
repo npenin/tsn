@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
+import type { SourceSpan } from '../types.js';
 import { type ExpressionLite } from './expression.js';
 
 
@@ -21,5 +22,10 @@ export class SpreadExpression<T> implements ExpressionLite
      */
     constructor(public source: ExpressionLite)
     {
+    }
+
+    public get loc(): SourceSpan | undefined
+    {
+        return this.source.loc;
     }
 }

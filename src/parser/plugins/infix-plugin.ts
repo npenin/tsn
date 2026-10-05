@@ -75,7 +75,7 @@ export class InfixPlugin<TExpression extends ExpressionLite = BinaryExpression, 
         return false;
     }
 
-    parse(source: StringCursor, context: ParseContext, parser: Parser<TNative>, previous?: (Partial<Located> & ExpressionLite) | undefined, minPrecedence: number = 0)
+    parse(source: StringCursor, context: ParseContext, parser: Parser<TNative>, previous?: (ExpressionLite) | undefined, minPrecedence: number = 0)
     {
         // if (this.cachedOperators.offset !== source.offset)
         //     return context.reportUnrecoverableError('Cannot proceed further. The cached offset is different from the current offset');
@@ -164,7 +164,7 @@ export class InfixPlugin<TExpression extends ExpressionLite = BinaryExpression, 
             { loc: { start, end: source.getPosition() }, overloads: matchingOperator?.operators }));
     }
 
-    describeMatch(source: StringCursor, context: ParseContext, parser: Parser<TNative>, previous?: (Partial<Located> & ExpressionLite) | undefined, minPrecedence?: number): string
+    describeMatch(source: StringCursor, context: ParseContext, parser: Parser<TNative>, previous?: (ExpressionLite) | undefined, minPrecedence?: number): string
     {
         const cached = this.getMatches(context.sourceFileName, source.offset, context.currentMode);
         const view = source.freeze();

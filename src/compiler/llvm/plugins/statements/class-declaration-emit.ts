@@ -11,7 +11,6 @@ import type { NativeType } from '../../../semantic/plugins/type-inference/_types
 export class ClassDeclarationEmitPlugin
     extends LLVMEmitPlugin<Located & ClassDeclaration<LLVMIRType>>
 {
-    readonly pluginTypes = ['emit'] as const;
 
     can_emit(expression: LocatedASTNode, context: PipelineContext<any>): expression is Located & ClassDeclaration<LLVMIRType>
     {

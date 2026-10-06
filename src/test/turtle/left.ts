@@ -29,8 +29,6 @@ export interface LeftStatement extends Statement
 
 export class LeftCommandPlugin implements StatementPlugin<Located & LeftStatement, LLVMIRType, LLVMOutput, LLVMCodeGenContext, LLVMEmitPlugin>
 {
-    public readonly pluginTypes = ['parser', 'emit', 'walker'] as const;
-
     initializeParser(parser: Parser<LLVMIRType>): void
     {
         token.registerKeyword(parser);

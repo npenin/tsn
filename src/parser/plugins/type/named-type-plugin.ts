@@ -20,7 +20,6 @@ import { type TypeExpression } from "../../types.js";
 
 export class TypeNamePlugin<TNative extends string> implements ParserPlugin<Located & Type<TNative>, TNative>
 {
-    readonly pluginTypes = ['parser'] as const;
 
     can_parse(source: StringCursor, context: ParseContext, parser: Parser<TNative>, previous?: Type<TNative>): boolean
     {

@@ -28,8 +28,6 @@ export interface RepeatStatement extends Statement
 
 export class RepeatCommandPlugin implements StatementPlugin<Located & RepeatStatement, LLVMIRType, LLVMOutput, LLVMCodeGenContext, LLVMEmitPlugin>
 {
-    public readonly pluginTypes = ['parser', 'emit', 'walker'] as const;
-
     can_parse(source: StringCursor, context: ParseContext): boolean
     {
         if (context.currentMode !== 'statements')

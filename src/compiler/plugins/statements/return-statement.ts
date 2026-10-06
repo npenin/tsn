@@ -5,18 +5,29 @@
 
 
 import { asExpression, asFailure, type Parser, type StringCursor } from '../../../parser/parser.js';
-import type { ParseContext } from '../../../pipeline/types.js';
+import type { NoPhaseSupport, ParseContext, PipelineContext, PipelineRunResult } from '../../../pipeline/types.js';
 import { Token } from '../../../parser/helpers/token.js';
-import type { StatementParserPlugin } from '../../../shared/statement-plugin.js';
-import type { ReturnStatement } from '../../../parser/statements/index.js';
+import type { ReturnStatement, Statement } from '../../../parser/statements/index.js';
 import type { ExpressionLite } from '../../../parser/expressions/expression.js';
 import type { Located } from '../../../shared/extensions.js';
+import type { ParserWalkerPlugin } from '../../../shared/parser-plugin.js';
 
 const returnToken = new Token('return');
 
-export class ReturnStatementPlugin implements StatementParserPlugin<ReturnStatement>
+export class ReturnStatementPlugin implements ParserWalkerPlugin<Located & ReturnStatement>
 {
-    readonly pluginTypes = ['parser'] as const;
+
+    can_walk(node: ExpressionLite | Statement): node is Located & ReturnStatement
+    {
+        return 'statementKind' in node && node.statementKind === 'return';
+    }
+
+    walk(statement: ReturnStatement, context: PipelineContext<any>, composer: NoPhaseSupport<ExpressionLite | Statement>): PipelineRunResult
+    {
+        if (statement.value)
+            return composer.walk(statement.value, context, composer);
+        return context;
+    }
 
     initializeParser(parser: Parser): void
     {

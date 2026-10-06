@@ -8,7 +8,6 @@ import type { Type } from '../type-inference/_types.js';
 export class ClassDeclarationWalkerPlugin
     implements NoPhaseSupport<ExpressionLite | Statement, any, PipelineContext<any>, ClassDeclaration<any>>
 {
-    readonly pluginTypes = ['walker'] as const;
 
     can_walk(expression: ExpressionLite | Statement): expression is ClassDeclaration<any>
     {
@@ -29,7 +28,6 @@ export class ClassDeclarationWalkerPlugin
 export class ClassPropertyWalkerPlugin<TType>
     implements NoPhaseSupport<ExpressionLite | Statement, any, PipelineContext<any>, ClassProperty<any>>
 {
-    readonly pluginTypes = ['walker'] as const;
 
     can_walk(expression: ExpressionLite | Statement): expression is ClassProperty<any>
     {
@@ -50,7 +48,6 @@ export class ClassPropertyWalkerPlugin<TType>
 export class ClassAccessorWalkerPlugin<TType, TContext extends AnalysisResult>
     implements NoPhaseSupport<ExpressionLite | Statement, any, PipelineContext<any>, ClassAccessor<TType>>
 {
-    readonly pluginTypes = ['walker'] as const;
 
     can_walk(expression: ExpressionLite | Statement): expression is ClassAccessor<TType>
     {

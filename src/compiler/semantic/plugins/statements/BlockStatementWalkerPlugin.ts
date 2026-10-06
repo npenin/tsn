@@ -6,7 +6,6 @@ import type { NoPhaseSupport, PipelineContext, PipelineRunResult } from '../../.
 export class BlockStatementWalkerPlugin
     implements NoPhaseSupport<ExpressionLite | Statement, any, PipelineContext<any>, BlockStatement>
 {
-    readonly pluginTypes = ['walker'] as const;
 
     can_walk(expression: ExpressionLite | Statement): expression is BlockStatement
     {

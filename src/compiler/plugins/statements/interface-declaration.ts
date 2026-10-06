@@ -45,7 +45,6 @@ export interface MethodSignature<TType> extends ExpressionLite
 
 export class InterfaceDeclarationPlugin<TType> implements StatementParserPlugin<InterfaceDeclaration<TType>, TType>
 {
-    readonly pluginTypes = ['parser'] as const;
 
     initializeParser(parser: Parser<TType>): void
     {

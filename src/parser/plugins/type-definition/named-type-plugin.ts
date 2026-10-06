@@ -20,7 +20,6 @@ import { type TypeExpression } from "../../types.js";
 
 export class TypeDefinitionNamePlugin<NativeKind extends string> implements ParserPlugin<Located & Type<NativeKind>, NativeKind>
 {
-    readonly pluginTypes = ['parser'] as const;
 
     can_parse(source: StringCursor, context: ParseContext, parser: Parser<NativeKind>, previous?: ExpressionLite): boolean
     {

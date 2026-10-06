@@ -13,7 +13,6 @@ const multiLineCommentEnd = new Token('*/');
 
 export class SingleLineComment implements ParserPlugin<Located & CommentExpression>
 {
-    readonly pluginTypes = ['parser'] as const;
 
     initializeParser(parser: Parser<any>): void
     {
@@ -42,7 +41,6 @@ export class MultiLineComment extends BlockExpressionPlugin<Located & CommentExp
         super(multiLineCommentStart, multiLineCommentEnd, { readMode: 'string', contextMode: 'expressions' });
     }
 
-    readonly pluginTypes = ['parser'] as const;
 
     can_parse(source: StringCursor, context: ParseContext, parser: Parser<any>, previous?: ExpressionLite | undefined): boolean
     {

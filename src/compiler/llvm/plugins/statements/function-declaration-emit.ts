@@ -10,7 +10,6 @@ import type { NativeType } from '../../../semantic/plugins/type-inference/_types
 export class FunctionDeclarationEmitPlugin
     extends LLVMEmitPlugin<Located & FunctionDeclaration<LLVMIRType>>
 {
-    readonly pluginTypes = ['emit'] as const;
     can_emit(expression: LocatedASTNode): expression is Located & FunctionDeclaration<LLVMIRType>
     {
         return 'statementKind' in expression && expression.statementKind === 'function-declaration';

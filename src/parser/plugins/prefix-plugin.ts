@@ -1,12 +1,13 @@
 import type { InfixOperator, Operator, PrefixOperator, Type } from "../../compiler/semantic/plugins/type-inference/_types.js";
 import type { LLVMIRType } from "../../llvm-adapter/llvm-ir-ast.js";
-import type { ParseContext, PipelineRunResult } from "../../pipeline/types.js";
+import type { NoPhaseSupport, ParseContext, PipelineContext, PipelineRunResult } from "../../pipeline/types.js";
 import type { Located } from "../../shared/extensions.js";
 import type { MatchingOperator, OperatorRegistry } from "../../shared/operator-registry.js";
 import type { ParserPlugin, PostfixPlugin } from "../../shared/parser-plugin.js";
 import type { PluginType } from "../../shared/plugin.js";
 import type { ExpressionLite } from "../expressions/expression.js";
 import { UnaryExpression } from "../expressions/index.js";
+import { ExpressionType } from "../expressions/expression-type.js";
 import { Token } from "../helpers/token.js";
 import { asExpression, type Parser, type StringCursor } from "../parser.js";
 import type { Statement } from "../statements/index.js";
@@ -34,6 +35,16 @@ export class PrefixPlugin<TExpression extends Located & ExpressionLite = Located
     initializeParser(parser: Parser<TType>): void
     {
         this.operators = parser.options.operators!;
+    }
+
+    can_walk(node: ExpressionLite | Statement): node is UnaryExpression
+    {
+        return 'type' in node && node.type === ExpressionType.UnaryExpression;
+    }
+
+    walk(expression: UnaryExpression, context: PipelineContext<any>, composer: NoPhaseSupport<ExpressionLite | Statement>): PipelineRunResult<any>
+    {
+        return composer.walk(expression.operand, context, composer);
     }
 
     private cachedOperators: { offset: number, result: MatchingOperator<TType, PrefixOperator<TType, ExpressionLite>>[] | undefined } | undefined;

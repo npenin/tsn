@@ -72,11 +72,9 @@ import { AsExpressionWalkerPlugin, InstantiateExpressionWalkerPlugin } from '../
 import { TernaryWalkerPlugin } from '../compiler/semantic/plugins/expressions/TernaryWalkerPlugin.js';
 import { AsOperatorWalkerPlugin, CallWalkerPlugin, MemberWalkerPlugin } from '../compiler/semantic/plugins/parser/index.js';
 import { TypeAliasDeclarationWalkerPlugin } from '../compiler/semantic/plugins/statements/TypeAliasDeclarationWalkerPlugin.js';
-import { InterfaceDeclarationWalkerPlugin } from '../compiler/semantic/plugins/statements/InterfaceDeclarationWalkerPlugin.js';
 import { EnumDeclarationWalkerPlugin } from '../compiler/semantic/plugins/statements/EnumDeclarationWalkerPlugin.js';
 import { ExportDeclarationWalkerPlugin } from '../compiler/semantic/plugins/statements/ExportDeclarationWalkerPlugin.js';
 import { ImportDeclarationWalkerPlugin } from '../compiler/semantic/plugins/statements/ImportDeclarationWalkerPlugin.js';
-import { ClassAccessorWalkerPlugin, ClassDeclarationWalkerPlugin, ClassPropertyWalkerPlugin } from '../compiler/semantic/plugins/statements/ClassDeclarationWalkerPlugin.js';
 // import { ArrayTypeExpressionWalkerPlugin, TypeExpressionWalkerPlugin, UnionTypeExpressionWalkerPlugin } from '../compiler/semantic/plugins/index.js';
 import { NewExpressionWalkerPlugin } from '../compiler/semantic/plugins/expressions/NewExpressionWalkerPlugin.js';
 import { CommentWalkerPlugin } from '../compiler/semantic/plugins/expressions/comment-walker-plugin.js';
@@ -752,10 +750,6 @@ export const TypeScriptExtension: Extension<any> = {
         new AsExpressionWalkerPlugin(),
         new TernaryWalkerPlugin(),
 
-        new ClassDeclarationWalkerPlugin(),
-        new ClassPropertyWalkerPlugin(),
-        new ClassAccessorWalkerPlugin(),
-        new InterfaceDeclarationWalkerPlugin(),
         new TypeAliasDeclarationWalkerPlugin(),
         new EnumDeclarationWalkerPlugin(),
         new ImportDeclarationWalkerPlugin(),

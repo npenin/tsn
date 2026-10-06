@@ -10,7 +10,6 @@ import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 export class InterfaceDeclarationEmitPlugin
     extends LLVMEmitPlugin<Located & InterfaceDeclaration<LLVMIRType>>
 {
-    readonly pluginTypes = ['emit'] as const;
     can_emit(expression: LocatedASTNode): expression is Located & InterfaceDeclaration<LLVMIRType>
     {
         return 'statementKind' in expression && expression.statementKind === 'interface-declaration';

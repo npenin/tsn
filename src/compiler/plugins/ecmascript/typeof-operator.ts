@@ -13,7 +13,6 @@ const TypeofToken = new Token('typeof');
 
 export class TypeofOperatorPlugin<TType> implements ParserPlugin<Located & UnaryExpression, TType>
 {
-    readonly pluginTypes = ['parser'] as const;
 
     initializeParser(parser: Parser<TType>): void
     {

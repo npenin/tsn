@@ -229,13 +229,13 @@ export interface InterfaceDeclaration<TNative> extends Statement
     readonly statementKind: 'interface-declaration';
     readonly name: string;
     readonly extends: Type<TNative>[];
-    readonly properties: PropertyDeclaration<Type<TNative>>[];
+    readonly properties: InterfacePropertyDeclaration<Type<TNative>>[];
     readonly methods: MethodSignature<TNative>[];
     readonly types: TypeParam<TNative>[] | undefined;
     readonly constructors: ConstructorSignature<TNative>[] | undefined;
 }
 
-export interface PropertyDeclaration<TType>
+export interface PropertyDeclaration<TType> extends MaybeLocated
 {
     readonly name: string;
     type: TType;
@@ -243,12 +243,17 @@ export interface PropertyDeclaration<TType>
     readonly readonly: boolean;
 }
 
+export interface InterfacePropertyDeclaration<TType> extends PropertyDeclaration<TType>, Statement
+{
+    readonly statementKind: 'interface-property';
+}
+
 export interface MethodSignature<TNative> extends FunctionSignature<TNative>
 {
 }
 
 
-export interface ParameterDeclaration<TType> extends VariableDeclarationNode<TType>
+export interface ParameterDeclaration<TType> extends VariableDeclarationNode<TType>, ExpressionLite
 {
     type: 'parameter-declaration';
     readonly rest?: boolean | undefined;

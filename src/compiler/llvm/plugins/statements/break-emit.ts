@@ -7,7 +7,6 @@ import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 
 export class BreakStatementEmitPlugin extends LLVMEmitPlugin<Located & BreakStatement>
 {
-    readonly pluginTypes = ['emit'] as const;
     can_emit(expression: LocatedASTNode): expression is Located & BreakStatement
     {
         return 'statementKind' in expression && expression.statementKind === 'break';

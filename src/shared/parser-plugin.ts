@@ -2,7 +2,7 @@ import type { Operator } from "../compiler/semantic/plugins/type-inference/_type
 import type { ExpressionLite } from "../parser/expressions/expression.js";
 import type { Parser, StringCursor } from "../parser/parser.js";
 import type { Statement } from "../parser/statements/index.js";
-import type { IsSupported, ParseContext, PhaseSupport, PipelineRunResult, SupportedWalk } from "../pipeline/types.js";
+import type { IsSupported, NoPhaseSupport, ParseContext, PhaseSupport, PipelineContext, PipelineRunResult, SupportedWalk } from "../pipeline/types.js";
 import type { ASTNode, Located, LocatedASTNode, MaybeLocated } from "./extensions.js";
 import type { MatchingOperator } from "./operator-registry.js";
 
@@ -43,6 +43,14 @@ export interface ParserPlugin<
      */
     describeMatch?(source: StringCursor, context: ParseContext, parser: Parser<TType>, previous?: unknown, minPrecedence?: number): string;
 }
+
+/** A parser plugin that also owns generic AST traversal for its parsed node. */
+export type ParserWalkerPlugin<
+    TNode extends LocatedASTNode = LocatedASTNode,
+    TType = string,
+    TWalkNode extends ASTNode = Extract<TNode, ASTNode>,
+> = ParserPlugin<TNode, TType>
+    & NoPhaseSupport<ASTNode, any, PipelineContext<any>, TWalkNode>;
 
 export interface PostfixPlugin<TExpression, TNative = string>
     extends ParserPlugin<Located & TExpression, TNative>

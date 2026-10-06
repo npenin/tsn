@@ -4,23 +4,38 @@
  */
 
 import { asFailure, asStatement, type Parser, type StringCursor } from '../../../parser/parser.js';
-import type { ParseContext, PipelineRunResult } from '../../../pipeline/types.js';
+import type { NoPhaseSupport, ParseContext, PipelineContext, PipelineRunResult } from '../../../pipeline/types.js';
 import type { BlockStatement, ClassDeclaration, FunctionSignature } from '../../../parser/statements/index.js';
+import type { Statement } from '../../../parser/statements/index.js';
 import type { ExpressionLite } from '../../../parser/expressions/expression.js';
 import type { ClassMethod } from '../../../parser/statements/class-member-types.js';
 import { parseModifiers, type Modifiers } from './class-member-utils.js';
 import type { Located } from '../../../shared/extensions.js';
 import type { TypeExpression } from '../../../parser/types.js';
 import { undefinedType, unknownType, type Type } from '../../semantic/plugins/type-inference/_types.js';
-import type { ParserPlugin } from '../../../shared/parser-plugin.js';
+import type { ParserWalkerPlugin } from '../../../shared/parser-plugin.js';
 import { FunctionDeclarationPlugin, type FunctionSignatureParseResult } from './function-declaration.js';
 import { BraceBlockStatementPlugin } from './block-statement.js';
 import { augmentResults } from '../../../pipeline/index.js';
 import type { ConstantExpression } from '../../../parser/expressions/index.js';
+import { augmentResults as augmentWalkResults } from '../../../pipeline/runner.js';
 
-export class ClassMethodPlugin<TNative = string> implements ParserPlugin<ClassMethod<TNative> | FunctionSignature<TNative>, TNative>
+export class ClassMethodPlugin<TNative = string> implements ParserWalkerPlugin<Located & ClassMethod<TNative>, TNative>
 {
-    readonly pluginTypes = ['parser'] as const;
+    can_walk(node: ExpressionLite | Statement): node is Located & ClassMethod<TNative>
+    {
+        return 'type' in node
+            && node.type === 'function-declaration'
+            && 'visibility' in node
+            && 'static' in node;
+    }
+
+    walk(method: ClassMethod<TNative>, context: PipelineContext<any>, composer: NoPhaseSupport<ExpressionLite | Statement>): PipelineRunResult
+    {
+        if (method.body)
+            return augmentWalkResults(context, composer.walk(method.body, context, composer));
+        return context;
+    }
 
     can_parse(source: StringCursor, context: ParseContext, parser: Parser<TNative>, previous?: Located & ExpressionLite): boolean
     {

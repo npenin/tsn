@@ -27,7 +27,6 @@ const enumToken = new Token('enum');
 
 export class EnumDeclarationPlugin<TType> implements StatementParserPlugin<Located & EnumDeclaration, TType>
 {
-    readonly pluginTypes = ['parser'] as const;
 
     initializeParser(parser: Parser<TType>): void
     {

@@ -4,9 +4,10 @@
 
 import { asFailure, type Parser, type StringCursor } from '../../../parser/parser.js';
 import { Token } from '../../../parser/helpers/token.js';
-import type { StatementParserPlugin } from '../../../shared/statement-plugin.js';
-import type { ClassAccessor, FunctionDeclaration, FunctionSignature, InterfaceDeclaration, MethodSignature, PropertyDeclaration, Statement } from '../../../parser/statements/index.js';
-import type { ParseContext, PipelineRunResult } from '../../../pipeline/types.js';
+import type { ParserWalkerPlugin } from '../../../shared/parser-plugin.js';
+import type { ClassAccessor, FunctionDeclaration, FunctionSignature, InterfaceDeclaration, InterfacePropertyDeclaration, MethodSignature, Statement } from '../../../parser/statements/index.js';
+import type { NoPhaseSupport, ParseContext, PipelineContext, PipelineRunResult } from '../../../pipeline/types.js';
+import type { ExpressionLite } from '../../../parser/expressions/expression.js';
 import type { Located, MaybeLocated } from '../../../shared/extensions.js';
 import { augmentResults } from '../../../pipeline/runner.js';
 import type { GenericDeclarationType, Type, TypeParam, TypeReference } from '../../semantic/plugins/type-inference/_types.js';
@@ -14,9 +15,21 @@ import { FunctionDeclarationPlugin } from '../statements/function-declaration.js
 
 const interfaceToken = new Token('interface');
 
-export class InterfaceDeclarationPlugin<TNative> implements StatementParserPlugin<Located & InterfaceDeclaration<TNative>, TNative>
+export class InterfaceDeclarationPlugin<TNative> implements ParserWalkerPlugin<Located & InterfaceDeclaration<TNative>, TNative, (Located & InterfaceDeclaration<TNative>) | InterfacePropertyDeclaration<Type<TNative>>>
 {
-    readonly pluginTypes = ['parser'] as const;
+    can_walk(node: ExpressionLite | Statement): node is (Located & InterfaceDeclaration<TNative>) | InterfacePropertyDeclaration<Type<TNative>>
+    {
+        return 'statementKind' in node && (node.statementKind === 'interface-declaration' || node.statementKind === 'interface-property');
+    }
+
+    walk(statement: (Located & InterfaceDeclaration<TNative>) | InterfacePropertyDeclaration<Type<TNative>>, context: PipelineContext<any>, composer: NoPhaseSupport<ExpressionLite | Statement>): PipelineRunResult
+    {
+        if (statement.statementKind === 'interface-property')
+            return context;
+        for (const member of [...statement.properties, ...statement.methods])
+            augmentResults(context, composer.walk(member, context, composer));
+        return context;
+    }
 
     initializeParser(parser: Parser<TNative>): void
     {
@@ -138,7 +151,7 @@ export class InterfaceDeclarationPlugin<TNative> implements StatementParserPlugi
             return context.reportRecoverableError(`Expected '{' after interface name`, source.getPosition());
         }
 
-        const properties: PropertyDeclaration<Type<TNative>>[] = [];
+        const properties: InterfacePropertyDeclaration<Type<TNative>>[] = [];
         const methods: MethodSignature<TNative>[] = [];
         const accessors: ClassAccessor<Type<TNative>>[] = [];
 
@@ -148,6 +161,7 @@ export class InterfaceDeclarationPlugin<TNative> implements StatementParserPlugi
 
             if (source.read('}')) break;
 
+            const memberStart = source.getPosition();
             // Parse readonly modifier
             const readonly = source.read('readonly ');
             let accessor: 'get' | 'set' | undefined;
@@ -229,7 +243,7 @@ export class InterfaceDeclarationPlugin<TNative> implements StatementParserPlugi
                         static: false,
                         type: returnType!,
                         visibility: 'public',
-
+                        loc: { start: memberStart, end: source.getPosition() }
                     })
                 else
                     // Check for method signature (function type)
@@ -241,6 +255,7 @@ export class InterfaceDeclarationPlugin<TNative> implements StatementParserPlugi
                         exported: true,
                         generic: type.kind === 'generic' ? type.typeParams : [],
                         returnType,
+                        loc: { start: memberStart, end: source.getPosition() }
                     });
 
                 // Expect semicolon or comma
@@ -262,10 +277,12 @@ export class InterfaceDeclarationPlugin<TNative> implements StatementParserPlugi
 
             // Check for method signature (function type)
             properties.push({
+                statementKind: 'interface-property',
                 name: memberName,
                 type: typeResult.output,
                 optional,
-                readonly
+                readonly,
+                loc: { start: memberStart, end: source.getPosition() }
             });
 
             // Expect semicolon or comma

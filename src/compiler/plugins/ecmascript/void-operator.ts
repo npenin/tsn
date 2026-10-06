@@ -14,7 +14,6 @@ export const VoidToken = new Token('void');
 
 export class VoidOperatorPlugin<TType> implements ParserPlugin<Located & UnaryExpression, TType>
 {
-    readonly pluginTypes = ['parser'] as const;
 
     initializeParser(parser: Parser<TType>): void
     {

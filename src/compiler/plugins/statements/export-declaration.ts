@@ -10,6 +10,7 @@ import type { Statement } from '../../../parser/statements/index.js';
 import type { ExpressionLite } from '../../../parser/expressions/expression.js';
 import type { ASTNode, Located, LocatedASTNode } from '../../../shared/extensions.js';
 import { ImportDeclarationPlugin, type ImportDeclaration } from './import-declaration.js';
+import type { ParameterExpression } from '../../../parser/expressions/index.js';
 
 export interface ExportDeclaration extends Statement
 {
@@ -30,7 +31,6 @@ const exportToken = new Token('export');
 
 export class ExportDeclarationPlugin<TType> implements StatementParserPlugin<ExportDeclaration, TType>
 {
-    readonly pluginTypes = ['parser'] as const;
 
     initializeParser(parser: Parser<TType>): void
     {
@@ -54,16 +54,23 @@ export class ExportDeclarationPlugin<TType> implements StatementParserPlugin<Exp
 
         source.skipWhitespaceAndComments();
 
-        const exportOffset = source.offset;
         const exports: ExportSpecifier[] = [];
         let exportAll = false;
         let exportAllAs: string | undefined;
         let typeOnly = false;
+
+        const isDefaultExport = source.read('default');
+        if (isDefaultExport)
+            source.skipWhitespaceAndComments();
+
+        const exportOffset = source.offset;
+
         if (source.read('type'))
         {
             typeOnly = true;
             source.skipWhitespaceAndComments();
         }
+
         const firstChar = source.char;
 
         const statement: Partial<Located & ExportDeclaration> = {
@@ -118,16 +125,21 @@ export class ExportDeclarationPlugin<TType> implements StatementParserPlugin<Exp
             source.offset = exportOffset;
             parser.enterMode('exports', context);
             // Export declaration: export function foo() { }
-            const declarationResult = parser.parse(source, context, parser, statement as any);
+            const declarationResult = parser.parse(source, context, parser);
             if (!declarationResult.success || !declarationResult.output)
                 return asFailure<ExportDeclaration>(declarationResult);
-            statement.declaration = declarationResult.output;
+            if (isDefaultExport && 'type' in declarationResult.output)
+                statement.exports!.push({ name: (declarationResult.output as ParameterExpression<any>).name, alias: 'default' });
+            else
+                statement.declaration = declarationResult.output;
             parser.exitMode('exports', context);
         }
 
         statement.exportAll = exportAll;
         statement.exportAllAs = exportAllAs;
         statement.loc = { start, end: source.getPosition() };
+
+        parser.tryReadEndOfStatement(source);
 
         return context.pass(statement);
     }

@@ -28,8 +28,6 @@ const colorToken = new Token('color', ['pencolor']);
 
 export class PenColorCommandPlugin implements StatementPlugin<Located & PenColorStatement, LLVMIRType, LLVMOutput, LLVMCodeGenContext>
 {
-    public readonly pluginTypes = ['parser', 'emit', 'walker'] as const;
-
     initializeParser(parser: Parser<LLVMIRType>): void
     {
         colorToken.registerKeyword(parser);

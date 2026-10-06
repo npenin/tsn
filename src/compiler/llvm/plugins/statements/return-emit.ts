@@ -11,7 +11,6 @@ import { augmentResults } from '../../../../pipeline/runner.js';
 export class ReturnStatementEmitPlugin
     extends LLVMEmitPlugin<Located & ReturnStatement>
 {
-    readonly pluginTypes = ['emit'] as const;
     can_emit(expression: LocatedASTNode): expression is Located & ReturnStatement
     {
         return 'statementKind' in expression && expression.statementKind === 'return';

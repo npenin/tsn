@@ -13,7 +13,6 @@ import type { Located } from '../../../shared/extensions.js';
 
 export class StatementDeclarationPlugin implements StatementParserPlugin<Located & Statement>
 {
-    readonly pluginTypes = ['parser'] as const;
     can_parse(source: StringCursor, context: ParseContext, parser: Parser, previous?: ExpressionLite, minPrecedence?: number): boolean
     {
         if (context.currentMode !== 'declaration' || !parser) return false;

@@ -30,7 +30,6 @@ export const newToken = new Token('new');
  */
 export class NewPlugin<TType = string> implements ParserPlugin<Located & InstantiateExpression, TType>
 {
-    readonly pluginTypes = ['parser'] as const;
 
     initializeParser(parser: Parser<TType>): void
     {

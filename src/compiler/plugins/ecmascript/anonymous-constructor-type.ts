@@ -24,7 +24,6 @@ const lambdaToken = new Token('=>');
 
 export class AnonymousConstructorTypePlugin<TNative> implements StatementParserPlugin<InterfaceDeclaration<TNative>, TNative>
 {
-    readonly pluginTypes = ['parser'] as const;
 
     private cachedParams?: { loc: SourceSpan, result: PipelineRunResult<ParameterDeclaration<TNative>[]> } | undefined;
 

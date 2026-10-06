@@ -28,7 +28,6 @@ export interface PenUpStatement extends Statement
 
 export class PenUpCommandPlugin implements StatementPlugin<Located & PenUpStatement, LLVMIRType, LLVMOutput, LLVMCodeGenContext>
 {
-    readonly pluginTypes = ['parser', 'emit', 'walker'] as const;
 
     initializeParser(parser: Parser<LLVMIRType>): void
     {

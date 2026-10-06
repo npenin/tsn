@@ -54,7 +54,6 @@ export const ternaryConditionOperator: Operator<any> = {
 
 export class TernaryPlugin<TType = string> implements PostfixPlugin<TernaryExpression<any>, TType>
 {
-    readonly pluginTypes = ['parser'] as const;
     readonly isPostfix = true;
 
     private operators?: OperatorRegistry<TType>;

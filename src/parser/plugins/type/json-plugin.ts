@@ -42,7 +42,6 @@ export const optionalToken = new Token('?');
  */
 export class TypeNewObjectPlugin<NativeKind> implements ParserPlugin<Located & TypeExpression<Type<NativeKind>>, NativeKind>
 {
-    readonly pluginTypes = ['parser'] as const;
 
     initializeParser(parser: Parser<NativeKind>): void
     {

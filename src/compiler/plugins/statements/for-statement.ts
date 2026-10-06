@@ -8,13 +8,14 @@
 
 
 import { asExpression, asStatement, type Parser, type StringCursor } from '../../../parser/parser.js';
-import type { ParseContext, PipelineRunResult } from '../../../pipeline/types.js';
+import type { NoPhaseSupport, ParseContext, PipelineContext, PipelineRunResult } from '../../../pipeline/types.js';
 import type { ExpressionLite } from '../../../parser/expressions/expression.js';
 import { Token } from '../../../parser/helpers/token.js';
-import type { StatementParserPlugin } from '../../../shared/statement-plugin.js';
 import type { ForStatement, TraditionalForStatement, ForInStatement, ForOfStatement, Statement, VariableDeclaration } from '../../../parser/statements/index.js';
 import type { Located } from '../../../shared/extensions.js';
 import type { SourcePosition } from '../../../parser/types.js';
+import { augmentResults } from '../../../pipeline/runner.js';
+import type { ParserWalkerPlugin } from '../../../shared/parser-plugin.js';
 
 const forToken = new Token('for');
 const openParen = new Token('(');
@@ -25,9 +26,36 @@ const ofToken = new Token('of');
 const constToken = new Token('const');
 const letToken = new Token('let');
 
-export class ForStatementPlugin<TNative> implements StatementParserPlugin<ForStatement, TNative>
+export class ForStatementPlugin<TNative> implements ParserWalkerPlugin<Located & ForStatement, TNative>
 {
-    readonly pluginTypes = ['parser'] as const;
+
+    can_walk(node: ExpressionLite | Statement): node is Located & ForStatement
+    {
+        return 'statementKind' in node && node.statementKind === 'for';
+    }
+
+    walk(statement: ForStatement, context: PipelineContext<any>, composer: NoPhaseSupport<ExpressionLite | Statement>): PipelineRunResult<any>
+    {
+        switch (statement.loopType)
+        {
+            case 'for-of':
+                augmentResults(context, composer.walk(statement.iterable, context, composer));
+                break;
+            case 'for-in':
+                augmentResults(context, composer.walk(statement.object, context, composer));
+                break;
+            case 'traditional':
+            default:
+                if (statement.initializer)
+                    augmentResults(context, composer.walk(statement.initializer, context, composer));
+                if (statement.condition)
+                    augmentResults(context, composer.walk(statement.condition, context, composer));
+                if (statement.increment)
+                    augmentResults(context, composer.walk(statement.increment, context, composer));
+                break;
+        }
+        return augmentResults(context, composer.walk(statement.body, context, composer));
+    }
 
     initializeParser(parser: Parser<TNative>): void
     {

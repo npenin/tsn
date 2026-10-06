@@ -14,7 +14,6 @@ const DeleteToken = new Token('delete');
 
 export class DeleteOperatorPlugin<TType> implements ParserPlugin<Located & UnaryExpression, TType>
 {
-    readonly pluginTypes = ['parser'] as const;
 
     initializeParser(parser: Parser<TType>): void
     {

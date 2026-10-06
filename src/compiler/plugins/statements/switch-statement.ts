@@ -6,20 +6,40 @@
 
 
 import { asExpression, asFailure, asStatement, type Parser, type StringCursor } from '../../../parser/parser.js';
-import type { ParseContext } from '../../../pipeline/types.js';
+import type { NoPhaseSupport, ParseContext, PipelineContext, PipelineRunResult } from '../../../pipeline/types.js';
 import { Token } from '../../../parser/helpers/token.js';
-import type { StatementParserPlugin } from '../../../shared/statement-plugin.js';
 import type { BlockStatement, Statement, SwitchCase, SwitchStatement } from '../../../parser/statements/index.js';
 import type { ExpressionLite } from '../../../parser/expressions/expression.js';
 import type { Located, MaybeLocated } from '../../../shared/extensions.js';
+import { augmentResults } from '../../../pipeline/runner.js';
+import type { ParserWalkerPlugin } from '../../../shared/parser-plugin.js';
 
 const switchToken = new Token('switch');
 const caseToken = new Token('case');
 const defaultToken = new Token('default');
 
-export class SwitchStatementPlugin implements StatementParserPlugin<SwitchStatement>
+export class SwitchStatementPlugin implements ParserWalkerPlugin<Located & SwitchStatement>
 {
-    readonly pluginTypes = ['parser'] as const;
+
+    can_walk(node: ExpressionLite | Statement): node is Located & SwitchStatement
+    {
+        return 'statementKind' in node && node.statementKind === 'switch';
+    }
+
+    walk(statement: SwitchStatement, context: PipelineContext<any>, composer: NoPhaseSupport<ExpressionLite | Statement>): PipelineRunResult
+    {
+        augmentResults(context, composer.walk(statement.expression, context, composer));
+        for (const caseClause of statement.cases)
+        {
+            if (caseClause.pattern)
+                augmentResults(context, composer.walk(caseClause.pattern, context, composer));
+            for (const child of caseClause.body)
+                augmentResults(context, composer.walk(child, context, composer));
+        }
+        for (const child of statement.defaultCase ?? [])
+            augmentResults(context, composer.walk(child, context, composer));
+        return context;
+    }
 
     initializeParser(parser: Parser): void
     {

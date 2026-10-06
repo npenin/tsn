@@ -4,17 +4,19 @@
  */
 
 import type { Parser, StringCursor } from '../../../parser/parser.js';
-import { formatAnalysisError, type ParseContext } from '../../../pipeline/types.js';
+import { formatAnalysisError, type NoPhaseSupport, type ParseContext, type PipelineContext, type PipelineRunResult } from '../../../pipeline/types.js';
 import { Token } from '../../../parser/helpers/token.js';
 import { initializeClassMemberTokens } from './class-member-utils.js';
 
-import type { StatementParserPlugin } from '../../../shared/statement-plugin.js';
+import type { ParserWalkerPlugin } from '../../../shared/parser-plugin.js';
 import type { ExpressionLite } from '../../../parser/expressions/expression.js';
 import type { ClassDeclaration, Statement } from '../../../parser/statements/index.js';
 import type { ClassProperty, ClassMethod, ClassAccessor } from '../../../parser/statements/class-member-types.js';
 import type { Located, MaybeLocated } from '../../../shared/extensions.js';
 import type { Type } from '../../semantic/plugins/type-inference/_types.js';
 import type { TypeExpression } from '../../../parser/types.js';
+import { augmentResults } from '../../../pipeline/runner.js';
+import { ParameterExpression } from '../../../parser/expressions/index.js';
 
 
 const ClassToken = new Token('class');
@@ -30,9 +32,22 @@ export interface GenericExpression<TNative> extends ExpressionLite
 }
 
 
-export class ClassDeclarationPlugin<TNative> implements StatementParserPlugin<Located & ClassDeclaration<TNative>, TNative>
+export class ClassDeclarationPlugin<TNative> implements ParserWalkerPlugin<Located & ClassDeclaration<TNative>, TNative>
 {
-    readonly pluginTypes = ['parser'] as const;
+    can_walk(node: ExpressionLite | Statement): node is Located & ClassDeclaration<TNative>
+    {
+        return 'statementKind' in node && node.statementKind === 'class-declaration';
+    }
+
+    walk(statement: ClassDeclaration<TNative>, context: PipelineContext<any>, composer: NoPhaseSupport<ExpressionLite | Statement>): PipelineRunResult<any>
+    {
+        for (const member of [statement.constructor, ...statement.properties, ...statement.methods, ...statement.accessors])
+        {
+            if (member)
+                augmentResults(context, composer.walk(member, context, composer));
+        }
+        return context;
+    }
 
     initializeParser(parser: Parser<TNative>): void
     {
@@ -64,12 +79,7 @@ export class ClassDeclarationPlugin<TNative> implements StatementParserPlugin<Lo
         source.skipWhitespaceAndComments();
 
         const start = source.getPosition();
-        let exported = false;
-        if (previous?.statementKind === 'export-declaration')
-        {
-            exported = true;
-            source.skipWhitespaceAndComments();
-        }
+        const exported = context.currentMode === 'exports';
 
         const abstract = !!AbstractToken.parse(source);
         source.skipWhitespaceAndComments();
@@ -97,12 +107,25 @@ export class ClassDeclarationPlugin<TNative> implements StatementParserPlugin<Lo
         if (extendsToken.parse(source))
         {
             source.skipWhitespaceAndComments();
-            const base = parser.parseExpression(source, context, 51);
-            if (!base.success)
-                return context.reportRecoverableError(`Expected type after 'extends'`, source.getPosition());
+            const extendOffset = source.offset;
+
+            const clonedContext = context.clone();
+            const base = parser.parseExpression(source, clonedContext, 51);
+            // if (!base.success)
+
+            //     return context.reportRecoverableError(`Expected type after 'extends'`, source.getPosition());
             source.skipWhitespaceAndComments();
+            let typeName: string | undefined;
+            if (!base.success)
+            {
+                source.offset = extendOffset;
+                typeName = parser.readIdentifier(source);
+            }
+            if (!base.success && !typeName)
+                return context.reportUnrecoverableError(`Expected type after 'extends'`, source.getPosition());
             if (source.read('<'))
             {
+                base.output ??= Object.assign(new ParameterExpression(typeName!), { loc: { start: extendOffset, end: source.getPosition() } });
                 const types = [];
                 while (true)
                 {
@@ -127,6 +150,8 @@ export class ClassDeclarationPlugin<TNative> implements StatementParserPlugin<Lo
                     typeParams: types,
                 } as GenericExpression<TNative>)
             }
+            else if (!base.success)
+                return augmentResults(context, base);
             else
                 bases.push(base.output!);
             source.skipWhitespaceAndComments();
@@ -145,6 +170,7 @@ export class ClassDeclarationPlugin<TNative> implements StatementParserPlugin<Lo
                 source.skipWhitespaceAndComments();
                 if (!source.read(','))
                     break;
+                source.skipWhitespaceAndComments();
             }
         }
 

@@ -10,7 +10,6 @@ import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 
 export class StringLiteralEmitPlugin extends LLVMEmitPlugin<Located & ConstantExpression<string>>
 {
-    readonly pluginTypes = ['emit'] as const;
     can_emit(expression: LocatedASTNode): expression is Located & ConstantExpression<string>
     {
         return 'type' in expression && expression.type === 'const' && typeof (expression as Located & ConstantExpression<any>).value === 'string';

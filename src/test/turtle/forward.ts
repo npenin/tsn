@@ -29,8 +29,6 @@ export interface ForwardStatement extends Statement
 
 export class ForwardCommandPlugin implements StatementPlugin<Located & ForwardStatement, LLVMIRType, LLVMOutput, LLVMCodeGenContext>
 {
-    public readonly pluginTypes = ['parser', 'emit', 'walker'] as const;
-
     initializeParser(parser: Parser<LLVMIRType>): void
     {
         token.registerKeyword(parser);

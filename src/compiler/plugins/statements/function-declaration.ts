@@ -14,7 +14,7 @@ import type { BinaryExpression } from '../../../parser/expressions/binary-expres
 import { ExpressionType, ParameterExpression } from '../../../parser/expressions/index.js';
 import { BuiltInTypes, unknownType, type Type, type TypeParam } from '../../semantic/plugins/type-inference/_types.js';
 import type { AssignmentExpression } from '../../../parser/expressions/assignment-expression.js';
-import type { ParserPlugin } from '../../../shared/parser-plugin.js';
+import type { ParserWalkerPlugin } from '../../../shared/parser-plugin.js';
 import { parseModifiers, type Modifiers } from './class-member-utils.js';
 import { augmentResults } from '../../../pipeline/index.js';
 import { BraceBlockStatementPlugin } from './block-statement.js';
@@ -26,9 +26,8 @@ const async = new Token('async');
 
 export type FunctionSignatureParseResult<TNative> = PipelineRunResult<{ typeParams: TypeParam<TNative>[] | undefined, parameters: ParameterDeclaration<TNative>[]; returnType: Type<TNative> | undefined }>;
 
-export class FunctionDeclarationPlugin<TNative> implements ParserPlugin<FunctionDeclaration<TNative>, TNative>
+export class FunctionDeclarationPlugin<TNative> implements ParserWalkerPlugin<Located & FunctionDeclaration<TNative>, TNative>
 {
-    readonly pluginTypes = ['parser'] as const;
 
     initializeParser(parser: Parser<TNative>): void
     {
@@ -111,16 +110,17 @@ export class FunctionDeclarationPlugin<TNative> implements ParserPlugin<Function
                 statementKind: 'if',
                 condition: {
                     type: 'binary', operator: '===',
-                    left: new ParameterExpression(param.name as string),
-                    right: new ParameterExpression(BuiltInTypes.undefined.name),
+                    left: Object.assign(new ParameterExpression(param.name as string), { loc: param.loc }),
+                    right: Object.assign(new ParameterExpression(BuiltInTypes.undefined.name), { loc: param.loc }),
                     loc: (param.initializer)?.loc,
                 } as Located & BinaryExpression<ExpressionLite>,
                 thenBranch: {
                     statementKind: 'expression', expression: {
                         type: ExpressionType.AssignmentExpression,
-                        left: new ParameterExpression(param.name as string),
-                        right: param.initializer
-                    } as AssignmentExpression,
+                        left: Object.assign(new ParameterExpression(param.name as string), { loc: param.loc }),
+                        right: param.initializer,
+                        loc: { start: (param.initializer)?.loc?.start ?? param.loc?.start ?? start, end: (param.initializer)?.loc?.end ?? param.loc?.end ?? source.getPosition() }
+                    } as Located & AssignmentExpression<Located & ExpressionLite>,
                     loc: (param.initializer)?.loc
                 } as Located & ExpressionStatement,
                 loc: (param.initializer)?.loc
@@ -196,8 +196,9 @@ export class FunctionDeclarationPlugin<TNative> implements ParserPlugin<Function
             {
                 while (true)
                 {
-                    const mutable = source.read('mut ');
-                    if (mutable) source.skipWhitespaceAndComments();
+                    const paramStart = source.getPosition();
+                    // const mutable = source.read('mut ');
+                    // if (mutable) source.skipWhitespaceAndComments();
 
                     let memberVisibility: Modifiers | undefined;
                     if (options?.allowMemberVisibility)
@@ -276,18 +277,20 @@ export class FunctionDeclarationPlugin<TNative> implements ParserPlugin<Function
                                 static: memberVisibility.isStatic ?? false,
                                 readonly: memberVisibility.isReadonly ?? false,
                                 optional: decl.output.optional,
-                                initializer: decl.output.initializer
+                                initializer: decl.output.initializer,
+                                loc: { start: paramStart, end: source.getPosition() }
                             });
 
                     parameters.push({
                         name: decl.output.name,
                         type: 'parameter-declaration',
                         declaredType: decl?.output.declaredType,
-                        mutable: mutable && !memberVisibility?.isReadonly,
+                        mutable: !memberVisibility?.isReadonly,
                         optional: decl.output.optional,
                         exported: false,
                         rest,
-                        initializer: decl.output.initializer
+                        initializer: decl.output.initializer,
+                        loc: { start: paramStart, end: source.getPosition() }
                     });
 
                     source.skipWhitespaceAndComments();
@@ -335,9 +338,9 @@ export class FunctionDeclarationPlugin<TNative> implements ParserPlugin<Function
         return context.pass(signature.output!.parameters);
     }
 
-    public can_walk(statement: FunctionDeclaration<TNative>, context: PipelineContext<any>, composer: NoPhaseSupport<ExpressionLite | Statement>): boolean
+    public can_walk(node: ExpressionLite | Statement): node is Located & FunctionDeclaration<TNative>
     {
-        return statement.type === 'function-declaration';
+        return 'type' in node && node.type === 'function-declaration' && !('visibility' in node);
     }
 
     public walk(statement: FunctionDeclaration<TNative>, context: PipelineContext<any>, composer: NoPhaseSupport<ExpressionLite | Statement>): PipelineRunResult

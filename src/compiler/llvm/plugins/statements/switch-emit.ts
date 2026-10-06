@@ -9,7 +9,6 @@ import { augmentResults } from '../../../../pipeline/runner.js';
 
 export class SwitchStatementEmitPlugin extends LLVMEmitPlugin<Located & SwitchStatement>
 {
-    readonly pluginTypes = ['emit'] as const;
     private labelCounter = 0;
 
     can_emit(expression: LocatedASTNode): expression is Located & SwitchStatement

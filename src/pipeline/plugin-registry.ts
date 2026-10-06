@@ -61,6 +61,10 @@ export class PluginRegistry<TPhase extends PhaseName,
 ${'^'.padStart(position.column)}
 No plugin handled the input (${source.char}) at phase ${this.phase}`, position);
             }
+            else if (typeof expression == 'object' && expression && 'type' in expression)
+                return context.reportUnrecoverableError(`No plugin handled the expression (${expression.type}) at phase ${this.phase}`, expression && typeof expression == 'object' && 'loc' in expression ? (expression as Located).loc : undefined);
+            else if (typeof expression == 'object' && expression && 'statementKind' in expression)
+                return context.reportUnrecoverableError(`No plugin handled the statement (${expression.statementKind}) at phase ${this.phase}`, expression && typeof expression == 'object' && 'loc' in expression ? (expression as Located).loc : undefined);
             else
                 return context.reportUnrecoverableError(`No plugin handled the input (${typeof expression == 'object' && expression}) at phase ${this.phase}`, expression && typeof expression == 'object' && 'loc' in expression ? (expression as Located).loc : undefined);
 

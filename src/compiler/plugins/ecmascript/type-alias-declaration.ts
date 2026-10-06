@@ -23,7 +23,6 @@ export interface TypeAliasDeclaration<TType> extends Statement
 
 export class TypeAliasDeclarationPlugin<TType> implements StatementParserPlugin<Located & TypeAliasDeclaration<TType>, TType>
 {
-    readonly pluginTypes = ['parser'] as const;
 
     initializeParser(parser: Parser<TType>): void
     {

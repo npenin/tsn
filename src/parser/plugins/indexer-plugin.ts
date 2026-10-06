@@ -21,7 +21,6 @@ export class IndexerPlugin<TType> implements PostfixPlugin<ExpressionLite, TType
     precedence: number = 100;
     readonly isPostfix = true;
 
-    readonly pluginTypes = ['parser'] as const;
     initializeParser(parser: Parser<TType>): void
     {
         openBracket.registerKeyword(parser);

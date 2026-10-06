@@ -39,5 +39,4 @@ export class VariableDeclarationEmitPlugin
         }
         return context;
     }
-    readonly pluginTypes = ['emit'] as const;
 }

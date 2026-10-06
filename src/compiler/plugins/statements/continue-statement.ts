@@ -4,18 +4,27 @@
  */
 
 import type { Parser, StringCursor } from '../../../parser/parser.js';
-import type { ParseContext } from '../../../pipeline/types.js';
+import type { ParseContext, PipelineContext, PipelineRunResult } from '../../../pipeline/types.js';
 import { Token } from '../../../parser/helpers/token.js';
-import type { StatementParserPlugin } from '../../../shared/statement-plugin.js';
-import type { ContinueStatement } from '../../../parser/statements/index.js';
+import type { ContinueStatement, Statement } from '../../../parser/statements/index.js';
 import type { ExpressionLite } from '../../../parser/expressions/expression.js';
 import type { Located } from '../../../shared/extensions.js';
+import type { ParserWalkerPlugin } from '../../../shared/parser-plugin.js';
 
 const continueToken = new Token('continue');
 
-export class ContinueStatementPlugin implements StatementParserPlugin<Located & ContinueStatement>
+export class ContinueStatementPlugin implements ParserWalkerPlugin<Located & ContinueStatement>
 {
-    readonly pluginTypes = ['parser'] as const;
+
+    can_walk(node: ExpressionLite | Statement): node is Located & ContinueStatement
+    {
+        return 'statementKind' in node && node.statementKind === 'continue';
+    }
+
+    walk(_statement: ContinueStatement, context: PipelineContext<any>): PipelineRunResult<any>
+    {
+        return context;
+    }
 
     initializeParser(parser: Parser): void
     {

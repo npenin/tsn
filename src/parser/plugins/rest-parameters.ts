@@ -108,7 +108,7 @@ function findDelimitedEnd(
         //     continue;
         // }
 
-        if (nesting.length === 0 && parser.endOfStatement.test(value))
+        if (nesting.length === 0 && parser.endOfStatement.test(value) && !isIgnoredLexicalEvent(value, pairs))
             return false;
 
         if (nesting.length === 0 && (/\s/.test(delimiter)

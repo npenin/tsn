@@ -12,7 +12,6 @@ const importToken = new Token('import');
 
 export class DynamicImportPlugin<TNative> implements ParserPlugin<Located & (ExpressionLite | Type<TNative>), TNative>
 {
-    readonly pluginTypes = ['parser'] as const;
     readonly precedence = 10;
 
     initializeParser(parser: Parser<TNative>): void

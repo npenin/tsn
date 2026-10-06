@@ -7,17 +7,32 @@
 import { asExpression, asFailure, asStatement, type Parser, type StringCursor } from '../../../parser/parser.js';
 import type { ParseContext } from '../../../pipeline/types.js';
 import { Token } from '../../../parser/helpers/token.js';
-import type { StatementParserPlugin } from '../../../shared/statement-plugin.js';
-import type { IfStatement } from '../../../parser/statements/index.js';
+import type { IfStatement, Statement } from '../../../parser/statements/index.js';
 import type { ExpressionLite } from '../../../parser/expressions/expression.js';
 import type { Located } from '../../../shared/extensions.js';
+import { augmentResults } from '../../../pipeline/runner.js';
+import type { NoPhaseSupport, PipelineContext, PipelineRunResult } from '../../../pipeline/types.js';
+import type { ParserWalkerPlugin } from '../../../shared/parser-plugin.js';
 
 const ifToken = new Token('if');
 const elseToken = new Token('else');
 
-export class IfStatementPlugin implements StatementParserPlugin<Located & IfStatement>
+export class IfStatementPlugin implements ParserWalkerPlugin<Located & IfStatement>
 {
-    readonly pluginTypes = ['parser'] as const;
+
+    can_walk(node: ExpressionLite | Statement): node is Located & IfStatement
+    {
+        return 'statementKind' in node && node.statementKind === 'if';
+    }
+
+    walk(statement: Located & IfStatement, context: PipelineContext<any>, composer: NoPhaseSupport<ExpressionLite | Statement>): PipelineRunResult
+    {
+        augmentResults(context, composer.walk(statement.condition, context, composer));
+        augmentResults(context, composer.walk(statement.thenBranch, context, composer));
+        if (statement.elseBranch)
+            augmentResults(context, composer.walk(statement.elseBranch, context, composer));
+        return context;
+    }
 
     initializeParser(parser: Parser): void
     {

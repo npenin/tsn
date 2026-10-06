@@ -16,7 +16,6 @@ import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
 
 export class TernaryEmitPlugin extends LLVMEmitPlugin<Located & TernaryExpression<any>>
 {
-    readonly pluginTypes = ['emit'] as const;
 
     can_emit(expression: ExpressionLite | Statement | Type<any>): expression is TernaryExpression<any>
     {

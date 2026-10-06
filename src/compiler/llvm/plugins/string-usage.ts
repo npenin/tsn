@@ -75,7 +75,6 @@ export class LLVMStringUsageAnalyzer
         });
     }
 
-    readonly pluginTypes = ['walker', 'semantic'] as const;
     readonly metadata: ExtensionMetadata = {
         name: 'string-usage-analyzer',
         version: '1.0.0',
@@ -223,7 +222,6 @@ const i8PtrType: LLVMIRType = { kind: 'ptr', to: { kind: 'i8' } };
 class StringUsageStatementWalkerPlugin<TType>
     implements PhaseSupport<'llvm-string-usage', StringAnalysisContext, LocatedASTNode, Located & Statement, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, LLVMStringUsageAnalyzer>
 {
-    readonly pluginTypes = ['walker'] as const;
 
     ['can_llvm-string-usage'](expression: LocatedASTNode): expression is Located & Statement
     {

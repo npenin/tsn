@@ -13,7 +13,6 @@ import type { NativeType, Type } from '../../../semantic/plugins/type-inference/
 export class IdentifierEmitPlugin implements ILLVMEmitPlugin<Located & ParameterExpression<any>>,
     TypeInference<Located & ParameterExpression<any>, LLVMIRType, 'llvmInferType'>
 {
-    readonly pluginTypes = ['emit'] as const;
     can_walk(expression: LocatedASTNode): expression is Located & (ParameterExpression<any>)
     {
         return 'type' in expression && expression.type === 'param';

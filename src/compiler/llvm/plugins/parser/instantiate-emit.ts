@@ -13,7 +13,6 @@ import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
 export class InstantiateEmitPlugin implements ILLVMEmitPlugin<Located & InstantiateExpression>,
     ILLVMTypeInference<Located & InstantiateExpression>
 {
-    readonly pluginTypes = ['emit'] as const;
 
     can_walk(expression: LocatedASTNode): expression is Located & (InstantiateExpression)
     {

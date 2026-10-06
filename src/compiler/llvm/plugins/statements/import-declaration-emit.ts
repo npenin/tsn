@@ -9,7 +9,6 @@ import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 export class ImportDeclarationEmitPlugin
     extends LLVMEmitPlugin<Located & ImportDeclaration>
 {
-    readonly pluginTypes = ['emit'] as const;
     can_emit(expression: LocatedASTNode): expression is Located & ImportDeclaration
     {
         return 'statementKind' in expression && expression.statementKind === 'import-declaration';

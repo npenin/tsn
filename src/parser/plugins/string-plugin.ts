@@ -9,7 +9,7 @@ import { BlockExpressionPlugin } from '../helpers/block-plugin.js';
 import type { ParserPlugin } from '../../shared/parser-plugin.js';
 import type { Located } from '../../shared/extensions.js';
 import type { Parser, StringCursor } from '../parser.js';
-import type { ParseContext } from '../../pipeline/index.js';
+import { augmentResults, type ASTNoPhaseSupport, type ParseContext, type PipelineContext, type PipelineRunResult } from '../../pipeline/index.js';
 import { stringType, type LiteralType } from '../../compiler/semantic/plugins/type-inference/_types.js';
 import type { ExpressionLite } from '../expressions/expression.js';
 import { TaggedTemplateExpression } from '../expressions/tagged-template-expression.js';
@@ -50,8 +50,20 @@ export class BacktickStringPlugin extends BlockExpressionPlugin<Located & (Const
             return parsed;
 
         return context.pass(Object.assign(new TaggedTemplateExpression(previous, parsed.output), {
-            loc: { start: previous.loc?.start ?? parsed.output.loc?.start!, end: parsed.output.loc?.end ?? source.getPosition() }
+            loc: { start: parsed.output.loc?.start!, end: parsed.output.loc?.end ?? source.getPosition() }
         }));
+    }
+
+    can_walk(node: ExpressionLite): node is Located & (TaggedTemplateExpression)
+    {
+        return 'type' in node && (node.type === 'tagged-template');
+    }
+
+    walk(node: Located & (TaggedTemplateExpression), context: PipelineContext<any>, composer: ASTNoPhaseSupport): PipelineRunResult<TaggedTemplateExpression>
+    {
+        augmentResults(context, composer.walk(node.tag, context, composer));
+        augmentResults(context, composer.walk(node.template, context, composer));
+        return context;
     }
 }
 

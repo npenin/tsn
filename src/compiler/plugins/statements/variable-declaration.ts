@@ -5,9 +5,9 @@
 
 
 import { asExpression, asFailure, type Parser, type StringCursor } from '../../../parser/parser.js';
-import type { ParseContext } from '../../../pipeline/types.js';
+import type { NoPhaseSupport, ParseContext, PipelineContext } from '../../../pipeline/types.js';
 import { Token } from '../../../parser/helpers/token.js';
-import type { StatementParserPlugin } from '../../../shared/statement-plugin.js';
+import type { ParserWalkerPlugin } from '../../../shared/parser-plugin.js';
 import type { BlockStatement, ExpressionStatement, Statement, VariableDeclaration, VariableDeclarationTarget } from '../../../parser/statements/index.js';
 import type { TypeExpression } from '../../../parser/types.js';
 import type { ExpressionLite } from '../../../parser/expressions/expression.js';
@@ -22,9 +22,22 @@ export const constToken = new Token('const');
 const assignToken = new Token('=');
 const exportToken = new Token('export');
 
-export class VariableDeclarationPlugin<TNative> implements StatementParserPlugin<Statement, TNative>
+export class VariableDeclarationPlugin<TNative> implements ParserWalkerPlugin<Located & Statement, TNative, VariableDeclaration<TNative>>
 {
-    readonly pluginTypes = ['parser'] as const;
+
+    can_walk(node: ExpressionLite | Statement): node is VariableDeclaration<TNative>
+    {
+        return 'statementKind' in node && node.statementKind === 'variable-declaration';
+    }
+
+    walk(statement: VariableDeclaration<TNative>, context: PipelineContext<any>, composer: NoPhaseSupport<ExpressionLite | Statement>): PipelineRunResult
+    {
+        // if (statement.declaredType)
+        //     augmentResults(context, composer.walk(statement.declaredType as any, context, composer));
+        if (statement.initializer)
+            augmentResults(context, composer.walk(statement.initializer, context, composer));
+        return context;
+    }
 
     initializeParser(parser: Parser<TNative>): void
     {
@@ -126,7 +139,7 @@ export class VariableDeclarationPlugin<TNative> implements StatementParserPlugin
 
         const start = source.getPosition();
 
-        const isExported = previous && 'statementKind' in previous && previous?.statementKind === 'export-declaration';
+        const isExported = context.currentMode === 'exports';
 
         const isConst = constToken.parse(source);
         if (context.currentMode !== 'parameter' && !isConst && !letToken.parse(source))

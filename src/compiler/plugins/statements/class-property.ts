@@ -4,17 +4,29 @@
  */
 
 import { asExpression, asFailure, type Parser, type StringCursor } from '../../../parser/parser.js';
-import type { ParseContext } from '../../../pipeline/types.js';
-import type { StatementParserPlugin } from '../../../shared/statement-plugin.js';
+import type { NoPhaseSupport, ParseContext, PipelineContext, PipelineRunResult } from '../../../pipeline/types.js';
+import type { ParserWalkerPlugin } from '../../../shared/parser-plugin.js';
 import type { ExpressionLite } from '../../../parser/expressions/expression.js';
+import type { Statement } from '../../../parser/statements/index.js';
 import type { ClassProperty } from '../../../parser/statements/class-member-types.js';
 import { parseModifiers } from './class-member-utils.js';
 import type { Located } from '../../../shared/extensions.js';
 import type { Type } from '../../semantic/plugins/type-inference/_types.js';
+import { augmentResults } from '../../../pipeline/runner.js';
 
-export class ClassPropertyPlugin<TNative = string> implements StatementParserPlugin<ClassProperty<Type<TNative>>, TNative>
+export class ClassPropertyPlugin<TNative = string> implements ParserWalkerPlugin<Located & ClassProperty<Type<TNative>>, TNative>
 {
-    readonly pluginTypes = ['parser'] as const;
+    can_walk(node: ExpressionLite | Statement): node is Located & ClassProperty<Type<TNative>>
+    {
+        return 'statementKind' in node && node.statementKind === 'class-property';
+    }
+
+    walk(property: ClassProperty<Type<TNative>>, context: PipelineContext<any>, composer: NoPhaseSupport<ExpressionLite | Statement>): PipelineRunResult
+    {
+        if (property.initializer)
+            augmentResults(context, composer.walk(property.initializer, context, composer));
+        return context;
+    }
 
     can_parse(source: StringCursor, context: ParseContext, parser: Parser<TNative>, previous?: ExpressionLite): boolean
     {

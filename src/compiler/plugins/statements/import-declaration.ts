@@ -34,7 +34,6 @@ export interface ImportSpecifier
 
 export class ImportDeclarationPlugin<TNative> implements StatementParserPlugin<Located & ImportDeclaration, TNative>
 {
-    readonly pluginTypes = ['parser'] as const;
 
     initializeParser(parser: Parser<TNative>): void
     {

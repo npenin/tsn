@@ -9,7 +9,6 @@ import { augmentResults } from '../../../../pipeline/runner.js';
 
 export class ExportDeclarationEmitPlugin extends LLVMEmitPlugin<Located & ExportDeclaration>
 {
-    readonly pluginTypes = ['emit'] as const;
     can_emit(expression: LocatedASTNode): expression is Located & ExportDeclaration
     {
         return 'statementKind' in expression && expression.statementKind === 'export-declaration';

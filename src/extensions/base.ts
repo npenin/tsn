@@ -13,7 +13,7 @@ import { DoubleQuotedStringPlugin } from '../parser/plugins/string-plugin.js';
 import { IdentifierPlugin } from '../parser/plugins/identifier-plugin.js';
 import { ParenthesisPlugin } from '../parser/plugins/parenthesis-plugin.js';
 import type { Extension } from '../shared/extension-loader.js';
-import { BinaryOperatorWalkerPlugin, ExpressionStatementWalkerPlugin, IdentifierWalkerPlugin, ProgramWalkerPlugin, StringLiteralWalkerPlugin, UnaryOperatorWalkerPlugin } from '../compiler/semantic/plugins/index.js';
+import { ProgramWalkerPlugin, StringLiteralWalkerPlugin } from '../compiler/semantic/plugins/index.js';
 import type { Program } from '../parser/statements/index.js';
 import type { Located } from '../shared/extensions.js';
 import type { NoPhaseSupport } from '../pipeline/index.js';
@@ -45,11 +45,7 @@ export const BaseExtension: Extension<any> = {
 
         new ProgramWalkerPlugin(),
         new StatementDeclarationPlugin(),
-        new ExpressionStatementWalkerPlugin(),
         new StringLiteralWalkerPlugin(),
-        new IdentifierWalkerPlugin(),
-        new BinaryOperatorWalkerPlugin(),
-        new UnaryOperatorWalkerPlugin(),
         new ConstantWalkerPlugin(),
         new SuffixPlugin(),
         new InfixPlugin(),

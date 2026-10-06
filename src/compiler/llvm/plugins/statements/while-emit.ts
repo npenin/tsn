@@ -8,7 +8,6 @@ import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 
 export class WhileStatementEmitPlugin extends LLVMEmitPlugin<Located & WhileStatement>
 {
-    readonly pluginTypes = ['emit'] as const;
     private labelCounter = 0;
 
     can_emit(expression: LocatedASTNode): expression is Located & WhileStatement

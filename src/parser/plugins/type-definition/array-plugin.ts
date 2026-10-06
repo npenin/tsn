@@ -22,7 +22,6 @@ const closeBracketToken = new Token(']');
 
 export class ArrayTypeDefinitionPlugin<NativeKind> implements PostfixPlugin<Type<NativeKind>, Type<NativeKind>>
 {
-    readonly pluginTypes = ['parser'] as const;
     readonly precedence = 100; // High precedence for postfix
 
     can_parse(source: StringCursor, context: ParseContext, parser: Parser<Type<NativeKind>>, previous?: Type<NativeKind> | undefined): boolean

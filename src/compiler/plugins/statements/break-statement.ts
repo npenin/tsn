@@ -4,18 +4,27 @@
  */
 
 import type { Parser, StringCursor } from '../../../parser/parser.js';
-import type { ParseContext } from '../../../pipeline/types.js';
+import type { ParseContext, PipelineContext, PipelineRunResult } from '../../../pipeline/types.js';
 import { Token } from '../../../parser/helpers/token.js';
-import type { StatementParserPlugin } from '../../../shared/statement-plugin.js';
-import type { BreakStatement } from '../../../parser/statements/index.js';
+import type { BreakStatement, Statement } from '../../../parser/statements/index.js';
 import type { ExpressionLite } from '../../../parser/expressions/expression.js';
 import type { Located } from '../../../shared/extensions.js';
+import type { ParserWalkerPlugin } from '../../../shared/parser-plugin.js';
 
 const _break = new Token('break');
 
-export class BreakStatementPlugin<TType> implements StatementParserPlugin<Located & BreakStatement, TType>
+export class BreakStatementPlugin<TType> implements ParserWalkerPlugin<Located & BreakStatement, TType>
 {
-    readonly pluginTypes = ['parser'] as const;
+
+    can_walk(node: ExpressionLite | Statement): node is Located & BreakStatement
+    {
+        return 'statementKind' in node && node.statementKind === 'break';
+    }
+
+    walk(_statement: BreakStatement, context: PipelineContext<any>): PipelineRunResult<any>
+    {
+        return context;
+    }
 
     initializeParser(parser: Parser<TType>): void
     {

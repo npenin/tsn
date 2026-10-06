@@ -10,7 +10,6 @@ import type { PipelineContext } from '../../../../pipeline/types.js';
 
 export class IfStatementEmitPlugin extends LLVMEmitPlugin<Located & IfStatement>
 {
-    readonly pluginTypes = ['emit'] as const;
     private labelCounter = 0;
 
     can_emit(expression: ExpressionLite | Statement, context: PipelineContext<any>): expression is IfStatement

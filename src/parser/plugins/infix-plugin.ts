@@ -3,11 +3,13 @@ import { formatType } from "../../compiler/semantic/plugins/type-inference/_type
 import type { LLVMIRType } from "../../llvm-adapter/llvm-ir-ast.js";
 import { augmentResults } from "../../pipeline/index.js";
 import type { ParseContext, PipelineRunResult } from "../../pipeline/types.js";
+import type { NoPhaseSupport, PipelineContext } from "../../pipeline/types.js";
 import type { Located } from "../../shared/extensions.js";
 import type { MatchingOperator, OperatorRegistry } from "../../shared/operator-registry.js";
 import { CachedParserPlugin, type ParserPlugin, type PostfixPlugin } from "../../shared/parser-plugin.js";
 import type { PluginType } from "../../shared/plugin.js";
 import { BinaryExpression } from "../expressions/binary-expression.js";
+import { ExpressionType } from "../expressions/expression-type.js";
 import type { ExpressionLite } from "../expressions/expression.js";
 import { ParameterExpression } from "../expressions/index.js";
 import { Token } from "../helpers/token.js";
@@ -39,6 +41,17 @@ export class InfixPlugin<TExpression extends ExpressionLite = BinaryExpression, 
     initializeParser(parser: Parser<TNative>): void
     {
         this.operators = parser.options.operators!;
+    }
+
+    can_walk(node: ExpressionLite | Statement): node is BinaryExpression<ExpressionLite>
+    {
+        return 'type' in node && node.type === ExpressionType.BinaryExpression;
+    }
+
+    walk(expression: BinaryExpression<ExpressionLite>, context: PipelineContext<any>, composer: NoPhaseSupport<ExpressionLite | Statement>): PipelineRunResult<any>
+    {
+        augmentResults(context, composer.walk(expression.left, context, composer));
+        return augmentResults(context, composer.walk(expression.right, context, composer));
     }
 
     can_parse(source: StringCursor, context: ParseContext, parser: Parser<TNative>, previous: ExpressionLite | undefined, minPrecedence?: number | undefined): boolean

@@ -42,6 +42,7 @@ export interface ExpressionLite extends MaybeLocated
 export abstract class Expression implements ExpressionLite
 {
     abstract get type(): ExpressionType;
+    loc?: Located['loc'];
 }
 
 export interface UnknownExpression extends Expression

@@ -24,7 +24,6 @@ const lambdaToken = new Token('=>');
 
 export class LambdaTypePlugin<TNative> extends CachedParserPlugin<Located & { isAsync: boolean, parameters: PipelineRunResult<ParameterDeclaration<TNative>[]> }, FunctionDeclaration<TNative>, TNative>
 {
-    readonly pluginTypes = ['parser'] as const;
 
     can_parse(source: StringCursor, context: ParseContext, parser: Parser<TNative>, previous?: ExpressionLite): boolean
     {

@@ -9,7 +9,6 @@ import type { NoPhaseSupport, PipelineContext, PipelineRunResult } from '../../.
 export class AsExpressionWalkerPlugin<TType>
     implements NoPhaseSupport<ExpressionLite | Statement, any, PipelineContext<any>, AsExpression<TType>>
 {
-    readonly pluginTypes = ['walker'] as const;
 
     can_walk(expression: ExpressionLite | Statement): expression is AsExpression<TType>
     {
@@ -25,7 +24,6 @@ export class AsExpressionWalkerPlugin<TType>
 export class InstantiateExpressionWalkerPlugin
     implements NoPhaseSupport<ExpressionLite | Statement, any, PipelineContext<any>, InstantiateExpression>
 {
-    readonly pluginTypes = ['walker'] as const;
 
     can_walk(expression: ExpressionLite | Statement): expression is InstantiateExpression
     {

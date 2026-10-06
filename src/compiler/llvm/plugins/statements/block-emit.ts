@@ -8,7 +8,6 @@ import { augmentResults } from '../../../../pipeline/runner.js';
 export class BraceBlockStatementEmitPlugin
     extends LLVMEmitPlugin<Located & BlockStatement<Located & Statement>>
 {
-    readonly pluginTypes = ['emit'] as const;
     can_emit(expression: LocatedASTNode): expression is Located & BlockStatement<Located & Statement>
     {
         return 'statementKind' in expression && expression.statementKind === 'block';

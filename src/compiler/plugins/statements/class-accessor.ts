@@ -4,18 +4,29 @@
  */
 
 import { asFailure, asStatement, type Parser, type StringCursor } from '../../../parser/parser.js';
-import type { ParseContext, PipelineRunResult } from '../../../pipeline/types.js';
-import type { StatementParserPlugin } from '../../../shared/statement-plugin.js';
-import type { FunctionDeclaration } from '../../../parser/statements/index.js';
+import type { NoPhaseSupport, ParseContext, PipelineContext, PipelineRunResult } from '../../../pipeline/types.js';
+import type { FunctionDeclaration, Statement } from '../../../parser/statements/index.js';
 import type { ExpressionLite } from '../../../parser/expressions/expression.js';
 import type { ClassAccessor } from '../../../parser/statements/class-member-types.js';
 import { parseModifiers, GetToken, SetToken } from './class-member-utils.js';
 import type { Located } from '../../../shared/extensions.js';
 import type { Type } from '../../semantic/plugins/type-inference/_types.js';
+import type { ParserWalkerPlugin } from '../../../shared/parser-plugin.js';
+import { augmentResults } from '../../../pipeline/runner.js';
 
-export class ClassAccessorPlugin<TNative = string> implements StatementParserPlugin<Located & ClassAccessor<Type<TNative>>, TNative>
+export class ClassAccessorPlugin<TNative = string> implements ParserWalkerPlugin<Located & ClassAccessor<Type<TNative>>, TNative>
 {
-    readonly pluginTypes = ['parser'] as const;
+    can_walk(node: ExpressionLite | Statement): node is Located & ClassAccessor<Type<TNative>>
+    {
+        return 'statementKind' in node && node.statementKind === 'class-accessor';
+    }
+
+    walk(accessor: ClassAccessor<Type<TNative>>, context: PipelineContext<any>, composer: NoPhaseSupport<ExpressionLite | Statement>): PipelineRunResult
+    {
+        if (context.success && accessor.body)
+            return augmentResults(context, composer.walk(accessor.body, context, composer));
+        return context;
+    }
 
     can_parse(source: StringCursor, context: ParseContext, parser: Parser<TNative>, previous?: Located & ExpressionLite): boolean
     {

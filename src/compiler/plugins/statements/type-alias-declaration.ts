@@ -25,8 +25,7 @@ export interface TypeAliasDeclaration<TType> extends Statement
 
 // export class TypeAliasDeclarationPlugin<TType> implements StatementParserPlugin<TypeAliasDeclaration<TType>, TType>
 // {
-//     readonly pluginTypes = ['parser'] as const;
-
+//     
 //     initializeParser(parser: Parser<TType>): void
 //     {
 //         // TypeToken.registerKeyword(parser);

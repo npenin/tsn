@@ -26,7 +26,6 @@ const exclamation = new Token('!');
  */
 export class NonNullAssertionPlugin<NativeKind> implements PostfixPlugin<AsExpression<Type<NativeKind>>, Type<NativeKind>>
 {
-    readonly pluginTypes = ['parser'] as const;
     /** High precedence - non-null assertion binds tightly */
     readonly precedence = 50;
     readonly isPostfix = true

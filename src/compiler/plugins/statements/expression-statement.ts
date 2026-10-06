@@ -5,15 +5,24 @@
 
 
 import { asExpression, asFailure, Parser, type StringCursor } from '../../../parser/parser.js';
-import type { ParseContext } from '../../../pipeline/types.js';
+import type { NoPhaseSupport, ParseContext, PipelineContext, PipelineRunResult } from '../../../pipeline/types.js';
 import type { ExpressionLite } from '../../../parser/expressions/expression.js';
-import type { ExpressionStatement } from '../../../parser/statements/index.js';
-import type { StatementParserPlugin } from '../../../shared/statement-plugin.js';
+import type { ExpressionStatement, Statement } from '../../../parser/statements/index.js';
 import type { Located } from '../../../shared/extensions.js';
+import type { ParserWalkerPlugin } from '../../../shared/parser-plugin.js';
 
-export class ExpressionStatementPlugin implements StatementParserPlugin<Located & ExpressionStatement>
+export class ExpressionStatementPlugin implements ParserWalkerPlugin<Located & ExpressionStatement>
 {
-    readonly pluginTypes = ['parser'] as const;
+
+    can_walk(node: ExpressionLite | Statement): node is Located & ExpressionStatement
+    {
+        return 'statementKind' in node && node.statementKind === 'expression';
+    }
+
+    walk(statement: ExpressionStatement, context: PipelineContext<any>, composer: NoPhaseSupport<ExpressionLite | Statement>): PipelineRunResult<any>
+    {
+        return composer.walk(statement.expression, context, composer);
+    }
     can_parse(source: StringCursor, context: ParseContext, parser: Parser, previous?: ExpressionLite, minPrecedence?: number): boolean
     {
         if (context.currentMode !== 'statements' || !parser) return false;

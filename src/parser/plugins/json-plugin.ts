@@ -46,7 +46,6 @@ export const semiColonToken = new Token(';');
  */
 export class NewArrayPlugin<TNative = string> implements ParserPlugin<Located & NewExpression<any>, TNative>
 {
-    readonly pluginTypes = ['parser'] as const;
 
     initializeParser(parser: Parser<TNative>): void
     {
@@ -148,7 +147,6 @@ export class NewArrayPlugin<TNative = string> implements ParserPlugin<Located & 
  */
 export class NewObjectPlugin<TNative = string> implements ParserPlugin<Located & NewExpression<any> | Located & ObjectType<TNative>, TNative>
 {
-    readonly pluginTypes = ['parser'] as const;
 
     initializeParser(parser: Parser<TNative>): void
     {
@@ -212,7 +210,7 @@ export class NewObjectPlugin<TNative = string> implements ParserPlugin<Located &
         if (view.char === '(')
             return FunctionDeclarationPlugin.parseParams(view, context, parser).success;
 
-        return !!colonToken.parse(view) || !!commaToken.parse(view) || view.char === '(';
+        return !!colonToken.parse(view) || !!commaToken.parse(view) || !!newObjectEndToken.parse(view) || view.char === '(';
     }
 
     parse(source: StringCursor, context: ParseContext, parser: Parser<TNative>, previous?: Located & ExpressionLite): PipelineRunResult<Located & NewExpression<any> | Located & ObjectType<TNative>>
@@ -269,6 +267,7 @@ export class NewObjectPlugin<TNative = string> implements ParserPlugin<Located &
             }
             else
             {
+                let keyStart = source.getPosition();
                 let identifier = parser.readIdentifier(source);
                 if (!identifier)
                 {
@@ -281,6 +280,7 @@ export class NewObjectPlugin<TNative = string> implements ParserPlugin<Located &
                         return context.reportUnrecoverableError(`Expected identifier or string literal as object key`, source.getPosition());
                     identifier = (result.output as ConstantExpression<string>).value;
                 }
+                let keyEnd = source.getPosition();
 
 
                 source.skipWhitespaceAndComments();
@@ -317,7 +317,10 @@ export class NewObjectPlugin<TNative = string> implements ParserPlugin<Located &
                     {
                         if (optional)
                             return context.reportUnrecoverableError(`Unexpected '?' when no expression is specified for ${identifier} `);
-                        objectMembers.push(new MemberExpression({ name: identifier, type: ExpressionType.ParameterExpression } as any, { name: identifier, type: ExpressionType.ParameterExpression } as any, false));
+                        objectMembers.push(Object.assign(new MemberExpression(
+                            { name: identifier, type: ExpressionType.ParameterExpression, loc: { start: keyStart, end: keyEnd } } satisfies ParameterExpression<any> as any,
+                            { name: identifier, type: ExpressionType.ParameterExpression, loc: { start: keyStart, end: keyEnd } } satisfies ParameterExpression<any> as any, false),
+                            { loc: { start: keyStart, end: keyEnd } }));
                     }
                     else
                     {
@@ -343,7 +346,7 @@ export class NewObjectPlugin<TNative = string> implements ParserPlugin<Located &
                                 body,
                                 exported: false,
                                 loc: { start, end: source.getPosition() }
-                            } satisfies (Located & FunctionDeclaration<TNative>) as any, { name: identifier, type: ExpressionType.ParameterExpression } as any, optional));
+                            } satisfies (Located & FunctionDeclaration<TNative>) as any, { name: identifier, type: ExpressionType.ParameterExpression, loc: { start: keyStart, end: keyEnd } } satisfies ParameterExpression<any> as any, optional));
                         }
                         else
                             objectMembers.push(new MemberExpression({
@@ -355,7 +358,7 @@ export class NewObjectPlugin<TNative = string> implements ParserPlugin<Located &
                                 returnType: signature.output!.returnType,
                                 exported: false,
                                 loc: { start, end: source.getPosition() }
-                            } satisfies (Located & FunctionSignature<TNative>) as any, { name: identifier, type: ExpressionType.ParameterExpression } as any, optional));
+                            } satisfies (Located & FunctionSignature<TNative>) as any, { name: identifier, type: ExpressionType.ParameterExpression, loc: { start: keyStart, end: keyEnd } } satisfies ParameterExpression<any> as any, optional));
                     }
                 }
                 else
@@ -366,7 +369,7 @@ export class NewObjectPlugin<TNative = string> implements ParserPlugin<Located &
                     augmentResults(context, memberResult);
                     if (!memberResult.success)
                         return context;
-                    objectMembers.push(new MemberExpression(memberResult.output as any, { name: identifier, type: ExpressionType.ParameterExpression } as any, optional));
+                    objectMembers.push(new MemberExpression(memberResult.output as any, { name: identifier, type: ExpressionType.ParameterExpression, loc: { start: keyStart, end: keyEnd } } satisfies ParameterExpression<any> as any, optional));
                 }
             }
 

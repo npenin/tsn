@@ -8,7 +8,6 @@ import { augmentResults } from '../../../../pipeline/runner.js';
 
 export class ForStatementEmitPlugin extends LLVMEmitPlugin<Located & ForStatement>
 {
-    readonly pluginTypes = ['emit'] as const;
     private labelCounter = 0;
 
     can_emit(expression: LocatedASTNode): expression is Located & ForStatement

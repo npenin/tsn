@@ -27,8 +27,6 @@ export interface HomeStatement extends Statement
 
 export class HomeCommandPlugin implements StatementPlugin<Located & HomeStatement, LLVMIRType, LLVMOutput, LLVMCodeGenContext>
 {
-    public readonly pluginTypes = ['parser', 'emit', 'walker'] as const;
-
     initializeParser(parser: Parser<LLVMIRType>): void
     {
         token.registerKeyword(parser);

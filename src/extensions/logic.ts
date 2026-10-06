@@ -31,7 +31,6 @@ import { SwitchStatementPlugin } from '../compiler/plugins/statements/switch-sta
 import { BreakStatementPlugin } from '../compiler/plugins/statements/break-statement.js';
 import { ContinueStatementPlugin } from '../compiler/plugins/statements/continue-statement.js';
 import type { Extension } from '../shared/extension-loader.js';
-import { BreakStatementWalkerPlugin, ContinueStatementWalkerPlugin, ForStatementWalkerPlugin, IfStatementWalkerPlugin, SwitchStatementWalkerPlugin, WhileStatementWalkerPlugin } from '../compiler/semantic/plugins/index.js';
 import { DoWhileStatementPlugin } from '../compiler/plugins/statements/do-while-statement.js';
 
 /**
@@ -70,11 +69,5 @@ export const LogicExtension: Extension<any> = {
         new BreakStatementPlugin(),
         new ContinueStatementPlugin(),
 
-        new IfStatementWalkerPlugin(),
-        new WhileStatementWalkerPlugin(),
-        new ForStatementWalkerPlugin(),
-        new SwitchStatementWalkerPlugin(),
-        new BreakStatementWalkerPlugin(),
-        new ContinueStatementWalkerPlugin(),
     ]
 };

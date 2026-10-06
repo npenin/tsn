@@ -19,7 +19,6 @@ const dot = new Token('.');
 
 export class MemberPlugin implements ParserPlugin<Located & MemberExpression<any, any, any>>
 {
-    readonly pluginTypes = ['parser'] as const;
     /** High precedence - member access binds tightly */
     readonly precedence = 100;
 

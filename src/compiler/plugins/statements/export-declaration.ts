@@ -17,8 +17,8 @@ export interface ExportDeclaration extends Statement
     readonly statementKind: 'export-declaration';
     exports: ExportSpecifier[];
     declaration: ASTNode | undefined;
-    exportAll: boolean;
-    exportAllAs: string | undefined;
+    // exportAll: boolean;
+    // exportAllAs: string | undefined;
 }
 
 export interface ExportSpecifier
@@ -106,6 +106,10 @@ export class ExportDeclarationPlugin<TType> implements StatementParserPlugin<Exp
                 exports.push(...imports.map(i => ({ name: i.name, alias: i.alias })));
             }
 
+            // statement.exportAll = exportAll;
+            // statement.exportAllAs = exportAllAs;
+            statement.loc = { start, end: source.getPosition() };
+
             if (from !== undefined)
             {
                 statement.declaration = {
@@ -135,8 +139,8 @@ export class ExportDeclarationPlugin<TType> implements StatementParserPlugin<Exp
             parser.exitMode('exports', context);
         }
 
-        statement.exportAll = exportAll;
-        statement.exportAllAs = exportAllAs;
+        // statement.exportAll = exportAll;
+        // statement.exportAllAs = exportAllAs;
         statement.loc = { start, end: source.getPosition() };
 
         parser.tryReadEndOfStatement(source);

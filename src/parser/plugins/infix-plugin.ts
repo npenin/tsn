@@ -77,7 +77,7 @@ export class InfixPlugin<TExpression extends ExpressionLite = BinaryExpression, 
         // plugin instance can have entirely different precedence.
         // const eligible = allMatches.filter(group => group.operators.some(op => op.type === 'infix') && group.operators[0]!.precedence >= (minPrecedence ?? 0));
 
-        const result = allMatches.map(match => ({ ...match, operators: match.operators.filter(op => op.type === 'infix' && op.precedence >= (minPrecedence ?? 0)) }));
+        const result = allMatches.map(match => ({ ...match, operators: match.operators.filter(op => op.type === 'infix' && op.precedence > (minPrecedence ?? 0)) }));
 
         if (result.length && result.some(m => m.operators.length))
         {
@@ -121,12 +121,14 @@ export class InfixPlugin<TExpression extends ExpressionLite = BinaryExpression, 
         if (matchingOperator!.operators.some(o => o.type === 'infix' && o.precedence !== precedence))
             return context.reportUnrecoverableError('Mixed operator precedence for same symbol');
 
-        // For Pratt parsing: use the right binding power
-        // Left-associative: use same precedence (so same-level ops associate left)
-        // Right-associative: use precedence - 1 (so same-level ops associate right)
+        // Pratt parser binding powers:
+        // - left-associative operators stop before binding a same-precedence op on the RHS
+        //   so a + b + c becomes (a + b) + c
+        // - right-associative operators allow the same precedence on the RHS
+        //   so a ** b ** c becomes a ** (b ** c)
         const rightBindingPower = associativity === 'right'
-            ? precedence - 1
-            : precedence;
+            ? precedence
+            : precedence + 1;
 
         // Call parseExpression for Pratt parsing with precedence
         // eslint-disable-next-line @typescript-eslint/no-explicit-any

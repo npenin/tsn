@@ -7,7 +7,7 @@ import type { Statement } from '../../../../parser/statements/index.js';
 import { extendWalker, type PipelineRunResult } from '../../../../pipeline/types.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
-import { anyType, numberType, unknownType, type ClassType, type Type, type TypeReference } from './_types.js';
+import { anyType, numberType, stringType, unknownType, type ClassType, type Type, type TypeReference } from './_types.js';
 import { isAssignableTo, isImplicitlyConvertible } from './_type-match.js';
 import type { SourceSpan } from '../../../../parser/types.js';
 import { StringClassType } from './_types.js'
@@ -174,8 +174,13 @@ export class TypeInferenceMemberExpressionWalkerPlugin
             case 'generic':
             case 'intersection':
             case 'tuple':
-            case 'enum':
                 throw new Error('Not implemented ' + sourceType.kind);
+            case 'enum': {
+                const value = sourceType.members.get(String(member));
+                if (value !== undefined)
+                    return { kind: 'literal', parent: typeof value === 'string' ? stringType : numberType, value };
+                break;
+            }
             case 'typeRef': {
                 if (sourceType.base)
                     return TypeInferenceMemberExpressionWalkerPlugin.getMember(context.resolveGeneric!(sourceType.base!, ...(sourceType.typeArgs ?? [])), member, context, loc);

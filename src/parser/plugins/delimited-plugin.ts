@@ -93,7 +93,7 @@ export class DelimitedPlugin<TNative = string> extends CachedParserPlugin<Matchi
 
         const operator = matchingOperator.operators.length === 1 ? matchingOperator.operators[0] : undefined;
         if (!operator?.combine)
-            return context.reportUnrecoverableError('Delimited operators require a combine implementation', source.getPosition());
+            return context.reportUnrecoverableError(`Delimited operators ${matchingOperator.operators.map(o => o.operator).join(', ')} require a combine implementation`, source.getPosition());
 
         const parameters = operator.parameters.slice(1);
         const delimiters = delimitedOperatorDelimiters(operator.operator, parameters.length);

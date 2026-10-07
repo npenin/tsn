@@ -60,6 +60,7 @@ import { OperatorRegistry } from "../../../shared/operator-registry.js";
 import type { NarrowingFact } from "./type-inference/_narrowing.js";
 import { parseModifiers, type Modifiers } from "../../plugins/statements/class-member-utils.js";
 import { TypeInferenceSpreadPlugin } from "./type-inference/spread.js";
+import { TypeInferenceEnumDeclarationPlugin } from "./type-inference/enum.js";
 
 // ============================================================================
 // Type Inference Analyzer
@@ -356,6 +357,7 @@ export class TypeInferenceAnalyzer<TNative>
         this.pluginOverrideRegistry.registerPlugin(new TypeInferenceMemberExpressionWalkerPlugin() as any);
         this.pluginOverrideRegistry.registerPlugin(new TypeInferenceConstantExpressionWalkerPlugin());
         this.pluginOverrideRegistry.registerPlugin(new TypeInferenceClassDeclarationPlugin());
+        this.pluginOverrideRegistry.registerPlugin(new TypeInferenceEnumDeclarationPlugin());
         this.pluginOverrideRegistry.registerPlugin(new TypeInferenceParameterExpressionWalkerPlugin());
         this.pluginOverrideRegistry.registerPlugin(new TypeInferenceLambdaExpressionWalkerPlugin());
         this.pluginOverrideRegistry.registerPlugin(new TypeInferenceNewExpressionWalkerPlugin());

@@ -8,8 +8,8 @@
 import path from 'node:path';
 import fs, { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import type { FunctionDeclaration, Program } from '../../../../parser/statements/index.js';
-import type { ImportSpecifier } from '../../../plugins/statements/import-declaration.js';
+import type { ClassDeclaration, FunctionDeclaration, Program } from '../../../../parser/statements/index.js';
+import type { ImportDeclaration, ImportSpecifier } from '../../../plugins/statements/import-declaration.js';
 import { isStandardLibrary, StandardLibraries } from '../../../llvm/plugins/stdlib-handler.js';
 import { augmentResults, DefaultPipelineContext, PhaseHolder, PipelineRunner, type PhaseName, type PipelineContext, type PipelineRunResult, type PhaseSupport } from '../../../../pipeline/index.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
@@ -22,6 +22,9 @@ import { StringCursor } from '../../../../parser/parser.js';
 import type { SourcePosition } from '../../../../parser/types.js';
 import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
 import type { BinaryExpression } from '../../../../parser/expressions/index.js';
+import type { ExportDeclaration } from '../../../plugins/statements/export-declaration.js';
+import type { EnumDeclaration } from '../../../plugins/statements/enum-declaration.js';
+import type { TypeAliasDeclaration } from '../../../plugins/ecmascript/type-alias-declaration.js';
 
 /**
  * Info about a discovered import
@@ -95,6 +98,30 @@ function recordImport(context: ImportResolverContext<any>, importPath: string, i
     context.discoveredImports ??= [];
     context.discoveredImports.push(importInfo);
     context.options.compiledModules!.get(context.options.source!)!.output!.imports[importPath] = importInfo;
+}
+
+function mergeReExports(currentExports: Record<PropertyKey, Type<any>>, importedExports: Record<PropertyKey, Type<any>> | undefined, imports: ImportSpecifier[]): void
+{
+    if (!importedExports)
+        return;
+
+    for (const specifier of imports)
+    {
+        if (specifier.name === '*')
+        {
+            for (const [name, value] of Object.entries(importedExports))
+            {
+                if (name === 'default')
+                    continue;
+                currentExports[name] = value as Type<any>;
+            }
+            continue;
+        }
+
+        const exportName = specifier.alias ?? specifier.name;
+        if (specifier.name in importedExports)
+            currentExports[exportName] = importedExports[specifier.name] as Type<any>;
+    }
 }
 
 export class ImportResolverWalkPlugin implements PhaseSupport<'resolveImport', ImportResolverContext<any>, LocatedASTNode, LocatedASTNode, LocatedASTNode, LocatedASTNode>
@@ -234,7 +261,7 @@ export interface ImportResolverContext<TNative> extends PipelineContext<'resolve
  * The actual file loading and compilation happens during the compilation phase.
  */
 export class ImportResolverAnalyzer
-    extends PhaseHolder<LLVMIRType, 'resolveImport', ImportResolverContext<Type<LLVMIRType>>, LocatedASTNode, Located & Program, LocatedASTNode>
+    extends PhaseHolder<LLVMIRType, 'resolveImport', ImportResolverContext<LLVMIRType>, LocatedASTNode, Located & Program, LocatedASTNode>
 // implements SemanticAnalyzer<TType, ImportResolverContext>
 {
     public readonly phaseRoot = 'resolveImport';
@@ -257,7 +284,87 @@ export class ImportResolverAnalyzer
                 return composer.resolveImport(node.left, context, composer);
             }
         });
-        this.pluginOverrideRegistry.registerPlugin(new ImportResolverWalkPlugin() as unknown as PhaseSupport<'resolveImport', ImportResolverContext<Type<LLVMIRType>>, LocatedASTNode, Located & Program, LocatedASTNode, LocatedASTNode>);
+        this.pluginOverrideRegistry.registerPlugin({
+            can_resolveImport(node): node is ExportDeclaration
+            {
+                return node && 'type' in node && node.type === 'export-declaration' && 'declaration' in node && typeof node.declaration === 'object' && node.declaration !== null;
+            },
+            resolveImport(node: ExportDeclaration, context, composer)
+            {
+                const declaration = node.declaration;
+                if (!declaration)
+                    return context;
+
+                if ('statementKind' in declaration)
+                {
+                    switch (declaration.statementKind)
+                    {
+                        case 'import-declaration':
+                            recordImport(context, (declaration as ImportDeclaration).from, (declaration as ImportDeclaration).imports, node.loc?.start);
+                            {
+                                const importedFrom = (declaration as ImportDeclaration).from;
+                                const currentModule = context.options.compiledModules!.get(context.options.source!)!;
+                                const importedModule = ImportResolverAnalyzer.importModule(resolveImportPath(importedFrom, context.baseDir ?? path.dirname(context.options.source ?? process.cwd())), context.options);
+                                if (importedModule.success)
+                                    mergeReExports(currentModule.output!.exports, importedModule.output?.exports, (declaration as ImportDeclaration).imports);
+                            }
+                            break;
+                        case 'enum-declaration':
+                            context.options.compiledModules!.get(context.options.source!)!.output!.exports[(declaration as EnumDeclaration).name] = {
+                                kind: 'enum',
+                                name: (declaration as EnumDeclaration).name,
+                                members: new Map((declaration as EnumDeclaration).members.map(member => [member.name, member.value ?? 0]))
+                            };
+                            break;
+                        case 'class-declaration':
+                            context.options.compiledModules!.get(context.options.source!)!.output!.exports[(declaration as ClassDeclaration<LLVMIRType>).name] = {
+                                kind: 'class',
+                                name: (declaration as ClassDeclaration<LLVMIRType>).name,
+                                constructors: [],
+                                instanceType: {
+                                    kind: 'object',
+                                    callSignatures: [],
+                                    properties: new Map(),
+                                },
+                                staticType: {
+                                    kind: 'object',
+                                    callSignatures: [],
+                                    properties: new Map(),
+                                },
+                                interfaces: [],
+                                typeParams: (declaration as ClassDeclaration<LLVMIRType>).types ?? [],
+                                superClass: undefined
+
+                            };
+                        case 'function-declaration':
+                        case 'type-alias-declaration':
+                            // context.options.compiledModules!.get(context.options.source!)!.output!.exports[(declaration as FunctionDeclaration<LLVMIRType> | ClassDeclaration<LLVMIRType> | EnumDeclaration | TypeAliasDeclaration<LLVMIRType>).name] = {
+                            //     kind: declaration.statementKind,
+                            //     name: (declaration as FunctionDeclaration<LLVMIRType> | ClassDeclaration<LLVMIRType> | EnumDeclaration | TypeAliasDeclaration<LLVMIRType>).name
+                            // };
+                            break;
+                    }
+                }
+                else
+
+                    switch (declaration.type)
+                    {
+                        case 'function-declaration':
+                            context.options.compiledModules!.get(context.options.source!)!.output!.exports[(declaration as FunctionDeclaration<LLVMIRType> | ClassDeclaration<LLVMIRType>).name] = {
+                                kind: 'function',
+                                parameters: (declaration as FunctionDeclaration<LLVMIRType>).parameters.map(p => ({
+                                    ...p,
+                                    type: p.declaredType!
+                                })),
+                                returnType: (declaration as FunctionDeclaration<LLVMIRType>).returnType!
+                            }
+                            break;
+                    }
+
+                return context;
+            }
+        });
+        this.pluginOverrideRegistry.registerPlugin(new ImportResolverWalkPlugin());
     }
 
     createContext(context: PipelineContext<any>, loader: ExtensionLoader<Type<LLVMIRType>>, options: CompilationOptions<Type<LLVMIRType>>): ImportResolverContext<Type<LLVMIRType>>
@@ -454,15 +561,16 @@ export class ImportResolverAnalyzer
         }
         // const program = compiler.compile(, absolutePath, true);
         augmentResults(mdule, program);
-        const inferredModuleContext = program.executedPhases?.inferType as TypeInferenceContext<TNative> | undefined;
+        // const inferredModuleContext = program.executedPhases?.inferType as TypeInferenceContext<TNative> | undefined;
         if (program.success)
             mdule.output = {
                 program: program.output!,
                 imports: {},
                 lastPhase: context.currentPhase,
-                exports: Object.fromEntries(
-                    Array.from(inferredModuleContext?.currentScope?.variables?.entries() ?? []).map(([name, variable]) => [name, variable.type])
-                )
+                exports: {}
+                // exports: Object.fromEntries(
+                //     Array.from(inferredModuleContext?.currentScope?.variables?.entries() ?? []).map(([name, variable]) => [name, variable.type])
+                // )
             };
 
         return mdule;

@@ -50,7 +50,7 @@ export class TypeInferenceClassDeclarationPlugin
                 name: classDecl.name,
                 type: self,
                 mutable: false,
-                exported: classDecl.exported ?? false
+                exported: classDecl.modifiers?.visibility === 'public'
             });
 
             for (const prop of classDecl.properties)

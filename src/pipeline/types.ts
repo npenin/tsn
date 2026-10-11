@@ -11,6 +11,7 @@ export type PhaseName = 'parse' |
     'ownership' |
     'lifetime' |
     'borrow-checker' |
+    'llvm-lower' |
     'llvmInferType' |
     'llvm-stdlib-usage' |
     'llvm-string-usage' |

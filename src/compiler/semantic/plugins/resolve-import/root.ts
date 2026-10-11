@@ -287,7 +287,7 @@ export class ImportResolverAnalyzer
         this.pluginOverrideRegistry.registerPlugin({
             can_resolveImport(node): node is ExportDeclaration
             {
-                return node && 'type' in node && node.type === 'export-declaration' && 'declaration' in node && typeof node.declaration === 'object' && node.declaration !== null;
+                return node && 'statementKind' in node && node.statementKind === 'export-declaration' && 'declaration' in node && typeof node.declaration === 'object' && node.declaration !== null;
             },
             resolveImport(node: ExportDeclaration, context, composer)
             {
@@ -531,12 +531,18 @@ export class ImportResolverAnalyzer
             return compiledModules!.get(absolutePath)!;
         }
 
-        const mdule = {
+        const mdule: PipelineRunResult<CompiledModuleInfo<TNative>> = {
             success: true,
             canContinue: true,
             diagnostics: [],
             executedPhases: {},
-        } as PipelineRunResult<CompiledModuleInfo<TNative>>;
+            output: {
+                program: { statementKind: 'program', statements: [] },
+                imports: {},
+                exports: {},
+                lastPhase: options.phases[0]
+            }
+        };
         compiledModules.set(absolutePath, mdule);
 
         const context = new DefaultPipelineContext(options.phases[0] ?? 'parse', {});
@@ -563,15 +569,28 @@ export class ImportResolverAnalyzer
         augmentResults(mdule, program);
         // const inferredModuleContext = program.executedPhases?.inferType as TypeInferenceContext<TNative> | undefined;
         if (program.success)
+        {
+            const generatedOutput = program.output;
+            const parsedProgram: unknown = compiledModules.get(absolutePath)?.output?.program;
+            if (!parsedProgram || typeof parsedProgram !== 'object' || !('statementKind' in parsedProgram) || parsedProgram.statementKind !== 'program')
+                return context.reportUnrecoverableError('Compilation completed without a parsed program');
+
+            const generatedIR = generatedOutput
+                && typeof generatedOutput === 'object'
+                && 'kind' in generatedOutput
+                && generatedOutput.kind === 'module'
+                ? generatedOutput
+                : undefined;
             mdule.output = {
-                program: program.output!,
-                imports: {},
-                lastPhase: context.currentPhase,
-                exports: {}
+                ...mdule.output!,
+                program: parsedProgram as Program,
+                ir: generatedIR,
+                lastPhase: context.currentPhase
                 // exports: Object.fromEntries(
                 //     Array.from(inferredModuleContext?.currentScope?.variables?.entries() ?? []).map(([name, variable]) => [name, variable.type])
                 // )
             };
+        }
 
         return mdule;
     }

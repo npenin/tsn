@@ -343,13 +343,14 @@ class StringUsageExpressionWalkerPlugin<TType>
         },
         function (expression: Located & ExpressionLite, context: StringAnalysisContext, composer: LLVMStringUsageAnalyzer): AnalysisResult
         {
-            const exprType = context.getType(expression);
-            if (exprType && composer.isStringInternalType(exprType))
+            const isLoweredCString = (expression as ExpressionLite & { llvmCString?: boolean }).llvmCString === true;
+            const exprType = isLoweredCString ? undefined : context.getType(expression);
+            if (!isLoweredCString && exprType && composer.isStringInternalType(exprType))
             {
                 composer.markStringType(context.stringUsage);
             }
 
-            if (expression.type === ExpressionType.ConstantExpression)
+            if (!isLoweredCString && expression.type === ExpressionType.ConstantExpression)
             {
                 const constExpr = expression as Located & ConstantExpression<any>;
                 if (typeof constExpr.value === 'string')
@@ -391,7 +392,11 @@ class StringUsageExpressionWalkerPlugin<TType>
                             if (newSource.output && newSource.output !== callExpr.source as any)
                                 callExpr.source = newSource.output as any;
                         }
-                        augmentResults(context, composer.walk(callExpr.method as ExpressionLite as Located & ExpressionLite, context, composer));
+                        if (callExpr.method.type !== ExpressionType.ConstantExpression
+                            || typeof callExpr.method.value !== 'string')
+                        {
+                            augmentResults(context, composer.walk(callExpr.method as ExpressionLite as Located & ExpressionLite, context, composer));
+                        }
                         const importMap = getStdlibImportMap(context as unknown as StdlibAnalysisContext);
                         const methodName = callExpr.method.type === 'const' ? callExpr.method.value : undefined;
                         const importInfo = methodName ? importMap?.get(methodName) : undefined;

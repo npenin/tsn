@@ -48,7 +48,10 @@ export class LLVMNodeRenderEngine extends PhaseHolder<LLVMIRType, 'llvm-serializ
         switch (value.kind)
         {
             case 'const-string':
-                return `c"${value.value.replaceAll(/\\/g, '\\\\').replaceAll(/"/g, '\\"')}"`;
+                return `c"${Array.from(new TextEncoder().encode(value.value), byte =>
+                    byte >= 0x20 && byte <= 0x7e && byte !== 0x22 && byte !== 0x5c
+                        ? String.fromCharCode(byte)
+                        : `\\${byte.toString(16).padStart(2, '0').toUpperCase()}`).join('')}"`;
             case 'const-int':
                 return String(value.value);
             case 'const-float':

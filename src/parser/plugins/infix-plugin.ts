@@ -121,14 +121,11 @@ export class InfixPlugin<TExpression extends ExpressionLite = BinaryExpression, 
         if (matchingOperator!.operators.some(o => o.type === 'infix' && o.precedence !== precedence))
             return context.reportUnrecoverableError('Mixed operator precedence for same symbol');
 
-        // Pratt parser binding powers:
-        // - left-associative operators stop before binding a same-precedence op on the RHS
-        //   so a + b + c becomes (a + b) + c
-        // - right-associative operators allow the same precedence on the RHS
-        //   so a ** b ** c becomes a ** (b ** c)
+        // can_parse uses a strict precedence comparison: left-associative operators
+        // exclude equal precedence on the RHS, while right-associative operators include it.
         const rightBindingPower = associativity === 'right'
-            ? precedence
-            : precedence + 1;
+            ? precedence - 1
+            : precedence;
 
         // Call parseExpression for Pratt parsing with precedence
         // eslint-disable-next-line @typescript-eslint/no-explicit-any

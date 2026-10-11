@@ -109,12 +109,11 @@ export class PrefixPlugin<TExpression extends Located & ExpressionLite = Located
         if (matchingOperator!.operators.some(o => o.type === 'prefix' && o.precedence !== precedence))
             return context.reportUnrecoverableError('Mixed operator precedence for same symbol');
 
-        // Prefix operators are generally right-associative unless explicitly overridden.
-        // Using a higher right binding power prevents same-precedence prefix chains from
-        // being folded into the operand as if they were left-associative.
+        // can_parse uses a strict precedence comparison, so right-associative prefix
+        // operators need to allow an operator at the same precedence in their operand.
         const rightBindingPower = associativity === 'right'
-            ? precedence
-            : precedence + 1;
+            ? precedence - 1
+            : precedence;
 
         const rightMode = matchingOperator!.operators.reduce((previous, current, i) => i === 0 || previous === current.parameters[0]!.parsingMode ? current.parameters[0]!.parsingMode : undefined, undefined as string | undefined);
 

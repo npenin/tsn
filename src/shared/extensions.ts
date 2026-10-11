@@ -58,11 +58,15 @@ export function isLocated(x: unknown): x is Located
 // Extension Types Union
 // ============================================================================
 
+type AnyPhaseSupport<TPhase extends PhaseName> =
+    TPhase extends PhaseName ? PhaseSupport<TPhase, any, any, any, any, any, any, any> : never;
+
 export type CompilerExtension<TType = string> =
     | ParserPlugin<LocatedASTNode, TType>
     | ParserPlugin<Located & Type<TType>, TType>
     | EmitPlugin<unknown, LocatedASTNode>
     | SemanticAnalyzer<TType, ISemanticContext<TType, PhaseName>>
+    | AnyPhaseSupport<PhaseName>
     | NoPhaseSupport<any>
     | CodeGenerator<TType, CodeGenContext<any, any>, any, any>
     | LLVMRenderPlugin

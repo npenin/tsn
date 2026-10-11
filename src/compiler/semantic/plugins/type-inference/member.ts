@@ -209,7 +209,7 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                             }
                         }
                     }
-                    if (classType?.kind !== 'class')
+                    if (classType?.kind !== 'class' && classType?.kind !== 'enum')
                     {
                         context.reportUnrecoverableError('No typeRef base specified', loc);
                         return unknownType;
@@ -227,4 +227,3 @@ export class TypeInferenceMemberExpressionWalkerPlugin
         return unknownType;
     }
 }
-

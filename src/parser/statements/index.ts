@@ -213,12 +213,11 @@ export interface ClassDeclaration<TNative> extends Statement
 {
     readonly statementKind: 'class-declaration';
     readonly name: string;
-    readonly abstract: boolean;
+    readonly modifiers: Modifiers;
     readonly properties: ClassProperty<Type<TNative>>[];
     readonly methods: (Located & ClassMethod<TNative>)[];
     readonly accessors: (Located & ClassAccessor<Type<TNative>>)[];
     readonly constructor: (Located & ClassMethod<TNative>) | undefined;
-    readonly exported?: boolean;
     readonly types?: TypeParam<TNative>[] | undefined;
     readonly extends?: ExpressionLite | undefined;
     readonly implements?: Type<TNative>[] | undefined;

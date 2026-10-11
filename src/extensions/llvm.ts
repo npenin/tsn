@@ -1,4 +1,5 @@
 import { LLVMCodeGenerator } from '../compiler/llvm/codeGenerator.js';
+import { LLVMLoweringAnalyzer, LLVMAsExpressionLoweringPlugin, LLVMGenericLoweringWalker, LLVMStdlibCStringLoweringPlugin } from '../compiler/llvm/lowering.js';
 import { withPresets, type ExtensionPreset } from './presets.js';
 
 import { Int32EmitPlugin } from '../compiler/llvm/plugins/parser/int32-emit.js';
@@ -215,6 +216,7 @@ export function createLLVMExtension(preset: ExtensionPreset): Extension<LLVMIRTy
         phases: [
             { name: 'resolveImport', enabled: true },
             { name: 'inferType', enabled: true },
+            { name: 'llvm-lower', enabled: true },
             { name: 'llvm-stdlib-usage', enabled: true },
             { name: 'llvm-string-usage', enabled: true },
             { name: 'ownership', enabled: false },
@@ -228,6 +230,11 @@ export function createLLVMExtension(preset: ExtensionPreset): Extension<LLVMIRTy
             new LLVMCodeGenerator(),
             new ImportResolverAnalyzer() as CompilerExtension<LLVMIRType>,
             new TypeInferenceAnalyzer(),
+            new LLVMLoweringAnalyzer(),
+            new LLVMGenericLoweringWalker(),
+            new LLVMAsExpressionLoweringPlugin(),
+            new LLVMStdlibCStringLoweringPlugin(),
+            // Keep LLVMStringConcatLoweringPlugin disabled until runtime string lowering is ready.
             new LLVMStdlibUsageAnalyzer() as NoPhaseSupport<any, any, any>,
             new LLVMStringUsageAnalyzer() as NoPhaseSupport<any, any, any>,
             new OwnershipAnalyzer(),

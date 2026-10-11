@@ -19,6 +19,33 @@ export class StringLiteralEmitPlugin extends LLVMEmitPlugin<Located & ConstantEx
     {
         const globalName = context.nextLabel('str_data');
         const strValue = expression.value;
+        if ((expression as ConstantExpression<string> & { llvmCString?: boolean }).llvmCString)
+        {
+            const bytes = new TextEncoder().encode(`${strValue}\0`);
+            const arrayType = { kind: 'array' as const, elementType: i8Type, count: bytes.length };
+            const cStringValue = `${strValue}\0`;
+            context.module.globals.push({
+                kind: 'global',
+                name: globalName,
+                type: arrayType,
+                value: { kind: 'const-string', value: cStringValue, type: arrayType },
+                isConst: true
+            });
+
+            const dataPtr = context.nextSSA();
+            context.currentBlock!.instructions.push({
+                kind: 'gep',
+                result: dataPtr,
+                type: arrayType,
+                ptr: { kind: 'var', name: `@${globalName}`, type: { kind: 'ptr', to: arrayType } },
+                indices: [
+                    { kind: 'const-int', value: 0, type: i32Type },
+                    { kind: 'const-int', value: 0, type: i32Type }
+                ]
+            });
+            return context.pass({ kind: 'ssa', name: dataPtr, type: { kind: 'cstring' } });
+        }
+
         const strLen = strValue.length;
 
         context.module.globals.push({

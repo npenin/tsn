@@ -1,0 +1,23 @@
+{
+    "$schema": "./compiler-config.schema.json",
+    "extensions": [
+        "compiler/base",
+        "compiler/math",
+        "compiler/logic",
+        "compiler/core-statements",
+        "compiler/typescript",
+        "compiler/llvm"
+    ],
+    "searchPaths": [
+        "compiler/base",
+        "compiler/math",
+        "./extensions",
+        "./plugins"
+    ],
+    "loadBuiltins": true,
+    "compiler": {
+        "target": "llvm-ir",
+        "optimize": false,
+        "debug": true
+    }
+}

@@ -1,11 +1,12 @@
 
 import type { ParserWalkerPlugin } from "../../shared/parser-plugin.js";
-import type { NoPhaseSupport, ParseContext, PipelineContext, PipelineRunResult } from "../../pipeline/types.js";
+import type { NoPhaseSupport, PipelineContext, PipelineRunResult } from "../../pipeline/types.js";
 import type { ExpressionLite } from "../expressions/expression.js";
 import { ParameterExpression } from "../expressions/parameter-expression.js";
-import type { Parser, StringCursor } from "../parser.js";
+import type { ParseContext, Parser, StringCursor } from "../parser.js";
 import type { Located } from "../../shared/extensions.js";
 import type { Statement } from "../statements/index.js";
+import { BuiltInTypes } from "../../compiler/semantic/plugins/type-inference/_types.js";
 
 export class IdentifierPlugin implements ParserWalkerPlugin<Located & ParameterExpression<any>>
 {
@@ -31,13 +32,20 @@ export class IdentifierPlugin implements ParserWalkerPlugin<Located & ParameterE
         if (previous)
             return false;
 
-        return parser.canParseNonKeyword(source, { onlyReserved: minPrecedence !== 0, allowTrailingWhiteSpace: true });
+        return parser.canParseNonKeyword(source, context.tokens, { onlyReserved: minPrecedence !== 0, allowTrailingWhiteSpace: true });
     }
 
     parse(source: StringCursor, context: ParseContext, parser: Parser, previous?: Located & (ExpressionLite))
     {
         const start = source.getPosition();
-        const id = parser.readIdentifier(source); // we know it's valid because can_parse returned true
+        const id = parser.readIdentifier(source);
+        if (!previous && id && BuiltInTypes[id] && 'tokenType' in BuiltInTypes[id] && BuiltInTypes[id]?.tokenType)
+        {
+            context.tokens.push({ start: start.offset, end: source.offset, type: BuiltInTypes[id].tokenType, modifiers: ['readonly'] });
+        }
+        else
+            context.tokens.push({ start: start.offset, end: source.offset, type: 'variable' });
+
         return context.pass(Object.assign(new ParameterExpression(id), { loc: { start, end: source.getPosition() } }));
     }
 }

@@ -1,12 +1,12 @@
 import type { Type, TypeReference } from '../../compiler/semantic/plugins/type-inference/_types.js';
-import type { ParseContext } from '../../pipeline/types.js';
+
 import type { Located } from '../../shared/extensions.js';
 import type { ParserPlugin } from '../../shared/parser-plugin.js';
 import { CallExpression } from '../expressions/call-expression.js';
 import { ConstantExpression } from '../expressions/constant-expression.js';
 import type { ExpressionLite, StrictExpressions, TypedExpression } from '../expressions/expression.js';
 import { Token } from '../helpers/token.js';
-import type { Parser, StringCursor } from '../parser.js';
+import type { ParseContext, Parser, StringCursor } from '../parser.js';
 
 const importToken = new Token('import');
 
@@ -28,7 +28,7 @@ export class DynamicImportPlugin<TNative> implements ParserPlugin<Located & (Exp
         if (!importToken.parse(view))
             return false;
 
-        view.skipWhitespaceAndComments();
+        view.skipWhitespaceAndComments(context.tokens);
         return view.char === '(';
     }
 
@@ -38,26 +38,26 @@ export class DynamicImportPlugin<TNative> implements ParserPlugin<Located & (Exp
         if (!importToken.parse(source))
             return context.reportRecoverableError("Expected 'import' keyword", source.getPosition());
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
         if (!source.read('('))
             return context.reportRecoverableError("Expected '(' after 'import'", source.getPosition());
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
         const specifier = parser.parseExpression(source, context);
         if (!specifier.success || !specifier.output)
             return context;
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
         const arguments_: StrictExpressions[] = [specifier.output as unknown as StrictExpressions];
 
         if (context.currentMode === 'expressions' && source.read(','))
         {
-            source.skipWhitespaceAndComments();
+            source.skipWhitespaceAndComments(context.tokens);
             const options = parser.parseExpression(source, context);
             if (!options.success || !options.output)
                 return context;
             arguments_.push(options.output as unknown as StrictExpressions);
-            source.skipWhitespaceAndComments();
+            source.skipWhitespaceAndComments(context.tokens);
         }
 
         if (!source.read(')'))
@@ -68,11 +68,11 @@ export class DynamicImportPlugin<TNative> implements ParserPlugin<Located & (Exp
             if (!(specifier.output instanceof ConstantExpression) || typeof specifier.output.value !== 'string')
                 return context.reportRecoverableError('Expected a string literal module path in import type', specifier.output.loc);
 
-            source.skipWhitespaceAndComments();
+            source.skipWhitespaceAndComments(context.tokens);
             if (!source.read('.'))
                 return context.reportRecoverableError("Expected '.' and an exported type name after import type", source.getPosition());
 
-            source.skipWhitespaceAndComments();
+            source.skipWhitespaceAndComments(context.tokens);
             const name = parser.readIdentifier(source);
             if (!name)
                 return context.reportRecoverableError('Expected exported type name after import type', source.getPosition());

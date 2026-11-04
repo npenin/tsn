@@ -52,6 +52,7 @@ export const BaseExtension: Extension<any> = {
         new PrefixPlugin(),
         operatorPlugin({
             operator: '=',
+            tokenType: 'operator',
             commutative: false,
             type: 'infix',
             // follow: /\s/,

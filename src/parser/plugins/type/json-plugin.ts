@@ -6,7 +6,7 @@
  * then wraps the result in an InstantiateExpression.
  */
 
-import { asExpression, asFailure, type Parser, type StringCursor } from '../../parser.js';
+import { asExpression, asFailure, ParseContext, type Parser, type StringCursor } from '../../parser.js';
 import type { ExpressionLite } from '../../expressions/expression.js';
 import { ConstantExpression } from '../../expressions/constant-expression.js';
 import { Token } from '../../helpers/token.js';
@@ -14,7 +14,7 @@ import type { ParserPlugin } from '../../../shared/parser-plugin.js';
 import { NewExpression } from '../../expressions/new-expression.js';
 import { MemberExpression } from '../../expressions/member-expression.js';
 import { ExpressionType } from '../../expressions/expression-type.js';
-import type { ParseContext, PipelineRunResult } from '../../../pipeline/types.js';
+import type { PipelineRunResult } from '../../../pipeline/types.js';
 import type { Located } from '../../../shared/extensions.js';
 import type { ObjectType, Type } from '../../../compiler/semantic/plugins/type-inference/_types.js';
 import type { TypeExpression } from '../../types.js';
@@ -59,22 +59,22 @@ export class TypeNewObjectPlugin<NativeKind> implements ParserPlugin<Located & T
         // const view = source.freeze();
         // if (!newObjectStartToken.parse(view))
         //     return false;
-        // view.skipWhitespaceAndComments();
+        // view.skipWhitespaceAndComments(context.tokens);
         // if (!newObjectEndToken.can_parse(view))
         // {
         //     context = context.clone();
         //     const identifier = parser.parseExpression(view, context);
 
 
-        //     // parser.enterMode('expressions', context);
+        //     // context.enterMode('expressions')
         //     // const identifier = asExpression(parser.parse(view, context, parser), context);
-        //     // if (!parser.exitMode('expressions', context).success)
+        //     // if (!context.exitMode('expressions').success)
         //     //     return false;
         //     if (!identifier.success || !identifier.output
         //         || (identifier.output.type !== ExpressionType.ParameterExpression && identifier.output.type !== ExpressionType.ConstantExpression))
         //         return false;
 
-        //     view.skipWhitespaceAndComments();
+        //     view.skipWhitespaceAndComments(context.tokens);
         //     if (identifier.output.type === ExpressionType.ParameterExpression && (identifier.output as Located & ParameterExpression<any>).name === 'readonly')
         //     {
         //         if (!optionalToken.can_parse(view))
@@ -82,21 +82,21 @@ export class TypeNewObjectPlugin<NativeKind> implements ParserPlugin<Located & T
         //             {
         //                 const identifier = parser.readIdentifier(view);
 
-        //                 // parser.enterMode('expressions', context);
+        //                 // context.enterMode('expressions')
         //                 // const identifier = asExpression(parser.parse(view, context, parser), context);
-        //                 // if (!parser.exitMode('expressions', context).success)
+        //                 // if (!context.exitMode('expressions').success)
         //                 //     return false;
         //                 if (!identifier)
         //                     return false;
 
-        //                 view.skipWhitespaceAndComments();
+        //                 view.skipWhitespaceAndComments(context.tokens);
 
         //             }
         //     }
         // }
 
         // optionalToken.parse(view);
-        // view.skipWhitespaceAndComments();
+        // view.skipWhitespaceAndComments(context.tokens);
 
         // return !!colonToken.parse(view);
     }
@@ -109,12 +109,12 @@ export class TypeNewObjectPlugin<NativeKind> implements ParserPlugin<Located & T
             return context.reportUnrecoverableError(`Expected '{' token`, source.getPosition());
 
         const objectMembers: MemberExpression<any, any, any>[] = [];
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
         while (true)
         {
-            // parser.enterMode('expressions', context);
+            // context.enterMode('expressions')
             let identifier = parser.readIdentifier(source);
-            // parser.exitMode('expressions', context);
+            // context.exitMode('expressions')
             let optional = false, readonly = false;
             // if (!identifier)
             //     return asFailure(identifier);
@@ -122,7 +122,7 @@ export class TypeNewObjectPlugin<NativeKind> implements ParserPlugin<Located & T
             // if (identifier.output.type !== ExpressionType.ParameterExpression && identifier.output.type !== ExpressionType.ConstantExpression)
             //     return context.reportUnrecoverableError(`Expected identifier or string literal as object key`, source.getPosition());
 
-            source.skipWhitespaceAndComments();
+            source.skipWhitespaceAndComments(context.tokens);
 
             if (optionalToken.parse(source))
             {
@@ -134,14 +134,14 @@ export class TypeNewObjectPlugin<NativeKind> implements ParserPlugin<Located & T
                 readonly = true;
                 const realId = parser.readIdentifier(source)!;
                 identifier = realId;
-                source.skipWhitespaceAndComments();
+                source.skipWhitespaceAndComments(context.tokens);
 
                 if (optionalToken.parse(source))
                 {
                     optional = true;
                 }
             }
-            source.skipWhitespaceAndComments();
+            source.skipWhitespaceAndComments(context.tokens);
             if (!colonToken.parse(source))
             {
                 const isAsync = !!source.read('async');
@@ -166,7 +166,7 @@ export class TypeNewObjectPlugin<NativeKind> implements ParserPlugin<Located & T
             }
             else
             {
-                source.skipWhitespaceAndComments();
+                source.skipWhitespaceAndComments(context.tokens);
 
                 objectMembers.push(new MemberExpression(parser.parseWithPostfix(source, context, 1
                     //     , (value) =>
@@ -179,11 +179,11 @@ export class TypeNewObjectPlugin<NativeKind> implements ParserPlugin<Located & T
                 ).output as any, { type: ExpressionType.ParameterExpression, name: identifier } as ParameterExpression<any>, optional));
             }
 
-            source.skipWhitespaceAndComments();
+            source.skipWhitespaceAndComments(context.tokens);
 
             if (commaToken.parse(source) || semiColonToken.parse(source))
             {
-                source.skipWhitespaceAndComments();
+                source.skipWhitespaceAndComments(context.tokens);
                 if (newObjectEndToken.parse(source))
                     break;
             }

@@ -3,11 +3,11 @@
  */
 import type { ExpressionLite } from '../../../parser/expressions/expression.js';
 import { UnaryExpression } from '../../../parser/expressions/unary-expression.js';
-import { asExpression, asFailure, type Parser, type StringCursor } from '../../../parser/parser.js';
+import { asExpression, asFailure, ParseContext, type Parser, type StringCursor } from '../../../parser/parser.js';
 import { Token } from '../../../parser/helpers/token.js';
 
 import type { ParserPlugin } from '../../../shared/parser-plugin.js';
-import type { ParseContext, PipelineRunResult } from '../../../pipeline/types.js';
+import type { PipelineRunResult } from '../../../pipeline/types.js';
 import type { Located } from '../../../shared/extensions.js';
 
 export const VoidToken = new Token('void');
@@ -29,7 +29,7 @@ export class VoidOperatorPlugin<TType> implements ParserPlugin<Located & UnaryEx
     {
         const start = source.getPosition();
         VoidToken.parse(source);
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
         const operand = asExpression(parser.parseExpression(source, context), context);
         if (!operand.success || !operand.output)
             return asFailure(operand);

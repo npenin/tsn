@@ -31,7 +31,7 @@ import { compileToLLVM as sharedCompileToLLVM } from '../shared/compile-to-llvm.
 import type { CompilerResult } from '../compiler/llvm/emit-plugin.js';
 import type { WalkerPlugin } from '../compiler/semantic/ast-walker-plugin.js';
 import { DefaultPipelineContext } from '../pipeline/context.js';
-import type { ParseContext } from '../pipeline/types.js';
+
 
 /**
  * Note: The current compiler supports:
@@ -163,6 +163,16 @@ describe('End-to-End Compiler Tests', () =>
 
     describe('Simple Expressions', () =>
     {
+        it('should compile a function with an empty parameter list and explicit return type', () =>
+        {
+            const result = compileToLLVM('export function main(): i32 { return 42; }');
+
+            assert.strictEqual(result.success, true, `Compilation failed: ${result.errors.map(e => e.message).join(', ')}`);
+            assert.ok(result.output, 'No output generated');
+            assert.ok(result.output.includes('define'), 'Missing function definition');
+            assert.ok(result.output.includes('ret i32 42'), 'Missing return statement in output');
+        });
+
         it('should compile a simple return statement with literal', () =>
         {
             const result = compileToLLVM('return 42;');

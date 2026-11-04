@@ -4,13 +4,13 @@
  * This is a suffix plugin that matches `!` after an expression.
  */
 
-import type { Parser, StringCursor } from '../parser.js';
+import type { ParseContext, Parser, StringCursor } from '../parser.js';
 import type { ExpressionLite } from '../expressions/expression.js';
 import { UnaryExpression } from '../expressions/unary-expression.js';
 import { Token } from '../helpers/token.js';
 import type { PostfixPlugin } from '../../shared/parser-plugin.js';
 import { describeParsedNode } from '../../shared/parser-plugin.js';
-import type { ParseContext, PipelineRunResult } from '../../pipeline/types.js';
+import type { PipelineRunResult } from '../../pipeline/types.js';
 import type { Located } from '../../shared/extensions.js';
 // import { MandatoryType } from '../../compiler/plugins/ecmascript/mandatory-chaining.js';
 import type { AsExpression } from './as-operator-plugin.js';

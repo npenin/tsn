@@ -1,21 +1,15 @@
-import { PluginRegistry } from './plugin-registry.js';
 import { DefaultPipelineContext } from './context.js';
 import
 {
     type PhaseName,
-    type PipelineConfig,
     type PipelineContext,
     type PipelinePhaseConfig,
     type PipelineRunResult,
     type PipelineRunnerOptions,
-    type PhaseWalkerPlugin,
-    type PhaseSupport,
-    PhaseHolder,
-    type PipelineDiagnostic,
+    type PipelineDiagnostic
 } from './types.js';
 import { ExtensionLoader } from '../shared/extension-loader.js';
 import type { StringCursor } from '../parser/parser.js';
-import type { CompilationOptions } from '../compiler/index.js';
 
 const PARSE_PHASE: PhaseName = 'parse';
 
@@ -85,13 +79,12 @@ export class PipelineRunner<TContextMap extends { [key in PhaseName]: PipelineCo
             if (!phasePlugins || phasePlugins.plugins.size == 0)
                 return context.reportUnrecoverableError(`No plugins registered for phase '${phaseName}'`);
 
-            const rootPlugins = Array.from(phasePlugins.plugins.values().filter(p => 'phaseRoot' in p && p.phaseRoot === phaseName));
+            const rootPlugins = phasePlugins.roots;
 
+            if (rootPlugins.size > 1)
+                return context.reportUnrecoverableError(`Multiple root plugins registered for phase '${phaseName}': ${Array.from(rootPlugins).map(p => p.constructor.name).join(', ')}`);
 
-            if (rootPlugins.length > 1)
-                return context.reportUnrecoverableError(`Multiple root plugins registered for phase '${phaseName}': ${rootPlugins.map(p => p.constructor.name).join(', ')}`);
-
-            phase.root = rootPlugins[0] as any;
+            phase.root = rootPlugins.values().find(_ => true) as any;
 
             if (!phase.root)
                 return context.reportUnrecoverableError(`No root plugin registered for phase '${phaseName}'`);

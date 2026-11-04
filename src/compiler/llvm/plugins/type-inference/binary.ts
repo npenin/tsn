@@ -1,16 +1,13 @@
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
 import type { BinaryExpression } from '../../../../parser/expressions/binary-expression.js';
-import type { TypeInferenceContext } from '../../../semantic/plugins/type-inference.js';
 import type { TypeInferenceAnalyzer } from '../type-inference.js';
-import { i1Type, isLLVMType, type LLVMIRFunctionType, type LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { i1Type, type LLVMIRFunctionType } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import { extendWalker, type PipelineRunResult } from '../../../../pipeline/types.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
-import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
-import { operators } from '../../../plugins/ecmascript-base/string.js';
 import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
-import { TypeInferenceBinaryExpressionWalkerPlugin as ASTTypeInferenceBinaryExpressionWalkerPlugin } from '../../../semantic/plugins/type-inference/binary.js';
+import { getInferredLLVMType } from './inferred-type.js';
 
 export class TypeInferenceBinaryExpressionWalkerPlugin
     extends extendWalker<'llvmInferType', LLVMTypeInferenceContext, LocatedASTNode, Located & BinaryExpression<Located & ExpressionLite>, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, TypeInferenceAnalyzer>
@@ -34,20 +31,33 @@ export class TypeInferenceBinaryExpressionWalkerPlugin
                 if (!context.success)
                     context;
 
-                let inferredType: Type<LLVMIRType> | undefined;
+                let inferredType = getInferredLLVMType(context, expression);
+                if (!inferredType && expression.operator === '=')
+                    inferredType = getInferredLLVMType(context, expression.left)
+                        ?? getInferredLLVMType(context, expression.right);
+                if (!inferredType && ['==', '===', '!=', '!==', '<', '<=', '>', '>=', '&&', '||'].includes(expression.operator))
+                    inferredType = { kind: 'native', native: i1Type };
+                if (!inferredType && ['+', '-', '*', '/', '%', '**', '&', '|', '^', '<<', '>>', '>>>'].includes(expression.operator))
+                {
+                    const leftType = getInferredLLVMType(context, expression.left);
+                    const rightType = getInferredLLVMType(context, expression.right);
+                    const leftNative = leftType?.kind === 'native' ? leftType.native : undefined;
+                    const rightNative = rightType?.kind === 'native' ? rightType.native : undefined;
+                    const nativeType = walker.resolveNumericType(leftNative, rightNative);
+                    if (nativeType)
+                        inferredType = { kind: 'native', native: nativeType };
+                }
 
-                // throw new Error('Not implemented');
-                if (context.findOverload)
+                if (!inferredType && context.findOverload)
                 {
                     // const operator = context.findOverload(expression, TypeInferenceBinaryExpressionWalkerPlugin.operators.filter(op => expression.operator == op.operator), expression.left, expression.right);
                     // if (!operator)
                     //     return context.reportRecoverableError('Could not find an overload for operator ' + expression.operator + `(${JSON.stringify(context.getType(expression.left))}, ${JSON.stringify(context.getType(expression.right))})`)
                     // context.setType(expression, operator.returnType)
                 }
-                else
-                {
-                    // (context.executedPhases.inferType! as TypeInferenceContext<'inferType'>).findOverload()
-                }
+                if (!inferredType)
+                    return context.reportRecoverableError(`Could not infer type for binary expression '${expression.operator}'`, expression.loc);
+                context.setType(expression, inferredType);
                 return context;
             }) {
 

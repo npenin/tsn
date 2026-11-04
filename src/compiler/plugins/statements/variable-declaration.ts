@@ -4,8 +4,8 @@
  */
 
 
-import { asExpression, asFailure, type Parser, type StringCursor } from '../../../parser/parser.js';
-import type { NoPhaseSupport, ParseContext, PipelineContext } from '../../../pipeline/types.js';
+import { asExpression, asFailure, ParseContext, type Parser, type StringCursor } from '../../../parser/parser.js';
+import type { NoPhaseSupport, PipelineContext } from '../../../pipeline/types.js';
 import { Token } from '../../../parser/helpers/token.js';
 import type { ParserWalkerPlugin } from '../../../shared/parser-plugin.js';
 import type { BlockStatement, ExpressionStatement, Statement, VariableDeclaration, VariableDeclarationTarget } from '../../../parser/statements/index.js';
@@ -16,11 +16,17 @@ import type { Located } from '../../../shared/extensions.js';
 import type { Type } from '../../semantic/plugins/type-inference/_types.js';
 import { augmentResults, type PipelineRunResult } from '../../../pipeline/index.js';
 import type { BinaryExpression } from '../../../parser/expressions/binary-expression.js';
+import type { Modifiers } from './class-member-utils.js';
 
 const letToken = new Token('let');
 export const constToken = new Token('const');
 const assignToken = new Token('=');
 const exportToken = new Token('export');
+
+export function toTokenModifiers<T extends string>(modifiers: Modifiers<T>)
+{
+    return Object.entries(modifiers).filter(m => m[0].startsWith('is') && m[1]).map(e => e[0][2]!.toLocaleLowerCase() + e[0].substring(3))
+}
 
 export class VariableDeclarationPlugin<TNative> implements ParserWalkerPlugin<Located & Statement, TNative, VariableDeclaration<TNative>>
 {
@@ -61,10 +67,11 @@ export class VariableDeclarationPlugin<TNative> implements ParserWalkerPlugin<Lo
         // return letToken.can_parse(frozen, /\s/) || constToken.can_parse(frozen, /\s/);
     }
 
-    public static parse<TNative>(source: StringCursor, context: ParseContext, parser: Parser<TNative>): PipelineRunResult<{ optional: boolean, name: VariableDeclarationTarget<TNative>, declaredType: Type<TNative> | undefined, initializer: ExpressionLite | undefined }>
+    public static parse<TNative>(source: StringCursor, context: ParseContext, parser: Parser<TNative>, modifiers?: Modifiers<'Readonly' | 'Optional'>): PipelineRunResult<{ optional: boolean, name: VariableDeclarationTarget<TNative>, declaredType: Type<TNative> | undefined, initializer: ExpressionLite | undefined }>
     {
 
         // Parse name
+        const start = source.offset;
         let name: VariableDeclarationTarget<TNative> = parser.readIdentifier(source) ?? '';
         let initializer;
         let optional: boolean = false;
@@ -102,27 +109,35 @@ export class VariableDeclarationPlugin<TNative> implements ParserWalkerPlugin<Lo
         }
         else
         {
-            source.skipWhitespaceAndComments();
+            const end = source.offset;
+            source.skipWhitespaceAndComments(context.tokens);
             optional = source.read('?');
+            modifiers ??= {};
+            modifiers.isOptional = optional;
+            context.tokens.push({ start, end, type: 'variable', modifiers: ['declaration', ...toTokenModifiers(modifiers)] })
+            // context.tokens.push({ start, end, type: 'variable', modifiers: optional ? ['declaration', 'optional'] : ['declaration'] })
         }
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         // Optional type annotation
         let declaredType: Type<TNative> | undefined;
         if (source.read(':'))
         {
-            source.skipWhitespaceAndComments();
+            context.tokens.push({ start: source.offset - 1, end: source.offset, type: 'operator' })
+            source.skipWhitespaceAndComments(context.tokens);
             const declaredTypeResult = parser.parseType(source, context);
             if (!declaredTypeResult.success || !declaredTypeResult.output)
                 return asFailure(declaredTypeResult);
             declaredType = declaredTypeResult.output;
-            source.skipWhitespaceAndComments();
+            source.skipWhitespaceAndComments(context.tokens);
         }
 
         // Optional initializer
         if (assignToken.parse(source))
         {
-            source.skipWhitespaceAndComments();
+            context.tokens.push({ start: source.offset - assignToken.value.length, end: source.offset, type: 'operator' })
+
+            source.skipWhitespaceAndComments(context.tokens);
             const initializerResult = asExpression(parser.parseExpression(source, context), context);
             if (!initializerResult.success || !initializerResult.output)
                 return asFailure(initializerResult);
@@ -134,7 +149,7 @@ export class VariableDeclarationPlugin<TNative> implements ParserWalkerPlugin<Lo
 
     parse(source: StringCursor, context: ParseContext, parser: Parser<TNative>, previous?: ExpressionLite | Statement)
     {
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
 
         const start = source.getPosition();
@@ -146,12 +161,16 @@ export class VariableDeclarationPlugin<TNative> implements ParserWalkerPlugin<Lo
         {
             return context.reportRecoverableError(`Expected 'let' or 'const'`, source.getPosition());
         }
+        if (isConst)
+            context.tokens.push({ start: source.offset - constToken.value.length, end: source.offset, type: 'keyword' })
+        else if (context.currentMode !== 'parameter')
+            context.tokens.push({ start: source.offset - letToken.value.length, end: source.offset, type: 'keyword' })
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         // Check for 'mut'
         const mutable = !isConst && source.read('mut ');
-        if (mutable) source.skipWhitespaceAndComments();
+        if (mutable) source.skipWhitespaceAndComments(context.tokens);
 
         // Parse name
         // let name: VariableDeclarationTarget<TNative> = parser.readIdentifier(source) ?? '';
@@ -187,24 +206,24 @@ export class VariableDeclarationPlugin<TNative> implements ParserWalkerPlugin<Lo
         //     // name = patternResult.output;
         // }
 
-        // source.skipWhitespaceAndComments();
+        // source.skipWhitespaceAndComments(context.tokens);
 
         // // Optional type annotation
         // let declaredType: Type<TNative> | undefined;
         // if (source.read(':'))
         // {
-        //     source.skipWhitespaceAndComments();
+        //     source.skipWhitespaceAndComments(context.tokens);
         //     const declaredTypeResult = parser.parseType(source, context);
         //     if (!declaredTypeResult.success || !declaredTypeResult.output)
         //         return declaredTypeResult;
         //     declaredType = declaredTypeResult.output;
-        //     source.skipWhitespaceAndComments();
+        //     source.skipWhitespaceAndComments(context.tokens);
         // }
 
         // // Optional initializer
         // if (assignToken.parse(source))
         // {
-        //     source.skipWhitespaceAndComments();
+        //     source.skipWhitespaceAndComments(context.tokens);
         //     const initializerResult = asExpression(parser.parseExpression(source, context), context);
         //     if (!initializerResult.success || !initializerResult.output)
         //         return initializerResult;
@@ -215,9 +234,9 @@ export class VariableDeclarationPlugin<TNative> implements ParserWalkerPlugin<Lo
         let nextStart = start;
         while (true)
         {
-            parser.enterMode('expressions', context);
-            const decl = VariableDeclarationPlugin.parse(source, context, parser);
-            parser.exitMode('expressions', context);
+            context.enterMode('expressions')
+            const decl = VariableDeclarationPlugin.parse(source, context, parser, { isReadonly: !!isConst });
+            context.exitMode('expressions')
             if (!decl.success)
                 return decl;
             if (!decl.output)
@@ -235,10 +254,10 @@ export class VariableDeclarationPlugin<TNative> implements ParserWalkerPlugin<Lo
                 loc: { start: nextStart, end: declarationEnd }
             });
 
-            source.skipWhitespaceAndComments();
+            source.skipWhitespaceAndComments(context.tokens);
             if (!source.read(','))
                 break;
-            source.skipWhitespaceAndComments();
+            source.skipWhitespaceAndComments(context.tokens);
             nextStart = source.getPosition();
         }
 

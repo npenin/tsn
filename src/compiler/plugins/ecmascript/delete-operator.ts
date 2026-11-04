@@ -3,11 +3,11 @@
  */
 import type { ExpressionLite } from '../../../parser/expressions/expression.js';
 import { UnaryExpression } from '../../../parser/expressions/unary-expression.js';
-import { asExpression, asFailure, type Parser, type StringCursor } from '../../../parser/parser.js';
+import { asExpression, asFailure, ParseContext, type Parser, type StringCursor } from '../../../parser/parser.js';
 import { Token } from '../../../parser/helpers/token.js';
 
 import type { ParserPlugin } from '../../../shared/parser-plugin.js';
-import type { ParseContext, PipelineRunResult } from '../../../pipeline/types.js';
+import type { PipelineRunResult } from '../../../pipeline/types.js';
 import type { Located } from '../../../shared/extensions.js';
 
 const DeleteToken = new Token('delete');
@@ -29,7 +29,7 @@ export class DeleteOperatorPlugin<TType> implements ParserPlugin<Located & Unary
     {
         const start = source.getPosition();
         DeleteToken.parse(source, /[\s(]/);
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
         const operand = parser.parseExpression(source, context, 0);
         if (!operand.success)
             return asFailure(operand);

@@ -7,11 +7,13 @@
  */
 
 import { isType, type InfixOperator, type IntersectionType, type Type } from "../../../compiler/semantic/plugins/type-inference/_types.js";
+import type { PipelineContext } from "../../../pipeline/index.js";
 import type { ExpressionLite } from "../../expressions/index.js";
 
 export const operator: InfixOperator<any, ExpressionLite> = {
     kind: 'function',
     operator: '&',
+    tokenType: 'operator',
     follow: /\s/,
     parsingModes: ['type'],
     associativity: 'left',
@@ -32,7 +34,7 @@ export const operator: InfixOperator<any, ExpressionLite> = {
             { kind: 'typeRef', name: 'T2' }
         ],
     },
-    combine<T>(left: T, right: T): T
+    parse<T>(_context: PipelineContext<'parse'>, left: T, right: T): T
     {
         if (!isType(left) || !isType(right))
             throw new Error('left or right are not types');

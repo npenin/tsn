@@ -4,10 +4,10 @@ import assert from 'node:assert';
 import { CallExpression } from '../parser/expressions/call-expression.js';
 import { ConstantExpression } from '../parser/expressions/constant-expression.js';
 import { DynamicImportPlugin } from '../parser/plugins/dynamic-import-plugin.js';
-import { Parser, StringCursor } from '../parser/parser.js';
+import { ParseContext, Parser, StringCursor } from '../parser/parser.js';
 import { SingleQuotedStringPlugin } from '../parser/plugins/string-plugin.js';
 import { DefaultPipelineContext } from '../pipeline/context.js';
-import type { ParseContext } from '../pipeline/types.js';
+
 import { ImportResolverAnalyzer, ImportResolverWalkPlugin, type ImportResolverContext } from '../compiler/semantic/plugins/resolve-import/root.js';
 import { ExtensionLoader } from '../shared/extension-loader.js';
 import { ProgramWalkerPlugin } from '../compiler/semantic/plugins/statements/ProgramWalkerPlugin.js';
@@ -18,7 +18,9 @@ import { ConstantWalkerPlugin } from '../compiler/semantic/plugins/expressions/c
 
 function createContext(mode: string): ParseContext
 {
-    return Object.assign(new DefaultPipelineContext('parse'), { currentMode: mode });
+    const context = new ParseContext(import.meta.url);
+    context.enterMode(mode);
+    return context;
 }
 
 describe('Dynamic import parser plugin', () =>

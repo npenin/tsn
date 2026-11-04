@@ -1,14 +1,15 @@
 import type { DelimitedOperator, ParamDescriptor } from '../../compiler/semantic/plugins/type-inference/_types.js';
-import type { ParseContext } from '../../pipeline/types.js';
+
 import type { Located } from '../../shared/extensions.js';
 import type { MatchingOperator, OperatorRegistry } from '../../shared/operator-registry.js';
 import { CachedParserPlugin, type PostfixPlugin } from '../../shared/parser-plugin.js';
 import type { ExpressionLite } from '../expressions/expression.js';
 import { commaToken } from './json-plugin.js';
-import { type Parser, type StringCursor } from '../parser.js';
+import { ParseContext, type Parser, type StringCursor } from '../parser.js';
 import { canParseDelimitedEnd, delimitedOperatorDelimiters, hasDelimitedEndAhead, parseDelimitedEnd } from './rest-parameters.js';
 import { escapeRegex } from '../helpers/_uncategorized.js';
 import { SpreadExpression } from '../expressions/index.js';
+import type { TokenType } from '../../language-service.js';
 
 export class DelimitedPlugin<TNative = string> extends CachedParserPlugin<MatchingOperator<TNative, DelimitedOperator<TNative, ExpressionLite>>[], Located & ExpressionLite, TNative>
     implements PostfixPlugin<Located & ExpressionLite, TNative>
@@ -34,7 +35,7 @@ export class DelimitedPlugin<TNative = string> extends CachedParserPlugin<Matchi
             return false;
 
         const view = source.freeze();
-        view.skipWhitespaceAndComments();
+        view.skipWhitespaceAndComments(context.tokens);
         const matches = this.operators?.can_parse<DelimitedOperator<TNative, ExpressionLite>>(view, context.currentMode);
 
         if (!matches?.length)
@@ -77,8 +78,10 @@ export class DelimitedPlugin<TNative = string> extends CachedParserPlugin<Matchi
         if (!cachedOperators)
             return context.reportUnrecoverableError('Cannot proceed without a cached delimited operator match', source.getPosition());
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
         const start = source.getPosition();
+        let tokenStart = start;
+
         let matchingOperator: MatchingOperator<TNative, DelimitedOperator<TNative, ExpressionLite>> | undefined;
         for (const candidate of cachedOperators ?? [])
         {
@@ -92,7 +95,7 @@ export class DelimitedPlugin<TNative = string> extends CachedParserPlugin<Matchi
             return context.reportUnrecoverableError('Could not parse delimited operator', source.getPosition());
 
         const operator = matchingOperator.operators.length === 1 ? matchingOperator.operators[0] : undefined;
-        if (!operator?.combine)
+        if (!operator?.parse)
             return context.reportUnrecoverableError(`Delimited operators ${matchingOperator.operators.map(o => o.operator).join(', ')} require a combine implementation`, source.getPosition());
 
         const parameters = operator.parameters.slice(1);
@@ -101,24 +104,30 @@ export class DelimitedPlugin<TNative = string> extends CachedParserPlugin<Matchi
             return context.reportUnrecoverableError(`Invalid delimited operator '${operator.operator}'`, source.getPosition());
 
         const parts: (ExpressionLite | ExpressionLite[])[] = [];
+        const tokenTypes = operator.tokenType as (keyof typeof TokenType)[];
+
         for (let partIndex = 0; partIndex < parameters.length; partIndex++)
         {
             const parameter = parameters[partIndex]!;
             const values: ExpressionLite[] = [];
             const end = delimiters.ends[partIndex]!;
+            const tokenEnd = source.offset;
 
-            source.skipWhitespaceAndComments();
+            source.skipWhitespaceAndComments(context.tokens);
             if (!canParseDelimitedEnd(source, end))
             {
+                if (tokenTypes)
+                    context.tokens.push({ start: tokenStart.offset, end: tokenEnd, type: tokenTypes[partIndex]! })
+
                 const first = this.parsePart(source, context, parser, parameter);
                 if (!first.success || !first.output)
                     return context.reportUnrecoverableError(`Expected expression in delimited operator`, source.getPosition());
                 values.push(first.output as ExpressionLite);
 
-                source.skipWhitespaceAndComments();
+                source.skipWhitespaceAndComments(context.tokens);
                 while (parameter.rest && commaToken.parse(source))
                 {
-                    source.skipWhitespaceAndComments();
+                    source.skipWhitespaceAndComments(context.tokens);
 
                     if (canParseDelimitedEnd(source, end))
                         break;
@@ -127,19 +136,20 @@ export class DelimitedPlugin<TNative = string> extends CachedParserPlugin<Matchi
                     if (!value.success || !value.output)
                         return context.reportUnrecoverableError(`Expected expression after ','`, source.getPosition());
                     values.push(value.output as ExpressionLite);
-                    source.skipWhitespaceAndComments();
+                    source.skipWhitespaceAndComments(context.tokens);
                 }
             }
 
             if (!end && parameter.rest)
                 return context.reportUnrecoverableError('Invalid operator definition');
 
-            if (end && !parseDelimitedEnd(source, end))
+            tokenStart = source.getPosition();
+            if (end && !parseDelimitedEnd(source, end, context.tokens))
                 return context.reportUnrecoverableError(`Expected delimiter '${end.value}'`, source.getPosition());
             parts.push(parameter.rest ? values : values[0]!);
         }
 
-        const result = operator.combine(previous, ...parts as any);
+        const result = operator.parse!(context, previous, ...parts as any);
         if (!result.loc)
             result.loc = { start, end: source.getPosition() };
         return context.pass(result);
@@ -153,7 +163,7 @@ export class DelimitedPlugin<TNative = string> extends CachedParserPlugin<Matchi
     )
     {
         if (parameter.parsingMode)
-            parser.enterMode(parameter.parsingMode, context);
+            context.enterMode(parameter.parsingMode);
 
         try
         {
@@ -170,7 +180,7 @@ export class DelimitedPlugin<TNative = string> extends CachedParserPlugin<Matchi
         finally
         {
             if (parameter.parsingMode)
-                parser.exitMode(parameter.parsingMode, context);
+                context.exitMode(parameter.parsingMode);
         }
     }
 }

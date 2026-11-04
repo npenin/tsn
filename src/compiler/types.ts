@@ -6,12 +6,10 @@
  * (llvmType field) is optional and handled by the LLVM extension.
  */
 
-import type { Program } from "../parser/statements/index.js";
 import type { PhaseName, PipelineRunResult } from "../pipeline/types.js";
 import type { ExtensionLoader } from "../shared/extension-loader.js";
 import type { OperatorRegistry } from "../shared/operator-registry.js";
 import type { CompiledModuleInfo } from "./semantic/plugins/resolve-import/root.js";
-import type { Type } from "./semantic/plugins/type-inference/_types.js";
 
 
 // Type alias for statement results (LLVM-specific, for backwards compatibility)
@@ -38,19 +36,19 @@ export enum CompilationTarget
     LLVM_IR = 'llvm-ir',
 }
 
-export interface CompilationOptions<Kind>
+export interface CompilationOptions<TNative>
 {
-    target: CompilationTarget;
+    target: CompilationTarget | null;
     optimize?: boolean;
     debug: boolean;
     outputPath?: string | undefined;
-    loader: ExtensionLoader<Kind>;
+    loader: ExtensionLoader<TNative>;
     /** Generate script mode (main function) */
     isScript?: boolean;
     /** Entry point function name (default: 'main') */
     entryPoint?: string;
     phases: PhaseName[];
     source: string;
-    operators?: OperatorRegistry<Kind>
-    compiledModules?: Map<string, PipelineRunResult<CompiledModuleInfo<Kind>>>;
+    operators?: OperatorRegistry<TNative>
+    compiledModules?: Map<string, PipelineRunResult<CompiledModuleInfo<TNative>>>;
 }

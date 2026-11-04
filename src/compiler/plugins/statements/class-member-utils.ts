@@ -3,7 +3,7 @@
  * Provides common tokens and helpers for parsing class members.
  */
 
-import type { Parser, StringCursor } from '../../../parser/parser.js';
+import type { ParseContext, Parser, StringCursor } from '../../../parser/parser.js';
 import type { Statement } from '../../../parser/statements/index.js';
 import type { Expression } from '../../../parser/expressions/expression.js';
 import { Token } from '../../../parser/helpers/token.js';
@@ -41,16 +41,19 @@ export function initializeClassMemberTokens<TType>(parser: Parser<TType>): void
     AwaitToken.registerKeyword(parser);
 }
 
+type ModifierKey<T extends string> = `is${T}`;
+
+export type ExtendableModifiers<TModifiers extends string = string> = { [key in ModifierKey<TModifiers>]?: boolean | undefined }
 /**
  * Result of parsing visibility modifiers.
  */
-export interface Modifiers
+export type Modifiers<TModifiers extends string = string> = ExtendableModifiers<TModifiers> &
 {
-    visibility: 'public' | 'private' | 'protected' | undefined;
-    isStatic: boolean | undefined;
-    isReadonly: boolean | undefined;
-    isAbstract: boolean | undefined;
-    isAsync: boolean | undefined;
+    visibility?: 'public' | 'private' | 'protected' | undefined;
+    // isStatic: boolean | undefined;
+    // isReadonly: boolean | undefined;
+    // isAbstract: boolean | undefined;
+    // isAsync: boolean | undefined;
 }
 
 /**
@@ -60,60 +63,57 @@ export interface Modifiers
  * @param source - The source cursor
  * @returns The parsed modifiers
  */
-export function parseModifiers(source: StringCursor, options?: { visibility?: boolean }): Modifiers
+export function parseModifiers<TModifier extends string>(source: StringCursor, context: ParseContext, options?: { visibility?: boolean, customModifiers?: Map<TModifier, Token> | undefined }): Modifiers<TModifier>
 {
-    let visibility: 'public' | 'private' | 'protected' | undefined = undefined;
-    let isStatic: boolean | undefined = undefined;
-    let isReadonly: boolean | undefined = undefined;
-    let isAbstract: boolean | undefined = undefined;
-    let isAsync: boolean | undefined = undefined;
+    const result: Modifiers<TModifier> = {};
+    // let visibility: 'public' | 'private' | 'protected' | undefined = undefined;
+
+    let start = source.offset;
 
     if (options?.visibility)
     {
         // Try to parse visibility
         if (PrivateToken.parse(source, /\s/))
         {
-            visibility = 'private';
-            source.skipWhitespaceAndComments();
+            result.visibility = 'private';
+            source.skipWhitespaceAndComments(context.tokens);
+            context.tokens.push({ start: start, end: source.offset, type: 'keyword' })
+            start = source.offset;
         }
         else if (ProtectedToken.parse(source, /\s/))
         {
-            visibility = 'protected';
-            source.skipWhitespaceAndComments();
+            result.visibility = 'protected';
+            source.skipWhitespaceAndComments(context.tokens);
+            context.tokens.push({ start: start, end: source.offset, type: 'keyword' })
+            start = source.offset;
         }
         else if (PublicToken.parse(source, /\s/))
         {
-            visibility = 'public';
-            source.skipWhitespaceAndComments();
-        }
-
-        if (AbstractToken.parse(source, /\s/))
-        {
-            isAbstract = true;
-            source.skipWhitespaceAndComments();
-        }
-
-        // Try to parse static
-        if (StaticToken.parse(source, /\s/))
-        {
-            isStatic = true;
-            source.skipWhitespaceAndComments();
+            result.visibility = 'public';
+            context.tokens.push({ start: start, end: source.offset, type: 'keyword' })
+            source.skipWhitespaceAndComments(context.tokens);
+            start = source.offset;
         }
     }
 
-    if (AsyncToken.parse(source, /\s/))
+
+    let progressed = true;
+    while (progressed)
     {
-        isAsync = true;
-        source.skipWhitespaceAndComments();
-
+        progressed = false;
+        source.skipWhitespaceAndComments(context.tokens);
+        for (const [name, token] of options?.customModifiers?.entries() ?? [])
+        {
+            if (token.parse(source, /\s/))
+            {
+                (result as ExtendableModifiers<TModifier>)[`is${name}`] = true;
+                context.tokens.push({ start: start, end: source.offset, type: 'keyword' })
+                progressed = true;
+                start = source.offset;
+                break;
+            }
+        }
     }
 
-    // Try to parse readonly
-    if (ReadonlyToken.parse(source, /\s/))
-    {
-        isReadonly = true;
-        source.skipWhitespaceAndComments();
-    }
-
-    return { visibility, isStatic, isReadonly, isAbstract, isAsync };
+    return result;
 }

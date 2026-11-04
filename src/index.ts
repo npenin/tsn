@@ -42,6 +42,7 @@ export
 
 // Parser
 export { Parser } from './parser/parser.js';
+export type { SourcePosition, SourceSpan } from './parser/types.js';
 
 
 // function formatLocation(line?: number, column?: number): string

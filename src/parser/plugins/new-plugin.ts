@@ -6,13 +6,13 @@
  * then wraps the result in an InstantiateExpression.
  */
 
-import type { Parser, StringCursor } from '../parser.js';
+import type { ParseContext, Parser, StringCursor } from '../parser.js';
 import type { ExpressionLite } from '../expressions/expression.js';
 import { InstantiateExpression } from '../expressions/instantiate-expression.js';
 import { CallExpression } from '../expressions/call-expression.js';
 import { Token } from '../helpers/token.js';
 import type { ParserPlugin } from '../../shared/parser-plugin.js';
-import type { ParseContext, PipelineRunResult } from '../../pipeline/types.js';
+import type { PipelineRunResult } from '../../pipeline/types.js';
 import type { Located } from '../../shared/extensions.js';
 import type { Type } from '../../compiler/semantic/plugins/type-inference/_types.js';
 import { augmentResults } from '../../pipeline/index.js';
@@ -52,8 +52,10 @@ export class NewPlugin<TType = string> implements ParserPlugin<Located & Instant
         {
             return context.reportUnrecoverableError(`Expected 'new' keyword`, source.getPosition());
         }
+        context.tokens.push({ start: start.offset, end: source.offset, type: 'keyword' });
 
-        source.skipWhitespaceAndComments();
+
+        source.skipWhitespaceAndComments(context.tokens);
 
         // const type = parser.parseType(source, context);
         // augmentResults(context, type);

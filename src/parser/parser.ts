@@ -1,6 +1,6 @@
 import { PluginRegistry } from '../pipeline/plugin-registry.js';
 import type { CompilationOptions } from '../compiler/types.js';
-import type { ParseContext, PhaseName, PhaseSupport, PipelineContext, PipelineRunResult } from '../pipeline/types.js';
+import { type PhaseName, type PhaseSupport, type PipelineContext, type PipelineRunResult } from '../pipeline/types.js';
 import type { Located, LocatedASTNode, MaybeLocated } from '../shared/extensions.js';
 import { describeMultipleMatches, type ParserPlugin, type PostfixPlugin } from '../shared/parser-plugin.js';
 import type { ExpressionLite } from './expressions/expression.js';
@@ -12,6 +12,9 @@ import type { ExtensionLoader } from '../shared/extension-loader.js';
 import type { Type } from '../compiler/semantic/plugins/type-inference/_types.js';
 import { ExpressionType } from './expressions/expression-type.js';
 import type { CommentExpression } from './expressions/comment-expression.js';
+import { Token } from './helpers/token.js';
+import { escapeRegex } from './helpers/_uncategorized.js'
+import type { Modifier, TokenType } from '../language-service.js';
 
 export interface Cursor
 {
@@ -309,13 +312,20 @@ export class StringCursor implements Cursor
      * @param s - The string to read.
      * @returns true if the string was found and consumed, false otherwise.
      */
-    public trimRead(s: string)
+    public trimRead(s: string, tokens?: ParseContext['tokens'])
     {
-        this.skipWhitespaceAndComments();
+        if (tokens)
+            this.skipWhitespaceAndComments(tokens);
+        else
+            this.skipWhitespace();
 
         if (this.read(s))
         {
-            this.skipWhitespaceAndComments();
+            if (tokens)
+                this.skipWhitespaceAndComments(tokens);
+            else
+                this.skipWhitespace();
+
             return true;
         }
 
@@ -327,9 +337,12 @@ export class StringCursor implements Cursor
      * @param s - The string to read.
      * @returns true if the string was found and consumed, false otherwise.
      */
-    public trimStartRead(s: string)
+    public trimStartRead(s: string, tokens?: ParseContext['tokens'])
     {
-        this.skipWhitespaceAndComments();
+        if (tokens)
+            this.skipWhitespaceAndComments(tokens);
+        else
+            this.skipWhitespace();
 
         return this.read(s);
     }
@@ -339,11 +352,15 @@ export class StringCursor implements Cursor
      * @param s - The string to read.
      * @returns true if the string was found and consumed, false otherwise.
      */
-    public trimEndRead(s: string)
+    public trimEndRead(s: string, tokens?: ParseContext['tokens'])
     {
         if (this.read(s))
         {
-            this.skipWhitespaceAndComments();
+            if (tokens)
+                this.skipWhitespaceAndComments(tokens);
+            else
+                this.skipWhitespace();
+
             return true;
         }
 
@@ -363,16 +380,18 @@ export class StringCursor implements Cursor
     public singleLineComment = /\/\/([^\n]*)/;
     public multiLineComment = /\/\*([\s\S]*?)\*\//;
 
-    public skipWhitespaceAndComments(): string[]
+    public skipWhitespaceAndComments(tokens: ParseContext['tokens']): string[]
     {
         this.skipWhitespace();
         const comments: string[] = [];
+        let offset = this.offset;
         while (true)
         {
             const singleLineComment = this.exec(this.singleLineComment);
             if (singleLineComment)
             {
                 comments.push(singleLineComment[1]!);
+                tokens.push({ start: offset, end: this.offset, type: 'comment' });
                 this.skipWhitespace();
                 continue;
             }
@@ -380,6 +399,7 @@ export class StringCursor implements Cursor
             if (multiLineComment)
             {
                 comments.push(multiLineComment[1]!);
+                tokens.push({ start: offset, end: this.offset, type: 'comment' });
                 this.skipWhitespace();
                 continue;
             }
@@ -389,25 +409,148 @@ export class StringCursor implements Cursor
     }
 }
 
+export class ParseContext extends DefaultPipelineContext<'parse'> implements PipelineContext<'parse'>
+{
+    constructor(public sourceFileName?: string | undefined, executedPhases: { [key in PhaseName]?: PipelineContext<key> } = {})
+    {
+        super('parse', executedPhases);
+    }
+
+    originalMode?: string | undefined;
+    public tokens: ({ start: number, end: number } & { type: keyof typeof TokenType; modifiers?: string[] })[] = [];
+    private modes: string[] = ['program'];
+    public enterMode(mode: string): void
+    {
+        this.modes.push(mode);
+        // context.currentMode = mode;
+        // if (this.options.debug)
+        //     console.log(`ENTER mode (${context.sourceFileName}): ${mode}`);
+    }
+    exitMode(expectedMode: string): PipelineRunResult<string | undefined>
+    {
+        const mode = this.modes.pop();
+
+        if (!mode)
+            return this.reportUnrecoverableError("No mode to exit");
+
+        if (mode !== expectedMode)
+            return this.reportUnrecoverableError(`Expected to exit mode '${expectedMode}', but exited mode '${mode}'`);
+
+        // context.currentMode = this.currentMode!;
+
+        // if (this.options.debug)
+        //     console.log(`LEAVE mode (${context.sourceFileName}): ${mode}`);
+
+        return this.pass(this.output ?? this.currentMode);
+    }
+
+    get currentMode(): string 
+    {
+        return this.modes.at(-1)!;
+    }
+
+    public clone(startMode?: string, originalMode?: string): ParseContext
+    {
+        const result = new ParseContext(this.sourceFileName);
+        if (startMode)
+            result.modes[0] = startMode;
+        else
+            result.modes[0] = this.currentMode;
+        result.originalMode = originalMode;
+        return result;
+    }
+}
+
+export function readWhitespaceDelimitedToken(source: StringCursor, value: string, tokenTypes: ParseContext['tokens']): boolean
+{
+    const startOffset = source.offset;
+    const tokens = value.trim().split(/\s+/);
+    for (const [index, token] of tokens.entries())
+    {
+        if (index > 0)
+            source.skipWhitespaceAndComments(tokenTypes);
+        if (!source.read(token))
+        {
+            source.offset = startOffset;
+            return false;
+        }
+    }
+    return true;
+}
+
+export function canReadDelimitedToken(source: StringCursor, delimiter: string): boolean
+{
+    return /\s/.test(delimiter)
+        ? readWhitespaceDelimitedToken(source, delimiter, [])
+        : source.read(delimiter);
+}
+
+export function createDelimitedEventPattern(delimiter: string, pairs: ReadonlyMap<string, { end: string, exclusive: boolean }>, endOfStatement: RegExp): RegExp
+{
+    const tokens = new Set([escapeRegex(delimiter)]);
+
+    for (const e of pairs.entries())
+    {
+        if (e[1].exclusive)
+        {
+            tokens.add('(?:' + escapeRegex(e[0]) + `((?:(?:\\\\[^${escapeRegex(e[1].end)}])|(?:\\\\${escapeRegex(e[1].end)})|[^${escapeRegex(e[1].end)}])*)` + escapeRegex(e[1].end) + ')');
+        }
+        else
+        {
+            tokens.add(escapeRegex(e[0]));
+            tokens.add(escapeRegex(e[1].end));
+        }
+    }
+    for (const token of delimiter.trim().split(/\s+/))
+        tokens.add(escapeRegex(token));
+    const tokenPattern = [...tokens]
+        .sort((left, right) => right.length - left.length)
+        // .map(escapeRegex)
+        .join('|');
+    // const modePattern = modes.map(pattern => `(?:${pattern.source})`).join('|');
+    const source = String.raw`(?:\/\/[^\n]*|\/\*[\s\S]*?\*\/|${endOfStatement.source}|${tokenPattern})`;
+    return new RegExp(source, 'g');
+}
+
+function isIgnoredLexicalEvent(value: string, pairs: ReadonlyMap<string, { end: string, exclusive: boolean }>): boolean
+{
+    if (value.startsWith('//') || value.startsWith('/*'))
+        return true;
+    return !pairs.has(value) && !pairsHasClose(pairs, value);
+}
+
+function pairsHasClose(pairs: ReadonlyMap<string, { end: string, exclusive: boolean }>, character: string): boolean
+{
+    for (const close of pairs.values())
+        if (close.end === character)
+            return true;
+    return false;
+}
+
+// shared by the cursor, parser and plugins
+export interface HighlightSink { emit(start: number, end: number, type: TokenType): void }
+
 export class Parser<TNative = string> extends PluginRegistry<'parse', ParseContext, StringCursor, MaybeLocated, MaybeLocated, MaybeLocated, Parser<TNative>>
 {
-    public createContext(_context: PipelineContext<'parse'>, _loader: ExtensionLoader<TNative>, options: CompilationOptions<TNative>): ParseContext
+    public initialize(): void
     {
-        this.plugins.forEach(plugin => (plugin as ParserPlugin<any, TNative>).initializeParser?.(this));
+        // this.plugins.forEach(plugin => (plugin as ParserPlugin<any, TNative>).initializeParser?.(this));
         this.options.operators!.initializeParser(this);
-        this.modes.push('program');
-        const context = new DefaultPipelineContext('parse');
-        return Object.assign(context, {
-            currentMode: this.currentMode!,
-            originalMode: undefined,
-            sourceFileName: options.source,
-            clone(originalMode: string)
-            {
-                const result = DefaultPipelineContext.prototype.clone.call(this) as unknown as ParseContext;
-                result.originalMode = originalMode;
-                return result;
-            }
-        });
+    }
+
+    public commentTokens: { line: string[], block: [string, string][] } = { line: ['//'], block: [['/*', '*/']] };
+    public stringDelimiters: { open: string; close: string; escape?: string }[] = [];
+
+    public setComments(line: string[], block: [string, string][])
+    {
+        this.commentTokens = { line, block };
+    }
+
+
+    public createContext(context: PipelineContext<'parse'>, _loader: ExtensionLoader<TNative>, options: CompilationOptions<TNative>): ParseContext
+    {
+        this.initialize();
+        return new ParseContext(options.source, context.executedPhases);
     }
 
     canParseKeyword(source: StringCursor, options?: { onlyReserved?: boolean })
@@ -424,16 +567,16 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
         return false;
     }
 
-    canParseNonKeyword(source: StringCursor, options?: { allowTrailingWhiteSpace?: boolean, onlyReserved?: boolean })
+    canParseNonKeyword(source: StringCursor, tokens: ParseContext['tokens'], options?: { allowTrailingWhiteSpace?: boolean, onlyReserved?: boolean })
     {
         if (!this.identifier)
             return false;
 
         const view = source.freeze();
-        return !!this.parseNonKeyword(view, options);
+        return !!this.parseNonKeyword(view, tokens, options);
     }
 
-    parseNonKeyword(source: StringCursor, options?: { allowTrailingWhiteSpace?: boolean, onlyReserved?: boolean }): undefined | string
+    parseNonKeyword(source: StringCursor, tokens: ParseContext['tokens'], options?: { allowTrailingWhiteSpace?: boolean, onlyReserved?: boolean }): undefined | string
     {
         if (!this.identifier)
             return undefined;
@@ -445,7 +588,7 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
             if (options && !options.allowTrailingWhiteSpace)
             {
                 const offset = source.offset;
-                source.skipWhitespaceAndComments();
+                source.skipWhitespaceAndComments(tokens);
                 return offset === source.offset && id || undefined;
             }
             return id;
@@ -508,7 +651,7 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
         // Then, parse infix operators with Pratt parsing
         while (!source.eof)
         {
-            source.skipWhitespaceAndComments();
+            source.skipWhitespaceAndComments(context.tokens);
             // Find a postfix operator that can parse here
             const postfixPlugin = this.findPostfixPlugin(source, context, minPrecedence, left);
             if (!postfixPlugin.success || !postfixPlugin.output)
@@ -531,16 +674,85 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
         return result;
     }
 
+    public fastForwardToClosingPair(
+        source: StringCursor,
+        delimiter: string,
+    ): boolean
+    {
+        const nesting: string[] = [];
+        // const maxOffset = Math.min(source.length, offset + 10000);
+        const eventPattern = createDelimitedEventPattern(delimiter, this.delimiterPairs, this.endOfStatement);
+
+        // source.offset = offset;
+        while (true)
+        {
+            const event = source.readUntil(eventPattern);
+            if (!event)// || source.offset > maxOffset - 1)
+                break;
+
+            const value = event[0]!;
+            // if (isLexicalModeEvent(value, parser.lexicalModes))
+            // {
+            //     source.offset += value.length;
+            //     continue;
+            // }
+
+            if (nesting.length === 0 && this.endOfStatement.test(value) && !isIgnoredLexicalEvent(value, this.delimiterPairs))
+                return false;
+
+            if (nesting.length === 0 && (/\s/.test(delimiter)
+                ? canReadDelimitedToken(source.freeze(), delimiter)
+                : value === delimiter))
+                return true;
+
+            if (isIgnoredLexicalEvent(value, this.delimiterPairs))
+            {
+                source.offset += value.length;
+                continue;
+            }
+
+            const close = this.delimiterPairs.get(value);
+            if (close)
+            {
+                if (!close.exclusive)
+                    if (close.end === value && nesting.at(-1) === value)
+                        nesting.pop();
+                    else
+                        nesting.push(close.end);
+                source.offset += value.length;
+                continue;
+            }
+
+            if (pairsHasClose(this.delimiterPairs, value))
+            {
+                if (nesting.at(-1) !== value)
+                    return false;
+                nesting.pop();
+                source.offset += value.length;
+                continue;
+            }
+
+            source.offset += value.length;
+        }
+
+        return false;
+    }
+
     parseType(source: StringCursor, context: ParseContext, minPrecedence: number = 0, previous?: MaybeLocated & Type<TNative>): PipelineRunResult<MaybeLocated & Type<TNative>>
     {
-        this.enterMode('type', context);
+        context.enterMode('type');
+        const start = source.offset;
+        const tokensLength = context.tokens.length;
         try
         {
-            return this.parseWithPostfix<Type<TNative>>(source, context, minPrecedence, previous);
+            const result = this.parseWithPostfix<Type<TNative>>(source, context, minPrecedence, previous);
+            if (result.canContinue && context.tokens.length === tokensLength)
+                context.tokens.push({ start, end: source.offset, type: 'type' });
+            return result;
         }
         finally
         {
-            this.exitMode('type', context);
+            context.exitMode('type');
         }
     }
 
@@ -549,20 +761,20 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
         const originalMode = context.currentMode;
         if (mode)
         {
-            this.modes.push(mode);
-            context.currentMode = mode;
+            context.enterMode(mode);
+            // context.currentMode = mode;
         }
         try
         {
-            const walker = this.walker(source, context.clone(originalMode), this, previous, minPrecedence);
+            const walker = this.walker(source, context.clone(mode, originalMode), this, previous, minPrecedence);
             return !!walker?.success && !!walker.output;
         }
         finally
         {
             if (mode)
-                this.modes.pop();
+                context.exitMode(mode);
 
-            context.currentMode = this.currentMode!;
+            // context.currentMode = this.currentMode!;
         }
     }
 
@@ -570,18 +782,21 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
     {
         try
         {
-            this.enterMode(mode, context);
+            context.enterMode(mode);
             return this.parse<T>(source, context, this, previous, minPrecedence);
         }
         finally
         {
-            this.exitMode(mode, context);
+            context.exitMode(mode);
         }
     }
 
     parseProgram(source: StringCursor, context: ParseContext): PipelineRunResult<MaybeLocated & Program<Statement>>
     {
         const statements: Statement[] = [];
+        source.singleLineComment = new RegExp(`(?:${this.commentTokens.line.map(escapeRegex).join('|')})([^\\n]*)`);
+        source.multiLineComment = new RegExp(this.commentTokens.block.map(([o, c]) => `${escapeRegex(o)}([\\s\\S]*?)${escapeRegex(c)}`).join('|'));
+
         if (context instanceof DefaultPipelineContext && context.addDiag == DefaultPipelineContext.prototype.addDiag)
         {
             context.addDiag = function (diag)
@@ -593,7 +808,7 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
 
         while (!source.eof)
         {
-            source.skipWhitespaceAndComments();
+            source.skipWhitespaceAndComments(context.tokens);
             if (source.eof) break;
 
             const statement = this.parseInMode<Statement>('declaration', source, context, undefined, 0);
@@ -605,7 +820,7 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
             else
                 statements.push(statement.output!);
 
-            source.skipWhitespaceAndComments();
+            source.skipWhitespaceAndComments(context.tokens);
         }
 
         const pgm = {
@@ -620,7 +835,7 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
 
     parseStatement(source: StringCursor, context: ParseContext, minPrecedence: number): PipelineRunResult<MaybeLocated & Statement>
     {
-        this.enterMode('statements', context);
+        context.enterMode('statements');
 
         const result = this.parse(source, context, this, undefined, minPrecedence);
         if (!result.success)
@@ -631,7 +846,7 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
 
         const statement = statementResult.output;
 
-        this.exitMode('statements', context);
+        context.exitMode('statements');
 
         return context.pass(statement);
     }
@@ -658,7 +873,7 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
 
     parseComments(source: StringCursor, context: ParseContext): string | undefined
     {
-        this.enterMode('comments', context);
+        context.enterMode('comments');
         try
         {
             const result = this.parse(source, context, this);
@@ -667,7 +882,7 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
         }
         finally
         {
-            this.exitMode('comments', context);
+            context.exitMode('comments');
         }
     }
 
@@ -695,48 +910,33 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
         this.plugins.clear()
     }
 
+    public registerScopedModifier(modifier: string, ...scopes: string[]): void
+    public registerScopedModifier(modifier: { modifier: string, token: Token }, ...scopes: string[]): void
+    public registerScopedModifier(modifier: string | { modifier: string, token: Token }, ...scopes: string[]): void
+    {
+        const token = typeof modifier === 'string' ? new Token(modifier) : modifier.token;
+        if (typeof modifier !== 'string')
+            modifier = modifier.modifier;
+        for (const scope of scopes)
+        {
+            if (!this.modifiersByScope.has(scope))
+                this.modifiersByScope.set(scope, new Map());
+            this.modifiersByScope.get(scope)!.set(modifier, token);
+        }
+    }
+
     public readonly reservedKeywords: Set<string> = new Set();
     public readonly nonReservedKeywords: Set<string> = new Set();
-    public readonly delimiterPairs: Map<string, { end: string, exclusive: boolean }> = new Map();
+    /** Extra modifiers accepted before `class` (e.g. `native class`). Extensions add to this in `initializeParser`. */
+    public readonly modifiersByScope: Map<string, Map<string, Token>> = new Map();
+    public readonly delimiterPairs: Map<string, { end: string, exclusive: boolean, type: string }> = new Map();
     public readonly lexicalModes: RegExp[] = [];
 
-    public registerDelimiterPair(open: string, close: string, exclusive: boolean): void
+    public registerDelimiterPair(open: string, close: string, type: string, exclusive: boolean): void
     {
-        this.delimiterPairs.set(open, { end: close, exclusive });
+        this.delimiterPairs.set(open, { end: close, exclusive, type });
     }
 
-    private readonly modes: string[] = ['expressions'];
-
-    public enterMode(mode: string, context: ParseContext): void
-    {
-        this.modes.push(mode);
-        context.currentMode = mode;
-        // if (this.options.debug)
-        //     console.log(`ENTER mode (${context.sourceFileName}): ${mode}`);
-    }
-
-    public exitMode(expectedMode: string, context: ParseContext): PipelineRunResult<string>
-    {
-        const mode = this.modes.pop();
-
-        if (!mode)
-            return context.reportUnrecoverableError("No mode to exit");
-
-        if (mode !== expectedMode)
-            return context.reportUnrecoverableError(`Expected to exit mode '${expectedMode}', but exited mode '${mode}'`);
-
-        context.currentMode = this.currentMode!;
-
-        // if (this.options.debug)
-        //     console.log(`LEAVE mode (${context.sourceFileName}): ${mode}`);
-
-        return context.pass(context.output ?? context.currentMode);
-    }
-
-    public get currentMode(): string | undefined
-    {
-        return this.modes.at(-1);
-    }
 
     // /** Reference to the compiler for context during parsing */
     // public compiler?: Compiler<TType, unknown>;
@@ -749,10 +949,10 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
      */
     public parseExpression(source: StringCursor, context: ParseContext, minPrecedence: number = 1): PipelineRunResult<Located & ExpressionLite>
     {
-        this.enterMode('expressions', context);
+        context.enterMode('expressions');
         const result = this.parseWithPostfix<Located & (ExpressionLite)>(source, context, minPrecedence);
 
-        const modeResult = this.exitMode('expressions', context);
+        const modeResult = context.exitMode('expressions');
         if (!modeResult.success)
             return context;
         return result;

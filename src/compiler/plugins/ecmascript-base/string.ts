@@ -1,11 +1,4 @@
 ///<reference path="../../../llvm.d.ts" />
-
-import type { LLVMIRType } from "../../../llvm-adapter/llvm-ir-ast.js";
-import { ExpressionType, type CallExpression, type ExpressionLite } from "../../../parser/expressions/index.js";
-import type { PipelineContext } from "../../../pipeline/types.js";
-import type { TypeInferenceContext } from "../../semantic/index.js";
-import type { FunctionType, Operator, Type } from "../../semantic/plugins/type-inference/_types.js";
-
 // ECMAScript-like String class - pure algorithmic implementation (compilable to LLVM)
 export class ECMAScriptString
 {
@@ -558,64 +551,3 @@ export class ECMAScriptString
         return result;
     }
 }
-
-
-const binaryStringFunction = {
-    kind: 'function',
-    parameters: [
-        { name: 'left', rest: false, optional: false, type: { kind: 'primitive', name: 'string' } },
-        { name: 'right', rest: false, optional: false, type: { kind: 'primitive', name: 'any' } },
-    ],
-    returnType: { kind: 'primitive', name: 'string' }
-} satisfies FunctionType<LLVMIRType>;
-
-export const operators: Operator<any, ExpressionLite>[] = [
-    {
-        ...binaryStringFunction,
-        operator: '+',
-        follow: /(?!\+)/,
-        type: 'infix',
-        associative: true,
-        commutative: false,
-        distributive: false,
-        precedence: 60,
-        associativity: 'left',
-        parsingModes: ['expressions'],
-        assignable: true,
-        replace(_context, left: ExpressionLite, right: ExpressionLite)
-        {
-            return {
-                type: ExpressionType.CallExpression,
-                arguments: [left, right],
-                optional: false,
-                source: { type: ExpressionType.ConstantExpression, value: ECMAScriptString },
-                method: {
-                    type: ExpressionType.ConstantExpression,
-                    value: 'concat'
-                }
-            } as CallExpression<any, any>;
-        }
-    },
-    {
-        kind: 'function',
-        type: 'implicit',
-        parameters: [
-            { name: 'this', rest: false, optional: false, type: { kind: 'primitive', name: 'string' } },
-        ],
-        returnType: { kind: 'native', native: 'cstring' },
-        operator: '<>',
-        precedence: 0,
-        parsingModes: ['expressions']
-    },
-    {
-        kind: 'function',
-        type: 'implicit',
-        parameters: [
-            { name: 'this', rest: false, optional: false, type: { kind: 'native', native: 'cstring' } },
-        ],
-        returnType: { kind: 'primitive', name: 'string' },
-        operator: '<>',
-        precedence: 0,
-        parsingModes: ['expressions']
-    },
-];

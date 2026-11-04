@@ -1,9 +1,9 @@
 
 import type { ParserPlugin } from "../../shared/parser-plugin.js";
-import type { ParseContext } from "../../pipeline/types.js";
+
 import { ConstantExpression } from "../expressions/constant-expression.js";
 import type { ExpressionLite } from "../expressions/expression.js";
-import type { Parser, StringCursor } from "../parser.js";
+import type { ParseContext, Parser, StringCursor } from "../parser.js";
 import type { Located } from "../../shared/extensions.js";
 
 export class Int32Plugin implements ParserPlugin<Located & ConstantExpression<number>>
@@ -12,7 +12,7 @@ export class Int32Plugin implements ParserPlugin<Located & ConstantExpression<nu
     {
         if (context.currentMode !== 'expressions') return false;
         const position = source.offset;
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
         const matches = '0123456789'.includes(source.char ?? 'x');
         source.offset = position;
         return matches;
@@ -21,6 +21,8 @@ export class Int32Plugin implements ParserPlugin<Located & ConstantExpression<nu
     {
         const start = source.getPosition();
         const numStr = source.exec(/(0b([01_]+))|(0x([0-9a-fA-F_]+))|[\d_]+/)!;
+
+        context.tokens.push({ start: start.offset, end: source.offset, type: 'number' });
         if (numStr[3]?.startsWith('0b'))
             return context.pass(Object.assign(new ConstantExpression(Number.parseInt(numStr[4]!, 2)), { loc: { start, end: source.getPosition() } }));
         else if (numStr[1]?.startsWith('0x'))

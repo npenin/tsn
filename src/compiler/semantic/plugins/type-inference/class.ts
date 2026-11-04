@@ -16,7 +16,8 @@ export class TypeInferenceClassDeclarationPlugin
     extends extendWalker<'inferType', TypeInferenceContext<any>, LocatedASTNode, Located & ClassDeclaration<Type<any>>, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, TypeInferenceAnalyzer<any>>('inferType',
         function (expression: LocatedASTNode): expression is Located & ClassDeclaration<Type<any>>
         {
-            return 'statementKind' in expression && expression.statementKind === 'class-declaration';
+            // classes carrying extension-defined modifiers (e.g. `native`) are handled by the extension that registered them
+            return 'statementKind' in expression && expression.statementKind === 'class-declaration';// && !(expression as ClassDeclaration<any>).modifiers?.custom?.length;
         },
 
         function (

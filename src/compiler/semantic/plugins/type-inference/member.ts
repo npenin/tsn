@@ -103,6 +103,17 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                 result = sourceType.properties.get(member)?.type;
                 break;
 
+            case 'native':
+                if (sourceType.native.kind === 'struct')
+                {
+                    result = sourceType.native.fields.get(member)?.type;
+                    if (!result)
+                    {
+                        context.reportRecoverableError(`cannot access ${String(member)} on native type (native types have a fixed layout)`, loc);
+                        return undefined as unknown as Type<any>;
+                    }
+                }
+                break;
             case 'function':
                 break;
             case 'primitive':

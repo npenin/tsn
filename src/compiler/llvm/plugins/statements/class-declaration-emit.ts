@@ -1,9 +1,7 @@
 import { LLVMEmitPlugin, type CompilerResult } from '../../emit-plugin.js';
-import type { Expression, ExpressionLite } from '../../../../parser/expressions/expression.js';
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 import type { BlockStatement, ClassDeclaration, Statement } from '../../../../parser/statements/index.js';
-import { createBlock, i32Type, type LLVMIRFunction, type LLVMIRPointerType, type LLVMIRType, voidType } from '../../../../llvm-adapter/llvm-ir-ast.js';
-import type { LLVMVariable } from '../../codeGenerator.js';
+import { createBlock, type LLVMIRFunction, type LLVMIRType, voidType } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import type { PipelineContext } from '../../../../pipeline/types.js';
 import type { NativeType } from '../../../semantic/plugins/type-inference/_types.js';
@@ -14,12 +12,14 @@ export class ClassDeclarationEmitPlugin
 
     can_emit(expression: LocatedASTNode, context: PipelineContext<any>): expression is Located & ClassDeclaration<LLVMIRType>
     {
-        return context.currentPhase == 'emit' && 'statementKind' in expression && expression.statementKind === 'class-declaration';
+        return context.currentPhase == 'emit' && 'statementKind' in expression && expression.statementKind === 'class-declaration'
+        // classes carrying extension-defined modifiers (e.g. `native`) are handled by the extension that registered them
+        // && !(expression as ClassDeclaration<LLVMIRType>).modifiers?.custom?.length;
     }
 
     emit(classDecl: Located & ClassDeclaration<LLVMIRType>, context: LLVMCodeGenContext, walker: LLVMEmitPlugin): CompilerResult
     {
-        const isExported = classDecl.exported ?? false;
+        const isExported = classDecl.modifiers.visibility === 'public';
 
         const contextWithTypeState = context as LLVMCodeGenContext &
         {
@@ -59,12 +59,12 @@ export class ClassDeclarationEmitPlugin
         }
 
         const classStructName = `class.${classDecl.name}`;
-        const llvmFieldTypes = classDecl.properties.map(prop => prop.type!);
+        const llvmFieldTypes = classDecl.properties.map(prop => ({ name: prop.name, type: prop.type as NativeType<LLVMIRType> })!);
 
         context.module?.globals.push({
             kind: 'global',
             name: classStructName,
-            type: { kind: 'struct', name: classStructName, fields: llvmFieldTypes.map(t => (t as NativeType<LLVMIRType>).native) },
+            type: { kind: 'struct', name: classStructName, fields: new Map(llvmFieldTypes.map(t => [t.name, t.type.native])) },
             private: isExported
         });
 
@@ -77,7 +77,7 @@ export class ClassDeclarationEmitPlugin
         {
             const constructorName = context.mangleName(`${classDecl.name}.constructor`);
 
-            const thisType = { kind: 'ptr', to: { kind: 'struct', name: classStructName, fields: llvmFieldTypes.map(t => (t as NativeType<LLVMIRType>).native) } } as const;
+            const thisType = { kind: 'ptr', to: { kind: 'struct', name: classStructName, fields: new Map(llvmFieldTypes.map(t => [t.name, t.type.native])) } } as const;
             const constructorFn: LLVMIRFunction = {
                 kind: 'function',
                 name: constructorName,
@@ -127,7 +127,7 @@ export class ClassDeclarationEmitPlugin
 
             const returnType = method.returnType!;
 
-            const thisType = { kind: 'ptr', to: { kind: 'struct', name: classStructName, fields: llvmFieldTypes.map(t => (t as NativeType<LLVMIRType>).native) } } as const;
+            const thisType = { kind: 'ptr', to: { kind: 'struct', name: classStructName, fields: new Map(llvmFieldTypes.map(t => [t.name, t.type.native])) } } as const;
             const methodFn: LLVMIRFunction = {
                 kind: 'function',
                 name: methodName,

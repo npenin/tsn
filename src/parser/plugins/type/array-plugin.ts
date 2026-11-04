@@ -9,12 +9,12 @@
 
 import { formatType } from "../../../compiler/semantic/plugins/type-inference/_type-match.js";
 import { ArrayClassType, type Type } from "../../../compiler/semantic/plugins/type-inference/_types.js";
-import type { ParseContext } from "../../../pipeline/types.js";
+
 import type { Located, MaybeLocated } from "../../../shared/extensions.js";
 import type { PostfixPlugin } from "../../../shared/parser-plugin.js";
 import type { ExpressionLite } from "../../expressions/expression.js";
 import { Token } from "../../helpers/token.js";
-import type { Parser, StringCursor } from "../../parser.js";
+import type { ParseContext, Parser, StringCursor } from "../../parser.js";
 import { type TypeExpression } from "../../types.js";
 
 const openBracketToken = new Token('[');
@@ -47,14 +47,14 @@ export class ArrayTypePlugin<NativeKind> implements PostfixPlugin<Type<NativeKin
         const baseType = previous as unknown as MaybeLocated & (Type<NativeKind>);
         const start = source.getPosition();
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         if (!openBracketToken.parse(source))
         {
             context.reportUnrecoverableError(`Expected '[' for array type`, source.getPosition());
         }
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
         if (!closeBracketToken.parse(source))
         {
             context.reportUnrecoverableError(`Expected ']' to close array type`);

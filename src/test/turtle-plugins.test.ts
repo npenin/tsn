@@ -10,7 +10,7 @@ import { describe, it, beforeEach } from 'node:test';
 import assert from 'node:assert';
 
 import { Compiler } from '../compiler/compiler.js';
-import { Parser, StringCursor } from '../parser/parser.js';
+import { ParseContext, Parser, StringCursor } from '../parser/parser.js';
 import { TurtleExtension } from './turtle/config.js';
 import { BaseExtension, LLVMExtension, MathExtension } from '../extensions/index.js';
 import type { ForwardStatement } from './turtle/forward.js';
@@ -19,7 +19,6 @@ import { ExtensionLoader, type Extension } from '../compiler/index.js';
 import { formatAnalysisError, llvmSerialize, type Located } from '../index.js';
 import { type LLVMIRModule, type LLVMIRType } from '../llvm-adapter/llvm-ir-ast.js';
 import { DefaultPipelineContext } from '../pipeline/context.js';
-import type { ParseContext } from '../pipeline/types.js';
 
 const loader = new ExtensionLoader<LLVMIRType>();
 // Register base extensions for parsing numbers and basic statements
@@ -35,9 +34,7 @@ loader.registerPlugin(parser);
 
 function createStatementParseContext(): ParseContext
 {
-    return Object.assign(new DefaultPipelineContext('parse'), {
-        currentMode: 'statements',
-    });
+    return new ParseContext(import.meta.url);
 }
 
 describe('Turtle Statement Plugins', () =>

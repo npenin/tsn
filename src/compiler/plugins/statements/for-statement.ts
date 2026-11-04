@@ -7,8 +7,8 @@
  */
 
 
-import { asExpression, asStatement, type Parser, type StringCursor } from '../../../parser/parser.js';
-import type { NoPhaseSupport, ParseContext, PipelineContext, PipelineRunResult } from '../../../pipeline/types.js';
+import { asExpression, asStatement, ParseContext, type Parser, type StringCursor } from '../../../parser/parser.js';
+import type { NoPhaseSupport, PipelineContext, PipelineRunResult } from '../../../pipeline/types.js';
 import type { ExpressionLite } from '../../../parser/expressions/expression.js';
 import { Token } from '../../../parser/helpers/token.js';
 import type { ForStatement, TraditionalForStatement, ForInStatement, ForOfStatement, Statement, VariableDeclaration } from '../../../parser/statements/index.js';
@@ -77,22 +77,24 @@ export class ForStatementPlugin<TNative> implements ParserWalkerPlugin<Located &
 
     parse(source: StringCursor, context: ParseContext, parser: Parser<TNative>)
     {
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         const start = source.getPosition();
         if (!forToken.parse(source))
         {
             return context.reportRecoverableError(`Expected 'for'`, source.getPosition());
         }
+        context.tokens.push({ start: start.offset, end: source.offset, type: 'keyword' })
 
-        source.skipWhitespaceAndComments();
+
+        source.skipWhitespaceAndComments(context.tokens);
 
         if (!openParen.parse(source))
         {
             return context.reportRecoverableError(`Expected '(' after 'for'`, source.getPosition());
         }
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         // Look ahead to determine loop type
         const checkpoint = source.offset;
@@ -117,7 +119,7 @@ export class ForStatementPlugin<TNative> implements ParserWalkerPlugin<Located &
             return false;
         }
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         const varMatch = parser.parse(source, context, parser);
         // Get variable name using exec
@@ -126,7 +128,7 @@ export class ForStatementPlugin<TNative> implements ParserWalkerPlugin<Located &
         if (!varMatch.output || !('statementKind' in varMatch.output) || varMatch.output.statementKind !== 'variable-declaration')
             return false;
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         // Check for 'in' or 'of'
         return inToken.can_parse(source) || ofToken.can_parse(source) ? varMatch.output as VariableDeclaration<TNative> : false;
@@ -134,7 +136,7 @@ export class ForStatementPlugin<TNative> implements ParserWalkerPlugin<Located &
 
     private parseForInOrOf(source: StringCursor, context: ParseContext, parser: Parser<TNative>, start: SourcePosition, varDecl: VariableDeclaration<TNative>): PipelineRunResult<(ForInStatement | ForOfStatement)>
     {
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         // const varMatch = parser.parseStatement(source, context);
         // augmentResults(context, varMatch);
@@ -150,7 +152,7 @@ export class ForStatementPlugin<TNative> implements ParserWalkerPlugin<Located &
         const varName = varDecl.name;
 
         // varName = varMatch[0];
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         // Check for 'in' or 'of'
         const isForIn = inToken.parse(source);
@@ -161,7 +163,7 @@ export class ForStatementPlugin<TNative> implements ParserWalkerPlugin<Located &
             return context.reportRecoverableError(`Expected 'in' or 'of' in for loop`, source.getPosition());
         }
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         // Parse the iterable/object expression
         const expression = parser.parseExpression(source, context);
@@ -170,14 +172,14 @@ export class ForStatementPlugin<TNative> implements ParserWalkerPlugin<Located &
             return context.reportRecoverableError(`Expected expression after '${isForIn ? 'in' : 'of'}' in for loop`, source.getPosition());
         }
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         if (!closeParen.parse(source))
         {
             return context.reportRecoverableError(`Expected ')'`, source.getPosition());
         }
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         // Parse body
         const body = asStatement(parser.parseStatement(source, context, 1), context);
@@ -210,7 +212,7 @@ export class ForStatementPlugin<TNative> implements ParserWalkerPlugin<Located &
 
     private parseTraditionalFor(source: StringCursor, context: ParseContext, parser: Parser<TNative>, start: SourcePosition): PipelineRunResult<Located & TraditionalForStatement>
     {
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         // Parse initializer
         let initializer: Statement | undefined;
@@ -224,7 +226,7 @@ export class ForStatementPlugin<TNative> implements ParserWalkerPlugin<Located &
         else if (!forInstructionSplit.parse(source))
             return context.reportRecoverableError(`Expected ';' after for initializer`, source.getPosition());
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         // Parse condition
         let condition: Located & ExpressionLite | undefined;
@@ -234,14 +236,14 @@ export class ForStatementPlugin<TNative> implements ParserWalkerPlugin<Located &
             if (!conditionResult.success || !conditionResult.output)
                 return context.reportRecoverableError(`Expected condition expression in for loop`, source.getPosition());
             condition = conditionResult.output;
-            source.skipWhitespaceAndComments();
+            source.skipWhitespaceAndComments(context.tokens);
             if (!forInstructionSplit.parse(source))
                 return context.reportRecoverableError(`Expected ';' after for condition`, source.getPosition());
         }
         else if (!forInstructionSplit.parse(source))
             return context.reportRecoverableError(`Expected ';' after for condition`, source.getPosition());
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         // Parse increment
         let increment: Located & ExpressionLite | undefined;
@@ -251,7 +253,7 @@ export class ForStatementPlugin<TNative> implements ParserWalkerPlugin<Located &
             if (!incrementResult.success || !incrementResult.output)
                 return context.reportRecoverableError(`Expected increment expression in for loop`, source.getPosition());
             increment = incrementResult.output;
-            source.skipWhitespaceAndComments();
+            source.skipWhitespaceAndComments(context.tokens);
             if (!closeParen.parse(source))
             {
                 return context.reportRecoverableError(`Expected ')' but found '${source.char}'`, source.getPosition());
@@ -260,7 +262,7 @@ export class ForStatementPlugin<TNative> implements ParserWalkerPlugin<Located &
         else if (!closeParen.parse(source))
             return context.reportRecoverableError(`Expected ')' after for increment`, source.getPosition());
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         // Parse body
         const body = asStatement(parser.parseStatement(source, context, 1), context);

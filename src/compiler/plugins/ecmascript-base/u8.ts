@@ -37,6 +37,7 @@ export const operators = [
 
     {
         ...binaryFunction, operator: '+',
+        tokenType: 'operator',
         type: 'infix',
         follow: /(?!\+)/,
         associative: true,
@@ -50,6 +51,7 @@ export const operators = [
     },
     {
         ...binaryFunction, operator: '-',
+        tokenType: 'operator',
         type: 'infix',
         follow: /(?!-)/,
         associative: true,
@@ -63,6 +65,7 @@ export const operators = [
     },
     {
         ...binaryFunction, operator: '*',
+        tokenType: 'operator',
         type: 'infix',
         // follow: /(?!\*)/,
         associative: true,
@@ -76,6 +79,7 @@ export const operators = [
     },
     {
         ...binaryFunction, operator: '/',
+        tokenType: 'operator',
         type: 'infix',
         // follow: /(?!\/)/,
         associative: true,
@@ -89,6 +93,7 @@ export const operators = [
     },
     {
         ...binaryFunction, operator: '%',
+        tokenType: 'operator',
         type: 'infix',
         // follow: /(?!%)/,
         associative: false,
@@ -102,6 +107,7 @@ export const operators = [
     },
     {
         ...binaryFunction, operator: '&',
+        tokenType: 'operator',
         type: 'infix',
         follow: /(?!&)/,
         associative: true,
@@ -115,6 +121,7 @@ export const operators = [
     },
     {
         ...binaryFunction, operator: '|',
+        tokenType: 'operator',
         type: 'infix',
         follow: /(?!\|)/,
         associative: true,
@@ -128,6 +135,7 @@ export const operators = [
     },
     {
         ...comparisonFunction, operator: '>',
+        tokenType: 'operator',
         type: 'infix',
         // follow: /(?!>)/,
         associative: true,
@@ -140,6 +148,7 @@ export const operators = [
     },
     {
         ...comparisonFunction, operator: '>=',
+        tokenType: 'operator',
         type: 'infix',
         associative: true,
         commutative: false,
@@ -151,6 +160,7 @@ export const operators = [
     },
     {
         ...comparisonFunction, operator: '<',
+        tokenType: 'operator',
         type: 'infix',
         // follow: /(?!<)/,
         associative: true,
@@ -163,6 +173,7 @@ export const operators = [
     },
     {
         ...comparisonFunction, operator: '<=',
+        tokenType: 'operator',
         type: 'infix',
         associative: true,
         commutative: false,
@@ -174,6 +185,7 @@ export const operators = [
     },
     {
         ...comparisonFunction, operator: '==',
+        tokenType: 'operator',
         type: 'infix',
         // follow: /(?!=)/,
         associative: true,
@@ -186,6 +198,7 @@ export const operators = [
     },
     {
         ...comparisonFunction, operator: '===',
+        tokenType: 'operator',
         type: 'infix',
         associative: true,
         commutative: true,
@@ -197,6 +210,7 @@ export const operators = [
     },
     {
         ...comparisonFunction, operator: '!=',
+        tokenType: 'operator',
         type: 'infix',
         // follow: /(?!=)/,
         associative: true,
@@ -209,6 +223,7 @@ export const operators = [
     },
     {
         ...comparisonFunction, operator: '!==',
+        tokenType: 'operator',
         type: 'infix',
         associative: true,
         commutative: true,
@@ -220,6 +235,7 @@ export const operators = [
     },
     {
         ...unaryFunction, operator: '++',
+        tokenType: 'operator',
         type: 'suffix',
         precedence: 25,
         associativity: 'left',
@@ -243,6 +259,7 @@ export const operators = [
     },
     {
         ...unaryFunction, operator: '++',
+        tokenType: 'operator',
         type: 'prefix',
         precedence: 25,
         associativity: 'right',
@@ -266,6 +283,7 @@ export const operators = [
     },
     {
         ...unaryFunction, operator: '--',
+        tokenType: 'operator',
         type: 'suffix',
         precedence: 25,
         associativity: 'left',
@@ -289,6 +307,7 @@ export const operators = [
     },
     {
         ...unaryFunction, operator: '--',
+        tokenType: 'operator',
         type: 'prefix',
         precedence: 25,
         associativity: 'right',
@@ -312,6 +331,7 @@ export const operators = [
     },
     {
         ...unaryFunction, operator: '-',
+        tokenType: 'operator',
         type: 'prefix',
         precedence: 90,
         associativity: 'right',
@@ -331,6 +351,7 @@ export const operators = [
     },
     {
         ...unaryFunction, operator: '<>',
+        tokenType: 'operator',
         type: 'implicit',
         parsingModes: ['expressions'],
         precedence: 0,
@@ -338,6 +359,7 @@ export const operators = [
     },
     {
         ...unaryFunction, operator: '<>',
+        tokenType: 'operator',
         type: 'implicit',
         parsingModes: ['expressions'],
         precedence: 0,

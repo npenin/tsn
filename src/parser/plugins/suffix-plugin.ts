@@ -1,13 +1,12 @@
 import { formatType } from "../../compiler/semantic/plugins/type-inference/_type-match.js";
 import type { SuffixOperator } from "../../compiler/semantic/plugins/type-inference/_types.js";
-import type { ParseContext, PipelineRunResult } from "../../pipeline/types.js";
+import type { TokenType } from "../../language-service.js";
 import type { Located } from "../../shared/extensions.js";
 import type { MatchingOperator, OperatorRegistry } from "../../shared/operator-registry.js";
 import { describeParsedNode, type PostfixPlugin } from "../../shared/parser-plugin.js";
 import type { ExpressionLite } from "../expressions/expression.js";
 import { UnaryExpression } from "../expressions/index.js";
-import { asExpression, type Parser, type StringCursor } from "../parser.js";
-import type { Statement } from "../statements/index.js";
+import { ParseContext, type Parser, type StringCursor } from "../parser.js";
 
 /**
  * Abstract class for infix (binary) operators with Pratt parsing support.
@@ -43,7 +42,7 @@ export class SuffixPlugin<TExpression extends ExpressionLite = UnaryExpression, 
     {
         if (!previous) return false; // Binary operator must have a left operand
 
-        const allMatches = this.operators?.can_parse<SuffixOperator<TType, ExpressionLite>>(source, context.currentMode);
+        const allMatches = this.operators?.can_parse<SuffixOperator<TType, ExpressionLite>>(source, context.currentMode!);
 
         // Precedence gate, relocated here from findPostfixPlugin's old
         // external `plugin.leftBindingPower > minPrecedence` check. Same
@@ -65,13 +64,14 @@ export class SuffixPlugin<TExpression extends ExpressionLite = UnaryExpression, 
         if (this.cachedOperators.offset !== source.offset)
             return context.reportUnrecoverableError('Cannot proceed further. The cached offset is different from the current offset');
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
         const start = source.getPosition();
         let matchingOperator: MatchingOperator<TType, SuffixOperator<TType, ExpressionLite>>;
         for (const operator of this.cachedOperators.result!)
         {
             if (operator.token.parse(source, operator.follow))
             {
+                context.tokens.push({ start: start.offset, end: source.offset, type: operator.operators[0]!.tokenType as keyof typeof TokenType })
                 matchingOperator = operator;
                 break;
             }
@@ -79,7 +79,7 @@ export class SuffixPlugin<TExpression extends ExpressionLite = UnaryExpression, 
         if (start.offset == source.offset)
             return context.reportUnrecoverableError('Cannot proceed further. No operator could parse the symbol ' + source.char);
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
 
         let associativity = matchingOperator!.operators[0]!.associativity;

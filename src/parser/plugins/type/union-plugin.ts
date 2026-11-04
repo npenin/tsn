@@ -7,11 +7,13 @@
  */
 
 import { isType, type InfixOperator, type PrefixOperator } from "../../../compiler/semantic/plugins/type-inference/_types.js";
+import type { PipelineContext } from "../../../pipeline/index.js";
 import type { ExpressionLite } from "../../expressions/index.js";
 
 export const operator: InfixOperator<any, ExpressionLite> = {
     kind: 'function',
     operator: '|',
+    tokenType: 'operator',
     follow: /\s/,
     parsingModes: ['type', 'type-definition'],
     associativity: 'left',
@@ -27,7 +29,7 @@ export const operator: InfixOperator<any, ExpressionLite> = {
         type: { kind: 'typeRef', name: 'T2' },
         parsingMode: 'type'
     }],
-    combine<T>(left: T, right: T): T
+    parse<T>(_context: PipelineContext<'parse'>, left: T, right: T): T
     {
         if (!isType(left) || !isType(right))
             throw new Error('left or right are not types');
@@ -57,6 +59,7 @@ export const operator: InfixOperator<any, ExpressionLite> = {
 export const prefix: PrefixOperator<any, ExpressionLite> = {
     kind: 'function',
     operator: '|',
+    tokenType: 'operator',
     parsingModes: ['type', 'type-definition'],
     associativity: 'right',
     parameters: [{
@@ -64,7 +67,7 @@ export const prefix: PrefixOperator<any, ExpressionLite> = {
         type: { kind: 'typeRef', name: 'T1' },
         parsingMode: 'type'
     }],
-    combine<T>(left: T): T
+    parse<T>(_context: PipelineContext<'parse'>, left: T): T
     {
         return { kind: 'union', members: [left] } as T
     },

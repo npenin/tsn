@@ -18,68 +18,64 @@ export const JsValues = {
 export const uint8TypedArray: LLVMIRStructType = {
     kind: 'struct',
     name: 'TypedArray',
-    fields: [
-        i64Type,
-        { kind: 'ptr', to: i8Type },
-    ]
+    fields: new Map<string, LLVMIRType>([
+        ['length', i64Type],
+        ['data', { kind: 'ptr', to: i8Type }],
+    ])
 };
 
 export const uint16TypedArray: LLVMIRStructType = {
     kind: 'struct',
     name: 'TypedArray',
-    fields: [
-        i64Type,
-        { kind: 'ptr', to: i16Type },
-    ]
+    fields: new Map<string, LLVMIRType>([
+        ['length', i64Type],
+        ['data', { kind: 'ptr', to: i16Type }],
+    ])
 };
 
 export const uint32TypedArray: LLVMIRStructType = {
     kind: 'struct',
     name: 'TypedArray',
-    fields: [
-        i64Type,
-        { kind: 'ptr', to: i32Type },
-    ]
+    fields: new Map<string, LLVMIRType>([
+        ['length', i64Type],
+        ['data', { kind: 'ptr', to: i32Type }],
+    ])
 };
 
 const stringStruct: LLVMIRStructType = {
     kind: 'struct',
     name: 'String',
-    fields: [
-        u64Type,
-        { kind: 'ptr', to: uint8TypedArray },
-    ]
+    fields: new Map<string, LLVMIRType>([
+        ['length', u64Type],
+        ['data', { kind: 'ptr', to: uint8TypedArray }],
+    ])
 };
 
 const propertyStruct: LLVMIRStructType = {
     kind: 'struct',
     name: 'Property',
-    fields: [
-        i64Type, // key
-        i64Type, // value
-    ]
+    fields: new Map<string, LLVMIRType>([
+        ['key', i64Type],
+        ['value', i64Type],
+    ])
 };
 
 const propertyMapStruct: LLVMIRStructType = {
     kind: 'struct',
     name: 'PropertyMap',
-    fields: [
-        i64Type, // count
-        { kind: 'ptr', to: { kind: 'ptr', to: propertyStruct } }, // properties
-    ]
+    fields: new Map<string, LLVMIRType>([
+        ['count', i64Type],
+        ['properties', { kind: 'ptr', to: { kind: 'ptr', to: propertyStruct } }],
+    ])
 };
 
-const objectStruct = {
+const objectStruct: LLVMIRStructType = {
     kind: 'struct',
     name: 'Object',
-    fields: [
-        { kind: 'ptr', to: propertyMapStruct },
-    ]
-} as LLVMIRStructType;
-
-objectStruct.fields.unshift(
-    { kind: 'ptr', to: objectStruct }, // prototype
-);
+    fields: new Map<string, LLVMIRType>()
+};
+objectStruct.fields.set('prototype', { kind: 'ptr', to: objectStruct });
+objectStruct.fields.set('properties', { kind: 'ptr', to: propertyMapStruct });
 
 export const object = {
     struct: objectStruct,
@@ -152,7 +148,7 @@ export function unbox(block: LLVMIRBasicBlock, value: LLVMIRValue): LLVMIRValue
     }, {
         kind: 'alloca',
         result: nextSSA(),
-        type: { kind: 'struct', name: 'TypeError', fields: [] },
+        type: { kind: 'struct', name: 'TypeError', fields: new Map<string, LLVMIRType>() },
     }, {
         kind: 'label',
         text: unboxLabel

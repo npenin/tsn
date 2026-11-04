@@ -7,14 +7,14 @@
 
 
 import type { ExpressionLite } from '../../parser/expressions/expression.js';
-import { Parser, StringCursor } from '../../parser/parser.js';
+import { ParseContext, Parser, StringCursor } from '../../parser/parser.js';
 import { i32Type, voidType, type LLVMIRType } from '../../llvm-adapter/llvm-ir-ast.js';
 import { Token } from '../../parser/helpers/token.js';
 import type { StatementPlugin } from '../../shared/statement-plugin.js';
 import type { LLVMCodeGenContext } from '../../compiler/llvm/codeGenContext.js';
 import type { Statement } from '../../parser/statements/index.js';
 import type { LLVMOutput } from '../../compiler/llvm/index.js';
-import type { ParseContext, PipelineContext, PipelineRunResult } from '../../pipeline/types.js';
+import type { PipelineContext, PipelineRunResult } from '../../pipeline/types.js';
 import type { Located } from '../../shared/extensions.js';
 
 export interface PenColorStatement extends Statement
@@ -41,11 +41,11 @@ export class PenColorCommandPlugin implements StatementPlugin<Located & PenColor
     parse(source: StringCursor, context: ParseContext, parser: Parser<LLVMIRType>): PipelineRunResult<Located & PenColorStatement>
     {
         const start = source.getPosition();
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         colorToken.parse(source);
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         const color = parser.readIdentifier(source);
         if (!color)
@@ -53,7 +53,7 @@ export class PenColorCommandPlugin implements StatementPlugin<Located & PenColor
             return context.reportRecoverableError('Expected color name after pencolor', source.getPosition());
         }
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
         if (!parser.tryReadEndOfStatement(source, context))
             return context;
 

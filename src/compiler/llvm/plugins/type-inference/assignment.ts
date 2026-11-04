@@ -10,6 +10,7 @@ import type { TypeInferenceContext } from '../../../semantic/plugins/type-infere
 import type { TypeInferenceAnalyzer } from '../type-inference.js';
 import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
 import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
+import { getInferredLLVMType } from './inferred-type.js';
 
 export class TypeInferenceAssignmentExpressionWalkerPlugin
     extends extendWalker('llvmInferType', (expression: LocatedASTNode): expression is Located & AssignmentExpression =>
@@ -25,10 +26,9 @@ export class TypeInferenceAssignmentExpressionWalkerPlugin
             augmentResults(context, walker.llvmInferType(expression.left as ExpressionLite as LocatedASTNode, context, walker));
             augmentResults(context, walker.llvmInferType(expression.right as ExpressionLite as LocatedASTNode, context, walker));
 
-            const rightType = context.getType(expression.right);
-            const leftType = context.getType(expression.left);
-
-            const inferredType = rightType ?? leftType;
+            const inferredType = getInferredLLVMType(context, expression)
+                ?? getInferredLLVMType(context, expression.right)
+                ?? getInferredLLVMType(context, expression.left);
 
             if (inferredType)
                 context.setType(expression, inferredType);

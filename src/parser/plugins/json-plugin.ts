@@ -6,7 +6,7 @@
  * then wraps the result in an InstantiateExpression.
  */
 
-import { asExpression, asFailure, asStatement, type Parser, type StringCursor } from '../parser.js';
+import { asExpression, asFailure, asStatement, ParseContext, type Parser, type StringCursor } from '../parser.js';
 import type { ExpressionLite } from '../expressions/expression.js';
 import { ConstantExpression } from '../expressions/constant-expression.js';
 import { Token } from '../helpers/token.js';
@@ -14,7 +14,7 @@ import type { ParserPlugin } from '../../shared/parser-plugin.js';
 import { NewExpression } from '../expressions/new-expression.js';
 import { MemberExpression } from '../expressions/member-expression.js';
 import { ExpressionType } from '../expressions/expression-type.js';
-import type { ParseContext, PipelineRunResult } from '../../pipeline/types.js';
+import type { PipelineRunResult } from '../../pipeline/types.js';
 import type { Located, MaybeLocated } from '../../shared/extensions.js';
 import { FunctionDeclarationPlugin } from '../../compiler/plugins/statements/function-declaration.js';
 import { augmentResults } from '../../pipeline/runner.js';
@@ -51,7 +51,7 @@ export class NewArrayPlugin<TNative = string> implements ParserPlugin<Located & 
     {
         newArrayStartToken.registerKeyword(parser);
         newArrayEndToken.registerKeyword(parser);
-        parser.registerDelimiterPair(newArrayStartToken.value, newArrayEndToken.value, false);
+        parser.registerDelimiterPair(newArrayStartToken.value, newArrayEndToken.value, 'delimiter', false);
     }
 
     can_parse(source: StringCursor, context: ParseContext, parser: Parser<TNative>, previous?: ExpressionLite): boolean
@@ -73,7 +73,7 @@ export class NewArrayPlugin<TNative = string> implements ParserPlugin<Located & 
                 return context.reportUnrecoverableError(`Expected '${newArrayStartToken.value}' keyword`, source.getPosition());
             else
             {
-                source.skipWhitespaceAndComments();
+                source.skipWhitespaceAndComments(context.tokens);
                 const obj = parser.parseWithPostfix<MaybeLocated & Type<TNative>>(source, context, 0);
                 if (!obj.success)
                     return obj;
@@ -89,7 +89,7 @@ export class NewArrayPlugin<TNative = string> implements ParserPlugin<Located & 
             return context.pass<Type<TNative>>({ kind: 'typeRef', typeArgs: [previous as Type<TNative>], base: ArrayClassType });
         }
         const arrayMembers: MemberExpression<Array<ExpressionLite>, number, ExpressionLite>[] = [];
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
         while (true)
         {
             if (newArrayEndToken.parse(source))
@@ -100,7 +100,7 @@ export class NewArrayPlugin<TNative = string> implements ParserPlugin<Located & 
             if (commaToken.parse(source))
             {
                 arrayMembers.push(new MemberExpression<any, any, any>(new ConstantExpression(undefined), new ConstantExpression(arrayMembers.length), false))
-                source.skipWhitespaceAndComments();
+                source.skipWhitespaceAndComments(context.tokens);
                 continue;
             }
 
@@ -110,10 +110,10 @@ export class NewArrayPlugin<TNative = string> implements ParserPlugin<Located & 
                 return context;
 
             arrayMembers.push(new MemberExpression(destructure ? new SpreadExpression(member.output as any) : member.output as any, new ConstantExpression(arrayMembers.length), false));
-            source.skipWhitespaceAndComments();
+            source.skipWhitespaceAndComments(context.tokens);
             if (commaToken.parse(source))
             {
-                source.skipWhitespaceAndComments();
+                source.skipWhitespaceAndComments(context.tokens);
                 if (newArrayEndToken.parse(source))
                     break;
             }
@@ -153,7 +153,7 @@ export class NewObjectPlugin<TNative = string> implements ParserPlugin<Located &
         newObjectStartToken.registerKeyword(parser);
         newObjectEndToken.registerKeyword(parser);
         colonToken.registerKeyword(parser);
-        parser.registerDelimiterPair(newObjectStartToken.value, newObjectEndToken.value, false);
+        parser.registerDelimiterPair(newObjectStartToken.value, newObjectEndToken.value, 'delimiter', false);
     }
 
     can_parse(source: StringCursor, context: ParseContext, parser: Parser<TNative>, previous?: ExpressionLite, minPrecedence?: number): boolean
@@ -165,7 +165,7 @@ export class NewObjectPlugin<TNative = string> implements ParserPlugin<Located &
         const view = source.freeze();
         if (!newObjectStartToken.parse(view))
             return false;
-        view.skipWhitespaceAndComments();
+        view.skipWhitespaceAndComments(context.tokens);
         if (!newObjectEndToken.can_parse(view))
         {
             if (desctructuringToken.can_parse(view))
@@ -181,25 +181,25 @@ export class NewObjectPlugin<TNative = string> implements ParserPlugin<Located &
                 if (!result.success || result.output?.type != ExpressionType.ConstantExpression)
                     return false;
             }
-            view.skipWhitespaceAndComments();
+            view.skipWhitespaceAndComments(context.tokens);
             if (!optionalToken.parse(view))
                 if (identifier === 'readonly')
                 {
-                    view.skipWhitespaceAndComments();
+                    view.skipWhitespaceAndComments(context.tokens);
                     if (!colonToken.can_parse(view))
                     {
                         const identifier = parser.readIdentifier(view);
-                        view.skipWhitespaceAndComments();
+                        view.skipWhitespaceAndComments(context.tokens);
 
                         optionalToken.parse(view);
-                        // parser.enterMode('expressions', context);
+                        // context.enterMode('expressions')
                         // const identifier = asExpression(parser.parse(view, context, parser), context);
-                        // if (!parser.exitMode('expressions', context).success)
+                        // if (!context.exitMode('expressions').success)
                         //     return false;
                         if (!identifier)
                             return false;
 
-                        view.skipWhitespaceAndComments();
+                        view.skipWhitespaceAndComments(context.tokens);
 
                     }
                 }
@@ -224,7 +224,7 @@ export class NewObjectPlugin<TNative = string> implements ParserPlugin<Located &
         const objectMembers: MemberExpression<any, any, any>[] = [];
         while (true)
         {
-            source.skipWhitespaceAndComments();
+            source.skipWhitespaceAndComments(context.tokens);
             if (newObjectEndToken.parse(source))
                 break;
             if (desctructuringToken.parse(source))
@@ -237,29 +237,29 @@ export class NewObjectPlugin<TNative = string> implements ParserPlugin<Located &
             }
             else if (newArrayStartToken.parse(source))
             {
-                const identifier = parser.parseExpression(source, context);
+                const identifier = parser.parseWithPostfix(source, context, 0);
                 if (!identifier.success || !identifier.output)
                     return asFailure(identifier);
 
-                if (identifier.output.type === 'comment')
-                    continue;
+                // if (identifier.output.type === 'comment')
+                //     continue;
 
                 if (!newArrayEndToken.parse(source))
                     return context.reportUnrecoverableError(`Expected ']' after complex object key`, source.getPosition());
 
-                source.skipWhitespaceAndComments();
+                source.skipWhitespaceAndComments(context.tokens);
                 let optional = false;
                 if (optionalToken.parse(source))
                 {
                     optional = true;
-                    source.skipWhitespaceAndComments();
+                    source.skipWhitespaceAndComments(context.tokens);
                 }
 
                 if (!colonToken.parse(source))
                     return context.reportUnrecoverableError(`Expected ':' after complex object key`, source.getPosition());
 
 
-                source.skipWhitespaceAndComments();
+                source.skipWhitespaceAndComments(context.tokens);
 
                 const memberResult = parser.parseWithPostfix(source, context, 1);
                 objectMembers.push(new MemberExpression(memberResult.output as any, identifier.output as any, optional));
@@ -283,13 +283,13 @@ export class NewObjectPlugin<TNative = string> implements ParserPlugin<Located &
                 let keyEnd = source.getPosition();
 
 
-                source.skipWhitespaceAndComments();
+                source.skipWhitespaceAndComments(context.tokens);
                 let optional = false;
                 let readonly = false;
                 if (optionalToken.parse(source))
                 {
                     optional = true;
-                    source.skipWhitespaceAndComments();
+                    source.skipWhitespaceAndComments(context.tokens);
                 }
                 else if (readMode === 'type' && identifier === 'readonly' &&
                     !colonToken.can_parse(source))
@@ -297,7 +297,7 @@ export class NewObjectPlugin<TNative = string> implements ParserPlugin<Located &
                     readonly = true;
                     const realId = parser.readIdentifier(source)!;
                     identifier = realId;
-                    source.skipWhitespaceAndComments();
+                    source.skipWhitespaceAndComments(context.tokens);
 
                     if (optionalToken.parse(source))
                     {
@@ -363,7 +363,7 @@ export class NewObjectPlugin<TNative = string> implements ParserPlugin<Located &
                 }
                 else
                 {
-                    source.skipWhitespaceAndComments();
+                    source.skipWhitespaceAndComments(context.tokens);
 
                     const memberResult = parser.parseWithPostfix(source, context, 1);
                     augmentResults(context, memberResult);
@@ -375,7 +375,7 @@ export class NewObjectPlugin<TNative = string> implements ParserPlugin<Located &
 
             if (commaToken.parse(source) || readMode === 'type' && semiColonToken.parse(source))
             {
-                source.skipWhitespaceAndComments();
+                source.skipWhitespaceAndComments(context.tokens);
             }
         }
         if (readMode === 'type')

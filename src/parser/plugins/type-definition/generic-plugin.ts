@@ -13,12 +13,11 @@ import { formatType } from "../../../compiler/semantic/plugins/type-inference/_t
 import type { Type, TypeParam } from "../../../compiler/semantic/plugins/type-inference/_types.js";
 import { i32Type, i8Type, type LLVMIRType } from "../../../llvm-adapter/llvm-ir-ast.js";
 import { augmentResults } from "../../../pipeline/index.js";
-import type { ParseContext, PipelineRunResult } from "../../../pipeline/types.js";
 import type { Located, MaybeLocated } from "../../../shared/extensions.js";
 import { type PostfixPlugin, type ParserPlugin } from "../../../shared/parser-plugin.js";
 import type { ExpressionLite } from "../../expressions/expression.js";
 import { Token } from "../../helpers/token.js";
-import { asFailure, type Parser, type StringCursor } from "../../parser.js";
+import { asFailure, ParseContext, type Parser, type StringCursor } from "../../parser.js";
 import { type TypeExpression } from "../../types.js";
 import { InfixPlugin } from "../infix-plugin.js";
 import { commaToken } from "../json-plugin.js";
@@ -45,29 +44,37 @@ export class TypeDefinitionGenericPlugin<TNative> implements PostfixPlugin<Maybe
         const types: TypeParam<TNative>[] = [];
         while (true)
         {
-            source.skipWhitespaceAndComments();
+            source.skipWhitespaceAndComments(context.tokens);
             const c = source.read('const');
-            source.skipWhitespaceAndComments();
+            source.skipWhitespaceAndComments(context.tokens);
 
             const type: TypeParam<TNative> = { name: parser.readIdentifier(source)!, kind: 'typeParam' }
-            source.skipWhitespaceAndComments();
+            if (type.name)
+                context.tokens.push({
+                    start: source.offset - type.name.length,
+                    end: source.offset,
+                    type: 'typeParameter',
+                    modifiers: ['definition']
+                })
+            source.skipWhitespaceAndComments(context.tokens);
             if (source.read('extends'))
             {
-                source.skipWhitespaceAndComments();
+                context.tokens.push({ start: source.offset - 'extends'.length, end: source.offset, type: 'keyword' });
+                source.skipWhitespaceAndComments(context.tokens);
                 const constraint = parser.parseType(source, context);
                 if (!constraint.success)
                     return asFailure(augmentResults(context, constraint));
                 type.constraint = constraint.output!;
-                source.skipWhitespaceAndComments();
+                source.skipWhitespaceAndComments(context.tokens);
             }
             if (source.read('='))
             {
-                source.skipWhitespaceAndComments();
+                source.skipWhitespaceAndComments(context.tokens);
                 const def = parser.parseType(source, context);
                 if (!def.success)
                     return asFailure(augmentResults(context, def));
                 type.default = def.output!;
-                source.skipWhitespaceAndComments();
+                source.skipWhitespaceAndComments(context.tokens);
             }
 
             types.push(type);
@@ -75,7 +82,7 @@ export class TypeDefinitionGenericPlugin<TNative> implements PostfixPlugin<Maybe
             if (!source.read(','))
                 break;
         }
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         if (!source.read('>'))
             return context.reportUnrecoverableError('expected , or > but got ' + source.char);
@@ -85,7 +92,7 @@ export class TypeDefinitionGenericPlugin<TNative> implements PostfixPlugin<Maybe
         // while (true);
 
         // Handle user-defined struct types
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         // const typeExpression: Located & TypeExpression<Type<LLVMIRType>> = {
         //     type: 'type-expression',

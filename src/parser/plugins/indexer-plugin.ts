@@ -4,13 +4,13 @@
  * This is a suffix plugin that matches `[` after an expression.
  */
 
-import type { Parser, StringCursor } from '../parser.js';
+import type { ParseContext, Parser, StringCursor } from '../parser.js';
 import type { ExpressionLite } from '../expressions/expression.js';
 import { MemberExpression } from '../expressions/member-expression.js';
 import { Token } from '../helpers/token.js';
 import type { PostfixPlugin } from '../../shared/parser-plugin.js';
 import { describeParsedNode } from '../../shared/parser-plugin.js';
-import type { ParseContext, PipelineRunResult } from '../../pipeline/types.js';
+import type { PipelineRunResult } from '../../pipeline/types.js';
 import type { Located } from '../../shared/extensions.js';
 
 const openBracket = new Token('[');
@@ -25,7 +25,7 @@ export class IndexerPlugin<TType> implements PostfixPlugin<ExpressionLite, TType
     {
         openBracket.registerKeyword(parser);
         closeBracket.registerKeyword(parser);
-        parser.registerDelimiterPair(openBracket.value, closeBracket.value, false);
+        parser.registerDelimiterPair(openBracket.value, closeBracket.value, 'delimiter', false);
     }
 
     can_parse(source: StringCursor, context: ParseContext, parser: Parser<TType>, previous?: ExpressionLite): boolean
@@ -38,7 +38,7 @@ export class IndexerPlugin<TType> implements PostfixPlugin<ExpressionLite, TType
 
         // Check if the next token is an open bracket for indexer access
         const view = source.freeze();
-        view.skipWhitespaceAndComments();
+        view.skipWhitespaceAndComments(context.tokens);
         return openBracket.can_parse(view);
     }
 
@@ -46,9 +46,9 @@ export class IndexerPlugin<TType> implements PostfixPlugin<ExpressionLite, TType
     {
         const start = source.getPosition();
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
         openBracket.parse(source); // Consume the operator
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         // Call parseExpression for Pratt parsing with precedence
         // eslint-disable-next-line @typescript-eslint/no-explicit-any

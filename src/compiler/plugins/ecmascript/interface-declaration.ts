@@ -2,11 +2,11 @@
  * Interface declaration plugin.
  */
 
-import { asFailure, type Parser, type StringCursor } from '../../../parser/parser.js';
+import { asFailure, ParseContext, type Parser, type StringCursor } from '../../../parser/parser.js';
 import { Token } from '../../../parser/helpers/token.js';
 import type { ParserWalkerPlugin } from '../../../shared/parser-plugin.js';
 import type { ClassAccessor, FunctionDeclaration, FunctionSignature, InterfaceDeclaration, InterfacePropertyDeclaration, MethodSignature, Statement } from '../../../parser/statements/index.js';
-import type { NoPhaseSupport, ParseContext, PipelineContext, PipelineRunResult } from '../../../pipeline/types.js';
+import type { NoPhaseSupport, PipelineContext, PipelineRunResult } from '../../../pipeline/types.js';
 import type { ExpressionLite } from '../../../parser/expressions/expression.js';
 import type { Located, MaybeLocated } from '../../../shared/extensions.js';
 import { augmentResults } from '../../../pipeline/runner.js';
@@ -48,7 +48,7 @@ export class InterfaceDeclarationPlugin<TNative> implements ParserWalkerPlugin<L
         {
             return context.reportRecoverableError(`Expected interface name`, source.getPosition());
         }
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         let types: TypeParam<TNative>[] | undefined;
         if (source.read('<'))
@@ -56,26 +56,26 @@ export class InterfaceDeclarationPlugin<TNative> implements ParserWalkerPlugin<L
             types = [];
             while (true)
             {
-                source.skipWhitespaceAndComments();
+                source.skipWhitespaceAndComments(context.tokens);
                 const type: TypeParam<TNative> = { name: parser.readIdentifier(source)!, kind: 'typeParam' }
-                source.skipWhitespaceAndComments();
+                source.skipWhitespaceAndComments(context.tokens);
                 if (source.read('extends'))
                 {
-                    source.skipWhitespaceAndComments();
+                    source.skipWhitespaceAndComments(context.tokens);
                     const constraint = parser.parseType(source, context);
                     if (!constraint.success)
                         return asFailure(augmentResults(context, constraint));
                     type.constraint = constraint.output!;
-                    source.skipWhitespaceAndComments();
+                    source.skipWhitespaceAndComments(context.tokens);
                 }
                 if (source.read('='))
                 {
-                    source.skipWhitespaceAndComments();
+                    source.skipWhitespaceAndComments(context.tokens);
                     const def = parser.parseType(source, context);
                     if (!def.success)
                         return asFailure(augmentResults(context, def));
                     type.default = def.output!;
-                    source.skipWhitespaceAndComments();
+                    source.skipWhitespaceAndComments(context.tokens);
                 }
 
                 types.push(type);
@@ -83,12 +83,12 @@ export class InterfaceDeclarationPlugin<TNative> implements ParserWalkerPlugin<L
                 if (!source.read(','))
                     break;
             }
-            source.skipWhitespaceAndComments();
+            source.skipWhitespaceAndComments(context.tokens);
 
             if (!source.read('>'))
                 return context.reportUnrecoverableError('expected , or > but got ' + source.char);
 
-            source.skipWhitespaceAndComments();
+            source.skipWhitespaceAndComments(context.tokens);
         }
         if (types?.length)
             return context.pass({
@@ -107,13 +107,13 @@ export class InterfaceDeclarationPlugin<TNative> implements ParserWalkerPlugin<L
     parse(source: StringCursor, context: ParseContext, parser: Parser<TNative>): PipelineRunResult<Located & InterfaceDeclaration<TNative>>
     {
         const start = source.getPosition();
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
         if (!interfaceToken.parse(source))
         {
             return context.reportRecoverableError(`Expected 'interface' keyword`, source.getPosition());
         }
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         // Parse interface name
 
@@ -122,12 +122,12 @@ export class InterfaceDeclarationPlugin<TNative> implements ParserWalkerPlugin<L
         if (!nameResult.success)
             return context;
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         const extensions: Type<TNative>[] = [];
         if (source.read('extends'))
         {
-            source.skipWhitespaceAndComments();
+            source.skipWhitespaceAndComments(context.tokens);
 
             while (true)
             {
@@ -137,11 +137,11 @@ export class InterfaceDeclarationPlugin<TNative> implements ParserWalkerPlugin<L
                     return context;
                 extensions.push(extend.output!);
 
-                source.skipWhitespaceAndComments();
+                source.skipWhitespaceAndComments(context.tokens);
 
                 if (!source.read(','))
                     break;
-                source.skipWhitespaceAndComments();
+                source.skipWhitespaceAndComments(context.tokens);
             }
         }
 
@@ -157,7 +157,7 @@ export class InterfaceDeclarationPlugin<TNative> implements ParserWalkerPlugin<L
 
         while (!source.eof && !source.read('}'))
         {
-            source.skipWhitespaceAndComments();
+            source.skipWhitespaceAndComments(context.tokens);
 
             if (source.read('}')) break;
 
@@ -166,14 +166,14 @@ export class InterfaceDeclarationPlugin<TNative> implements ParserWalkerPlugin<L
             const readonly = source.read('readonly ');
             let accessor: 'get' | 'set' | undefined;
             if (readonly)
-                source.skipWhitespaceAndComments();
+                source.skipWhitespaceAndComments(context.tokens);
             else
             {
                 if (source.read('get '))
                     accessor = 'get';
                 else if (source.read('set '))
                     accessor = 'set';
-                source.skipWhitespaceAndComments();
+                source.skipWhitespaceAndComments(context.tokens);
             }
 
             // Parse member name
@@ -182,7 +182,7 @@ export class InterfaceDeclarationPlugin<TNative> implements ParserWalkerPlugin<L
             {
                 if (parser.parseComments(source, context))
                 {
-                    source.skipWhitespaceAndComments();
+                    source.skipWhitespaceAndComments(context.tokens);
                     memberName = parser.readIdentifier(source);
                     if (!memberName)
                         return context.reportRecoverableError(`Expected member name`, source.getPosition());
@@ -190,11 +190,11 @@ export class InterfaceDeclarationPlugin<TNative> implements ParserWalkerPlugin<L
                 else
                     return context.reportRecoverableError(`Expected member name`, source.getPosition());
             }
-            source.skipWhitespaceAndComments();
+            source.skipWhitespaceAndComments(context.tokens);
 
             // Check for optional marker
             const optional = source.read('?');
-            if (optional) source.skipWhitespaceAndComments();
+            if (optional) source.skipWhitespaceAndComments(context.tokens);
 
             // Parse colon
             if (!source.read(':'))
@@ -202,7 +202,7 @@ export class InterfaceDeclarationPlugin<TNative> implements ParserWalkerPlugin<L
                 let type: Type<TNative> & MaybeLocated = { kind: 'typeRef', name: memberName };
                 if (!accessor)
                 {
-                    parser.enterMode('type-definition', context);
+                    context.enterMode('type-definition');
                     try
                     {
                         const typeResult = parser.parsePostFix<MaybeLocated & Type<TNative>>(source, context, 1, type)
@@ -211,7 +211,7 @@ export class InterfaceDeclarationPlugin<TNative> implements ParserWalkerPlugin<L
                     }
                     finally
                     {
-                        parser.exitMode('type-definition', context);
+                        context.exitMode('type-definition');
                     }
                 }
                 const params = FunctionDeclarationPlugin.parseParams(source, context, parser);
@@ -219,12 +219,12 @@ export class InterfaceDeclarationPlugin<TNative> implements ParserWalkerPlugin<L
                 if (!params.success)
                     return context;
 
-                source.skipWhitespaceAndComments();
+                source.skipWhitespaceAndComments(context.tokens);
 
                 let returnType: Type<TNative> | undefined;
                 if (source.read(':'))
                 {
-                    source.skipWhitespaceAndComments();
+                    source.skipWhitespaceAndComments(context.tokens);
                     const returnTypeResult = parser.parseType(source, context);
                     augmentResults(context, returnTypeResult);
                     if (!returnTypeResult.success)
@@ -233,7 +233,7 @@ export class InterfaceDeclarationPlugin<TNative> implements ParserWalkerPlugin<L
                 }
 
 
-                source.skipWhitespaceAndComments();
+                source.skipWhitespaceAndComments(context.tokens);
 
                 if (accessor)
                     accessors.push({
@@ -263,17 +263,17 @@ export class InterfaceDeclarationPlugin<TNative> implements ParserWalkerPlugin<L
                 continue;
             }
 
-            source.skipWhitespaceAndComments();
+            source.skipWhitespaceAndComments(context.tokens);
 
             // Parse type
-            parser.enterMode('type', context);
+            context.enterMode('type')
             const typeResult = parser.parseWithPostfix<Type<TNative>>(source, context, 1);
-            parser.exitMode('type', context);
+            context.exitMode('type')
             augmentResults(context, typeResult);
             if (!typeResult.success || !typeResult.output)
                 return context;
 
-            source.skipWhitespaceAndComments();
+            source.skipWhitespaceAndComments(context.tokens);
 
             // Check for method signature (function type)
             properties.push({

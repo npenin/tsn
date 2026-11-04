@@ -4,8 +4,8 @@
  */
 
 
-import { asExpression, asFailure, type Parser, type StringCursor } from '../../../parser/parser.js';
-import type { NoPhaseSupport, ParseContext, PipelineContext, PipelineRunResult } from '../../../pipeline/types.js';
+import { asExpression, asFailure, ParseContext, type Parser, type StringCursor } from '../../../parser/parser.js';
+import type { NoPhaseSupport, PipelineContext, PipelineRunResult } from '../../../pipeline/types.js';
 import { Token } from '../../../parser/helpers/token.js';
 import type { ReturnStatement, Statement } from '../../../parser/statements/index.js';
 import type { ExpressionLite } from '../../../parser/expressions/expression.js';
@@ -42,15 +42,16 @@ export class ReturnStatementPlugin implements ParserWalkerPlugin<Located & Retur
 
     parse(source: StringCursor, context: ParseContext, parser: Parser, previous?: ExpressionLite)
     {
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         const start = source.getPosition();
         if (!returnToken.parse(source))
         {
             return context.reportRecoverableError(`Expected 'return'`, source.getPosition());
         }
+        context.tokens.push({ start: start.offset, end: source.offset, type: 'keyword' });
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         let value;
         if (!parser.tryReadEndOfStatement(source))
@@ -59,7 +60,7 @@ export class ReturnStatementPlugin implements ParserWalkerPlugin<Located & Retur
             if (!valueResult.success || !valueResult.output)
                 return valueResult;
             value = valueResult.output;
-            source.skipWhitespaceAndComments();
+            source.skipWhitespaceAndComments(context.tokens);
             parser.tryReadEndOfStatement(source);
         }
 

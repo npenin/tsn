@@ -87,7 +87,7 @@ export interface PipelineContext<TPhase extends PhaseName> extends PipelineRunRe
     reportUnrecoverableErrorWithCode(code: string, message: string, span?: SourcePosition | SourceSpan): PipelineRunResult<any>;
     reportWarningWithCode(code: string, message: string, span?: SourcePosition | SourceSpan): this;
     pass<TOutput>(output: TOutput): PipelineRunResult<TOutput>;
-    clone(): this;
+    clone(): PipelineContext<TPhase>;
 }
 
 export type NoPhaseSupport<Transitive, TOutput = Transitive, TContext extends PipelineContext<any> = PipelineContext<any>, TInput extends Transitive = Transitive, TPrevious = Transitive> =
@@ -190,6 +190,8 @@ export type PhaseSupport<
         [key in `can_${TPhase}`]: IsSupported<TPhase, TContext, TAnyInput, TInput, TAnyOutput, TOutput, TPrevious, TRoot>;
     } & {
         [key in `${TPhase}`]: SupportedWalk<TPhase, TContext, TAnyInput, TInput, TAnyOutput, TOutput, TPrevious, TRoot>;
+    } & {
+        precedence?: number;
     };
 
 export type IsSupported<
@@ -238,14 +240,6 @@ export interface PipelineRunnerOptions<TPhase extends PhaseName, TContext extend
     extends CompilationOptions<any>
 {
     plugins?: PhaseSupport<TPhase, TContext, unknown, PipelineRunResult<unknown>>[] | undefined;
-}
-
-export interface ParseContext extends PipelineContext<'parse'>
-{
-    sourceFileName?: string | undefined;
-    currentMode: string;
-    originalMode?: string | undefined;
-    clone(originalModel?: string): this;
 }
 
 export abstract class PhaseHolder<TNative,

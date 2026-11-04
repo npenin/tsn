@@ -3,8 +3,8 @@
  * Parses: break;
  */
 
-import type { Parser, StringCursor } from '../../../parser/parser.js';
-import type { ParseContext, PipelineContext, PipelineRunResult } from '../../../pipeline/types.js';
+import type { ParseContext, Parser, StringCursor } from '../../../parser/parser.js';
+import type { PipelineContext, PipelineRunResult } from '../../../pipeline/types.js';
 import { Token } from '../../../parser/helpers/token.js';
 import type { BreakStatement, Statement } from '../../../parser/statements/index.js';
 import type { ExpressionLite } from '../../../parser/expressions/expression.js';
@@ -41,7 +41,7 @@ export class BreakStatementPlugin<TType> implements ParserWalkerPlugin<Located &
         const start = source.getPosition();
         _break.parse(source);
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         if (!parser.tryReadEndOfStatement(source, context))
             return context;

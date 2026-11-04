@@ -11,11 +11,11 @@
 import { formatType } from "../../../compiler/semantic/plugins/type-inference/_type-match.js";
 import type { Type, TypeReference } from "../../../compiler/semantic/plugins/type-inference/_types.js";
 import { augmentResults } from "../../../pipeline/index.js";
-import type { ParseContext } from "../../../pipeline/types.js";
+
 import type { Located, MaybeLocated } from "../../../shared/extensions.js";
 import { type PostfixPlugin } from "../../../shared/parser-plugin.js";
 import { Token } from "../../helpers/token.js";
-import { type Parser, type StringCursor } from "../../parser.js";
+import { ParseContext, type Parser, type StringCursor } from "../../parser.js";
 
 export const genericTypeStart = new Token('<');
 export const genericTypeEnd = new Token('>');
@@ -39,20 +39,20 @@ export class TypeGenericPlugin<TNative> implements PostfixPlugin<MaybeLocated & 
         const types: Type<TNative>[] = [];
         while (true)
         {
-            source.skipWhitespaceAndComments();
+            source.skipWhitespaceAndComments(context.tokens);
             const base = parser.parseType(source, context);
             augmentResults(context, base);
             if (!base.success)
                 return context;
             const type: TypeReference<TNative> = { base: base.output, kind: 'typeRef' };
-            source.skipWhitespaceAndComments();
+            source.skipWhitespaceAndComments(context.tokens);
 
             types.push(type);
 
             if (!source.read(','))
                 break;
         }
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         if (!source.read('>'))
             return context.reportUnrecoverableError('expected , or > but got ' + source.char);
@@ -62,7 +62,7 @@ export class TypeGenericPlugin<TNative> implements PostfixPlugin<MaybeLocated & 
         // while (true);
 
         // Handle user-defined struct types
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         // const typeExpression: Located & TypeExpression<Type<LLVMIRType>> = {
         //     type: 'type-expression',

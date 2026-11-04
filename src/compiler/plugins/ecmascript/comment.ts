@@ -2,8 +2,8 @@ import { CommentExpression } from "../../../parser/expressions/comment-expressio
 import type { ExpressionLite } from "../../../parser/expressions/expression.js";
 import { BlockExpressionPlugin } from "../../../parser/helpers/block-plugin.js";
 import { Token } from "../../../parser/helpers/token.js";
-import type { StringCursor, Parser } from "../../../parser/parser.js";
-import type { ParseContext } from "../../../pipeline/types.js";
+import type { StringCursor, Parser, ParseContext } from "../../../parser/parser.js";
+
 import type { Located } from "../../../shared/extensions.js";
 import type { ParserPlugin } from "../../../shared/parser-plugin.js";
 

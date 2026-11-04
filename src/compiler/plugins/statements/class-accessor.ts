@@ -3,8 +3,8 @@
  * Parses getter and setter accessor declarations in class bodies (only active in 'class-members' mode).
  */
 
-import { asFailure, asStatement, type Parser, type StringCursor } from '../../../parser/parser.js';
-import type { NoPhaseSupport, ParseContext, PipelineContext, PipelineRunResult } from '../../../pipeline/types.js';
+import { asFailure, asStatement, ParseContext, type Parser, type StringCursor } from '../../../parser/parser.js';
+import type { NoPhaseSupport, PipelineContext, PipelineRunResult } from '../../../pipeline/types.js';
 import type { FunctionDeclaration, Statement } from '../../../parser/statements/index.js';
 import type { ExpressionLite } from '../../../parser/expressions/expression.js';
 import type { ClassAccessor } from '../../../parser/statements/class-member-types.js';
@@ -39,11 +39,11 @@ export class ClassAccessorPlugin<TNative = string> implements ParserWalkerPlugin
         // Check if we're at the start of an accessor
         const view = source.freeze();
 
-        view.skipWhitespaceAndComments();
+        view.skipWhitespaceAndComments(context.tokens);
 
-        parseModifiers(view, { visibility: true });
+        parseModifiers(view, context, { visibility: true, customModifiers: parser.modifiersByScope.get('class-accessor') });
 
-        view.skipWhitespaceAndComments();
+        view.skipWhitespaceAndComments(context.tokens);
 
         // Accessors start with 'get' or 'set' keyword
         return GetToken.can_parse(view, /\s/) || SetToken.can_parse(view, /\s/);
@@ -56,11 +56,11 @@ export class ClassAccessorPlugin<TNative = string> implements ParserWalkerPlugin
         previous?: Located & ExpressionLite
     ): PipelineRunResult<Located & ClassAccessor<Type<TNative>>>
     {
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         const start = source.getPosition();
         // Parse visibility and static modifiers
-        const modifiers = parseModifiers(source, { visibility: true });
+        const modifiers = parseModifiers(source, context, { visibility: true, customModifiers: parser.modifiersByScope.get('class-accessor') });
 
         // Parse accessor kind (get or set)
         let kind: 'get' | 'set';
@@ -76,6 +76,7 @@ export class ClassAccessorPlugin<TNative = string> implements ParserWalkerPlugin
         {
             throw new Error(`Expected 'get' or 'set'`);
         }
+        context.tokens.push({ start: source.offset - kind.length - 1, end: source.offset, type: 'keyword' });
 
         const result = parser.parse(source, context, parser);
         if (!result.success || !result.output)

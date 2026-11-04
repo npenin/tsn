@@ -24,6 +24,7 @@ const unaryFunction = {
 export const operators = [
     {
         ...binaryFunction, operator: '&&',
+        tokenType: 'operator',
         type: 'infix',
         associative: true,
         commutative: true,
@@ -35,6 +36,7 @@ export const operators = [
     },
     {
         ...binaryFunction, operator: '||',
+        tokenType: 'operator',
         type: 'infix',
         associative: true,
         commutative: true,
@@ -46,6 +48,7 @@ export const operators = [
     },
     {
         ...unaryFunction, operator: '!',
+        tokenType: 'operator',
         type: 'prefix',
         precedence: 90,
         associativity: 'right',
@@ -53,6 +56,7 @@ export const operators = [
     },
     {
         ...unaryFunction, operator: '<>', returnType: booleanType,
+        tokenType: 'operator',
         type: 'implicit',
         parsingModes: ['expressions'],
         precedence: 0,

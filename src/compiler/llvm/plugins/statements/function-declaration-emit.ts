@@ -12,7 +12,8 @@ export class FunctionDeclarationEmitPlugin
 {
     can_emit(expression: LocatedASTNode): expression is Located & FunctionDeclaration<LLVMIRType>
     {
-        return 'statementKind' in expression && expression.statementKind === 'function-declaration';
+        return 'type' in expression && expression.type === 'function-declaration'
+            || 'statementKind' in expression && expression.statementKind === 'function-declaration';
     }
 
     emit(statement: Located & FunctionDeclaration<LLVMIRType>, context: LLVMCodeGenContext, walker: LLVMEmitPlugin): CompilerResult

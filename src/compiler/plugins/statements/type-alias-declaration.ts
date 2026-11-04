@@ -3,17 +3,11 @@
  */
 
 
-import { type Parser, type StringCursor } from '../../../parser/parser.js';
-import type { ParseContext } from '../../../pipeline/types.js';
 import { Token } from '../../../parser/helpers/token.js';
 
 export const TypeToken = new Token('type');
 
-import type { StatementParserPlugin } from '../../../shared/statement-plugin.js';
 import type { Statement } from '../../../parser/statements/index.js';
-import type { TypeExpression } from '../../../parser/types.js';
-import type { ExpressionLite } from '../../../parser/expressions/expression.js';
-import type { Located } from '../../../shared/extensions.js';
 import type { Type } from '../../semantic/plugins/type-inference/_types.js';
 
 export interface TypeAliasDeclaration<TType> extends Statement
@@ -38,14 +32,14 @@ export interface TypeAliasDeclaration<TType> extends Statement
 
 //     parse(source: StringCursor, context: ParseContext, parser: Parser<TType>)
 //     {
-//         source.skipWhitespaceAndComments();
+//         source.skipWhitespaceAndComments(context.tokens);
 //         const start = source.getPosition();
 //         if (!TypeToken.parse(source, /\s/))
 //         {
 //             return context.reportRecoverableError(`Expected 'type' keyword`, source.getPosition());
 //         }
 
-//         source.skipWhitespaceAndComments();
+//         source.skipWhitespaceAndComments(context.tokens);
 
 //         // Parse type name
 //         const name = parser.readIdentifier(source);
@@ -53,7 +47,7 @@ export interface TypeAliasDeclaration<TType> extends Statement
 //         {
 //             return context.reportRecoverableError(`Expected type name`, source.getPosition());
 //         }
-//         source.skipWhitespaceAndComments();
+//         source.skipWhitespaceAndComments(context.tokens);
 
 //         // Expect '='
 //         if (!source.read('='))
@@ -61,14 +55,14 @@ export interface TypeAliasDeclaration<TType> extends Statement
 //             return context.reportRecoverableError(`Expected '=' after type name`, source.getPosition());
 //         }
 
-//         source.skipWhitespaceAndComments();
+//         source.skipWhitespaceAndComments(context.tokens);
 
 //         // Parse type
 //         const type = parser.parseType(source, context);
 //         if (!type.success || !type.output)
 //             return type;
 
-//         source.skipWhitespaceAndComments();
+//         source.skipWhitespaceAndComments(context.tokens);
 
 //         if (!parser.tryReadEndOfStatement(source, context))
 //             return context;

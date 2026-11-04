@@ -69,7 +69,7 @@ export class InstantiateEmitPlugin implements ILLVMEmitPlugin<Located & Instanti
         }
 
         const className = String(callExpr.method.value);
-        const structType = { kind: 'struct', name: `class.${className}`, fields: [] as LLVMIRType[] } as const;
+        const structType = { kind: 'struct', name: `class.${className}`, fields: new Map<string, LLVMIRType>() } as const;
         const structPtrType = { kind: 'ptr', to: structType } as const;
 
         const classType = {
@@ -110,7 +110,7 @@ export class InstantiateEmitPlugin implements ILLVMEmitPlugin<Located & Instanti
         }
 
         const className = String(callExpr.method.value);
-        const structType = { kind: 'struct', name: `class.${className}`, fields: [] as LLVMIRType[] } as const;
+        const structType = { kind: 'struct', name: `class.${className}`, fields: new Map<string, LLVMIRType>() } as const;
         const structPtrType = { kind: 'ptr', to: structType } as const;
 
         // const classType = {

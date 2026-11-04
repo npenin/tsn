@@ -1,14 +1,9 @@
 import { PhaseHolder, type PipelineContext, type PipelineRunResult } from '../../pipeline/types.js';
 import type {
-    LLVMIRBasicBlock,
-    LLVMIRFunction,
-    LLVMIRGlobal,
-    LLVMIRInstruction,
-    LLVMIRModule,
     LLVMIRType,
-    LLVMIRValue,
+    LLVMIRValue
 } from '../llvm-ir-ast.js';
-import type { LLVMNodeRenderer, LLVMRenderPlugin, LLVMAstNode } from './types.js';
+import type { LLVMAstNode } from './types.js';
 
 export interface RenderContext
     extends PipelineContext<'llvm-serialize'>
@@ -35,7 +30,7 @@ export class LLVMNodeRenderEngine extends PhaseHolder<LLVMIRType, 'llvm-serializ
         if (type.kind === 'array')
             return `[${type.count} x ${this.renderType(type.elementType)}]`;
         if (type.kind === 'struct')
-            return type.name || `{ ${type.fields?.map(field => this.renderType(field)).join(', ') || ''} }`;
+            return type.name || `{ ${[...type.fields?.values() ?? []].map(field => this.renderType(field)).join(', ') || ''} }`;
         if (type.kind === 'type')
             return `{ ${type.fields?.map(field => this.renderType(field)).join(', ') || ''} }`;
         if (type.kind === 'function')

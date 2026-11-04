@@ -1,0 +1,60 @@
+{
+  "name": "compiler-vscode",
+  "displayName": "Compiler Language",
+  "description": "Language support (live diagnostics) for the dynamic LLVM compiler",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/extension.js",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "activationEvents": [
+    "onLanguage:compiler"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "compiler",
+        "aliases": [
+          "Compiler"
+        ],
+        "extensions": [
+          ".tsn"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "configurationDefaults": {
+      "[compiler]": {
+        "editor.semanticHighlighting.enabled": true
+      }
+    },
+    "configuration": {
+      "title": "Compiler",
+      "properties": {
+        "compiler.debounceMilliseconds": {
+          "type": "number",
+          "default": 300,
+          "description": "Delay in milliseconds before re-analyzing a document after a change."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc --watch"
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1",
+    "compiler": "file://../../"
+  },
+  "devDependencies": {
+    "@types/node": "^26",
+    "@types/vscode": "^1.90.0",
+    "typescript": "^7"
+  }
+}

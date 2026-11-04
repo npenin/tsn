@@ -1,6 +1,8 @@
+import type { TokenType } from "../../../../language-service.js";
 import { i32Type, u32Type, u8Type, type LLVMIRType } from "../../../../llvm-adapter/llvm-ir-ast.js";
 import type { ExpressionLite } from "../../../../parser/expressions/index.js";
 import type { VariableDeclarationTarget } from "../../../../parser/statements/index.js";
+import type { PhaseName, PipelineContext } from "../../../../pipeline/index.js";
 import type { Located, MaybeLocated } from "../../../../shared/extensions.js";
 import type { TypeInferenceContext } from "../type-inference.js";
 import type { NarrowingFact } from "./_narrowing.js";
@@ -12,12 +14,16 @@ export interface PrimitiveType
 {
     kind: "primitive";
     name: PrimitiveKind;
+    tokenType?: keyof typeof TokenType
 }
 
 export interface NativeType<NativeKind>
 {
     kind: "native";
     native: NativeKind;
+    tokenType?: keyof typeof TokenType
+    // members?: Map<string | number | Symbol, PropertyDescriptor<Type<NativeKind>>>;
+    // constructors?: FunctionType<NativeKind>[];
 }
 
 export const numberType: PrimitiveType = { kind: 'primitive', name: 'number' }
@@ -27,7 +33,7 @@ export const booleanType: PrimitiveType = { kind: 'primitive', name: 'boolean' }
 export const voidType: PrimitiveType = { kind: 'primitive', name: 'void' }
 export const bigIntType: PrimitiveType = { kind: 'primitive', name: 'bigint' }
 export const nullType: PrimitiveType = { kind: 'primitive', name: 'null' }
-export const undefinedType: PrimitiveType = { kind: 'primitive', name: 'undefined' }
+export const undefinedType: PrimitiveType = { kind: 'primitive', name: 'undefined', tokenType: 'constant' }
 export const neverType: PrimitiveType = { kind: 'primitive', name: 'never' }
 export const unknownType: PrimitiveType = { kind: 'primitive', name: 'unknown' }
 export const anyType: PrimitiveType = { kind: 'primitive', name: 'any' }
@@ -40,6 +46,7 @@ export interface LiteralType<NativeKind>
     kind: "literal";
     parent: PrimitiveType | NativeType<NativeKind>;
     value: string | number | boolean | RegExp;
+    tokenType?: keyof typeof TokenType;
 }
 
 // ─── Object / interface types ──────────────────────────────────────
@@ -72,10 +79,15 @@ export function isType(t: unknown): t is Type<any>
     return typeof t === 'object' && !!t && 'kind' in t && typeof t.kind === 'string';
 }
 
+type TokenTypes = keyof typeof TokenType | (keyof typeof TokenType)[];
+
 export type BaseOperator<TNativeKind, TCombine extends MaybeLocated> = {
+    [phase in PhaseName]?: <T extends TCombine>(context: PipelineContext<phase>, ...args: T[]) => T
+} & {
     operator: string,
+    tokenType: TokenTypes,
     replace?(context: TypeInferenceContext<Type<TNativeKind>>, ...args: ExpressionLite[]): ExpressionLite,
-    combine?<T extends TCombine>(...args: T[]): T,
+    // combine?<T extends TCombine>(...args: T[]): T,
     precedence: number,
     parsingModes: string[],
     follow?: RegExp,
@@ -111,7 +123,7 @@ export type TernaryOperator<TNativeKind, TCombine extends MaybeLocated> = BaseOp
 export type DelimitedOperator<TNativeKind, TCombine extends MaybeLocated> = BaseOperator<TNativeKind, TCombine> & {
     type: 'delimited',
     associativity: 'left',
-    combine<T extends TCombine>(...args: T[]): T,
+    // combine<T extends TCombine>(...args: T[]): T,
 }
 export type SuffixOperator<TNativeKind, TCombine extends MaybeLocated> = BaseOperator<TNativeKind, TCombine> & {
     type: 'suffix',
@@ -167,6 +179,7 @@ export interface ParamDescriptor<TNative>
     optional?: boolean | undefined;
     rest?: boolean | undefined;
     parsingMode?: string;
+    tokenType?: TokenTypes;
 }
 
 // ─── Class types ───────────────────────────────────────────────────
@@ -471,8 +484,8 @@ export const BuiltInTypes = {
     },
     [MandatoryType.name]: MandatoryType,
     Uint8Array: { kind: 'typeRef', name: 'Uint8Array', base: TypedArrayClassType, typeArgs: [u8] },
-    true: { kind: 'literal', parent: booleanType, value: true },
-    false: { kind: 'literal', parent: booleanType, value: false },
+    true: { kind: 'literal', parent: booleanType, value: true, tokenType: 'constant' },
+    false: { kind: 'literal', parent: booleanType, value: false, tokenType: 'constant' },
     isFinite: { kind: 'function', parameters: [{ name: 'input', optional: false, rest: false, type: numberType }], returnType: booleanType },
     Math: {
         kind: 'object',

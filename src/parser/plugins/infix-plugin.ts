@@ -2,7 +2,7 @@ import { stringType, type InfixOperator, type Operator, type Type, type TypeRefe
 import { formatType } from "../../compiler/semantic/plugins/type-inference/_type-match.js";
 import type { LLVMIRType } from "../../llvm-adapter/llvm-ir-ast.js";
 import { augmentResults } from "../../pipeline/index.js";
-import type { ParseContext, PipelineRunResult } from "../../pipeline/types.js";
+import type { PipelineRunResult } from "../../pipeline/types.js";
 import type { NoPhaseSupport, PipelineContext } from "../../pipeline/types.js";
 import type { Located } from "../../shared/extensions.js";
 import type { MatchingOperator, OperatorRegistry } from "../../shared/operator-registry.js";
@@ -13,11 +13,12 @@ import { ExpressionType } from "../expressions/expression-type.js";
 import type { ExpressionLite } from "../expressions/expression.js";
 import { ParameterExpression } from "../expressions/index.js";
 import { Token } from "../helpers/token.js";
-import { asExpression, type Parser, type StringCursor } from "../parser.js";
+import { asExpression, ParseContext, type Parser, type StringCursor } from "../parser.js";
 import type { Statement } from "../statements/index.js";
 import type { SourceSpan } from "../types.js";
 import { commaToken } from "./json-plugin.js";
 import { restDelimiters } from './rest-parameters.js';
+import type { TokenType } from "../../language-service.js";
 
 /**
  * Abstract class for infix (binary) operators with Pratt parsing support.
@@ -63,7 +64,7 @@ export class InfixPlugin<TExpression extends ExpressionLite = BinaryExpression, 
             return true;
 
         const view = source.freeze();
-        view.skipWhitespaceAndComments();
+        view.skipWhitespaceAndComments(context.tokens);
 
         const allMatches = this.operators?.can_parse<InfixOperator<TNative, ExpressionLite>>(view, context.currentMode);
 
@@ -96,7 +97,7 @@ export class InfixPlugin<TExpression extends ExpressionLite = BinaryExpression, 
         if (!cachedOperators)
             return context.reportUnrecoverableError('Cannot proceed further without a proper cache for infix operator parsing');
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
         const start = source.getPosition();
         let matchingOperator: MatchingOperator<TNative, InfixOperator<TNative, ExpressionLite>> | undefined;
         for (const operator of cachedOperators)
@@ -110,7 +111,8 @@ export class InfixPlugin<TExpression extends ExpressionLite = BinaryExpression, 
         if (start.offset == source.offset)
             return context.reportUnrecoverableError('Cannot proceed further. No operator could parse the symbol ' + source.char);
 
-        source.skipWhitespaceAndComments();
+        const operatorEnd = source.offset;
+        source.skipWhitespaceAndComments(context.tokens);
 
 
         let associativity = matchingOperator!.operators[0]!.associativity;
@@ -120,6 +122,16 @@ export class InfixPlugin<TExpression extends ExpressionLite = BinaryExpression, 
         let precedence = matchingOperator!.operators[0]!.precedence;
         if (matchingOperator!.operators.some(o => o.type === 'infix' && o.precedence !== precedence))
             return context.reportUnrecoverableError('Mixed operator precedence for same symbol');
+
+        let tokenType = matchingOperator!.operators[0]!.tokenType;
+        if (matchingOperator!.operators.some(o => o.type === 'infix' && o.tokenType !== tokenType))
+            return context.reportUnrecoverableError('Mixed operator tokenType for same symbol');
+
+        context.tokens.push({ start: start.offset, end: source.offset, type: tokenType as keyof typeof TokenType })
+
+        let rightTokenType = matchingOperator!.operators[0]!.parameters[1]!.tokenType;
+        if (matchingOperator!.operators.some(o => o.type === 'infix' && o.parameters[1]!.tokenType !== rightTokenType))
+            return context.reportUnrecoverableError('Mixed operator tokenType for same symbol');
 
         // can_parse uses a strict precedence comparison: left-associative operators
         // exclude equal precedence on the RHS, while right-associative operators include it.
@@ -132,16 +144,20 @@ export class InfixPlugin<TExpression extends ExpressionLite = BinaryExpression, 
 
         const rightMode = matchingOperator!.operators.reduce((previous, current, i) => i === 0 || previous === current.parameters[1]!.parsingMode ? current.parameters[1]!.parsingMode : undefined, undefined as string | undefined);
 
+        let rightStart = source.offset;
         if (rightMode)
-            parser.enterMode(rightMode, context);
+            context.enterMode(rightMode);
 
         if (previous === undefined)
             return context.reportUnrecoverableError("Left expression is required for binary operator", source.getPosition());
 
         const right = parser.parseWithPostfix<ExpressionLite>(source, context, rightBindingPower);
         augmentResults(context, right);
+        if (rightTokenType)
+            context.tokens.push({ start: rightStart, end: source.offset, type: rightTokenType as keyof typeof TokenType });
+
         if (rightMode)
-            parser.exitMode(rightMode, context);
+            context.exitMode(rightMode);
         if (!right.success || !right.output)
             return context;
 
@@ -154,11 +170,11 @@ export class InfixPlugin<TExpression extends ExpressionLite = BinaryExpression, 
 
         const restCount = operator?.parameters.filter(param => param.rest).length ?? 0;
         const delimiters = operator ? restDelimiters(operator.operator, restCount) : undefined;
-        if (operator?.combine && delimiters)
+        if (operator?.parse && delimiters)
         {
             while (!delimiters.ends[0]!.can_parse(source) && commaToken.parse(source))
             {
-                source.skipWhitespaceAndComments();
+                source.skipWhitespaceAndComments(context.tokens);
 
                 const rest = parser.parseWithPostfix<ExpressionLite>(source, context, rightBindingPower);
                 augmentResults(context, rest);
@@ -166,9 +182,9 @@ export class InfixPlugin<TExpression extends ExpressionLite = BinaryExpression, 
                     return context.reportUnrecoverableError(`Expected expression after ','`, source.getPosition());
 
                 operands.push(rest.output);
-                source.skipWhitespaceAndComments();
+                source.skipWhitespaceAndComments(context.tokens);
             }
-            return context.pass(operator.combine(...operands as any));
+            return context.pass(operator.parse(context, ...operands as any));
         }
 
         return context.pass(Object.assign(
@@ -180,7 +196,7 @@ export class InfixPlugin<TExpression extends ExpressionLite = BinaryExpression, 
     {
         const cached = this.getMatches(context.sourceFileName, source.offset, context.currentMode);
         const view = source.freeze();
-        view.skipWhitespaceAndComments();
+        view.skipWhitespaceAndComments(context.tokens);
         const live = this.operators?.can_parse<InfixOperator<TNative, ExpressionLite>>(view, context.currentMode) ?? [];
         const matches = cached ?? live;
         if (!matches.length)

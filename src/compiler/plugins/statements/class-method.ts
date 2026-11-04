@@ -3,8 +3,8 @@
  * Parses method declarations in class bodies (only active in 'class-members' mode).
  */
 
-import { asFailure, asStatement, type Parser, type StringCursor } from '../../../parser/parser.js';
-import type { NoPhaseSupport, ParseContext, PipelineContext, PipelineRunResult } from '../../../pipeline/types.js';
+import { asFailure, asStatement, ParseContext, type Parser, type StringCursor } from '../../../parser/parser.js';
+import type { NoPhaseSupport, PipelineContext, PipelineRunResult } from '../../../pipeline/types.js';
 import type { BlockStatement, ClassDeclaration, FunctionSignature } from '../../../parser/statements/index.js';
 import type { Statement } from '../../../parser/statements/index.js';
 import type { ExpressionLite } from '../../../parser/expressions/expression.js';
@@ -19,6 +19,7 @@ import { BraceBlockStatementPlugin } from './block-statement.js';
 import { augmentResults } from '../../../pipeline/index.js';
 import type { ConstantExpression } from '../../../parser/expressions/index.js';
 import { augmentResults as augmentWalkResults } from '../../../pipeline/runner.js';
+import { Token } from '../../../parser/helpers/token.js';
 
 export class ClassMethodPlugin<TNative = string> implements ParserWalkerPlugin<Located & ClassMethod<TNative>, TNative>
 {
@@ -37,6 +38,12 @@ export class ClassMethodPlugin<TNative = string> implements ParserWalkerPlugin<L
         return context;
     }
 
+    initializeParser(parser: Parser<TNative>): void
+    {
+        parser.registerScopedModifier({ modifier: 'Async', token: new Token('async')! }, 'class-method');
+        parser.registerScopedModifier({ modifier: 'Static', token: new Token('static')! }, 'class-method');
+    }
+
     can_parse(source: StringCursor, context: ParseContext, parser: Parser<TNative>, previous?: Located & ExpressionLite): boolean
     {
         // Only parse in class-members mode
@@ -48,11 +55,11 @@ export class ClassMethodPlugin<TNative = string> implements ParserWalkerPlugin<L
         // Check if we're at the start of a method by looking for identifier followed by '('
         const view = source.freeze();
 
-        view.skipWhitespaceAndComments();
+        view.skipWhitespaceAndComments(context.tokens);
 
-        parseModifiers(view, { visibility: true });
+        parseModifiers(view, context, { visibility: true, customModifiers: parser.modifiersByScope.get('class-method') });
 
-        view.skipWhitespaceAndComments();
+        view.skipWhitespaceAndComments(context.tokens);
 
 
 
@@ -63,9 +70,9 @@ export class ClassMethodPlugin<TNative = string> implements ParserWalkerPlugin<L
             if (view.read('['))
             {
                 const ccontext = context.clone();
-                parser.enterMode('expressions', ccontext);
+                ccontext.enterMode('expressions');
                 const exp = parser.parse(view, ccontext, parser);
-                parser.exitMode('expressions', ccontext);
+                ccontext.exitMode('expressions');
                 // augmentResults(context, exp);
                 if (!exp.success)
                     return false;
@@ -80,20 +87,21 @@ export class ClassMethodPlugin<TNative = string> implements ParserWalkerPlugin<L
             else
                 return false;
         }
-        view.skipWhitespaceAndComments();
+        view.skipWhitespaceAndComments(context.tokens);
 
-        const signature = FunctionDeclarationPlugin.parseFunctionSignature(view, context.clone(), parser, { name: identifier, allowReadonly: identifier === 'constructor', allowMemberVisibility: identifier === 'constructor' });
+        const ccontext = context.clone();
+        const signature = FunctionDeclarationPlugin.parseFunctionSignature(view, ccontext, parser, { name: identifier, allowReadonly: identifier === 'constructor', allowMemberVisibility: identifier === 'constructor' });
 
         if (signature.success)
         {
-            this.cachedSignature = { loc: { start: source.getPosition(), end: view.getPosition() }, signature };
+            this.cachedSignature = { loc: { start: source.getPosition(), end: view.getPosition() }, signature, tokens: ccontext.tokens };
         }
 
         // A method must be followed by '(' (not ':' which would be a property)
         return signature.success && (!parser.reservedKeywords.has(identifier) || identifier == 'constructor');
     }
 
-    private cachedSignature?: Located & { signature: FunctionSignatureParseResult<TNative> };
+    private cachedSignature?: Located & { signature: FunctionSignatureParseResult<TNative>, tokens: ParseContext['tokens'] };
 
     parse(
         source: StringCursor,
@@ -102,26 +110,30 @@ export class ClassMethodPlugin<TNative = string> implements ParserWalkerPlugin<L
         previous?: Located & ExpressionLite
     )
     {
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         const start = source.getPosition();
         // Parse visibility and static modifiers
-        const modifiers = parseModifiers(source, { visibility: true });
+        const modifiers = parseModifiers(source, context, { visibility: true, customModifiers: parser.modifiersByScope.get('class-method') });
 
+        let nameStart = source.offset;
         let name = parser.readIdentifier(source);
         if (!name)
         {
             if (source.read('['))
             {
-                parser.enterMode('expressions', context);
+                context.enterMode('expressions')
                 const exp = parser.parse(source, context, parser);
-                parser.exitMode('expressions', context);
+                context.exitMode('expressions')
                 // augmentResults(context, exp);
                 if (!exp.success)
                     return exp;
                 if (exp.output && 'type' in exp.output && exp.output.type === 'const')
                     if (source.read(']'))
+                    {
+                        nameStart = exp.output.loc!.start.offset;
                         name = (exp.output as ConstantExpression<string>).value;
+                    }
                     else
                         return context.reportRecoverableError(`Expected method name`, source.getPosition());
                 else
@@ -131,13 +143,16 @@ export class ClassMethodPlugin<TNative = string> implements ParserWalkerPlugin<L
 
                 return context.reportRecoverableError(`Expected method name`, source.getPosition());
         }
+        // if (name === 'constructor')
+        context.tokens.push({ start: nameStart, end: nameStart + name.length, type: 'function', modifiers: ['declaration'] });
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         let signature: FunctionSignatureParseResult<TNative>;
         if (this.cachedSignature?.loc.start.offset === start.offset && context.sourceFileName === this.cachedSignature.loc.start.source)
         {
             signature = this.cachedSignature.signature;
+            context.tokens.push(...this.cachedSignature.tokens);
             source.offset = this.cachedSignature.loc.end.offset;
         }
         else
@@ -145,12 +160,12 @@ export class ClassMethodPlugin<TNative = string> implements ParserWalkerPlugin<L
         if (!signature.success)
             return signature;
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         let overloads: FunctionSignatureParseResult<TNative>[] = [];
         while (true)
         {
-            const newModifiers = parseModifiers(source, { visibility: true });
+            const newModifiers = parseModifiers(source, context, { visibility: true, customModifiers: parser.modifiersByScope.get('class-method') });
 
             const newName = parser.readIdentifier(source);
             if (!newName && !newModifiers.visibility)

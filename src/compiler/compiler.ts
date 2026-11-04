@@ -14,13 +14,11 @@ import type {
     CompilationOptions,
 } from './types.js';
 import { CompilationTarget } from './types.js';
-import type { Program } from '../parser/statements/index.js';
-import { ExtensionLoader } from './index.js';
-import type { ParseContext, PhaseName, PipelineRunResult } from '../pipeline/types.js';
+import type { PhaseName, PipelineRunResult } from '../pipeline/types.js';
 import { DefaultPipelineContext } from '../pipeline/context.js';
 import { PipelineRunner } from '../pipeline/runner.js';
-import type { Type } from './semantic/plugins/type-inference/_types.js';
 import { OperatorRegistry } from '../shared/operator-registry.js';
+import { ExtensionLoader } from '../shared/extension-loader.js';
 
 // ============================================================================
 // Compiler Class

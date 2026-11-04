@@ -90,7 +90,7 @@ const defaultFollow = /[^\w]/;
 
 function consume(source: StringCursor, tokens: string[], follow?: RegExp): string | false
 {
-    // source.skipWhitespaceAndComments();
+    // source.skipWhitespaceAndComments(context.tokens);
 
     for (const token of tokens)
     {

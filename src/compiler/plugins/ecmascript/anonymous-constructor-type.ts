@@ -4,18 +4,14 @@
  */
 
 
-import { asExpression, asFailure, asStatement, type Parser, type StringCursor } from '../../../parser/parser.js';
-import type { ParseContext, PipelineRunResult } from '../../../pipeline/types.js';
+import { asFailure, ParseContext, type Parser, type StringCursor } from '../../../parser/parser.js';
+import type { PipelineRunResult } from '../../../pipeline/types.js';
 import { Token } from '../../../parser/helpers/token.js';
 import type { ExpressionLite } from '../../../parser/expressions/expression.js';
 import type { StatementParserPlugin } from '../../../shared/statement-plugin.js';
-import type { BlockStatement, ConstructorSignature, ExpressionStatement, FunctionDeclaration, FunctionSignature, IfStatement, InterfaceDeclaration, ParameterDeclaration } from '../../../parser/statements/index.js';
-import type { SourcePosition, SourceSpan, TypeExpression } from '../../../parser/types.js';
+import type { ConstructorSignature, InterfaceDeclaration, ParameterDeclaration } from '../../../parser/statements/index.js';
+import type { SourceSpan } from '../../../parser/types.js';
 import type { Located } from '../../../shared/extensions.js';
-import type { BinaryExpression } from '../../../parser/expressions/binary-expression.js';
-import { ExpressionType, ParameterExpression } from '../../../parser/expressions/index.js';
-import { BuiltInTypes, type Type } from '../../semantic/plugins/type-inference/_types.js';
-import type { AssignmentExpression } from '../../../parser/expressions/assignment-expression.js';
 import { FunctionDeclarationPlugin } from '../statements/function-declaration.js';
 import { augmentResults } from '../../../pipeline/index.js';
 import { newToken } from '../../../parser/plugins/new-plugin.js';
@@ -38,7 +34,7 @@ export class AnonymousConstructorTypePlugin<TNative> implements StatementParserP
         if (!newToken.parse(view))
             return false;
 
-        view.skipWhitespaceAndComments();
+        view.skipWhitespaceAndComments(context.tokens);
         // const singleParam = parser.readIdentifier(view);
         // if (singleParam)
         // {
@@ -52,7 +48,7 @@ export class AnonymousConstructorTypePlugin<TNative> implements StatementParserP
 
         this.cachedParams = { loc: { start: source.getPosition(), end: view.getPosition() }, result: params };
 
-        view.skipWhitespaceAndComments();
+        view.skipWhitespaceAndComments(context.tokens);
         // }
 
         return lambdaToken.can_parse(view);
@@ -65,7 +61,7 @@ export class AnonymousConstructorTypePlugin<TNative> implements StatementParserP
         if (!newToken.parse(source))
             return context.reportUnrecoverableError(`Expected 'new' keyword`, source.getPosition());
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         let parametersResult: PipelineRunResult<ParameterDeclaration<TNative>[]>;
         if (start.source === this.cachedParams?.loc.start.source && start.offset === this.cachedParams?.loc.start.offset)
@@ -88,18 +84,18 @@ export class AnonymousConstructorTypePlugin<TNative> implements StatementParserP
         const parameters: ParameterDeclaration<TNative>[] = parametersResult.output!;
 
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         if (!lambdaToken.parse(source))
             return context.reportUnrecoverableError(`${lambdaToken.value} was expected but found ${source.char}`);
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         const returnTypeResult = parser.parseType(source, context);
         if (!returnTypeResult.success || !returnTypeResult.output)
             return asFailure<Located & InterfaceDeclaration<TNative>>(returnTypeResult);
         const returnType = returnTypeResult.output;
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         const statement: Located & ConstructorSignature<TNative> = {
             statementKind: 'constructor-declaration',

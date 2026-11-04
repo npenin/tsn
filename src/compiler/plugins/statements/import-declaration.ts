@@ -3,8 +3,8 @@
  */
 
 
-import type { Parser, StringCursor } from '../../../parser/parser.js';
-import type { ParseContext, PipelineRunResult } from '../../../pipeline/types.js';
+import type { ParseContext, Parser, StringCursor } from '../../../parser/parser.js';
+import type { PipelineRunResult } from '../../../pipeline/types.js';
 import { Token } from '../../../parser/helpers/token.js';
 
 import { asExpression, asFailure } from '../../../parser/parser.js';
@@ -48,22 +48,25 @@ export class ImportDeclarationPlugin<TNative> implements StatementParserPlugin<L
 
     parse(source: StringCursor, context: ParseContext, parser: Parser<TNative>)
     {
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         const start = source.getPosition();
         if (!importToken.parse(source))
         {
             return context.reportRecoverableError(`Expected 'import' keyword`, source.getPosition());
         }
+        context.tokens.push({ start: start.offset, end: source.offset, type: 'keyword' })
 
-        source.skipWhitespaceAndComments();
+
+        source.skipWhitespaceAndComments(context.tokens);
 
         let typeOnly = false;
 
         if (typeToken.parse(source))
         {
             typeOnly = true;
-            source.skipWhitespaceAndComments();
+            context.tokens.push({ start: source.offset - typeToken.value.length, end: source.offset, type: 'keyword' });
+            source.skipWhitespaceAndComments(context.tokens);
         }
 
         const imports = ImportDeclarationPlugin.parseModuleSpecifier(source, context, parser, { typeOnly, fromRequired: true, starRequiresAlias: true });
@@ -106,7 +109,7 @@ export class ImportDeclarationPlugin<TNative> implements StatementParserPlugin<L
         let hasDefault = false;
         let specifierCount = 0;
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         while (true)
         {
@@ -116,13 +119,13 @@ export class ImportDeclarationPlugin<TNative> implements StatementParserPlugin<L
                 // we're done with the specifier list (whatever comes next is
                 // either 'from' or an error handled below).
                 const beforeComma = source.offset;
-                source.skipWhitespaceAndComments();
+                source.skipWhitespaceAndComments(context.tokens);
                 if (!source.read(','))
                 {
                     source.offset = beforeComma;
                     break;
                 }
-                source.skipWhitespaceAndComments();
+                source.skipWhitespaceAndComments(context.tokens);
             }
 
             if (source.read('{'))
@@ -134,19 +137,21 @@ export class ImportDeclarationPlugin<TNative> implements StatementParserPlugin<L
                 }
 
                 // source.offset++;
-                source.skipWhitespaceAndComments();
+                source.skipWhitespaceAndComments(context.tokens);
 
                 while (!source.eof && source.char !== '}')
                 {
-                    source.skipWhitespaceAndComments();
+                    source.skipWhitespaceAndComments(context.tokens);
 
                     let specifierTypeOnly = typeOnly;
                     if (!specifierTypeOnly)
                     {
                         if (typeToken.parse(source))
                         {
+                            context.tokens.push({ start: source.offset - typeToken.value.length, end: source.offset, type: 'keyword' });
+
                             specifierTypeOnly = true;
-                            source.skipWhitespaceAndComments();
+                            source.skipWhitespaceAndComments(context.tokens);
                         }
                     }
 
@@ -155,20 +160,22 @@ export class ImportDeclarationPlugin<TNative> implements StatementParserPlugin<L
                     {
                         return context.reportRecoverableError(`Expected import name`, source.getPosition());
                     }
+                    context.tokens.push({ start: source.offset - name.length, end: source.offset, type: 'variable', modifiers: ['readonly'] });
 
-                    source.skipWhitespaceAndComments();
+                    source.skipWhitespaceAndComments(context.tokens);
 
                     let alias: string | undefined;
                     if (source.read('as'))
                     {
-                        source.skipWhitespaceAndComments();
+                        context.tokens.push({ start: source.offset - 2, end: source.offset, type: 'keyword' });
+                        source.skipWhitespaceAndComments(context.tokens);
 
                         alias = parser.readIdentifier(source);
                         if (!alias)
                         {
                             return context.reportRecoverableError(`Expected alias name`, source.getPosition());
                         }
-                        source.skipWhitespaceAndComments();
+                        source.skipWhitespaceAndComments(context.tokens);
                     }
 
                     imports.push({ name, alias, typeOnly: specifierTypeOnly });
@@ -176,7 +183,7 @@ export class ImportDeclarationPlugin<TNative> implements StatementParserPlugin<L
                     if (source.char === ',')
                     {
                         source.offset++;
-                        source.skipWhitespaceAndComments();
+                        source.skipWhitespaceAndComments(context.tokens);
                         continue;
                     }
                     break;
@@ -187,7 +194,7 @@ export class ImportDeclarationPlugin<TNative> implements StatementParserPlugin<L
                     return context.reportRecoverableError(`Expected '}' after imports`, source.getPosition());
                 }
 
-                source.skipWhitespaceAndComments();
+                source.skipWhitespaceAndComments(context.tokens);
                 hasNamed = true;
             }
             else if (source.char === '*')
@@ -199,11 +206,11 @@ export class ImportDeclarationPlugin<TNative> implements StatementParserPlugin<L
                 }
 
                 source.offset++;
-                source.skipWhitespaceAndComments();
+                source.skipWhitespaceAndComments(context.tokens);
 
                 const readAs = source.read('as');
 
-                source.skipWhitespaceAndComments();
+                source.skipWhitespaceAndComments(context.tokens);
 
                 if (!readAs && starRequiresAlias)
                 {
@@ -213,9 +220,9 @@ export class ImportDeclarationPlugin<TNative> implements StatementParserPlugin<L
                 let alias: string | undefined;
                 if (readAs)
                 {
-                    source.skipWhitespaceAndComments();
+                    source.skipWhitespaceAndComments(context.tokens);
 
-                    alias = parser.parseNonKeyword(source, { allowTrailingWhiteSpace: true, onlyReserved: true });
+                    alias = parser.parseNonKeyword(source, context.tokens, { allowTrailingWhiteSpace: true, onlyReserved: true });
                     if (!alias)
                     {
                         return context.reportRecoverableError(`Expected alias name`, source.getPosition());
@@ -223,7 +230,7 @@ export class ImportDeclarationPlugin<TNative> implements StatementParserPlugin<L
                 }
 
                 imports.push({ name: '*', alias, typeOnly });
-                source.skipWhitespaceAndComments();
+                source.skipWhitespaceAndComments(context.tokens);
                 hasNamespace = true;
             }
             else
@@ -251,14 +258,16 @@ export class ImportDeclarationPlugin<TNative> implements StatementParserPlugin<L
                 }
 
                 imports.push({ name, alias: undefined, typeOnly });
-                source.skipWhitespaceAndComments();
+                source.skipWhitespaceAndComments(context.tokens);
                 hasDefault = true;
             }
 
             specifierCount++;
         }
 
-        const readFrom = !!source.read('from ');
+        const fromStart = source.offset;
+        const readFrom = !!source.read('from');
+
         // Parse 'from' clause
         if (!readFrom && fromRequired)
         {
@@ -266,7 +275,8 @@ export class ImportDeclarationPlugin<TNative> implements StatementParserPlugin<L
         }
         if (readFrom)
         {
-            source.skipWhitespaceAndComments();
+            context.tokens.push({ start: fromStart, end: source.offset, type: 'keyword' })
+            source.skipWhitespaceAndComments(context.tokens);
 
             const fromExp = asExpression(parser.parseExpression(source, context), context);
             if (!fromExp.success || !fromExp.output)

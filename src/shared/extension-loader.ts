@@ -69,7 +69,7 @@ export class ExtensionLoader<TType>
         return output;
     }
 
-    initializeOptions(options: CompilationOptions<TType>)
+    initializeOptions(options: Omit<CompilationOptions<TType>, 'source'>)
     {
         Object.assign(this.options, options);
 

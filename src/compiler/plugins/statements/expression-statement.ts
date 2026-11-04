@@ -4,8 +4,8 @@
  */
 
 
-import { asExpression, asFailure, Parser, type StringCursor } from '../../../parser/parser.js';
-import type { NoPhaseSupport, ParseContext, PipelineContext, PipelineRunResult } from '../../../pipeline/types.js';
+import { asExpression, asFailure, ParseContext, Parser, type StringCursor } from '../../../parser/parser.js';
+import type { NoPhaseSupport, PipelineContext, PipelineRunResult } from '../../../pipeline/types.js';
 import type { ExpressionLite } from '../../../parser/expressions/expression.js';
 import type { ExpressionStatement, Statement } from '../../../parser/statements/index.js';
 import type { Located } from '../../../shared/extensions.js';
@@ -40,7 +40,7 @@ export class ExpressionStatementPlugin implements ParserWalkerPlugin<Located & E
 
     parse(source: StringCursor, context: ParseContext, parser: Parser, previous?: Located & ExpressionLite)
     {
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         // Parse an expression (not a statement)
         const expression = asExpression(parser.parseExpression(source, context), context);
@@ -50,7 +50,7 @@ export class ExpressionStatementPlugin implements ParserWalkerPlugin<Located & E
         parser.tryReadEndOfStatement(source);
         // return context;
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         const statement: Located & ExpressionStatement = {
             statementKind: 'expression',

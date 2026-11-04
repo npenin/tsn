@@ -8,19 +8,17 @@
 import { describe, it, before } from 'node:test';
 import assert from 'node:assert';
 
-import { Parser, StringCursor } from '../parser/parser.js';
+import { ParseContext, Parser, StringCursor } from '../parser/parser.js';
 import { BaseExtension, CoreStatementsExtension, MathExtension, LogicExtension } from '../extensions/index.js';
 import { BinaryExpression } from '../parser/expressions/binary-expression.js';
 import { AssignmentExpression } from '../parser/expressions/assignment-expression.js';
 import { ExtensionLoader } from '../shared/extension-loader.js';
 import { DefaultPipelineContext } from '../pipeline/context.js';
-import { formatAnalysisError, type ParseContext } from '../pipeline/types.js';
+import { formatAnalysisError } from '../pipeline/types.js';
 
 function createExpressionParseContext(): ParseContext
 {
-    return Object.assign(new DefaultPipelineContext('parse'), {
-        currentMode: 'expressions',
-    });
+    return new ParseContext();
 }
 
 describe('Operator Precedence', () =>

@@ -1,8 +1,8 @@
 import type { Operator } from "../compiler/semantic/plugins/type-inference/_types.js";
 import type { ExpressionLite } from "../parser/expressions/expression.js";
-import type { Parser, StringCursor } from "../parser/parser.js";
+import type { ParseContext, Parser, StringCursor } from "../parser/parser.js";
 import type { Statement } from "../parser/statements/index.js";
-import type { IsSupported, NoPhaseSupport, ParseContext, PhaseSupport, PipelineContext, PipelineRunResult, SupportedWalk } from "../pipeline/types.js";
+import type { IsSupported, NoPhaseSupport, PhaseSupport, PipelineContext, PipelineRunResult, SupportedWalk } from "../pipeline/types.js";
 import type { ASTNode, Located, LocatedASTNode, MaybeLocated } from "./extensions.js";
 import type { MatchingOperator } from "./operator-registry.js";
 

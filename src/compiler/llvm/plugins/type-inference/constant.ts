@@ -8,6 +8,7 @@ import type { TypeInferenceContext } from '../../../semantic/plugins/type-infere
 import type { TypeInferenceAnalyzer } from '../type-inference.js';
 import { extendWalker } from '../../../../pipeline/types.js';
 import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
+import { getInferredLLVMType } from './inferred-type.js';
 
 export class TypeInferenceConstantExpressionWalkerPlugin
     extends extendWalker('llvmInferType', function (expression: LocatedASTNode): expression is Located & ConstantExpression<any>
@@ -20,6 +21,16 @@ export class TypeInferenceConstantExpressionWalkerPlugin
             walker: TypeInferenceAnalyzer
         )
         {
+            if (typeof expression.value !== 'string')
+            {
+                const semanticType = getInferredLLVMType(context, expression);
+                if (semanticType)
+                {
+                    context.setType(expression, semanticType);
+                    return context;
+                }
+            }
+
             let inferredType: LLVMIRType | undefined;
             switch (typeof expression.value)
             {
@@ -30,7 +41,9 @@ export class TypeInferenceConstantExpressionWalkerPlugin
                     inferredType = i1Type;
                     break;
                 case 'string':
-                    inferredType = i64Type;
+                    inferredType = (expression as ConstantExpression<string> & { llvmCString?: boolean }).llvmCString
+                        ? { kind: 'cstring' }
+                        : i64Type;
                     break;
             }
             if (!inferredType)

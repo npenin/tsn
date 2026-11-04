@@ -9,7 +9,7 @@ import type { TernaryExpression } from '../../../parser/expressions/ternary-expr
 import type { AssignmentExpression } from '../../../parser/expressions/assignment-expression.js';
 import { ParameterExpression } from '../../../parser/expressions/parameter-expression.js';
 
-import { type TypeExpression } from '../../../parser/types.js';
+import type { TypeExpression } from '../../../parser/types.js';
 import type { BlockStatement, ClassDeclaration, FunctionDeclaration, Program, Statement, VariableDeclaration } from '../../../parser/statements/index.js';
 import { type ExtensionMetadata, type Located, type LocatedASTNode } from '../../../shared/extensions.js';
 import { type AnalysisResult } from '../../../shared/SemanticAnalyzer.js';

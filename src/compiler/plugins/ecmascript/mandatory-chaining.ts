@@ -7,7 +7,7 @@
 // import { IdentifierExpression } from '../../../parser/expressions/identifier-expression.js';
 // import type { Parser, StringCursor } from '../../../parser/parser.js';
 // import { Token } from '../../../parser/helpers/token.js';
-// import type { ParseContext } from '../../../pipeline/types.js';
+// 
 // import type { Located } from '../../../shared/extensions.js';
 // import type { AsExpression } from '../../../parser/plugins/as-operator-plugin.js';
 // import type { Type } from '../../semantic/plugins/type-inference/_types.js';

@@ -9,13 +9,11 @@ import { nextSSA } from '../../llvm-adapter/ssa.js';
 import { CodeGenContextImpl } from '../CodeGenContextImpl.js';
 import type { ExpressionLite } from '../../parser/expressions/expression.js';
 import { type TypeExpression, type Scope, type VariableInfo } from '../../parser/types.js';
-import type { Statement } from '../../parser/statements/index.js';
-import type { ParseContext, PhaseName, PipelineContext, PipelineRunResult } from '../../pipeline/types.js';
+import type { PhaseName, PipelineContext, PipelineRunResult } from '../../pipeline/types.js';
 import type { LLVMOutput, LLVMTypeInferenceContext } from './emit-plugin.js';
 import type { ScopeInit } from '../../pipeline/context.js';
-import type { TypeInferenceContext } from '../semantic/plugins/type-inference.js';
-import type { Type } from '../semantic/plugins/type-inference/_types.js';
-import type { Located, LocatedASTNode } from '../../shared/extensions.js';
+import type { LocatedASTNode } from '../../shared/extensions.js';
+import type { ParseContext } from '../../parser/parser.js';
 
 /**
  * Implementation of the LLVM code generation context.
@@ -302,10 +300,12 @@ export class LLVMCodeGenContext extends CodeGenContextImpl<LLVMIRBasicBlock, LLV
             return fieldMap.get(fieldName)!;
         }
 
-        const namedFieldIndex = className.fields.findIndex(field => typeof field === 'object' && field !== null && 'name' in field && field.name === fieldName);
-        if (namedFieldIndex >= 0)
+        let index = 0;
+        for (const [name] of className.fields)
         {
-            return namedFieldIndex;
+            if (name === fieldName)
+                return index;
+            index++;
         }
 
         return -1;

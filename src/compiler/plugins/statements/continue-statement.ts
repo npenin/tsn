@@ -3,8 +3,8 @@
  * Parses: continue;
  */
 
-import type { Parser, StringCursor } from '../../../parser/parser.js';
-import type { ParseContext, PipelineContext, PipelineRunResult } from '../../../pipeline/types.js';
+import type { ParseContext, Parser, StringCursor } from '../../../parser/parser.js';
+import type { PipelineContext, PipelineRunResult } from '../../../pipeline/types.js';
 import { Token } from '../../../parser/helpers/token.js';
 import type { ContinueStatement, Statement } from '../../../parser/statements/index.js';
 import type { ExpressionLite } from '../../../parser/expressions/expression.js';
@@ -39,12 +39,12 @@ export class ContinueStatementPlugin implements ParserWalkerPlugin<Located & Con
 
     parse(source: StringCursor, context: ParseContext, parser: Parser, previous?: Located & ExpressionLite)
     {
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         const start = source.getPosition();
         continueToken.parse(source);
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         if (!parser.tryReadEndOfStatement(source, context))
             return context;

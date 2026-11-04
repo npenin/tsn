@@ -1,11 +1,11 @@
 // ─── typecheck.ts ────────────────────────────────────────────────────────────
 
-import { ExpressionType, type BinaryExpression, type ExpressionLite } from "../../../../parser/expressions/index.js";
-import type { TypeInferenceContext } from "../type-inference.js";
+import { type ExpressionLite } from "../../../../parser/expressions/index.js";
 import
 {
     type Type, type PrimitiveType, type PrimitiveKind, type LiteralType, type ObjectType,
-    type FunctionType, type ClassType, type GenericType, type UnionType,
+    type FunctionType, type ClassType,
+    type UnionType,
     type IntersectionType, type TupleType, type EnumType, type TypeReference, type TypeParam, type PropertyDescriptor,
     type ConditionalType,
     type InferType,
@@ -13,12 +13,7 @@ import
     type NativeType,
     type Operator,
     type PredicateType,
-    type GenericDeclarationType,
-    type ExplicitOperator,
-    type PrefixOperator,
-    type SuffixOperator,
-    type InfixOperator,
-    type ImplicitOperator
+    type GenericDeclarationType
 } from "./_types.js";
 
 

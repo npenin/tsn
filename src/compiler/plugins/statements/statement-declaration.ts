@@ -4,8 +4,7 @@
  */
 
 
-import { asFailure, Parser, type StringCursor } from '../../../parser/parser.js';
-import type { ParseContext } from '../../../pipeline/types.js';
+import { asFailure, ParseContext, Parser, type StringCursor } from '../../../parser/parser.js';
 import type { ExpressionLite } from '../../../parser/expressions/expression.js';
 import type { Statement } from '../../../parser/statements/index.js';
 import type { StatementParserPlugin } from '../../../shared/statement-plugin.js';
@@ -30,7 +29,7 @@ export class StatementDeclarationPlugin implements StatementParserPlugin<Located
 
     parse(source: StringCursor, context: ParseContext, parser: Parser, previous?: Located & ExpressionLite)
     {
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         // Parse an expression (not a statement)
         const statement = parser.parseStatement(source, context, 0);
@@ -40,7 +39,7 @@ export class StatementDeclarationPlugin implements StatementParserPlugin<Located
         parser.tryReadEndOfStatement(source);
         // return context;
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         return statement;
     }

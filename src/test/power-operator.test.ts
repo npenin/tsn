@@ -8,13 +8,12 @@
 import { describe, it, before } from 'node:test';
 import assert from 'node:assert';
 
-import { Parser, StringCursor } from '../parser/parser.js';
+import { ParseContext, Parser, StringCursor } from '../parser/parser.js';
 import { BaseExtension, MathExtension } from '../extensions/index.js';
 import { BinaryExpression } from '../parser/expressions/binary-expression.js';
 import { InfixPlugin } from '../parser/plugins/infix-plugin.js';
 import { ExtensionLoader } from '../shared/extension-loader.js';
 import { DefaultPipelineContext } from '../pipeline/context.js';
-import type { ParseContext } from '../pipeline/types.js';
 import { numberType } from '../compiler/semantic/plugins/type-inference/_types.js';
 
 // /**
@@ -31,9 +30,7 @@ import { numberType } from '../compiler/semantic/plugins/type-inference/_types.j
 
 function createExpressionParseContext(): ParseContext
 {
-    return Object.assign(new DefaultPipelineContext('parse'), {
-        currentMode: 'expressions',
-    });
+    return new ParseContext(import.meta.url);
 }
 
 describe('Power Operator (**)', () =>
@@ -54,6 +51,7 @@ describe('Power Operator (**)', () =>
         loader.registerPlugin(parser = new Parser({ loader }));
         parser.options.operators?.register({
             operator: '**', precedence: 30, associativity: 'right',
+            tokenType: 'operator',
             associative: true,
             commutative: false,
             distributive: false,

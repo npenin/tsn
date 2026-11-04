@@ -228,7 +228,7 @@ export function createLLVMExtension(preset: ExtensionPreset): Extension<LLVMIRTy
 
         plugins: [
             new LLVMCodeGenerator(),
-            new ImportResolverAnalyzer() as CompilerExtension<LLVMIRType>,
+            // new ImportResolverAnalyzer() as CompilerExtension<LLVMIRType>,
             new TypeInferenceAnalyzer(),
             new LLVMLoweringAnalyzer(),
             new LLVMGenericLoweringWalker(),

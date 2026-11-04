@@ -73,10 +73,16 @@ export class LLVMCodeGenerator extends PhaseHolder<LLVMIRType, 'emit', LLVMCodeG
 
         const isScript = context.options.isScript ?? true;  // Default to true for script mode
         const entryPoint = context.options.entryPoint ?? 'main';
-        const hasEntryPoint = program.statements.some(
-            statement => statement.statementKind === 'function-declaration'
-                && (statement as { name?: string }).name === entryPoint
-        );
+        const hasEntryPoint = program.statements.some(statement =>
+        {
+            const declaration = 'declaration' in statement ? statement.declaration : statement;
+            return !!declaration
+                && typeof declaration === 'object'
+                && 'type' in declaration
+                && declaration.type === 'function-declaration'
+                && 'name' in declaration
+                && declaration.name === entryPoint;
+        });
         const shouldCreateScriptMain = isScript && !hasEntryPoint;
         context.enterScope(program);
 

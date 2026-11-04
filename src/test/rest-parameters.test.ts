@@ -1,19 +1,20 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { Parser, StringCursor } from '../parser/parser.js';
+import { ParseContext, Parser, StringCursor } from '../parser/parser.js';
 import { canParseDelimitedEnd, delimitedOperatorDelimiters, hasDelimitedEndAhead, parseDelimitedEnd } from '../parser/plugins/rest-parameters.js';
 import { DoubleQuotedStringPlugin } from '../parser/plugins/string-plugin.js';
 import { RegexPlugin } from '../parser/plugins/regex-plugin.js';
 import { DefaultPipelineContext } from '../pipeline/context.js';
-import type { ParseContext } from '../pipeline/types.js';
+import type { ConstantExpression } from '../parser/expressions/index.js';
+
 
 function parserWithDelimiters(endOfStatement: RegExp = /[;\n]/g): Parser
 {
     const parser = new Parser({}, /[a-zA-Z_]\w*/g, endOfStatement);
-    parser.registerDelimiterPair('(', ')', false);
-    parser.registerDelimiterPair('[', ']', false);
-    parser.registerDelimiterPair('{', '}', false);
+    parser.registerDelimiterPair('(', ')', 'delimiter', false);
+    parser.registerDelimiterPair('[', ']', 'delimiter', false);
+    parser.registerDelimiterPair('{', '}', 'delimiter', false);
     return parser;
 }
 
@@ -42,7 +43,7 @@ describe('Delimited operator lookahead', () =>
         {
             const cursor = new StringCursor(source);
             assert.equal(canParseDelimitedEnd(cursor, flexibleEnd), true);
-            assert.equal(parseDelimitedEnd(cursor, flexibleEnd), true);
+            assert.equal(parseDelimitedEnd(cursor, flexibleEnd, []), true);
             assert.equal(cursor.offset, source.length);
             assert.equal(canParseDelimitedEnd(new StringCursor(source), exactEnd), false);
         }
@@ -85,7 +86,7 @@ describe('Delimited operator lookahead', () =>
 
         for (const source of ['/[/]/g', '/[/)]/g', '/[\\/]/g'])
         {
-            const result = parser.parseWith(plugin, new StringCursor(source), context);
+            const result = parser.parseWith<ConstantExpression<RegExp>>(plugin, new StringCursor(source), context);
             assert.equal(result.success, true);
             assert.equal(result.output?.value.source, source.slice(1, source.lastIndexOf('/')));
             assert.equal(result.output?.value.flags, 'g');

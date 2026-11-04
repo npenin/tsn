@@ -2,6 +2,7 @@ import type { LLVMIRType } from "../../../llvm-adapter/llvm-ir-ast.js";
 import { booleanType, type FunctionType, type Operator } from "../../semantic/plugins/type-inference/_types.js";
 import { invertFacts, factsOf, wrapNarrow } from "../../semantic/plugins/type-inference/_narrowing.js";
 import type { ExpressionLite } from "../../../parser/expressions/index.js";
+import { TokenType } from "../../../language-service.js";
 
 const binaryFunction = {
     kind: 'function',
@@ -22,7 +23,9 @@ const unaryFunction = {
 
 export const operators = [
     {
-        ...binaryFunction, operator: '&&',
+        ...binaryFunction,
+        operator: '&&',
+        tokenType: 'operator',
         type: 'infix',
         associative: true,
         commutative: true,
@@ -35,6 +38,7 @@ export const operators = [
     },
     {
         ...binaryFunction, operator: '||',
+        tokenType: 'operator',
         type: 'infix',
         associative: true,
         commutative: true,
@@ -47,6 +51,7 @@ export const operators = [
     },
     {
         ...unaryFunction, operator: '!',
+        tokenType: 'operator',
         type: 'prefix',
         precedence: 90,
         associativity: 'right',

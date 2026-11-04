@@ -10,9 +10,12 @@ import type { MemberExpression } from '../expressions/member-expression.js';
 import type { Located, MaybeLocated } from '../../shared/extensions.js';
 import { anyType, unknownType, type Operator } from '../../compiler/semantic/plugins/type-inference/_types.js';
 import type { ParameterExpression } from '../expressions/index.js';
+import type { ParseContext } from '../parser.js';
+import type { PipelineContext } from '../../pipeline/index.js';
 
 export const callOperator: Operator<any> = {
     operator: '(,)',
+    tokenType: ['operator', 'operator'],
     associativity: 'left',
     type: 'delimited',
     kind: 'function',
@@ -33,17 +36,27 @@ export const callOperator: Operator<any> = {
     {
         return previous.type !== 'const';
     },
-    combine(source, args)
+    parse(context, source, args)
     {
+        const parseContext = context as ParseContext;
         const previous = source as unknown as ExpressionLite;
 
         if (previous.type == 'member')
+        {
+            if (previous.loc)
+                parseContext.tokens.push({ start: previous.loc.start.offset, end: previous.loc.end.offset, type: 'method' });
+
             return Object.assign(new CallExpression<any, any>(
                 (previous as MemberExpression<any, any, any>).source,
                 (previous as MemberExpression<any, any, any>).member,
                 args as unknown as StrictExpressions[],
                 false
             ), { loc: { start: ((previous as MemberExpression<any, any, any>).member as MaybeLocated).loc?.start, end: (args as any)[(args as any).length - 1]?.loc?.end } }) as any;
+        }
+
+        if (previous.loc)
+            parseContext.tokens.push({ start: previous.loc.start.offset, end: previous.loc.end.offset, type: 'function' });
+
         return Object.assign(new CallExpression<any, any>(
             null as any,
             previous as TypedExpression<any>,
@@ -55,6 +68,7 @@ export const callOperator: Operator<any> = {
 
 export const optionalCallOperator: Operator<any> = {
     operator: '?.(,)',
+    tokenType: ['operator', 'operator'],
     associativity: 'left',
     type: 'delimited',
     kind: 'function',
@@ -71,17 +85,25 @@ export const optionalCallOperator: Operator<any> = {
         optional: false,
         rest: true,
     }],
-    combine(source, args)
+    parse(context: PipelineContext<'parse'>, source, args)
     {
+        const parseContext = context as ParseContext;
         const previous = source as unknown as MaybeLocated & ExpressionLite;
 
         if (previous.type == 'member')
+        {
+            if (previous.loc)
+                parseContext.tokens.push({ start: previous.loc.start.offset, end: previous.loc.end.offset, type: 'method' });
             return Object.assign(new CallExpression<any, any>(
                 (previous as MemberExpression<any, any, any>).source,
                 (previous as MemberExpression<any, any, any>).member,
                 args as unknown as StrictExpressions[],
                 true
             ), { loc: { start: ((previous as MemberExpression<any, any, any>).member as MaybeLocated).loc?.start, end: (args as any)[(args as any).length - 1]?.loc?.end } }) as any;
+        }
+
+        if (previous.loc)
+            parseContext.tokens.push({ start: previous.loc.start.offset, end: previous.loc.end.offset, type: 'function' });
         return Object.assign(new CallExpression<any, any>(
             null as any,
             previous as TypedExpression<any>,
@@ -93,6 +115,7 @@ export const optionalCallOperator: Operator<any> = {
 
 export const genericCallOperator: Operator<any> = {
     operator: '<,> (,)',
+    tokenType: ['method', 'operator', 'operator', 'operator'],
     associativity: 'left',
     follow: /(?![<=])/,
     type: 'delimited',
@@ -116,7 +139,7 @@ export const genericCallOperator: Operator<any> = {
         optional: false,
         rest: true,
     }],
-    combine(source, types, args)
+    parse(context, source, types, args)
     {
         const previous = source as unknown as MaybeLocated & ExpressionLite;
 
@@ -168,7 +191,7 @@ export const genericCallOperator: Operator<any> = {
 
 //         genericTypeEnd.parseUntil(view);
 
-//         view.skipWhitespaceAndComments();
+//         view.skipWhitespaceAndComments(context.tokens);
 
 //         return openParen.can_parse(view);
 //     }
@@ -184,7 +207,7 @@ export const genericCallOperator: Operator<any> = {
 //         if (!openParen.parse(source))
 //             return context.reportUnrecoverableError(`Expected '('`, source.getPosition());
 
-//         source.skipWhitespaceAndComments();
+//         source.skipWhitespaceAndComments(context.tokens);
 
 //         // Parse arguments
 //         const args: StrictExpressions[] = [];
@@ -216,20 +239,20 @@ export const genericCallOperator: Operator<any> = {
 //             args.push(firstArg.output as Located & (StrictExpressions));
 //         }
 
-//         source.skipWhitespaceAndComments();
+//         source.skipWhitespaceAndComments(context.tokens);
 
 //         // Parse remaining arguments
 //         while (comma.can_parse(source))
 //         {
 //             comma.parse(source);
-//             source.skipWhitespaceAndComments();
+//             source.skipWhitespaceAndComments(context.tokens);
 
 //             const arg = parser.parseExpression(source, context);
 //             if (!arg.success || !arg.output)
 //                 context.reportUnrecoverableError(`Expected argument after ','`, source.getPosition());
 
 //             args.push(arg.output as Located & (StrictExpressions));
-//             source.skipWhitespaceAndComments();
+//             source.skipWhitespaceAndComments(context.tokens);
 //         }
 
 //         // Expect closing `)`

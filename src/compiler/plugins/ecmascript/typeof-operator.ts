@@ -2,11 +2,11 @@
  * typeof operator plugin.
  */
 import { UnaryExpression } from '../../../parser/expressions/unary-expression.js';
-import { asExpression, asFailure, type Parser, type StringCursor } from '../../../parser/parser.js';
+import { asExpression, asFailure, ParseContext, type Parser, type StringCursor } from '../../../parser/parser.js';
 import { Token } from '../../../parser/helpers/token.js';
 
 import type { ParserPlugin } from '../../../shared/parser-plugin.js';
-import type { ParseContext, PipelineRunResult } from '../../../pipeline/types.js';
+import type { PipelineRunResult } from '../../../pipeline/types.js';
 import type { Located } from '../../../shared/extensions.js';
 
 const TypeofToken = new Token('typeof');
@@ -28,7 +28,7 @@ export class TypeofOperatorPlugin<TType> implements ParserPlugin<Located & Unary
     {
         const start = source.getPosition();
         TypeofToken.parse(source, /\s/g);
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
         const operand = asExpression(parser.parseExpression(source, context, 50), context);
         if (!operand.success || !operand.output)
             return asFailure(operand);

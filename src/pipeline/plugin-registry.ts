@@ -1,6 +1,6 @@
 import { describeMultipleMatches } from "../shared/parser-plugin.js";
-import type { Parser, StringCursor } from "../parser/parser.js";
-import type { ParseContext, PhaseName, PhaseSupport, PipelineContext, PipelineRunResult } from "./types.js";
+import type { ParseContext, Parser, StringCursor } from "../parser/parser.js";
+import type { PhaseName, PhaseSupport, PipelineContext, PipelineRunResult } from "./types.js";
 import type { Located } from "../shared/extensions.js";
 
 export class PluginRegistry<TPhase extends PhaseName,
@@ -15,6 +15,7 @@ export class PluginRegistry<TPhase extends PhaseName,
     {
 
     }
+
 
     can_walk<T extends TAnyInput>(expression: T, parser: TContext, composer: TRoot, previous?: TPrevious, minPrecedence?: number | undefined): PhaseSupport<TPhase, TContext, TAnyInput, TAnyInput, TAnyOutput, TOutput, TPrevious, TRoot>[]
     {
@@ -55,8 +56,8 @@ export class PluginRegistry<TPhase extends PhaseName,
             {
                 const source = expression as StringCursor;
                 const position = source.getPosition();
-                let line = source.string.substring(position.offset - position.column + 1, 20 + position.offset);
-                line = line.split('\n')[0]!;
+                let line = source.getLine();
+                // line = line.split('\n')[0]!;
                 return context.reportUnrecoverableError(`${line}
 ${'^'.padStart(position.column)}
 No plugin handled the input (${source.char}) at phase ${this.phase}`, position);
@@ -72,10 +73,13 @@ No plugin handled the input (${source.char}) at phase ${this.phase}`, position);
     }
 
     public readonly plugins: Set<PhaseSupport<TPhase | 'walk', TContext, TAnyInput, TAnyInput, TAnyOutput, TOutput, TPrevious, any>> = new Set();
+    public roots: Set<PhaseSupport<TPhase, TContext, TAnyInput, TAnyInput, TAnyOutput, TAnyOutput, TPrevious, TRoot>> = new Set();
 
     public registerPlugin<TInput extends TAnyInput>(plugin: PhaseSupport<TPhase, TContext, TAnyInput, TInput, TAnyOutput, TOutput, TPrevious, TRoot>): void
     {
         this.plugins.add(plugin as any);
+        if ('phaseRoot' in plugin && plugin.phaseRoot === this.phase)
+            this.roots.add(plugin as any);
     }
 
     public registerPlugins(plugins: Iterable<PhaseSupport<TPhase, TContext, TAnyInput, TAnyInput, TAnyOutput, TOutput, TPrevious, TRoot>> | undefined): void

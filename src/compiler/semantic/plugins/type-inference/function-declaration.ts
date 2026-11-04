@@ -6,7 +6,7 @@ import type { TypeInferenceContext } from '../type-inference.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { extendWalker } from '../../../../pipeline/types.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
-import { undefinedType, voidType, type Type } from './_types.js';
+import { undefinedType, unknownType, voidType, type Type } from './_types.js';
 
 export class TypeInferenceFunctionDeclarationWalkerPlugin
     extends extendWalker<'inferType', TypeInferenceContext<any>, LocatedASTNode, Located & FunctionDeclaration<any>, LocatedASTNode, LocatedASTNode, Located & ExpressionLite>('inferType',
@@ -68,6 +68,16 @@ export class TypeInferenceFunctionDeclarationWalkerPlugin
                 context.exitScope(statement);
                 functionStack.pop();
             }
+
+            if (context.currentPhase === 'inferType')
+                context.setType(statement, {
+                    kind: 'function',
+                    parameters: (statement.parameters ?? []).map(parameter => ({
+                        ...parameter,
+                        type: parameter.declaredType ?? unknownType
+                    })),
+                    returnType: statement.returnType ?? voidType
+                });
 
             return context;
         })

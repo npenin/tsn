@@ -4,7 +4,7 @@ import type { Expression, ExpressionLite } from '../../../../parser/expressions/
 import { CallExpression } from '../../../../parser/expressions/call-expression.js';
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 import type { Statement } from '../../../../parser/statements/index.js';
-import { i32Type, isValue, typeToLLVM, type LLVMIRFunction, type LLVMIRFunctionType, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { i32Type, isValue, typeToLLVM, type LLVMIRFunction, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { ASTNode, ASTNoPhaseSupport, Located, LocatedASTNode, PipelineContext, PipelineRunResult } from '../../../../index.js';
 import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
 
@@ -61,7 +61,23 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
 
         const methodName = expression.method.value;
         const argValues: LLVMIRValue[] = [];
-        const funcType = context.getType(expression.method) as LLVMIRFunctionType;
+        const funcType = context.getType(expression.method);
+        if (funcType?.kind !== 'function')
+        {
+            return context.reportUnrecoverableError(`Unable to determine function type for call to ${methodName}`);
+        }
+        if (context.lookupVariable(methodName)?.isExternal
+            && !context.module.functions.some(func => func.name === methodName))
+        {
+            context.module.functions.unshift({
+                kind: 'function',
+                name: methodName,
+                returnType: funcType.returnType,
+                parameters: funcType.parameters,
+                blocks: [],
+                linkage: 'external',
+            });
+        }
 
         for (let i = 0; i < funcType.parameters.length; i++)
         {

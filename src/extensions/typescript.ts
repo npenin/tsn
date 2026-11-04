@@ -26,7 +26,7 @@ import { ternaryConditionOperator, TernaryPlugin } from '../parser/plugins/terna
 import { NewPlugin } from '../parser/plugins/new-plugin.js';
 // import { AsOperatorPlugin } from '../parser/plugins/as-operator-plugin.js';
 import { NonNullAssertionPlugin } from '../parser/plugins/non-null-assertion-plugin.js';
-import { operators as stringOperators } from '../compiler/plugins/ecmascript-base/string.js'
+import { operators as stringOperators } from '../compiler/plugins/ecmascript-base/string.operators.js'
 import { operators as booleanOperators } from "../compiler/plugins/ecmascript-base/boolean.js";
 import { operator as intersectionOperator } from "../parser/plugins/type/intersection-plugin.js";
 import { operator as unionOperator, prefix as prefixUnionOperator } from "../parser/plugins/type/union-plugin.js";
@@ -79,7 +79,7 @@ import { ImportDeclarationWalkerPlugin } from '../compiler/semantic/plugins/stat
 import { NewExpressionWalkerPlugin } from '../compiler/semantic/plugins/expressions/NewExpressionWalkerPlugin.js';
 import { CommentWalkerPlugin } from '../compiler/semantic/plugins/expressions/comment-walker-plugin.js';
 // import { CoalescingEmitPlugin } from '../compiler/llvm/plugins/operators/coalescing-emit.js';
-import { TypeInferenceAnalyzer } from '../compiler/index.js';
+import { ImportResolverAnalyzer, TypeInferenceAnalyzer } from '../compiler/index.js';
 // import { SatisfiesOperatorPlugin } from '../parser/plugins/satisfies-operator-plugin.js';
 import { TypeGenericPlugin } from '../parser/plugins/type/generic-plugin.js';
 // import { TypeIntersectionPlugin } from '../parser/plugins/type/intersection-plugin.js';
@@ -129,6 +129,7 @@ export const TypeScriptExtension: Extension<any> = {
         new SingleQuotedTypeDefinitionStringPlugin(),
         new BacktickTypeDefinitionStringPlugin(),
         new SpreadWalkerPlugin(),
+        new ImportResolverAnalyzer(),
         new RegexPlugin(),
         operatorPlugin(...stringOperators),
         operatorPlugin(...booleanOperators),
@@ -143,6 +144,7 @@ export const TypeScriptExtension: Extension<any> = {
         new LambdaPlugin(),
         operatorPlugin({
             operator: 'await',
+            tokenType: 'keyword',
             kind: 'function',
             type: 'prefix',
             associativity: 'right',
@@ -158,6 +160,7 @@ export const TypeScriptExtension: Extension<any> = {
             }
         }, {
             operator: '[,]',
+            tokenType: ['operator'],
             type: 'delimited',
             associativity: 'left',
             parsingModes: ['expressions', 'type'],
@@ -188,7 +191,7 @@ export const TypeScriptExtension: Extension<any> = {
                 }
             ],
             returnType: unknownType,
-            combine(source, member)
+            parse(_context, source, member)
             {
                 return new MemberExpression(source, member, false);
             },
@@ -200,6 +203,7 @@ export const TypeScriptExtension: Extension<any> = {
         } as DelimitedOperator<any, MaybeLocated & TypedExpression<any>>, {
             operator: 'as',
             type: 'infix',
+            tokenType: 'keyword',
             associativity: 'left',
             parsingModes: ['expressions'],
             precedence: 5,
@@ -235,6 +239,7 @@ export const TypeScriptExtension: Extension<any> = {
                     optional: false,
                     rest: false,
                     parsingMode: 'type',
+                    tokenType: 'type',
                 }
             ],
             returnType: {
@@ -243,6 +248,7 @@ export const TypeScriptExtension: Extension<any> = {
             }
         }, {
             operator: 'is',
+            tokenType: 'keyword',
             type: 'infix',
             associativity: 'left',
             parsingModes: ['type'],
@@ -286,6 +292,7 @@ export const TypeScriptExtension: Extension<any> = {
             }
         }, {
             operator: 'instanceof',
+            tokenType: 'keyword',
             type: 'infix',
             associativity: 'left',
             parsingModes: ['expressions'],
@@ -328,6 +335,7 @@ export const TypeScriptExtension: Extension<any> = {
             }
         }, {
             operator: 'satisfies',
+            tokenType: 'keyword',
             type: 'infix',
             associativity: 'left',
             parsingModes: ['expressions'],
@@ -340,6 +348,11 @@ export const TypeScriptExtension: Extension<any> = {
                 { kind: 'typeParam', name: 'TIn' },
                 { kind: 'typeParam', name: 'TOut' },
             ],
+            replace(context, operand, type)
+            {
+                context.setType(operand, type as unknown as Type<any>);
+                return operand;
+            },
             parameters: [
                 {
                     name: 'operand',
@@ -367,6 +380,7 @@ export const TypeScriptExtension: Extension<any> = {
             }
         }, {
             operator: 'infer',
+            tokenType: 'keyword',
             type: 'prefix',
             associativity: 'right',
             parsingModes: ['type'],
@@ -375,7 +389,7 @@ export const TypeScriptExtension: Extension<any> = {
             typeParams: [
                 { kind: 'typeParam', name: 'TOut' },
             ],
-            combine(typeRef)
+            parse(_context, typeRef)
             {
                 if (typeRef.kind !== 'typeRef' || !typeRef.name)
                     throw new Error('Invalid infer parsing');
@@ -388,6 +402,7 @@ export const TypeScriptExtension: Extension<any> = {
                         kind: 'typeRef',
                         name: 'TOut',
                     },
+                    tokenType: 'typeParameter'
                 },
             ],
             returnType: {
@@ -397,6 +412,7 @@ export const TypeScriptExtension: Extension<any> = {
         } as Operator<any, MaybeLocated & Type<any>>,
             {
                 operator: '??',
+                tokenType: 'operator',
                 type: 'infix',
                 associativity: 'left',
                 parsingModes: ['expressions'],
@@ -443,6 +459,7 @@ export const TypeScriptExtension: Extension<any> = {
             },
             {
                 operator: 'as',
+                tokenType: 'keyword',
                 type: 'infix',
                 associativity: 'left',
                 parsingModes: ['expressions'],
@@ -468,6 +485,7 @@ export const TypeScriptExtension: Extension<any> = {
                         name: 'type',
                         type: MandatoryType,
                         parsingMode: 'type',
+                        tokenType: 'type',
                         optional: false,
                         rest: false
                     }
@@ -508,9 +526,10 @@ export const TypeScriptExtension: Extension<any> = {
             },
             {
                 operator: 'in',
+                tokenType: 'keyword',
                 type: 'infix',
                 associativity: 'left',
-                parsingModes: ['expressions'],
+                parsingModes: ['expressions', 'type'],
                 precedence: 50,
                 kind: 'function',
                 associative: false,
@@ -592,11 +611,12 @@ export const TypeScriptExtension: Extension<any> = {
             prefixUnionOperator,
             {
                 operator: '?.',
+                tokenType: 'operator',
                 kind: 'function',
                 type: 'infix',
                 parameters: [{ name: 'source', type: { kind: 'typeRef', name: 'TSource' } }, { name: 'source', type: { kind: 'typeRef', name: 'TSource' } }],
                 parsingModes: ['expressions'],
-                combine(left, right)
+                parse(_context, left, right)
                 {
                     return new MemberExpression(left as any, right as any, true) as any;
                 },
@@ -630,6 +650,7 @@ export const TypeScriptExtension: Extension<any> = {
             ternaryConditionOperator,
             {
                 kind: 'function',
+                tokenType: 'keyword',
                 operator: 'throw',
                 type: 'prefix',
                 associativity: 'right',
@@ -640,6 +661,7 @@ export const TypeScriptExtension: Extension<any> = {
             },
             {
                 kind: 'function',
+                tokenType: 'operator',
                 operator: '=>',
                 type: 'infix',
                 associativity: 'left',
@@ -649,7 +671,7 @@ export const TypeScriptExtension: Extension<any> = {
                     { name: 'params', type: anyType, parsingMode: 'expressions' },
                     { name: 'body', type: anyType, parsingMode: 'statements' }
                 ],
-                combine(param, body)
+                parse(_context, param, body)
                 {
                     const paramName = narrowKeyOf(param as any)
 
@@ -672,6 +694,7 @@ export const TypeScriptExtension: Extension<any> = {
             {
                 kind: 'function',
                 operator: 'extends,?,:',
+                tokenType: ['keyword', 'operator', 'operator'],
                 parsingModes: ['type'],
                 type: 'delimited',
                 precedence: 50,
@@ -681,7 +704,7 @@ export const TypeScriptExtension: Extension<any> = {
                 { name: 'falseCase', type: anyType },
                 ],
                 returnType: anyType,
-                combine(left, condition, trueCase, falseCase)
+                parse(_context, left, condition, trueCase, falseCase)
                 {
                     return {
                         kind: 'conditional',

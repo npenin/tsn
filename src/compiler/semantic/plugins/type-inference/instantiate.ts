@@ -76,6 +76,11 @@ export class TypeInferenceInstantiateExpressionWalkerPlugin
                     returnType = type.returnType;
                 if (type?.kind === 'class')
                     returnType = type;
+                // if (type?.kind === 'native' && type.constructors)
+                // {
+                //     context.findOverload!(expression.callExpression, type.constructors, ...expression.callExpression.arguments);
+                //     returnType = type;
+                // }
                 if (!returnType)
                     return context.reportRecoverableError(`Unable to infer return type for call expression ${functionName}`, expression.loc);
                 context.setType(expression, returnType!);

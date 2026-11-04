@@ -105,8 +105,8 @@ export function typesEqual(a: LLVMIRType, b: LLVMIRType, seen: Seen = mkSeen()):
                 && a.fields.every((field, index) => typesEqual(field, (b as any).fields[index], seen));
         case 'struct':
             return a.name === (b as any).name
-                && a.fields.length === (b as any).fields.length
-                && a.fields.every((field, index) => typesEqual(field, (b as any).fields[index], seen));
+                && a.fields.size === (b as any).fields.size
+                && [...a.fields.entries()].every(([name, field]) => typesEqual(field, (b as any).fields.get(name), seen));
         case 'function':
             return a.parameters.length === (b as any).parameters.length
                 && typesEqual(a.returnType, (b as any).returnType, seen)
@@ -130,8 +130,8 @@ export function isAssignableTo(source: LLVMIRType, target: LLVMIRType, seen: See
 
     if (source.kind === 'struct' && target.kind === 'struct')
         return source.name === target.name
-            && source.fields.length === target.fields.length
-            && source.fields.every((field, index) => typesEqual(field, target.fields[index]!, seen));
+            && source.fields.size === target.fields.size
+            && [...source.fields.entries()].every(([name, field]) => typesEqual(field, target.fields.get(name)!, seen));
 
     if (source.kind === 'function' && target.kind === 'function')
         return source.parameters.length === target.parameters.length

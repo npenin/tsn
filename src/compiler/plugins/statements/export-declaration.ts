@@ -2,8 +2,8 @@
  * Export statement plugin.
  */
 
-import { asFailure, asStatement, type Parser, type StringCursor } from '../../../parser/parser.js';
-import type { ParseContext } from '../../../pipeline/types.js';
+import { asFailure, asStatement, ParseContext, type Parser, type StringCursor } from '../../../parser/parser.js';
+
 import { Token } from '../../../parser/helpers/token.js';
 import type { StatementParserPlugin } from '../../../shared/statement-plugin.js';
 import type { Statement } from '../../../parser/statements/index.js';
@@ -44,7 +44,7 @@ export class ExportDeclarationPlugin<TType> implements StatementParserPlugin<Exp
 
     parse(source: StringCursor, context: ParseContext, parser: Parser<TType>)
     {
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         const start = source.getPosition();
         if (!exportToken.parse(source))
@@ -52,7 +52,9 @@ export class ExportDeclarationPlugin<TType> implements StatementParserPlugin<Exp
             return context.reportRecoverableError(`Expected 'export' keyword`, source.getPosition());
         }
 
-        source.skipWhitespaceAndComments();
+        context.tokens.push({ start: start.offset, end: source.offset, type: 'keyword' })
+
+        source.skipWhitespaceAndComments(context.tokens);
 
         const exports: ExportSpecifier[] = [];
         let exportAll = false;
@@ -61,14 +63,14 @@ export class ExportDeclarationPlugin<TType> implements StatementParserPlugin<Exp
 
         const isDefaultExport = source.read('default');
         if (isDefaultExport)
-            source.skipWhitespaceAndComments();
+            source.skipWhitespaceAndComments(context.tokens);
 
         const exportOffset = source.offset;
 
         if (source.read('type'))
         {
             typeOnly = true;
-            source.skipWhitespaceAndComments();
+            source.skipWhitespaceAndComments(context.tokens);
         }
 
         const firstChar = source.char;
@@ -127,7 +129,7 @@ export class ExportDeclarationPlugin<TType> implements StatementParserPlugin<Exp
         else
         {
             source.offset = exportOffset;
-            parser.enterMode('exports', context);
+            context.enterMode('exports')
             // Export declaration: export function foo() { }
             const declarationResult = parser.parse(source, context, parser);
             if (!declarationResult.success || !declarationResult.output)
@@ -136,7 +138,7 @@ export class ExportDeclarationPlugin<TType> implements StatementParserPlugin<Exp
                 statement.exports!.push({ name: (declarationResult.output as ParameterExpression<any>).name, alias: 'default' });
             else
                 statement.declaration = declarationResult.output;
-            parser.exitMode('exports', context);
+            context.exitMode('exports')
         }
 
         // statement.exportAll = exportAll;

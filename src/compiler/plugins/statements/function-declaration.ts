@@ -4,8 +4,8 @@
  */
 
 
-import { asExpression, asFailure, type Parser, type StringCursor } from '../../../parser/parser.js';
-import type { NoPhaseSupport, ParseContext, PipelineContext, PipelineRunResult } from '../../../pipeline/types.js';
+import { asExpression, asFailure, ParseContext, type Parser, type StringCursor } from '../../../parser/parser.js';
+import type { NoPhaseSupport, PipelineContext, PipelineRunResult } from '../../../pipeline/types.js';
 import { Token } from '../../../parser/helpers/token.js';
 import type { ExpressionLite } from '../../../parser/expressions/expression.js';
 import type { BlockStatement, ClassDeclaration, ExpressionStatement, FunctionDeclaration, IfStatement, ParameterDeclaration, Statement, VariableDeclarationTarget } from '../../../parser/statements/index.js';
@@ -40,9 +40,9 @@ export class FunctionDeclarationPlugin<TNative> implements ParserWalkerPlugin<Lo
             return false;
 
         const view = source.freeze();
-        parseModifiers(view)
+        parseModifiers(view, context)
 
-        view.skipWhitespaceAndComments();
+        view.skipWhitespaceAndComments(context.tokens);
         return !!token.parse(view, /\s/);
     }
 
@@ -50,47 +50,52 @@ export class FunctionDeclarationPlugin<TNative> implements ParserWalkerPlugin<Lo
     {
         const start = source.getPosition();
 
-        const modifiers = parseModifiers(source)
-        source.skipWhitespaceAndComments();
+        const modifiers = parseModifiers(source, context)
+        source.skipWhitespaceAndComments(context.tokens);
 
 
         token.parse(source);
-        source.skipWhitespaceAndComments();
+        context.tokens.push({ start: start.offset, end: source.offset, type: 'keyword' })
+
+        source.skipWhitespaceAndComments(context.tokens);
 
         // Name
+        const nameStart = source.offset;
         const name = parser.readIdentifier(source) ?? `anonymous<${crypto.randomUUID()}>`;
+        context.tokens.push({ start: nameStart, end: source.offset, type: 'function', modifiers: ['declaration', ...Object.keys(modifiers).filter(k => k !== 'visibility')] })
 
-        parser.enterMode('type-definition', context);
+        context.enterMode('type-definition')
         const gen = parser.parsePostFix<MaybeLocated & Type<TNative>>(source, context, 1, { kind: 'typeRef', name: name });
-        parser.exitMode('type-definition', context);
+        context.exitMode('type-definition');
 
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         const parametersResult = FunctionDeclarationPlugin.parseParams(source, context, parser);
         if (!parametersResult.success)
             return asFailure(parametersResult);
         const parameters = parametersResult.output!;
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         // Optional return type
         let returnType: Type<TNative> | undefined;
         if (source.read(':'))
         {
-            source.skipWhitespaceAndComments();
+            source.skipWhitespaceAndComments(context.tokens);
 
             const returnTypeResult = parser.parseType(source, context, 1, { kind: 'function', returnType: unknownType, parameters: parameters.map(p => ({ name: p.name, type: p.declaredType! })), loc: { start, end: source.getPosition() } });
             if (!returnTypeResult.success || !returnTypeResult.output)
                 return asFailure<FunctionDeclaration<TNative>>(returnTypeResult);
             returnType = returnTypeResult.output;
-            source.skipWhitespaceAndComments();
+
+            source.skipWhitespaceAndComments(context.tokens);
         }
 
         // Body
-        parser.enterMode('statements', context);
+        context.enterMode('statements')
         const bodyResult = parser.parseWith(BraceBlockStatementPlugin, source, context);
-        parser.exitMode('statements', context);
+        context.exitMode('statements')
         if (!bodyResult.success || !bodyResult.output)
             return asFailure<FunctionDeclaration<TNative>>(bodyResult);
 
@@ -158,7 +163,7 @@ export class FunctionDeclarationPlugin<TNative> implements ParserWalkerPlugin<Lo
         let gen: PipelineRunResult<MaybeLocated & Type<TNative>> | undefined;
         if (options?.name)
         {
-            parser.enterMode('type-definition', context);
+            context.enterMode('type-definition')
             try
             {
                 const hasGen = parser.canParseWith(TypeDefinitionGenericPlugin, source, context, 1, { kind: 'typeRef', name: options.name });
@@ -176,7 +181,7 @@ export class FunctionDeclarationPlugin<TNative> implements ParserWalkerPlugin<Lo
             }
             finally
             {
-                parser.exitMode('type-definition', context);
+                context.exitMode('type-definition');
             }
 
         }
@@ -187,83 +192,49 @@ export class FunctionDeclarationPlugin<TNative> implements ParserWalkerPlugin<Lo
         }
 
         const parameters: ParameterDeclaration<TNative>[] = [];
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         if (!source.read(')'))
         {
-            parser.enterMode('parameter', context);
+            context.enterMode('parameter')
             try
             {
                 while (true)
                 {
                     const paramStart = source.getPosition();
                     // const mutable = source.read('mut ');
-                    // if (mutable) source.skipWhitespaceAndComments();
+                    // if (mutable) source.skipWhitespaceAndComments(context.tokens);
 
                     let memberVisibility: Modifiers | undefined;
                     if (options?.allowMemberVisibility)
                     {
-                        memberVisibility = parseModifiers(source, { visibility: true });
-                        source.skipWhitespaceAndComments();
+                        memberVisibility = parseModifiers(source, context, { visibility: true });
+                        source.skipWhitespaceAndComments(context.tokens);
                     }
 
                     if (options?.allowReadonly && source.read('readonly'))
                     {
+                        context.tokens.push({ start: source.offset - 'readonly'.length, end: source.offset, type: 'keyword' });
                         if (!memberVisibility)
                             memberVisibility = { visibility: 'private', isStatic: false, isReadonly: true, isAbstract: false, isAsync: false };
                         else
                             memberVisibility.isReadonly = true;
-                        source.skipWhitespaceAndComments();
+                        source.skipWhitespaceAndComments(context.tokens);
                     }
 
                     // Check for rest parameter marker (...)
                     let rest = source.read('...');
-                    if (rest) source.skipWhitespaceAndComments();
+                    if (rest) source.skipWhitespaceAndComments(context.tokens);
 
                     let decl: PipelineRunResult<{ optional: boolean, name: VariableDeclarationTarget<TNative>, declaredType: Type<TNative> | undefined, initializer: ExpressionLite | undefined }>;
 
-                    decl = VariableDeclarationPlugin.parse(source, context, parser);
+                    decl = VariableDeclarationPlugin.parse(source, context, parser, memberVisibility!);
 
                     if (!decl.success)
                         return asFailure(decl);
 
                     if (!decl.output)
                         return context.reportUnrecoverableError('No declaration could be parsed');
-                    // const paramName = parser.readIdentifier(source);
-                    // if (!paramName)
-                    // {
-                    //     return context.reportRecoverableError(`Expected parameter name`, source.getPosition());
-                    // }
-
-                    // source.skipWhitespaceAndComments();
-
-                    // // Check for optional parameter marker (?)
-                    // let optional = source.read('?');
-                    // if (optional) source.skipWhitespaceAndComments();
-
-                    // let paramType: PipelineRunResult<Type<TNative>> | undefined;
-                    // if (source.read(':'))
-                    // {
-                    //     source.skipWhitespaceAndComments();
-
-                    //     paramType = parser.parseType(source, context);
-                    //     if (!paramType.success || !paramType.output)
-                    //         return asFailure(paramType);
-                    // }
-                    // source.skipWhitespaceAndComments();
-
-                    // // Check for default value
-                    // let defaultValue: ExpressionLite | undefined;
-                    // if (source.read('='))
-                    // {
-                    //     source.skipWhitespaceAndComments();
-                    //     optional = true; // Parameters with default values are implicitly optional
-                    //     const defaultValueResult = asExpression(parser.parseExpression(source, context), context);
-                    //     if (!defaultValueResult.success || !defaultValueResult.output)
-                    //         return asFailure(defaultValueResult);
-                    //     defaultValue = defaultValueResult.output;
-                    //     source.skipWhitespaceAndComments();
-                    // }
 
                     if (memberVisibility)
                         if (typeof decl.output.name !== 'string')
@@ -293,10 +264,10 @@ export class FunctionDeclarationPlugin<TNative> implements ParserWalkerPlugin<Lo
                         loc: { start: paramStart, end: source.getPosition() }
                     });
 
-                    source.skipWhitespaceAndComments();
+                    source.skipWhitespaceAndComments(context.tokens);
                     if (source.read(','))
                     {
-                        source.skipWhitespaceAndComments();
+                        source.skipWhitespaceAndComments(context.tokens);
                         if (source.read(')'))
                             break;
                         continue;
@@ -310,23 +281,23 @@ export class FunctionDeclarationPlugin<TNative> implements ParserWalkerPlugin<Lo
             }
             finally
             {
-                parser.exitMode('parameter', context);
+                context.exitMode('parameter')
             }
         }
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         let returnType: Type<TNative> | undefined;
         if (options?.parseReturnType !== false && source.read(':'))
         {
-            source.skipWhitespaceAndComments();
+            source.skipWhitespaceAndComments(context.tokens);
             const returnTypeResult = parser.parseType(source, context);
             if (!returnTypeResult.success || !returnTypeResult.output)
                 return asFailure(returnTypeResult);
             returnType = returnTypeResult.output;
         }
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
         return context.pass({ typeParams: gen?.output?.kind === 'generic' ? gen.output.typeParams : undefined, parameters, returnType });
     }
 

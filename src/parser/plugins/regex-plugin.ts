@@ -1,16 +1,15 @@
 
 import type { ParserPlugin } from "../../shared/parser-plugin.js";
-import type { ParseContext } from "../../pipeline/types.js";
 import { ConstantExpression } from "../expressions/constant-expression.js";
 import type { ExpressionLite } from "../expressions/expression.js";
-import type { Parser, StringCursor } from "../parser.js";
+import type { ParseContext, Parser, StringCursor } from "../parser.js";
 import type { Located } from "../../shared/extensions.js";
 
 export class RegexPlugin implements ParserPlugin<Located & ConstantExpression<RegExp>>
 {
     initializeParser(parser: Parser)
     {
-        parser.registerDelimiterPair('/', '/', true);
+        parser.registerDelimiterPair('/', '/', 'delimiter', true);
         // parser.registerLexicalMode(/\/(?:\\.|[^/\\])+\/[gimsuy]*/);
     }
 
@@ -19,7 +18,7 @@ export class RegexPlugin implements ParserPlugin<Located & ConstantExpression<Re
         if (context.currentMode !== 'expressions') return false;
         if (previous) return false;
         const view = source.freeze()
-        view.skipWhitespaceAndComments();
+        view.skipWhitespaceAndComments(context.tokens);
         return view.char === '/';
     }
     parse(source: StringCursor, context: ParseContext, parser: Parser)

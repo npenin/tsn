@@ -4,8 +4,8 @@
  */
 
 
-import { asExpression, asFailure, asStatement, type Parser, type StringCursor } from '../../../parser/parser.js';
-import type { NoPhaseSupport, ParseContext, PipelineContext, PipelineRunResult } from '../../../pipeline/types.js';
+import { asExpression, asFailure, asStatement, ParseContext, type Parser, type StringCursor } from '../../../parser/parser.js';
+import type { NoPhaseSupport, PipelineContext, PipelineRunResult } from '../../../pipeline/types.js';
 import { Token } from '../../../parser/helpers/token.js';
 import type { DoWhileStatement, Statement } from '../../../parser/statements/index.js';
 import type { ExpressionLite } from '../../../parser/expressions/expression.js';
@@ -43,43 +43,43 @@ export class DoWhileStatementPlugin implements ParserWalkerPlugin<Located & DoWh
 
     parse(source: StringCursor, context: ParseContext, parser: Parser, previous?: ExpressionLite)
     {
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
         const start = source.getPosition();
         doToken.parse(source);
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
-        parser.enterMode('statements', context);
+        context.enterMode('statements')
 
         const body = parser.parse<Statement>(source, context, parser);
         if (!body.success || !body.output)
             return body;
 
-        if (!parser.exitMode('statements', context))
+        if (!context.exitMode('statements'))
             return context;
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         if (!whileToken.parse(source))
             return context.reportUnrecoverableError('expected while after do {} block');
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         if (!source.read('('))
             return context.reportUnrecoverableError('expected ( after while keyword');
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         const condition = asExpression(parser.parseExpression(source, context), context);
         if (!condition.success || !condition.output)
             return condition;
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
         if (!source.read(')'))
         {
             return context.reportRecoverableError(`Expected ')'`, source.getPosition());
         }
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         const statement: Located & DoWhileStatement = {
             statementKind: 'do-while',

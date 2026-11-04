@@ -4,14 +4,14 @@
  * This is a suffix plugin that matches `.` after an expression.
  */
 
-import type { Parser, StringCursor } from '../parser.js';
+import type { ParseContext, Parser, StringCursor } from '../parser.js';
 import type { ExpressionLite } from '../expressions/expression.js';
 import { MemberExpression } from '../expressions/member-expression.js';
 import { Token } from '../helpers/token.js';
 import type { ParserPlugin } from '../../shared/parser-plugin.js';
 import { describeParsedNode } from '../../shared/parser-plugin.js';
 import { ConstantExpression } from '../expressions/constant-expression.js';
-import type { ParseContext } from '../../pipeline/types.js';
+
 import type { Located } from '../../shared/extensions.js';
 
 
@@ -48,8 +48,9 @@ export class MemberPlugin implements ParserPlugin<Located & MemberExpression<any
         {
             return context.reportUnrecoverableError(`Expected '.'`, source.getPosition());
         }
+        context.tokens.push({ start: start.offset, end: source.offset, type: 'operator' });
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         const memberStart = source.getPosition();
         // Read the member name

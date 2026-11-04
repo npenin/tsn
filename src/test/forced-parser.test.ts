@@ -1,8 +1,8 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
 
-import { Parser, StringCursor } from '../parser/parser.js';
-import type { ParseContext, PipelineRunResult } from '../pipeline/types.js';
+import { ParseContext, Parser, StringCursor } from '../parser/parser.js';
+import { type PipelineRunResult } from '../pipeline/types.js';
 import { DefaultPipelineContext } from '../pipeline/context.js';
 import type { ExpressionLite } from '../parser/expressions/expression.js';
 import { ParameterExpression } from '../parser/expressions/parameter-expression.js';
@@ -28,7 +28,7 @@ class ForcedParserPlugin implements PostfixPlugin<Located & ExpressionLite, stri
 
 function createContext(): ParseContext
 {
-    return Object.assign(new DefaultPipelineContext('parse'), { currentMode: 'expressions' });
+    return new ParseContext(import.meta.url);
 }
 
 describe('Forced parser dispatch', () =>

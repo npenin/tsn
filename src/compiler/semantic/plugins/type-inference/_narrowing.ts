@@ -25,6 +25,7 @@ import { booleanType, BuiltInTypes, numberType, stringType, undefinedType, unkno
 export const operators = [
     {
         operator: 'keyof',
+        tokenType: 'keyword',
         type: 'prefix',
         parsingModes: ['type', 'type-definition'],
         associativity: 'right',
@@ -80,6 +81,7 @@ export const operators = [
         // narrow: (leftType, _rightType, leftKey) => leftKey ? absenceFact(leftKey, leftType, false) : undefined,
     }, {
         operator: '===',
+        tokenType: 'operator',
         type: 'infix',
         associativity: 'left',
         parsingModes: ['expressions'],
@@ -117,6 +119,7 @@ export const operators = [
     },
     {
         operator: '!==',
+        tokenType: 'operator',
         type: 'infix',
         associativity: 'left',
         parsingModes: ['expressions'],
@@ -144,6 +147,7 @@ export const operators = [
     },
     {
         operator: '>',
+        tokenType: 'operator',
         type: 'infix',
         associativity: 'left',
         parsingModes: ['expressions'],
@@ -169,6 +173,7 @@ export const operators = [
     },
     {
         operator: '>=',
+        tokenType: 'operator',
         type: 'infix',
         associativity: 'left',
         parsingModes: ['expressions'],
@@ -194,6 +199,7 @@ export const operators = [
     },
     {
         operator: '<',
+        tokenType: 'operator',
         type: 'infix',
         associativity: 'left',
         parsingModes: ['expressions'],
@@ -219,6 +225,7 @@ export const operators = [
     },
     {
         operator: '<=',
+        tokenType: 'operator',
         type: 'infix',
         associativity: 'left',
         parsingModes: ['expressions'],

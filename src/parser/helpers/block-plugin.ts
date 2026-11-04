@@ -1,11 +1,11 @@
-import type { NoPhaseSupport, ParseContext, PipelineContext, PipelineRunResult } from "../../pipeline/types.js";
+import type { NoPhaseSupport, PipelineContext, PipelineRunResult } from "../../pipeline/types.js";
 import { augmentResults } from "../../pipeline/runner.js";
 import type { Located, MaybeLocated } from "../../shared/extensions.js";
 import { CachedParserPlugin, type ParserPlugin, type ParserWalkerPlugin } from "../../shared/parser-plugin.js";
 import { BinaryExpression } from "../expressions/binary-expression.js";
 import { ConstantExpression } from "../expressions/constant-expression.js";
 import type { ExpressionLite } from "../expressions/index.js";
-import { asStatement, type Parser, type StringCursor } from "../parser.js";
+import { asStatement, ParseContext, type Parser, type StringCursor } from "../parser.js";
 import type { BlockStatement, Statement } from "../statements/index.js";
 import type { SourceSpan } from "../types.js";
 import { escapeRegex } from "./_uncategorized.js";
@@ -21,7 +21,7 @@ export abstract class BlockStatementPlugin<TType> implements ParserWalkerPlugin<
     {
         this.startToken.registerKeyword(parser);
         this.endToken.registerKeyword(parser);
-        parser.registerDelimiterPair(this.startToken.value, this.endToken.value, false);
+        parser.registerDelimiterPair(this.startToken.value, this.endToken.value, 'delimiter', false);
     }
 
     can_parse(source: StringCursor, context: ParseContext): boolean
@@ -47,12 +47,12 @@ export abstract class BlockStatementPlugin<TType> implements ParserWalkerPlugin<
             return context.reportUnrecoverableError(`Expected '${this.startToken.value}'`, source.getPosition());
 
         const start = source.getPosition();
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         const block: (Statement)[] = [];
         while (!source.eof && !this.endToken.parse(source))
         {
-            source.skipWhitespaceAndComments();
+            source.skipWhitespaceAndComments(context.tokens);
             const statementResult = parser.parseStatement(source, context, 1);
             if (!statementResult.success || !statementResult.output)
                 return statementResult;
@@ -61,7 +61,7 @@ export abstract class BlockStatementPlugin<TType> implements ParserWalkerPlugin<
             else
                 block.push(statementResult.output);
             parser.tryReadEndOfStatement(source);
-            source.skipWhitespaceAndComments();
+            source.skipWhitespaceAndComments(context.tokens);
         }
 
         const statement: Located & (BlockStatement) = { statements: block, statementKind: 'block', loc: { start: start, end: source.getPosition() } };
@@ -74,7 +74,7 @@ export abstract class BlockExpressionPlugin<T extends object = Located & Express
     private readonly escapeChar?: string | undefined;
     private readonly rawEscapeChar?: string | undefined;
 
-    constructor(protected readonly startToken: Token, protected readonly endToken: Token, private readonly mode: { contextMode: string, readMode: 'string' | 'templated-string' | 'expressions' }, escapeChar?: string) 
+    constructor(protected readonly startToken: Token, protected readonly endToken: Token, protected readonly mode: { contextMode: string, readMode: 'string' | 'templated-string' | 'expressions' }, escapeChar?: string) 
     {
         super();
         if (escapeChar !== undefined)
@@ -88,7 +88,7 @@ export abstract class BlockExpressionPlugin<T extends object = Located & Express
     {
         this.startToken.registerKeyword(parser);
         this.endToken.registerKeyword(parser);
-        parser.registerDelimiterPair(this.startToken.value, this.endToken.value, this.mode.readMode === 'string' || this.mode.readMode === 'templated-string');
+        parser.registerDelimiterPair(this.startToken.value, this.endToken.value, this.mode.readMode === 'string' || this.mode.readMode === 'templated-string' ? 'string' : 'delimiter', this.mode.readMode === 'string' || this.mode.readMode === 'templated-string');
         // if (this.mode.readMode === 'string')
         // {
         //     const escape = this.rawEscapeChar ? `${escapeRegex(this.rawEscapeChar)}[\\s\\S]` : '';
@@ -119,6 +119,7 @@ export abstract class BlockExpressionPlugin<T extends object = Located & Express
                         return context.reportUnrecoverableError(`Expected '${this.endToken.value}'`, source.getPosition());
 
                     result = Object.assign(new ConstantExpression(contents[1]) as unknown as T, { loc: { start, end: source.getPosition() } });
+                    context.tokens.push({ start: start.offset - this.startToken.value.length, end: source.offset, type: 'string' })
                     break;
                 }
             case 'templated-string':
@@ -171,11 +172,13 @@ export abstract class BlockExpressionPlugin<T extends object = Located & Express
                         expression = Object.assign(new BinaryExpression(expression, '+', part), { loc: { start: expression.loc?.start ?? start, end: part.loc?.end ?? source.getPosition() } });
 
                     result = Object.assign(expression as unknown as T, { loc: { start, end: source.getPosition() } });
+                    context.tokens.push({ start: start.offset, end: source.offset, type: 'string' })
+
                     break;
                 }
             case 'expressions':
                 {
-                    source.skipWhitespaceAndComments();
+                    source.skipWhitespaceAndComments(context.tokens);
                     const parsed = parser.parseWithPostfix(source, context, 1);
                     if (!parsed.success || !parsed.output)
                         return parsed as unknown as ReturnType<ParserPlugin<Located & T, TNative>['parse']>;

@@ -1,6 +1,6 @@
 import type { InfixOperator, Operator, PrefixOperator, Type } from "../../compiler/semantic/plugins/type-inference/_types.js";
 import type { LLVMIRType } from "../../llvm-adapter/llvm-ir-ast.js";
-import type { NoPhaseSupport, ParseContext, PipelineContext, PipelineRunResult } from "../../pipeline/types.js";
+import type { NoPhaseSupport, PipelineContext, PipelineRunResult } from "../../pipeline/types.js";
 import type { Located } from "../../shared/extensions.js";
 import type { MatchingOperator, OperatorRegistry } from "../../shared/operator-registry.js";
 import type { ParserPlugin, PostfixPlugin } from "../../shared/parser-plugin.js";
@@ -9,10 +9,11 @@ import type { ExpressionLite } from "../expressions/expression.js";
 import { UnaryExpression } from "../expressions/index.js";
 import { ExpressionType } from "../expressions/expression-type.js";
 import { Token } from "../helpers/token.js";
-import { asExpression, type Parser, type StringCursor } from "../parser.js";
+import { asExpression, ParseContext, type Parser, type StringCursor } from "../parser.js";
 import type { Statement } from "../statements/index.js";
 import { commaToken } from './json-plugin.js';
 import { restDelimiters } from './rest-parameters.js';
+import type { TokenType } from "../../language-service.js";
 
 /**
  * Abstract class for infix (binary) operators with Pratt parsing support.
@@ -84,13 +85,14 @@ export class PrefixPlugin<TExpression extends Located & ExpressionLite = Located
         if (this.cachedOperators.offset !== source.offset)
             return context.reportUnrecoverableError('Cannot proceed further. The cached offset is different from the current offset');
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
         const start = source.getPosition();
         let matchingOperator: MatchingOperator<TType, PrefixOperator<TType, ExpressionLite>>;
         for (const operator of this.cachedOperators.result!)
         {
             if (operator.token.parse(source, operator.follow))
             {
+                context.tokens.push({ start: start.offset, end: source.offset, type: operator.operators[0]!.tokenType as keyof typeof TokenType })
                 matchingOperator = operator;
                 break;
             }
@@ -98,7 +100,7 @@ export class PrefixPlugin<TExpression extends Located & ExpressionLite = Located
         if (start.offset == source.offset)
             return context.reportUnrecoverableError('Cannot proceed further. No operator could parse the symbol ' + source.char);
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
 
         let associativity = matchingOperator!.operators.find(op => op.type === 'prefix')!.associativity;
@@ -118,13 +120,13 @@ export class PrefixPlugin<TExpression extends Located & ExpressionLite = Located
         const rightMode = matchingOperator!.operators.reduce((previous, current, i) => i === 0 || previous === current.parameters[0]!.parsingMode ? current.parameters[0]!.parsingMode : undefined, undefined as string | undefined);
 
         if (rightMode)
-            parser.enterMode(rightMode, context);
+            context.enterMode(rightMode);
         // Call parseExpression for Pratt parsing with precedence
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const operand = parser.parseWithPostfix<ExpressionLite>(source, context, rightBindingPower);
 
         if (rightMode)
-            parser.exitMode(rightMode, context);
+            context.exitMode(rightMode);
 
         if (!operand.success || !operand.output)
             return context.reportUnrecoverableError(`Expected expression after ${matchingOperator!.token.value}`, source.getPosition());
@@ -134,21 +136,21 @@ export class PrefixPlugin<TExpression extends Located & ExpressionLite = Located
 
         // const restCount = operator?.parameters.filter(param => param.rest).length ?? 0;
         // const delimiters = operator ? restDelimiters(operator.operator, restCount) : undefined;
-        if (operator?.combine)
+        if (operator?.parse)
         {
             // while (!delimiters.ends[0]!.can_parse(source) && commaToken.parse(source))
             // {
-            //     source.skipWhitespaceAndComments();
+            //     source.skipWhitespaceAndComments(context.tokens);
 
             //     const rest = parser.parseWithPostfix<ExpressionLite>(source, context, rightBindingPower);
             //     if (!rest.success || !rest.output)
             //         return context.reportUnrecoverableError(`Expected expression after ','`, source.getPosition());
 
             //     operands.push(rest.output);
-            //     source.skipWhitespaceAndComments();
+            //     source.skipWhitespaceAndComments(context.tokens);
             // }
 
-            return context.pass(operator.combine(...operands as any));
+            return context.pass(operator.parse(context, ...operands as any));
         }
 
         const result = Object.assign(

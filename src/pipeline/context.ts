@@ -7,7 +7,7 @@ import { formatPosition, type PhaseName, type PipelineContext, type PipelineDiag
 export class DefaultPipelineContext<TPhaseName extends PhaseName> implements PipelineContext<TPhaseName>
 {
     constructor(public currentPhase: TPhaseName, public readonly executedPhases: { [key in PhaseName]?: PipelineContext<key> } = {}) { }
-    clone(): this
+    clone(): DefaultPipelineContext<TPhaseName>
     {
         return Object.assign(new DefaultPipelineContext(this.currentPhase, { ...this.executedPhases }), this, { parent: this, diagnostics: [...this.diagnostics] });
     }

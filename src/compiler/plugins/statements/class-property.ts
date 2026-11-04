@@ -3,8 +3,8 @@
  * Parses property declarations in class bodies (only active in 'class-members' mode).
  */
 
-import { asExpression, asFailure, type Parser, type StringCursor } from '../../../parser/parser.js';
-import type { NoPhaseSupport, ParseContext, PipelineContext, PipelineRunResult } from '../../../pipeline/types.js';
+import { asExpression, asFailure, ParseContext, type Parser, type StringCursor } from '../../../parser/parser.js';
+import type { NoPhaseSupport, PipelineContext, PipelineRunResult } from '../../../pipeline/types.js';
 import type { ParserWalkerPlugin } from '../../../shared/parser-plugin.js';
 import type { ExpressionLite } from '../../../parser/expressions/expression.js';
 import type { Statement } from '../../../parser/statements/index.js';
@@ -13,6 +13,8 @@ import { parseModifiers } from './class-member-utils.js';
 import type { Located } from '../../../shared/extensions.js';
 import type { Type } from '../../semantic/plugins/type-inference/_types.js';
 import { augmentResults } from '../../../pipeline/runner.js';
+import { Token } from '../../../parser/helpers/token.js';
+import { toTokenModifiers } from './variable-declaration.js';
 
 export class ClassPropertyPlugin<TNative = string> implements ParserWalkerPlugin<Located & ClassProperty<Type<TNative>>, TNative>
 {
@@ -28,6 +30,11 @@ export class ClassPropertyPlugin<TNative = string> implements ParserWalkerPlugin
         return context;
     }
 
+    initializeParser(parser: Parser<TNative>): void
+    {
+        parser.registerScopedModifier({ token: new Token('readonly'), modifier: 'Readonly' }, 'class-property');
+    }
+
     can_parse(source: StringCursor, context: ParseContext, parser: Parser<TNative>, previous?: ExpressionLite): boolean
     {
         // Only parse in class-members mode
@@ -39,11 +46,11 @@ export class ClassPropertyPlugin<TNative = string> implements ParserWalkerPlugin
         // Check if we're at the start of a property by looking for identifier followed by ':'
         const view = source.freeze();
 
-        view.skipWhitespaceAndComments();
+        view.skipWhitespaceAndComments(context.tokens);
 
-        parseModifiers(view, { visibility: true });
+        parseModifiers(view, context, { visibility: true, customModifiers: parser.modifiersByScope.get('class-property') });
 
-        view.skipWhitespaceAndComments();
+        view.skipWhitespaceAndComments(context.tokens);
 
         // Try to read an identifier
         const identifier = parser.readIdentifier(view);
@@ -52,10 +59,10 @@ export class ClassPropertyPlugin<TNative = string> implements ParserWalkerPlugin
             return false;
         }
 
-        view.skipWhitespaceAndComments();
+        view.skipWhitespaceAndComments(context.tokens);
 
         view.read('?');
-        view.skipWhitespaceAndComments();
+        view.skipWhitespaceAndComments(context.tokens);
 
         // A property must be followed by ':' (not '(' which would be a method)
         return view.char === ':' || view.char === '=';
@@ -68,17 +75,19 @@ export class ClassPropertyPlugin<TNative = string> implements ParserWalkerPlugin
         previous?: Located & ExpressionLite
     )
     {
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         const start = source.getPosition();
         // Parse visibility, static, and readonly modifiers
-        const modifiers = parseModifiers(source, { visibility: true });
+        const modifiers = parseModifiers(source, context, { visibility: true, customModifiers: parser.modifiersByScope.get('class-property') });
 
         const name = parser.readIdentifier(source);
         if (!name)
         {
             return context.reportRecoverableError(`Expected property name`, source.getPosition());
         }
+        if (modifiers.isReadonly)
+            context.tokens.push({ start: source.offset - name.length, end: source.offset, type: 'variable', modifiers: ['declaration', ...toTokenModifiers(modifiers)] })
 
         const optional = source.read('?');
 
@@ -92,22 +101,22 @@ export class ClassPropertyPlugin<TNative = string> implements ParserWalkerPlugin
             loc: { start, end: source.getPosition() },
         };
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         if (source.read(':'))
         {
-            source.skipWhitespaceAndComments();
+            source.skipWhitespaceAndComments(context.tokens);
             const typeResult = parser.parseType(source, context);
             if (!typeResult.success || !typeResult.output)
                 return typeResult;
             property.type = typeResult.output;
         }
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         if (source.read('='))
         {
-            source.skipWhitespaceAndComments();
+            source.skipWhitespaceAndComments(context.tokens);
             const initializerResult = asExpression(parser.parseExpression(source, context), context);
             if (!initializerResult.success || !initializerResult.output)
                 return asFailure<ClassProperty<TNative>>(initializerResult);
@@ -116,7 +125,7 @@ export class ClassPropertyPlugin<TNative = string> implements ParserWalkerPlugin
         // Try to read end of statement (semicolon or newline), but don't require it
         parser.tryReadEndOfStatement(source);
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         return context.pass(property);
     }

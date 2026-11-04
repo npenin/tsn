@@ -5,9 +5,9 @@ import { ConstantExpression, TaggedTemplateExpression } from '../parser/expressi
 import { IdentifierPlugin } from '../parser/plugins/identifier-plugin.js';
 import { MemberPlugin } from '../parser/plugins/member-plugin.js';
 import { BacktickStringPlugin } from '../parser/plugins/string-plugin.js';
-import { Parser, StringCursor } from '../parser/parser.js';
+import { ParseContext, Parser, StringCursor } from '../parser/parser.js';
 import { DefaultPipelineContext } from '../pipeline/context.js';
-import type { ParseContext } from '../pipeline/types.js';
+
 
 function createParser(): Parser
 {

@@ -3,7 +3,7 @@
 
 import type { Type, PropertyDescriptor } from "../compiler/semantic/plugins/type-inference/_types.js";
 
-export type LLVMIRStructType = { kind: 'struct', name: string, fields: LLVMIRType[] };
+export type LLVMIRStructType = { kind: 'struct', name: string, fields: Map<string, LLVMIRType> };
 export type LLVMIRTypeType = { kind: 'type', fields: LLVMIRType[] };
 export type LLVMIRArrayType = { kind: 'array', elementType: LLVMIRType, count: number };
 export type LLVMIRPointerType = { kind: 'ptr', to: LLVMIRType };
@@ -546,10 +546,10 @@ export function llvmToType(type: LLVMIRType): Type<LLVMIRType>
                     kind: 'object',
                     callSignatures: [],
                     indexSignature: undefined,
-                    properties: new Map(type.fields.map((f, i) => ['field' + i, {
+                    properties: new Map(type.fields.entries().map(([name, type]) => [name, {
                         optional: false,
                         readonly: false,
-                        type: llvmToType(f)
+                        type: llvmToType(type)
                     }]))
                 },
                 constructors: [],
@@ -622,6 +622,8 @@ export function typeToLLVM(type: Type<LLVMIRType>): LLVMIRType
 
         case "object":
             return i64Type;
+        case "class":
+            return i64Type;
         case "function":
             return {
                 kind: 'function',
@@ -653,15 +655,15 @@ export function typeToLLVM(type: Type<LLVMIRType>): LLVMIRType
                 }
             else
                 return type.parent.native;
-        case "class":
         case "typeParam":
         case "generic":
         case "union":
         case "intersection":
         case "tuple":
-        case "enum":
         case "typeRef":
         case 'conditional':
             throw new Error('Not implemented');
+        case "enum":
+            return { kind: 'opaque' };
     }
 }

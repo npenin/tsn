@@ -1,19 +1,15 @@
-import { typeToLLVM, type LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.js';
-import type { Program } from '../../../../parser/statements/index.js';
+import type { LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 import { augmentResults, type Located, type LocatedASTNode, type PipelineRunResult } from '../../../../index.js';
-import type { TypeInferenceContext } from '../../../semantic/plugins/type-inference.js';
 import type { TypeInferenceAnalyzer } from '../type-inference.js';
 import { extendWalker } from '../../../../pipeline/types.js';
 import type { ImportDeclaration } from '../../../plugins/statements/import-declaration.js';
-import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
 import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
-import { Compiler } from '../../../compiler.js';
-import fs from 'node:fs';
-import path from 'node:path';
+import { getStandardLibrary, isStandardLibrary } from '../stdlib-handler.js';
 import type { CompiledModuleInfo, ImportResolverContext } from '../../../semantic/plugins/resolve-import/root.js';
-import { ImportResolverAnalyzer, registerCompiledModule, resolveImportPath } from '../../../semantic/plugins/resolve-import/root.js';
+import { ImportResolverAnalyzer, resolveImportPath } from '../../../semantic/plugins/resolve-import/root.js';
 import { asFailure } from '../../../../parser/parser.js';
+import { lowerSemanticType } from './inferred-type.js';
 
 export class TypeInferenceImportStatementPlugin
     extends extendWalker<'llvmInferType', LLVMTypeInferenceContext, LocatedASTNode, Located & ImportDeclaration, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, TypeInferenceAnalyzer>('llvmInferType', function (expression: LocatedASTNode): expression is Located & ImportDeclaration
@@ -27,6 +23,37 @@ export class TypeInferenceImportStatementPlugin
             walker: TypeInferenceAnalyzer
         ): PipelineRunResult<LocatedASTNode>
         {
+            if (isStandardLibrary(expression.from))
+            {
+                const library = getStandardLibrary(expression.from);
+                for (const specifier of expression.imports)
+                {
+                    const definition = library[specifier.name];
+                    if (!definition)
+                    {
+                        if (!specifier.typeOnly)
+                            context.reportUnrecoverableError(`Module ${expression.from} does not export ${specifier.name}`, expression.loc);
+                        continue;
+                    }
+
+                    context.registerVariable({
+                        name: specifier.alias ?? specifier.name,
+                        exported: false,
+                        mutable: false,
+                        isExternal: true,
+                        type: {
+                            kind: 'native',
+                            native: {
+                                kind: 'function',
+                                returnType: definition.returnType,
+                                parameters: definition.parameters
+                            }
+                        },
+                    });
+                }
+                return context;
+            }
+
             const resolveImportContext = context.executedPhases.resolveImport as ImportResolverContext<LLVMIRType> | undefined;
             const moduleInfo = this.ensureModuleInfo(expression, context, resolveImportContext);
 
@@ -39,15 +66,24 @@ export class TypeInferenceImportStatementPlugin
             {
                 const exportType = moduleInfo.output!.exports[x.name];
                 if (exportType === undefined)
-                    context.reportUnrecoverableError(`Module ${expression.from} does not export ${x.name}`, expression.loc);
+                {
+                    if (!x.typeOnly)
+                        context.reportUnrecoverableError(`Module ${expression.from} does not export ${x.name}`, expression.loc);
+                }
                 else
                 {
+                    const llvmType = lowerSemanticType(exportType, context);
+                    if (!llvmType)
+                    {
+                        context.reportRecoverableError(`Cannot lower imported type '${x.name}' to LLVM`, expression.loc);
+                        continue;
+                    }
                     context.registerVariable({
                         name: x.alias ?? x.name,
                         exported: false,
                         mutable: false,
                         isExternal: true,
-                        type: { kind: 'native', native: typeToLLVM(exportType) },
+                        type: llvmType,
                     });
                 }
             }

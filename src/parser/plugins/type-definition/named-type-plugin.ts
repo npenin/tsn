@@ -11,11 +11,11 @@
 import { VoidToken } from "../../../compiler/plugins/ecmascript/void-operator.js";
 import { constToken } from "../../../compiler/plugins/statements/variable-declaration.js";
 import { BuiltInTypes, TypedArrayClassType, type Type } from "../../../compiler/semantic/plugins/type-inference/_types.js";
-import type { ParseContext } from "../../../pipeline/types.js";
+
 import type { Located } from "../../../shared/extensions.js";
 import type { ParserPlugin } from "../../../shared/parser-plugin.js";
 import type { ExpressionLite } from "../../expressions/expression.js";
-import type { Parser, StringCursor } from "../../parser.js";
+import type { ParseContext, Parser, StringCursor } from "../../parser.js";
 import { type TypeExpression } from "../../types.js";
 
 export class TypeDefinitionNamePlugin<NativeKind extends string> implements ParserPlugin<Located & Type<NativeKind>, NativeKind>
@@ -23,7 +23,7 @@ export class TypeDefinitionNamePlugin<NativeKind extends string> implements Pars
 
     can_parse(source: StringCursor, context: ParseContext, parser: Parser<NativeKind>, previous?: ExpressionLite): boolean
     {
-        return context.currentMode === 'type-definition' && (parser.canParseNonKeyword(source) || VoidToken.can_parse(source) || constToken.can_parse(source));
+        return context.currentMode === 'type-definition' && (parser.canParseNonKeyword(source, context.tokens) || VoidToken.can_parse(source) || constToken.can_parse(source));
     }
 
     parse(source: StringCursor, context: ParseContext, parser: Parser<NativeKind>, previous?: ExpressionLite)
@@ -34,11 +34,20 @@ export class TypeDefinitionNamePlugin<NativeKind extends string> implements Pars
 
         if (typeId in BuiltInTypes)
         {
+            if (typeId === VoidToken.value || typeId === constToken.value)
+                context.tokens.push({ start: source.offset - typeId.length, end: source.offset, type: 'keyword' });
+            else
+                context.tokens.push({ start: source.offset - typeId.length, end: source.offset, type: 'constant', modifiers: ['readonly'] });
             return context.pass(BuiltInTypes[typeId as keyof typeof BuiltInTypes]);
         }
+        if (typeId === VoidToken.value || typeId === constToken.value)
+            context.tokens.push({ start: source.offset - typeId.length, end: source.offset, type: 'keyword' });
+        else
+            context.tokens.push({ start: source.offset - typeId.length, end: source.offset, type: 'type' });
+
 
         // Handle user-defined struct types
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         return context.pass({ kind: 'typeRef', name: typeId, typeArgs: [] });
     }

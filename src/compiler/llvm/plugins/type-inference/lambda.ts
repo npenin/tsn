@@ -4,11 +4,12 @@ import type { LambdaExpression } from '../../../../parser/expressions/lambda-exp
 
 import type { TypeInferenceContext } from '../../../semantic/plugins/type-inference.js';
 import type { TypeInferenceAnalyzer } from '../type-inference.js';
-import { i32Type, type LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import type { LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import { extendWalker } from '../../../../pipeline/types.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
 import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
+import { getInferredLLVMType } from './inferred-type.js';
 
 export class TypeInferenceLambdaExpressionWalkerPlugin
 
@@ -29,8 +30,9 @@ export class TypeInferenceLambdaExpressionWalkerPlugin
                 augmentResults(context, walker.llvmInferType(expression.body as ExpressionLite as LocatedASTNode, context, walker));
             }
 
-            const inferredType = context.getType(expression)
-                ?? { kind: 'native', native: i32Type };
+            const inferredType = getInferredLLVMType(context, expression);
+            if (!inferredType)
+                return context.reportRecoverableError('Could not infer type for lambda expression', expression.loc);
             context.setType(expression, inferredType);
             return context;
         }

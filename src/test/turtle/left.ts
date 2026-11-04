@@ -7,14 +7,14 @@
 
 
 import type { ExpressionLite } from '../../parser/expressions/expression.js';
-import { asExpression, asFailure, Parser, StringCursor } from '../../parser/parser.js';
+import { asExpression, asFailure, ParseContext, Parser, StringCursor } from '../../parser/parser.js';
 import { f32Type, isValue, voidType, type LLVMIRType } from '../../llvm-adapter/llvm-ir-ast.js';
 import { Token } from '../../parser/helpers/token.js';
 import type { StatementPlugin } from '../../shared/statement-plugin.js';
 import type { Statement } from '../../parser/statements/index.js';
 import type { LLVMCodeGenContext } from '../../compiler/llvm/codeGenContext.js';
 import type { LLVMEmitPlugin, LLVMOutput } from '../../compiler/llvm/index.js';
-import type { ParseContext, PipelineContext, PipelineRunResult } from '../../pipeline/types.js';
+import type { PipelineContext, PipelineRunResult } from '../../pipeline/types.js';
 import type { Located, LocatedASTNode } from '../../shared/extensions.js';
 import { augmentResults } from '../../pipeline/runner.js';
 
@@ -44,13 +44,13 @@ export class LeftCommandPlugin implements StatementPlugin<Located & LeftStatemen
         const start = source.getPosition();
         token.parse(source);
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         const angle = asExpression(parser.parseExpression(source, context), context);
         if (!angle.success || !angle.output)
             return asFailure(angle);
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
         if (!parser.tryReadEndOfStatement(source, context))
             return context;
 

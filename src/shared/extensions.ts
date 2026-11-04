@@ -74,5 +74,5 @@ export type CompilerExtension<TType = string> =
 
 export interface OptionPlugin<TType>
 {
-    initializeOptions(option: CompilationOptions<TType>): void;
+    initializeOptions(option: Omit<CompilationOptions<TType>, 'source'>): void;
 }

@@ -5,8 +5,8 @@
  */
 
 
-import { asExpression, asFailure, asStatement, type Parser, type StringCursor } from '../../../parser/parser.js';
-import type { NoPhaseSupport, ParseContext, PipelineContext, PipelineRunResult } from '../../../pipeline/types.js';
+import { asExpression, asFailure, asStatement, ParseContext, type Parser, type StringCursor } from '../../../parser/parser.js';
+import type { NoPhaseSupport, PipelineContext, PipelineRunResult } from '../../../pipeline/types.js';
 import { Token } from '../../../parser/helpers/token.js';
 import type { BlockStatement, Statement, SwitchCase, SwitchStatement } from '../../../parser/statements/index.js';
 import type { ExpressionLite } from '../../../parser/expressions/expression.js';
@@ -54,48 +54,48 @@ export class SwitchStatementPlugin implements ParserWalkerPlugin<Located & Switc
 
     parse(source: StringCursor, context: ParseContext, parser: Parser, previous?: ExpressionLite)
     {
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         const start = source.getPosition();
         switchToken.parse(source);
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         // Expression
         const hasParens = source.read('(');
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         const expression = asExpression(parser.parseExpression(source, context, 1), context);
         if (!expression.success || !expression.output)
             return expression;
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
         if (hasParens && !source.read(')'))
             return context.reportRecoverableError(`Expected ')'`, source.getPosition());
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
         if (!source.read('{'))
             return context.reportRecoverableError(`Expected '{'`, source.getPosition());
 
         const cases: (MaybeLocated & SwitchCase)[] = [];
         let defaultCase: Statement[] | undefined;
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
         while (!source.read('}'))
         {
             if (source.eof)
                 return context.reportRecoverableError('Unexpected end of file in switch', source.getPosition());
 
-            source.skipWhitespaceAndComments();
+            source.skipWhitespaceAndComments(context.tokens);
             const caseStart = source.getPosition();
             if (defaultToken.parse(source))
             {
-                source.skipWhitespaceAndComments();
+                source.skipWhitespaceAndComments(context.tokens);
                 // Support both '=>' and ':'
                 if (!source.read('=>') && !source.read(':'))
                     return context.reportRecoverableError(`Expected '=>' or ':' after default`, source.getPosition());
 
-                source.skipWhitespaceAndComments();
+                source.skipWhitespaceAndComments(context.tokens);
                 const body: Statement[] = [];
                 do
                 {
@@ -105,26 +105,26 @@ export class SwitchStatementPlugin implements ParserWalkerPlugin<Located & Switc
                     if (!stmt.success)
                         break;
                     body.push(stmt.output!);
-                    source.skipWhitespaceAndComments();
+                    source.skipWhitespaceAndComments(context.tokens);
                 }
                 while (true);
                 defaultCase = body;
             }
             else if (caseToken.parse(source))
             {
-                source.skipWhitespaceAndComments();
+                source.skipWhitespaceAndComments(context.tokens);
                 const pattern = asExpression(parser.parseExpression(source, context), context);
                 if (!pattern.success || !pattern.output)
                     return pattern;
 
-                source.skipWhitespaceAndComments();
+                source.skipWhitespaceAndComments(context.tokens);
                 // Support both '=>' and ':'
                 if (!source.read('=>') && !source.read(':'))
                 {
                     return context.reportRecoverableError(`Expected '=>' or ':' after case pattern`, source.getPosition());
                 }
 
-                source.skipWhitespaceAndComments();
+                source.skipWhitespaceAndComments(context.tokens);
                 const body: Statement[] = [];
                 do
                 {
@@ -134,7 +134,7 @@ export class SwitchStatementPlugin implements ParserWalkerPlugin<Located & Switc
                     if (!stmt.success)
                         break;
                     body.push(stmt.output!);
-                    source.skipWhitespaceAndComments();
+                    source.skipWhitespaceAndComments(context.tokens);
                 }
                 while (true);
                 cases.push({
@@ -147,13 +147,13 @@ export class SwitchStatementPlugin implements ParserWalkerPlugin<Located & Switc
                 return context.reportRecoverableError(`Expected 'case' or 'default' in switch`, source.getPosition());
             }
 
-            source.skipWhitespaceAndComments();
+            source.skipWhitespaceAndComments(context.tokens);
             // Optional comma between cases
             // source.read(',');
             // source.skipWhitespace();
         }
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         // if (!source.read('}'))
         // return context.reportRecoverableError('Expected } to complete the switch statement');

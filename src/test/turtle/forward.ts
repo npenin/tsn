@@ -7,14 +7,14 @@
 
 
 import type { ExpressionLite } from '../../parser/expressions/expression.js';
-import { asExpression, asFailure, Parser, StringCursor } from '../../parser/parser.js';
+import { asExpression, asFailure, ParseContext, Parser, StringCursor } from '../../parser/parser.js';
 import { isValue, voidType, type LLVMIRType } from '../../llvm-adapter/llvm-ir-ast.js';
 import { Token } from '../../parser/helpers/token.js';
 import type { StatementPlugin } from '../../shared/statement-plugin.js';
 import type { Statement } from '../../parser/statements/index.js';
 import type { LLVMCodeGenContext } from '../../compiler/llvm/codeGenContext.js';
 import type { LLVMOutput } from '../../compiler/llvm/index.js';
-import type { ParseContext, PipelineRunResult } from '../../pipeline/types.js';
+import type { PipelineRunResult } from '../../pipeline/types.js';
 import type { Located, LocatedASTNode } from '../../shared/extensions.js';
 import { augmentResults } from '../../pipeline/runner.js';
 
@@ -44,13 +44,13 @@ export class ForwardCommandPlugin implements StatementPlugin<Located & ForwardSt
         const start = source.getPosition();
         token.parse(source);
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         const distance = asExpression(parser.parseExpression(source, context), context);
         if (!distance.success || !distance.output)
             return asFailure(distance);
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
         if (!parser.tryReadEndOfStatement(source, context))
             return context;
 

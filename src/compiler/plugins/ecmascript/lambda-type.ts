@@ -4,25 +4,20 @@
  */
 
 
-import { asExpression, asFailure, asStatement, type Parser, type StringCursor } from '../../../parser/parser.js';
-import type { ParseContext, PipelineRunResult } from '../../../pipeline/types.js';
+import { asFailure, ParseContext, type Parser, type StringCursor } from '../../../parser/parser.js';
+import type { PipelineRunResult } from '../../../pipeline/types.js';
 import { Token } from '../../../parser/helpers/token.js';
 import type { ExpressionLite } from '../../../parser/expressions/expression.js';
-import type { StatementParserPlugin } from '../../../shared/statement-plugin.js';
-import type { BlockStatement, ExpressionStatement, FunctionDeclaration, FunctionSignature, IfStatement, ParameterDeclaration } from '../../../parser/statements/index.js';
-import type { SourcePosition, SourceSpan, TypeExpression } from '../../../parser/types.js';
+import type { FunctionDeclaration, FunctionSignature, ParameterDeclaration } from '../../../parser/statements/index.js';
 import type { Located } from '../../../shared/extensions.js';
-import type { BinaryExpression } from '../../../parser/expressions/binary-expression.js';
-import { ExpressionType, ParameterExpression } from '../../../parser/expressions/index.js';
-import { BuiltInTypes, type Type } from '../../semantic/plugins/type-inference/_types.js';
-import type { AssignmentExpression } from '../../../parser/expressions/assignment-expression.js';
 import { FunctionDeclarationPlugin } from '../statements/function-declaration.js';
 import { augmentResults } from '../../../pipeline/index.js';
-import { CachedParserPlugin, type ParserPlugin } from '../../../shared/parser-plugin.js';
+import { CachedParserPlugin } from '../../../shared/parser-plugin.js';
+import type { TokenType } from '../../../language-service.js';
 
 const lambdaToken = new Token('=>');
 
-export class LambdaTypePlugin<TNative> extends CachedParserPlugin<Located & { isAsync: boolean, parameters: PipelineRunResult<ParameterDeclaration<TNative>[]> }, FunctionDeclaration<TNative>, TNative>
+export class LambdaTypePlugin<TNative> extends CachedParserPlugin<Located & { isAsync: boolean, parameters: PipelineRunResult<ParameterDeclaration<TNative>[]>, tokens: ParseContext['tokens'] }, FunctionDeclaration<TNative>, TNative>
 {
 
     can_parse(source: StringCursor, context: ParseContext, parser: Parser<TNative>, previous?: ExpressionLite): boolean
@@ -47,17 +42,17 @@ export class LambdaTypePlugin<TNative> extends CachedParserPlugin<Located & { is
 
         const isAsync = view.read('async');
 
-        view.skipWhitespaceAndComments();
+        view.skipWhitespaceAndComments(context.tokens);
 
         const params = FunctionDeclarationPlugin.parseParams(view, clonedContext, parser, true);
         if (!params.success)
             return false;
 
-        view.skipWhitespaceAndComments();
+        view.skipWhitespaceAndComments(context.tokens);
 
         if (lambdaToken.can_parse(view))
         {
-            this.addToCache(context.sourceFileName, source.offset, context.currentMode, { loc: { start: source.getPosition(), end: view.getPosition() }, parameters: params, isAsync });
+            this.addToCache(context.sourceFileName, source.offset, context.currentMode, { loc: { start: source.getPosition(), end: view.getPosition() }, parameters: params, isAsync, tokens: clonedContext.tokens });
             return true;
         }
 
@@ -77,13 +72,14 @@ export class LambdaTypePlugin<TNative> extends CachedParserPlugin<Located & { is
             parametersResult = match.parameters;
             isAsync = match.isAsync;
             source.offset = match.loc.end.offset;
+            context.tokens.push(...match.tokens);
         }
         else
         {
             console.warn('not using cached parsed parameters');
             debugger;
             isAsync = source.read('async');
-            source.skipWhitespaceAndComments();
+            source.skipWhitespaceAndComments(context.tokens);
             parametersResult = FunctionDeclarationPlugin.parseParams(source, context, parser);
 
         }
@@ -96,18 +92,18 @@ export class LambdaTypePlugin<TNative> extends CachedParserPlugin<Located & { is
         const parameters: ParameterDeclaration<TNative>[] = parametersResult.output!;
 
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         if (!lambdaToken.parse(source))
             return context.reportUnrecoverableError(`${lambdaToken.value} was expected but found ${source.char}`);
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         const returnTypeResult = parser.parseType(source, context);
         if (!returnTypeResult.success || !returnTypeResult.output)
             return asFailure<FunctionDeclaration<TNative>>(returnTypeResult);
         const returnType = returnTypeResult.output;
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         const statement: Located & FunctionSignature<TNative> = {
             type: 'function-declaration',

@@ -4,8 +4,7 @@
  */
 
 
-import { asExpression, asFailure, asStatement, type Parser, type StringCursor } from '../../../parser/parser.js';
-import type { ParseContext } from '../../../pipeline/types.js';
+import { asExpression, asFailure, asStatement, ParseContext, type Parser, type StringCursor } from '../../../parser/parser.js';
 import { Token } from '../../../parser/helpers/token.js';
 import type { IfStatement, Statement } from '../../../parser/statements/index.js';
 import type { ExpressionLite } from '../../../parser/expressions/expression.js';
@@ -49,41 +48,42 @@ export class IfStatementPlugin implements ParserWalkerPlugin<Located & IfStateme
 
     parse(source: StringCursor, context: ParseContext, parser: Parser, previous?: ExpressionLite)
     {
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
         const start = source.getPosition();
 
         ifToken.parse(source);
+        context.tokens.push({ start: start.offset, end: source.offset, type: 'keyword' })
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         // Condition (optional parens)
         const hasParens = source.read('(');
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         const condition = asExpression(parser.parseExpression(source, context), context);
         if (!condition.success || !condition.output)
             return asFailure(condition);
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
         if (hasParens && !source.read(')'))
         {
             return context.reportRecoverableError(`Expected ')' but got '${source.char}'`, source.getPosition());
         }
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         // Then branch
         const thenBranch = asStatement(parser.parseStatement(source, context, 1), context);
         if (!thenBranch.success || !thenBranch.output)
             return asFailure(thenBranch);
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         // Optional else
         let elseBranch;
         if (source.read('else'))
         {
-            source.skipWhitespaceAndComments();
+            source.skipWhitespaceAndComments(context.tokens);
             elseBranch = asStatement(parser.parseStatement(source, context, 1), context);
             if (!elseBranch.success || !elseBranch.output)
                 return asFailure(elseBranch);

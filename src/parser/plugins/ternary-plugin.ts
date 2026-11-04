@@ -4,13 +4,12 @@
  * This is a postfix plugin that matches `?` after an expression.
  */
 
-import { asFailure, type Parser, type StringCursor } from '../parser.js';
+import { asFailure, ParseContext, type Parser, type StringCursor } from '../parser.js';
 import type { ExpressionLite } from '../expressions/expression.js';
 import { TernaryExpression } from '../expressions/ternary-expression.js';
 import { TernaryOperator } from '../expressions/ternary-operator.js';
 import type { PostfixPlugin } from '../../shared/parser-plugin.js';
 import { describeParsedNode } from '../../shared/parser-plugin.js';
-import type { ParseContext } from '../../pipeline/types.js';
 import type { Located } from '../../shared/extensions.js';
 import { augmentResults } from '../../pipeline/index.js';
 import { anyType, booleanType, unknownType, type Operator, type TernaryOperator as TernaryOperatorDeclaration } from '../../compiler/semantic/plugins/type-inference/_types.js';
@@ -21,6 +20,7 @@ import { restDelimiters } from './rest-parameters.js';
 
 export const ternaryConditionOperator: Operator<any> = {
     operator: '?,:',
+    tokenType: ['operator', 'operator'],
     associativity: 'left',
     type: 'delimited',
     kind: 'function',
@@ -41,7 +41,7 @@ export const ternaryConditionOperator: Operator<any> = {
         type: anyType,
         optional: false,
     }],
-    combine(previous, trueExpr, falseExpr)
+    parse(_context, previous, trueExpr, falseExpr)
     {
         return Object.assign(new TernaryExpression<Located & (ExpressionLite)>(
             previous as any,
@@ -73,7 +73,7 @@ export class TernaryPlugin<TType = string> implements PostfixPlugin<TernaryExpre
             return false;
 
         const view = source.freeze();
-        view.skipWhitespaceAndComments();
+        view.skipWhitespaceAndComments(context.tokens);
         const allMatches = this.operators?.can_parse<TernaryOperatorDeclaration<TType, ExpressionLite>>(view, context.currentMode);
         const eligible = allMatches?.filter(group =>
             group.operators.some(operator => operator.type === 'ternary')
@@ -94,7 +94,7 @@ export class TernaryPlugin<TType = string> implements PostfixPlugin<TernaryExpre
         if (!this.cachedOperators || this.cachedOperators.offset !== source.offset)
             return context.reportUnrecoverableError('Cannot proceed without a cached ternary operator match', source.getPosition());
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
         const start = source.getPosition();
         let matchingOperator: MatchingOperator<TType, TernaryOperatorDeclaration<TType, ExpressionLite>> | undefined;
         for (const candidate of this.cachedOperators.result ?? [])
@@ -113,7 +113,7 @@ export class TernaryPlugin<TType = string> implements PostfixPlugin<TernaryExpre
         if (!delimiters)
             return context.reportUnrecoverableError(`Invalid ternary operator`, source.getPosition());
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         // Parse the true branch expression with higher binding power to avoid consuming the `:` 
         // We use precedence 0 to ensure we stop at `:`
@@ -125,18 +125,18 @@ export class TernaryPlugin<TType = string> implements PostfixPlugin<TernaryExpre
         }
         trueExpressions.push(trueExpr.output);
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         while (!delimiters.ends[0]!.can_parse(source))
         {
-            source.skipWhitespaceAndComments();
+            source.skipWhitespaceAndComments(context.tokens);
 
             const rest = parser.parseExpression(source, context, 1);
             if (!rest.success || !rest.output)
                 throw new Error(`Expected expression after ',' in true branch`);
 
             trueExpressions.push(rest.output);
-            source.skipWhitespaceAndComments();
+            source.skipWhitespaceAndComments(context.tokens);
             if (!commaToken.parse(source))
                 throw new Error(`Expected ',' after expression in true branch`);
         }
@@ -147,7 +147,7 @@ export class TernaryPlugin<TType = string> implements PostfixPlugin<TernaryExpre
             throw new Error(`Expected ':' after true branch of ternary`);
         }
 
-        source.skipWhitespaceAndComments();
+        source.skipWhitespaceAndComments(context.tokens);
 
         // Parse the false branch expression with low binding power for right-associativity
         const falseExpressions: ExpressionLite[] = [];
@@ -159,21 +159,21 @@ export class TernaryPlugin<TType = string> implements PostfixPlugin<TernaryExpre
         falseExpressions.push(falseExpr.output);
 
         const operands = [previous, trueExpressions, falseExpressions];
-        if (operator?.combine && operator.parameters.at(-1)?.rest)
+        if (operator?.parse && operator.parameters.at(-1)?.rest)
         {
             while (!delimiters.ends[0]!.can_parse(source) && commaToken.parse(source))
             {
-                source.skipWhitespaceAndComments();
+                source.skipWhitespaceAndComments(context.tokens);
 
                 const rest = parser.parseExpression(source, context, 1);
                 if (!rest.success || !rest.output)
                     throw new Error(`Expected expression after ','`);
 
                 falseExpressions.push(rest.output);
-                source.skipWhitespaceAndComments();
+                source.skipWhitespaceAndComments(context.tokens);
             }
 
-            return context.pass(operator.combine(...operands as any));
+            return context.pass(operator.parse(context, ...operands as any));
         }
 
         // Create the ternary expression
@@ -188,8 +188,8 @@ export class TernaryPlugin<TType = string> implements PostfixPlugin<TernaryExpre
     describeMatch(source: StringCursor, context: ParseContext, parser: Parser<TType>, previous?: Located & (ExpressionLite), minPrecedence?: number): string
     {
         const view = source.freeze();
-        view.skipWhitespaceAndComments();
-        const matches = this.operators?.can_parse<TernaryOperatorDeclaration<TType, ExpressionLite>>(view, context.currentMode) ?? [];
+        view.skipWhitespaceAndComments(context.tokens);
+        const matches = this.operators?.can_parse<TernaryOperatorDeclaration<TType, ExpressionLite>>(view, context.currentMode!) ?? [];
         if (!matches.length)
             return `no ternary operator matches '${source.char}' in mode '${context.currentMode}' at offset ${source.offset}`;
         const claims = matches.map(match =>

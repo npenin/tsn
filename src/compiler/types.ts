@@ -36,9 +36,12 @@ export enum CompilationTarget
     LLVM_IR = 'llvm-ir',
 }
 
+export type NativeRuntime = 'libc' | 'musl';
+
 export interface CompilationOptions<TNative>
 {
     target: CompilationTarget | null;
+    runtime?: NativeRuntime;
     optimize?: boolean;
     debug: boolean;
     outputPath?: string | undefined;

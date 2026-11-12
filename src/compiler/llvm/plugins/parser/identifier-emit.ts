@@ -5,7 +5,7 @@ import { ParameterExpression } from '../../../../parser/expressions/parameter-ex
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 import type { Statement } from '../../../../parser/statements/index.js';
 import { type LLVMVariable } from '../../codeGenerator.js';
-import { i32Type, type LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { i1Type, i32Type, type LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { Located, LocatedASTNode, MaybeLocated, PhaseSupport, PipelineContext } from '../../../../index.js';
 import type { TypeInference, TypeInferenceContext } from '../../../semantic/plugins/type-inference.js';
 import type { NativeType, Type } from '../../../semantic/plugins/type-inference/_types.js';
@@ -38,6 +38,9 @@ export class IdentifierEmitPlugin implements ILLVMEmitPlugin<Located & Parameter
             return context.reportRecoverableError('Expression is not a parameter expression');
         }
 
+        if (expression.name === 'true' || expression.name === 'false')
+            return context.pass(i1Type);
+
         const variable = context.lookupVariable<LLVMVariable>(expression.name);
         if (variable)
         {
@@ -55,24 +58,30 @@ export class IdentifierEmitPlugin implements ILLVMEmitPlugin<Located & Parameter
             return context.reportRecoverableError('Expression is not a parameter expression');
         }
 
+        if (expression.name === 'true' || expression.name === 'false')
+        {
+            return context.pass({ kind: 'const-bool', value: expression.name === 'true', type: i1Type });
+        }
+        if (expression.name === 'undefined')
+            return context.pass({ kind: 'const-int', value: -1, type: i32Type });
+
         const variable = context.lookupVariable<LLVMVariable>(expression.name);
         if (variable)
         {
-            // context.setType(expression, variable.type);
-            let ssa = variable.ssa;
-            if (!ssa)
+            const type = variable.type.kind === 'native' ? variable.type.native : { kind: 'opaque' as const };
+            if (!variable.isParameter && !variable.isExternal)
             {
-                ssa = context.nextSSA();
-                context.setVariableSSA(expression.name, ssa);
+                const result = context.nextSSA();
                 context.currentBlock!.instructions.push({
                     kind: 'load',
-                    result: ssa,
-                    type: variable.type.kind === 'native' ? variable.type.native : { kind: 'opaque' },
-                    ptr: { kind: 'var', name: expression.name, type: { kind: 'ptr', to: (variable.type as NativeType<LLVMIRType>).native ?? i32Type } }
+                    result,
+                    type,
+                    ptr: { kind: 'ssa', name: variable.ssa, type: { kind: 'ptr', to: type } },
                 });
+                return context.pass({ kind: 'ssa', name: result, type });
             }
 
-            return context.pass({ kind: 'ssa', name: ssa, type: variable.type.kind === 'native' ? variable.type.native : { kind: 'opaque' } });
+            return context.pass({ kind: 'ssa', name: variable.ssa, type });
         }
         return context.pass({ kind: 'var', name: expression.name.toString(), type: i32Type });
     }

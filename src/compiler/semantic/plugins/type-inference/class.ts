@@ -9,7 +9,7 @@ import type { ClassAccessor, ClassDeclaration, ClassMethod, ClassProperty, State
 import { extendWalker, type PipelineRunResult } from '../../../../pipeline/types.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
-import { undefinedType, type ClassType, type Type } from './_types.js';
+import { numberType, undefinedType, type ClassType, type Type } from './_types.js';
 import { isAssignableTo } from './_type-match.js';
 
 export class TypeInferenceClassDeclarationPlugin
@@ -45,6 +45,16 @@ export class TypeInferenceClassDeclarationPlugin
                 },
                 superClass: undefined,
                 typeParams: []
+            }
+
+            //TODO: implement indexer syntax
+            if (classDecl.name === 'Uint8Array' && self.instanceType.kind === 'object')
+            {
+                console.warn('Global indexers are not implemented. For now, only Uint8Array supports it');
+                self.instanceType.indexSignature = {
+                    keyType: numberType,
+                    valueType: { kind: 'native', native: { kind: 'u8' } },
+                };
             }
 
             context.registerVariable({

@@ -9,6 +9,7 @@ import { augmentResults } from '../../../../pipeline/runner.js';
 import type { Operator, Type } from './_types.js';
 import { narrowKeyOf } from '../../../plugins/serialize/index.js';
 import { applyFacts, factsOf, wrapNarrow, widen, type NarrowingFact } from './_narrowing.js';
+import { insertImplicitCast } from './_implicit-casts.js';
 
 export class TypeInferenceBinaryExpressionWalkerPlugin
     extends extendWalker<'inferType', TypeInferenceContext<any>, LocatedASTNode, Located & BinaryExpression<Located & ExpressionLite>, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, TypeInferenceAnalyzer<any>>
@@ -77,6 +78,18 @@ export class TypeInferenceBinaryExpressionWalkerPlugin
                 let inferredType = context.findOverload!(expression, operators, expression.left, expression.right) as Operator<any, ExpressionLite>;
 
                 inferredType = context.resolveGeneric!(inferredType, expression.left, expression.right);
+                expression.left = insertImplicitCast(
+                    expression.left,
+                    context.getType(expression.left),
+                    inferredType.parameters[0]?.type,
+                    context,
+                ) as typeof expression.left;
+                expression.right = insertImplicitCast(
+                    expression.right,
+                    context.getType(expression.right),
+                    inferredType.parameters[1]?.type,
+                    context,
+                ) as typeof expression.right;
 
                 let ownFacts: NarrowingFact<any>[] = [];
                 if (inferredType.narrow)

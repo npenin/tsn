@@ -396,7 +396,11 @@ export class ImportResolverAnalyzer
             augmentResults(context, this.walk(statement, context, this));
         }
 
-        const parseOptions = { ...context.options, phases: context.options.phases.slice(0, context.options.phases.indexOf(context.currentPhase) + 1) };
+        const parseOptions = {
+            ...context.options,
+            isScript: false,
+            phases: context.options.phases.slice(0, context.options.phases.indexOf(context.currentPhase) + 1),
+        };
 
         context.discoveredImports?.forEach(i =>
         {
@@ -414,7 +418,11 @@ export class ImportResolverAnalyzer
         if (!context.success)
             return context;
 
-        const postResolveImportOptions = { ...context.options, phases: context.options.phases.slice(context.options.phases.indexOf(context.currentPhase) + 1) };
+        const postResolveImportOptions = {
+            ...context.options,
+            isScript: false,
+            phases: context.options.phases.slice(context.options.phases.indexOf(context.currentPhase) + 1),
+        };
 
         const order = ImportResolverAnalyzer.topoOrder(new Map(context.discoveredImports.map(di => [di.resolvedPath, context.options.compiledModules!.get(di.resolvedPath)!.output!])));
 
@@ -473,13 +481,79 @@ export class ImportResolverAnalyzer
         return importInfo.imports.length === 0 || importInfo.imports.some(specifier => !specifier.typeOnly);
     }
 
+    /** Modules whose pipeline is currently running (guards against re-entrant resumes on import cycles). */
+    private static readonly inProgress = new Set<string>();
+
+    /**
+     * Runs the phases of `options.phases` that a cached module has not executed yet,
+     * starting from its parsed program. This is what makes the two-stage import
+     * scheme work: imports are first run up to `resolveImport`, then the
+     * remaining phases are run in dependency order.
+     */
+    private static resumeModule<TNative>(absolutePath: string, cached: PipelineRunResult<CompiledModuleInfo<TNative>>, phases: PhaseName[], options: CompilationOptions<TNative>): PipelineRunResult<CompiledModuleInfo<TNative>>
+    {
+        const context = new DefaultPipelineContext(phases[0]!, { ...cached.executedPhases });
+        ImportResolverAnalyzer.inProgress.add(absolutePath);
+        try
+        {
+            // Transitive imports were only run up to `resolveImport` (when this
+            // module resolved its own imports); bring them to the same phases
+            // first, so their exports are typed before this module uses them.
+            for (const importInfo of Object.values(cached.output!.imports))
+            {
+                if (importInfo.resolvedPath === absolutePath || !options.compiledModules!.has(importInfo.resolvedPath))
+                    continue;
+                augmentResults(cached, ImportResolverAnalyzer.importModule(importInfo.resolvedPath, options));
+            }
+            if (!cached.success)
+                return cached;
+
+            const result = new PipelineRunner({
+                ...options,
+                isScript: false,
+                phases,
+                source: absolutePath,
+                loader: options.loader,
+                compiledModules: options.compiledModules!,
+            }).run(cached.output!.program, context as any, true);
+
+            augmentResults(cached, result);
+            cached.executedPhases = context.executedPhases;
+            if (result.success)
+            {
+                const generatedOutput = result.output;
+                if (generatedOutput && typeof generatedOutput === 'object' && 'kind' in generatedOutput && generatedOutput.kind === 'module')
+                    cached.output!.ir = generatedOutput;
+                cached.output!.lastPhase = context.currentPhase;
+            }
+            return cached;
+        }
+        finally
+        {
+            ImportResolverAnalyzer.inProgress.delete(absolutePath);
+        }
+    }
+
     public static importModule<TNative>(absolutePath: string, options: CompilationOptions<TNative>): PipelineRunResult<CompiledModuleInfo<TNative>>
     {
         const compiledModules = options.compiledModules!;
 
         const cached = compiledModules!.get(absolutePath);
         if (cached)
-            return cached;
+        {
+            if (absolutePath in StandardLibraries
+                || ImportResolverAnalyzer.inProgress.has(absolutePath)
+                || !cached.success
+                || !cached.output?.program)
+                return cached;
+
+            const executed = cached.executedPhases ?? {};
+            const remaining = options.phases.filter(phase => phase !== 'parse' && !(phase in executed));
+            if (!remaining.length)
+                return cached;
+
+            return ImportResolverAnalyzer.resumeModule(absolutePath, cached, remaining, options);
+        }
 
 
         if (absolutePath in StandardLibraries)
@@ -549,10 +623,12 @@ export class ImportResolverAnalyzer
         options.compiledModules!.set(absolutePath, context);
 
         let program: PipelineRunResult<Program>;
+        ImportResolverAnalyzer.inProgress.add(absolutePath);
         try
         {
             program = new PipelineRunner({
                 ...options,
+                isScript: false,
                 phases: options.phases,
                 source: absolutePath,
                 loader: options.loader,
@@ -565,8 +641,13 @@ export class ImportResolverAnalyzer
                 return context.reportRecoverableErrorWithCode(absolutePath, 'No such module could be found named ' + absolutePath);
             throw e;
         }
+        finally
+        {
+            ImportResolverAnalyzer.inProgress.delete(absolutePath);
+        }
         // const program = compiler.compile(, absolutePath, true);
         augmentResults(mdule, program);
+        mdule.executedPhases = context.executedPhases;
         // const inferredModuleContext = program.executedPhases?.inferType as TypeInferenceContext<TNative> | undefined;
         if (program.success)
         {
@@ -581,9 +662,15 @@ export class ImportResolverAnalyzer
                 && generatedOutput.kind === 'module'
                 ? generatedOutput
                 : undefined;
+            // While the pipeline ran, the map held the run's context, and the
+            // parser/import resolver recorded exports and imports on it.
+            const moduleExports = compiledModules.get(absolutePath)?.output?.exports ?? mdule.output!.exports;
+            const moduleImports = compiledModules.get(absolutePath)?.output?.imports ?? mdule.output!.imports;
             mdule.output = {
                 ...mdule.output!,
                 program: parsedProgram as Program,
+                exports: moduleExports,
+                imports: moduleImports,
                 ir: generatedIR,
                 lastPhase: context.currentPhase
                 // exports: Object.fromEntries(
@@ -592,6 +679,7 @@ export class ImportResolverAnalyzer
             };
         }
 
+        compiledModules.set(absolutePath, mdule);
         return mdule;
     }
 

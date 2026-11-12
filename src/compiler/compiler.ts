@@ -50,6 +50,7 @@ export class Compiler<Kind, TOutput>
         // this.parser.compiler = this;
         this.options = {
             target: options.target ?? CompilationTarget.LLVM_IR,
+            runtime: options.runtime ?? 'libc',
             optimize: options.optimize ?? false,
             debug: options.debug ?? false,
             outputPath: options.outputPath,

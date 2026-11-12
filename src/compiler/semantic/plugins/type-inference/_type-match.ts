@@ -57,6 +57,62 @@ function pair<T>(a: Type<T>, b: Type<T>): string { return `${tid(a)}:${tid(b)}`;
 
 function mkSeen(): Seen { return new Set(); }
 
+function nativeTypesEqual(left: unknown, right: unknown, seen = new WeakMap<object, WeakSet<object>>()): boolean
+{
+    if (left === right)
+        return true;
+    if (typeof left !== 'object' || left === null || typeof right !== 'object' || right === null)
+        return false;
+
+    const a = left as { kind?: string;[key: string]: unknown };
+    const b = right as { kind?: string;[key: string]: unknown };
+    if (a.kind !== b.kind)
+        return false;
+
+    const paired = seen.get(left) ?? new WeakSet<object>();
+    if (paired.has(right))
+        return true;
+    paired.add(right);
+    seen.set(left, paired);
+
+    switch (a.kind)
+    {
+        case 'ptr':
+            return nativeTypesEqual(a.to, b.to, seen);
+        case 'array':
+            return a.count === b.count && nativeTypesEqual(a.elementType, b.elementType, seen);
+        case 'struct':
+            if (a.name !== b.name || !(a.fields instanceof Map) || !(b.fields instanceof Map) || a.fields.size !== b.fields.size)
+                return false;
+            return [...a.fields].every(([name, type]) =>
+                b.fields instanceof Map && b.fields.has(name) && nativeTypesEqual(type, b.fields.get(name), seen));
+        case 'function':
+            {
+                const aParameters = a.parameters;
+                const bParameters = b.parameters;
+                if (!Array.isArray(aParameters) || !Array.isArray(bParameters) || aParameters.length !== bParameters.length)
+                    return false;
+                return nativeTypesEqual(a.returnType, b.returnType, seen)
+                    && aParameters.every((parameter, index) =>
+                    {
+                        const other = bParameters[index] as { type?: unknown } | undefined;
+                        return !!other && nativeTypesEqual((parameter as { type?: unknown }).type, other.type, seen);
+                    });
+            }
+        case 'type':
+            {
+                const aFields = a.fields;
+                const bFields = b.fields;
+                return Array.isArray(aFields)
+                    && Array.isArray(bFields)
+                    && aFields.length === bFields.length
+                    && aFields.every((type, index) => nativeTypesEqual(type, bFields[index], seen));
+            }
+        default:
+            return true;
+    }
+}
+
 export enum MatchScore
 {
     Incompatible = -1,
@@ -236,7 +292,7 @@ export function typesEqual<Kind>(a: Type<Kind> | undefined, b: Type<Kind> | unde
             return a.name === (b as PrimitiveType).name;
 
         case "native":
-            return a.native === (b as NativeType<Kind>).native;
+            return nativeTypesEqual(a.native, (b as NativeType<Kind>).native);
 
         case "literal": {
             const bl = b as LiteralType<Kind>;
@@ -731,7 +787,7 @@ export function setLookupCastOperators(f: typeof lookupCastOperators)
 export function findCastOperator<Kind>(
     source: Type<Kind>,
     target: Type<Kind>,
-): FunctionType<Kind> | undefined
+): Operator<Kind, ExpressionLite> | undefined
 {
     const candidates = lookupCastOperators?.(source);
     if (!candidates?.length) return undefined;
@@ -1754,7 +1810,7 @@ export function findOverload<Kind, TFunc extends FunctionType<Kind>>(
     {
         for (let i = 0; i < args.length; i++)
         {
-            if (args[i]!.kind == 'union')
+            if (args[i]?.kind == 'union')
             {
                 const unionOverload = Array.from(new Set((args[i] as UnionType<Kind>).members.map(member =>
                 {

@@ -74,11 +74,15 @@ export class TypeInferenceNewExpressionWalkerPlugin
                     case 0:
                         context.setType(expression, { kind: 'typeRef', name: 'never[]', base: ArrayClassType, typeArgs: [neverType] })
                         break;
-                    case 1:
-                        context.setType(expression, distinctSubTypes[0]!);
-                        break;
                     default:
-                        context.setType(expression, { kind: 'union', members: distinctSubTypes });
+                        context.setType(expression, {
+                            kind: 'typeRef',
+                            name: 'Array',
+                            base: ArrayClassType,
+                            typeArgs: [distinctSubTypes.length === 1
+                                ? distinctSubTypes[0]!
+                                : { kind: 'union', members: distinctSubTypes }]
+                        });
                         break;
                 }
             }

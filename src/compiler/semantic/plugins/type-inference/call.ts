@@ -6,10 +6,11 @@ import type { TypeInferenceAnalyzer } from '../type-inference.js';
 import { extendWalker, type PipelineRunResult } from '../../../../pipeline/types.js';
 import type { ASTNode, Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
-import type { Type, TypeReference } from './_types.js';
+import type { FunctionType, Type, TypeReference } from './_types.js';
 import { TypeInferenceMemberExpressionWalkerPlugin } from './member.js';
 import type { ConstantExpression } from '../../../../parser/expressions/index.js';
 import { formatType, returnTypeOf } from './_type-match.js';
+import { insertImplicitCast } from './_implicit-casts.js';
 
 
 export class TypeInferenceCallExpressionWalkerPlugin
@@ -45,6 +46,7 @@ export class TypeInferenceCallExpressionWalkerPlugin
             }
 
             let returnType: Type<any> | undefined;
+            let callableParameters: FunctionType<any>['parameters'] | undefined;
 
             if (!expression.source)
             {
@@ -73,7 +75,10 @@ export class TypeInferenceCallExpressionWalkerPlugin
                     }
                 }
                 if (type?.kind === 'function')
+                {
                     returnType = type.returnType;
+                    callableParameters = type.parameters;
+                }
                 if (type?.kind === 'class')
                 {
                     returnType = context.findOverload!(expression, type.constructors, ...expression.arguments).returnType;
@@ -89,12 +94,30 @@ export class TypeInferenceCallExpressionWalkerPlugin
             }
             else
             {
-                const member = TypeInferenceMemberExpressionWalkerPlugin.getMember(context.getType(expression.source)!, (expression.method as ConstantExpression<string>).value, context, expression.loc);
+                const sourceType = context.getType(expression.source)!;
+                const sourceName = 'name' in expression.source && typeof expression.source.name === 'string'
+                    ? expression.source.name
+                    : undefined;
+                const className = sourceType.kind === 'class' || sourceType.kind === 'typeRef'
+                    ? sourceType.name
+                    : undefined;
+                const isStaticAccess = sourceName !== undefined
+                    && (sourceName === className || sourceName === `#${className}`);
+                const member = TypeInferenceMemberExpressionWalkerPlugin.getMember(
+                    sourceType,
+                    (expression.method as ConstantExpression<string>).value,
+                    context,
+                    expression.loc,
+                    isStaticAccess,
+                );
                 if (member)
                     context.setType(expression.method, member);
 
                 if (member?.kind === 'function')
+                {
                     returnType = member.returnType ?? returnTypeOf(member);
+                    callableParameters = member.parameters;
+                }
                 if (member?.kind === 'class')
                 {
                     returnType = context.findOverload!(expression, member.constructors, ...expression.arguments).returnType;
@@ -104,6 +127,20 @@ export class TypeInferenceCallExpressionWalkerPlugin
                     return context.reportRecoverableError(`Unable to infer return type for call expression ${formatType(member)}`, expression.loc);
 
                 context.setType(expression, returnType);
+            }
+
+            if (callableParameters)
+            {
+                for (let i = 0; i < expression.arguments.length; i++)
+                {
+                    const argument = expression.arguments[i] as ExpressionLite;
+                    expression.arguments[i] = insertImplicitCast(
+                        argument,
+                        context.getType(argument),
+                        callableParameters[i]?.type,
+                        context,
+                    ) as typeof expression.arguments[number];
+                }
             }
 
             return context;

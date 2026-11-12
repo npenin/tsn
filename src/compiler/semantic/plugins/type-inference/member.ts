@@ -45,7 +45,21 @@ export class TypeInferenceMemberExpressionWalkerPlugin
             switch (expression.member.type)
             {
                 case ExpressionType.ConstantExpression: {
-                    const expMemberType = TypeInferenceMemberExpressionWalkerPlugin.getMember(sourceType, (expression.member as ConstantExpression<string>).value, context, expression.loc);
+                    const sourceName = 'name' in expression.source && typeof expression.source.name === 'string'
+                        ? expression.source.name
+                        : undefined;
+                    const className = sourceType.kind === 'class' || sourceType.kind === 'typeRef'
+                        ? sourceType.name
+                        : undefined;
+                    const isStaticAccess = sourceName !== undefined
+                        && (sourceName === className || sourceName === `#${className}`);
+                    const expMemberType = TypeInferenceMemberExpressionWalkerPlugin.getMember(
+                        sourceType,
+                        (expression.member as ConstantExpression<string>).value,
+                        context,
+                        expression.loc,
+                        isStaticAccess,
+                    );
                     if (expMemberType)
                         context.setType(expression, expMemberType)
                     else
@@ -85,6 +99,13 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                         }
                         while (true);
                     }
+                    else if (sourceType.kind === 'native'
+                        && typeof sourceType.native === 'object'
+                        && sourceType.native !== null
+                        && 'to' in sourceType.native)
+                    {
+                        context.setType(expression, anyType);
+                    }
                     else
                         context.reportUnrecoverableError('Cannot set type', expression.loc);
                     break;
@@ -92,7 +113,13 @@ export class TypeInferenceMemberExpressionWalkerPlugin
             return context;
         })
 {
-    public static getMember(sourceType: Type<any> | undefined, member: string | number | Symbol, context: TypeInferenceContext<Type<any>>, loc: SourceSpan): Type<any> | undefined
+    public static getMember(
+        sourceType: Type<any> | undefined,
+        member: string | number | Symbol,
+        context: TypeInferenceContext<Type<any>>,
+        loc: SourceSpan,
+        isStaticAccess = false,
+    ): Type<any> | undefined
     {
         if (!sourceType)
             return undefined;
@@ -142,6 +169,13 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                     let currentType: ClassType<any> | TypeReference<any> | undefined = sourceType;
                     do
                     {
+                        if (isStaticAccess)
+                        {
+                            const staticMember = currentType.staticType.properties.get(member);
+                            if (staticMember)
+                                return staticMember.type;
+                        }
+
                         // if (currentType.instanceType.kind === 'typeRef')
                         //     throw new Error('Not Implemented')
                         const memberType = currentType.instanceType.properties.get(member);
@@ -194,7 +228,10 @@ export class TypeInferenceMemberExpressionWalkerPlugin
             }
             case 'typeRef': {
                 if (sourceType.base)
-                    return TypeInferenceMemberExpressionWalkerPlugin.getMember(context.resolveGeneric!(sourceType.base!, ...(sourceType.typeArgs ?? [])), member, context, loc);
+                {
+                    const resolvedType = context.resolveGeneric!(sourceType.base!, ...(sourceType.typeArgs ?? []));
+                    return TypeInferenceMemberExpressionWalkerPlugin.getMember(resolvedType, member, context, loc, isStaticAccess);
+                }
 
                 let classType = context.lookupVariable(sourceType.name!)?.type;
                 if (classType?.kind !== 'class')
@@ -227,7 +264,7 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                     }
                 }
 
-                return TypeInferenceMemberExpressionWalkerPlugin.getMember(classType, member, context, loc);
+                return TypeInferenceMemberExpressionWalkerPlugin.getMember(classType, member, context, loc, isStaticAccess);
             }
         }
 

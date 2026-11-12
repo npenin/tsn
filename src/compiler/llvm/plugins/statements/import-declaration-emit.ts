@@ -1,3 +1,4 @@
+import type { LLVMIRModule } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import { LLVMEmitPlugin, type CompilerResult } from '../../emit-plugin.js';
 
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
@@ -27,6 +28,7 @@ export class ImportDeclarationEmitPlugin
             const mangledName = isStandardLibrary(statement.from) ? localName : context.mangleName(spec.name, statement.from);
             if (mangledName !== localName)
                 context.registerImportMapping(localName, mangledName);
+            this.importClassLayout(spec.name, context);
             const variable = context.lookupVariable(localName);
             if (variable?.type.kind === 'function')
             {
@@ -40,5 +42,27 @@ export class ImportDeclarationEmitPlugin
             }
         }
         return context;
+    }
+
+    /**
+     * If `name` is a class whose struct was emitted by an already compiled
+     * module, copy the struct definition into this module and register its
+     * field layout, so field accesses (GEPs) on imported instances resolve.
+     */
+    private importClassLayout(name: string, context: LLVMCodeGenContext): void
+    {
+        const structName = `class.${name}`;
+        for (const mdule of context.options.compiledModules?.values() ?? [])
+        {
+            const ir = mdule.output?.ir as LLVMIRModule | undefined;
+            const struct = ir?.globals?.find(global => global.name === structName && global.type.kind === 'struct');
+            if (struct?.type.kind !== 'struct')
+                continue;
+
+            if (!context.module.globals.some(global => global.name === structName))
+                context.module.globals.push(struct);
+            context.registerClassFields(name, [...struct.type.fields].map(([fieldName, type]) => ({ name: fieldName, type })));
+            return;
+        }
     }
 }

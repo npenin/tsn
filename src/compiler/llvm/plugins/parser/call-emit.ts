@@ -1,12 +1,17 @@
 import type { CompilerResult, ILLVMEmitPlugin, LLVMEmitPlugin } from '../../emit-plugin.js';
-import type { Expression, ExpressionLite } from '../../../../parser/expressions/expression.js';
+import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 
 import { CallExpression } from '../../../../parser/expressions/call-expression.js';
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
+import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
 import type { Statement } from '../../../../parser/statements/index.js';
-import { i32Type, isValue, typeToLLVM, type LLVMIRFunction, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { i32Type, isValue, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { ASTNode, ASTNoPhaseSupport, Located, LocatedASTNode, PipelineContext, PipelineRunResult } from '../../../../index.js';
 import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
+import { Uint8ArrayClassType } from '../../../semantic/plugins/type-inference/_types.js';
+import type { TypeInferenceContext } from '../../../semantic/plugins/type-inference.js';
+import { getActiveSemanticVariableType, getSemanticType, lowerSemanticType, resolveTypeReference } from '../type-inference/inferred-type.js';
+import { emitArrayPush, emitArrayValues, isLLVMArrayType } from './array-emit.js';
 
 export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<any, any>>
 {
@@ -45,33 +50,175 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
 
     emit(expression: Located & (CallExpression<any, any>), context: LLVMCodeGenContext, walker: ILLVMEmitPlugin): CompilerResult
     {
-        if (expression.source)
+        const typeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext | undefined;
+        const sourceName = expression.source && 'name' in expression.source
+            && typeof expression.source.name === 'string'
+            ? expression.source.name
+            : undefined;
+        let sourceSemanticType = expression.source && typeContext
+            ? getSemanticType(typeContext, expression.source)
+            : undefined;
+        if (!sourceSemanticType && sourceName && typeContext)
+            sourceSemanticType = getActiveSemanticVariableType(typeContext, sourceName);
+        if (typeContext)
+            sourceSemanticType = resolveTypeReference(typeContext, sourceSemanticType);
+        const methodName = expression.method.type === 'const'
+            ? String(expression.method.value)
+            : expression.method.type === 'param'
+                ? expression.method.name
+                : undefined;
+        if (!methodName)
+            return context.reportRecoverableError(`Only constant method calls can be emitted directly, got ${expression.method.type}`);
+
+        let sourceValue: LLVMIRValue | undefined;
+        const staticClassName = sourceSemanticType?.kind === 'class'
+            && (sourceName === sourceSemanticType.name
+                || sourceName === `#${sourceSemanticType.name}`
+                || sourceSemanticType.staticType.kind === 'object'
+                    && sourceSemanticType.staticType.properties.has(methodName)
+                    && (sourceSemanticType.instanceType.kind !== 'object'
+                        || !sourceSemanticType.instanceType.properties.has(methodName)))
+            ? sourceSemanticType.name
+            : undefined;
+
+        if (expression.source && !staticClassName)
         {
             const sourceResult = walker.emit(expression.source as ASTNode as LocatedASTNode, context, walker);
-            if (!sourceResult || !sourceResult.success)
+            if (!sourceResult?.success || !sourceResult.output)
             {
                 return sourceResult || { success: false, errors: [{ message: 'Failed to emit call source' }], warnings: [] };
             }
+            if (!isValue(sourceResult.output))
+                return context.reportRecoverableError('Call source did not produce a value', expression.loc);
+            sourceValue = sourceResult.output;
         }
 
-        if (expression.method.type !== 'const')
-        {
-            return context.reportRecoverableError(`Only constant method calls can be emitted directly, got ${expression.method.type}`);
-        }
-
-        const methodName = expression.method.value;
+        let emittedMethodName = methodName;
         const argValues: LLVMIRValue[] = [];
-        const funcType = context.getType(expression.method);
+        if (staticClassName)
+            emittedMethodName = `${staticClassName}.${methodName}`;
+        if (sourceValue && expression.source)
+        {
+            const receiverType = context.getType(expression.source);
+            if (isLLVMArrayType(receiverType) && methodName === 'push')
+            {
+                for (const arg of expression.arguments)
+                {
+                    const argResult = walker.emit(arg as ASTNode as LocatedASTNode, context, walker);
+                    if (!argResult?.success || !argResult.output || !isValue(argResult.output))
+                        return argResult || context.reportRecoverableError('Array push argument did not produce a value', expression.loc);
+                    argValues.push(argResult.output);
+                }
+                return context.pass(emitArrayPush(context, sourceValue, argValues));
+            }
+            if (!staticClassName && receiverType?.kind === 'ptr' && receiverType.to.kind === 'struct')
+            {
+                const className = receiverType.to.name.replace(/^%?class\./, '');
+                emittedMethodName = `${className}.${methodName}`;
+                argValues.push(sourceValue);
+            }
+        }
+
+        const methodFunction = context.module.functions.find(func => func.name === emittedMethodName);
+        const inferredFuncType = context.getType(expression.method);
+        const hasReceiver = sourceValue !== undefined && emittedMethodName !== methodName && !staticClassName;
+        const methodHasReceiver = hasReceiver && methodFunction?.parameters[0]?.name === 'this';
+        const funcType = methodFunction && methodHasReceiver
+            ? { kind: 'function' as const, returnType: methodFunction.returnType, parameters: methodFunction.parameters }
+            : inferredFuncType?.kind === 'function'
+                ? inferredFuncType
+                : methodFunction
+                    ? { kind: 'function' as const, returnType: methodFunction.returnType, parameters: methodFunction.parameters }
+                    : undefined;
         if (funcType?.kind !== 'function')
         {
-            return context.reportUnrecoverableError(`Unable to determine function type for call to ${methodName}`);
+            const constructorType = context.getType(expression.method);
+            if (!expression.source
+                && constructorType?.kind === 'ptr'
+                && constructorType.to.kind === 'struct')
+            {
+                const className = constructorType.to.name.replace(/^%?class\./, '');
+                const constructorName = `${className}.constructor`;
+                const constructor = context.module.functions.find(func => func.name === constructorName);
+                const semanticContext = context.executedPhases.inferType as TypeInferenceContext<LLVMIRType> | undefined;
+                const classInfo = semanticContext?.lookupVariable(className)?.type
+                    ?? (className === 'Uint8Array' ? Uint8ArrayClassType : undefined);
+                const constructorInfo = classInfo?.kind === 'class' ? classInfo.constructors[0] : undefined;
+                if (!constructor && !constructorInfo)
+                    return context.reportRecoverableError(`No constructor signature found for '${className}'`, expression.loc);
+
+                const instance = context.nextSSA();
+                context.currentBlock!.instructions.push({
+                    kind: 'alloca',
+                    result: instance,
+                    type: constructorType.to,
+                });
+                const instanceValue: LLVMIRValue = { kind: 'ssa', name: instance, type: constructorType };
+                const constructorArgs: LLVMIRValue[] = [instanceValue];
+                for (let i = 0; i < expression.arguments.length; i++)
+                {
+                    const argResult = walker.emit(expression.arguments[i] as ASTNode as LocatedASTNode, context, walker);
+                    if (!argResult?.success || !argResult.output || !isValue(argResult.output))
+                        return argResult || context.reportRecoverableError(`Failed to emit constructor argument ${i}`, expression.loc);
+
+                    const semanticParameter = constructorInfo?.parameters[i]?.type;
+                    const loweredParameter = semanticParameter
+                        ? lowerSemanticType(semanticParameter, context.executedPhases.llvmInferType as LLVMTypeInferenceContext)
+                        : undefined;
+                    const parameterType = constructor?.parameters[i + 1]?.type
+                        ?? (loweredParameter?.kind === 'native' ? loweredParameter.native : undefined);
+                    if (!parameterType)
+                        return context.reportRecoverableError(`Constructor '${className}' does not accept argument ${i}`, expression.loc);
+                    const argValue = argResult.output.type.kind === parameterType.kind
+                        ? argResult.output
+                        : this.coerceIntegerArgument(argResult.output, parameterType, context);
+                    if (!argValue)
+                        return context.reportRecoverableError(`Cannot pass ${argResult.output.type.kind} to constructor parameter ${i} of type ${parameterType.kind}`, expression.loc);
+                    constructorArgs.push(argValue);
+                }
+
+                const constructorParameters = constructor?.parameters ?? [
+                    { name: 'this', type: constructorType },
+                    ...constructorInfo!.parameters.map((parameter, i) =>
+                    {
+                        const lowered = lowerSemanticType(parameter.type, context.executedPhases.llvmInferType as LLVMTypeInferenceContext);
+                        const parameterType = lowered?.kind === 'native' ? lowered.native : constructorArgs[i + 1]!.type;
+                        return { name: String(parameter.name), type: parameterType };
+                    }),
+                ];
+                const constructorReturnType = constructor?.returnType ?? { kind: 'void' as const };
+                context.currentBlock!.instructions.push({
+                    kind: 'call',
+                    func: {
+                        kind: 'var',
+                        name: constructorName,
+                        type: {
+                            kind: 'function',
+                            returnType: constructorReturnType,
+                            parameters: constructorParameters,
+                        },
+                    },
+                    args: constructorArgs,
+                    type: constructorReturnType,
+                });
+                return context.pass(instanceValue);
+            }
+
+            if (emittedMethodName === 'String.concat')
+            {
+                return context.reportRecoverableError(
+                    'String concatenation through the legacy String runtime is unsupported while string lowering is disabled; use ECMAScriptString explicitly',
+                    expression.loc
+                );
+            }
+
+            return context.reportUnrecoverableError(`Unable to determine function type for call to ${emittedMethodName}`);
         }
-        if (context.lookupVariable(methodName)?.isExternal
-            && !context.module.functions.some(func => func.name === methodName))
+        if (!context.module.functions.some(func => func.name === emittedMethodName))
         {
             context.module.functions.unshift({
                 kind: 'function',
-                name: methodName,
+                name: emittedMethodName,
                 returnType: funcType.returnType,
                 parameters: funcType.parameters,
                 blocks: [],
@@ -79,7 +226,24 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             });
         }
 
-        for (let i = 0; i < funcType.parameters.length; i++)
+        const firstExplicitParameter = methodHasReceiver ? 1 : 0;
+        const semanticMethodType = typeContext ? getSemanticType(typeContext, expression.method) : undefined;
+        const callableSemanticType = semanticMethodType?.kind === 'function'
+            ? semanticMethodType
+            : staticClassName && sourceSemanticType?.kind === 'class'
+                && sourceSemanticType.staticType.kind === 'object'
+                ? sourceSemanticType.staticType.properties.get(methodName)?.type
+                : undefined;
+        const restParameter = callableSemanticType?.kind === 'function'
+            ? callableSemanticType.parameters.find(parameter => parameter.rest)
+            : undefined;
+        const restParameterIndex = restParameter
+            ? callableSemanticType!.kind === 'function'
+                ? callableSemanticType!.parameters.indexOf(restParameter)
+                : -1
+            : -1;
+        const restValues: LLVMIRValue[] = [];
+        for (let i = 0; i < expression.arguments.length; i++)
         {
             const arg = expression.arguments[i];
             const argResult = walker.emit(arg as ASTNode as LocatedASTNode, context, walker);
@@ -91,13 +255,23 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             if (!isValue(actualValue))
                 return context.reportUnrecoverableError('Call argument did not produce a value');
 
-            if (actualValue.type.kind !== funcType.parameters[i]?.type.kind)
+            if (restParameter && i >= restParameterIndex)
             {
-                if (actualValue.kind !== 'ssa' || actualValue.literal?.type.kind != funcType.parameters[i]?.type.kind && funcType.parameters[i]?.type.kind !== 'opaque')
+                restValues.push(actualValue);
+                continue;
+            }
+
+            const parameterType = funcType.parameters[i + firstExplicitParameter]?.type;
+            if (!parameterType)
+                return context.reportUnrecoverableError(`Missing parameter type ${i} for call to ${emittedMethodName}`);
+
+            if (actualValue.type.kind !== parameterType.kind)
+            {
+                const coerced = this.coerceIntegerArgument(actualValue, parameterType, context);
+                if (!coerced)
                     return context.reportUnrecoverableError(`Expected argument ${i} to be ${JSON.stringify(funcType.parameters[i])} but got ${JSON.stringify(actualValue.type)}`);
 
-                if (actualValue.literal?.ssa)
-                    actualValue = actualValue.literal.ssa;
+                actualValue = coerced;
             }
 
             // const importMap = getStdlibImportMap(context);
@@ -117,15 +291,66 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             argValues.push(actualValue);
         }
 
-        const resultReg = context.nextSSA();
+        if (restParameter)
+        {
+            const arrayType = restParameter.type.kind === 'typeRef'
+                ? restParameter.type.typeArgs?.[0]
+                : undefined;
+            const loweredElementType = arrayType && typeContext
+                ? lowerSemanticType(arrayType, typeContext)
+                : undefined;
+            const elementType = loweredElementType?.kind === 'native'
+                ? loweredElementType.native
+                : restValues[0]?.type;
+            argValues.push(emitArrayValues(context, restValues, elementType));
+        }
+
         const returnType = (context.getType(expression) ?? i32Type) as LLVMIRType;
-        context.currentBlock!.instructions.push({
+        const resultReg = returnType.kind === 'void' ? undefined : context.nextSSA();
+        const callInstruction = {
             kind: 'call',
-            result: resultReg,
-            func: { kind: 'var', name: methodName, type: { kind: 'function', returnType, parameters: argValues.map((arg, i) => ({ name: `arg${i}`, type: arg.type })) } },
+            ...(resultReg ? { result: resultReg } : {}),
+            func: {
+                kind: 'var',
+                name: emittedMethodName,
+                type: {
+                    kind: 'function',
+                    returnType,
+                    parameters: hasReceiver && !methodHasReceiver
+                        ? [{ name: 'this', type: sourceValue!.type }, ...funcType.parameters]
+                        : funcType.parameters,
+                },
+            },
             args: argValues,
             type: returnType
-        });
-        return context.pass({ kind: 'ssa', name: resultReg, type: returnType });
+        } as const;
+        context.currentBlock!.instructions.push(callInstruction);
+        return resultReg
+            ? context.pass({ kind: 'ssa', name: resultReg, type: returnType })
+            : context.pass(callInstruction);
+    }
+
+    private coerceIntegerArgument(value: LLVMIRValue, targetType: LLVMIRType, context: LLVMCodeGenContext): LLVMIRValue | undefined
+    {
+        const integerWidth = (type: LLVMIRType): number | undefined =>
+        {
+            if (type.kind === 'i1')
+                return 1;
+            const match = /^(?:i|u)(8|16|32|64|128)$/.exec(type.kind);
+            return match ? Number(match[1]) : undefined;
+        };
+        const sourceWidth = integerWidth(value.type);
+        const targetWidth = integerWidth(targetType);
+        if (sourceWidth === undefined || targetWidth === undefined)
+            return undefined;
+        if (sourceWidth === targetWidth || value.kind === 'const-int')
+            return { ...value, type: targetType };
+
+        const result = context.nextSSA();
+        const op = sourceWidth > targetWidth
+            ? 'trunc'
+            : value.type.kind.startsWith('u') || value.type.kind === 'i1' ? 'zext' : 'sext';
+        context.currentBlock!.instructions.push({ kind: 'cast', op, result, value, toType: targetType });
+        return { kind: 'ssa', name: result, type: targetType };
     }
 }

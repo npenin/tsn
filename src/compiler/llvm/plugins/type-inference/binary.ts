@@ -2,12 +2,14 @@ import type { ExpressionLite } from '../../../../parser/expressions/expression.j
 import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
 import type { BinaryExpression } from '../../../../parser/expressions/binary-expression.js';
 import type { TypeInferenceAnalyzer } from '../type-inference.js';
-import { i1Type, type LLVMIRFunctionType } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { i1Type, type LLVMIRFunctionType, type LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import { extendWalker, type PipelineRunResult } from '../../../../pipeline/types.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
 import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
-import { getInferredLLVMType } from './inferred-type.js';
+import { getInferredLLVMType, lowerSemanticType } from './inferred-type.js';
+import type { Operator, Type } from '../../../semantic/plugins/type-inference/_types.js';
+import type { TypeInferenceContext } from '../../../semantic/index.js';
 
 export class TypeInferenceBinaryExpressionWalkerPlugin
     extends extendWalker<'llvmInferType', LLVMTypeInferenceContext, LocatedASTNode, Located & BinaryExpression<Located & ExpressionLite>, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, TypeInferenceAnalyzer>
@@ -18,18 +20,58 @@ export class TypeInferenceBinaryExpressionWalkerPlugin
             },
             function (
                 this: TypeInferenceBinaryExpressionWalkerPlugin,
-                expression: Located & (BinaryExpression<Located & ExpressionLite>),
+                expression: Located & (BinaryExpression<Located & ExpressionLite>) & { overloads?: Operator<any, ExpressionLite>[] },
                 context: LLVMTypeInferenceContext,
                 walker: TypeInferenceAnalyzer
             ): PipelineRunResult<LocatedASTNode> 
             {
+                if (expression.operator === 'as')
+                {
+                    const left = walker.llvmInferType(expression.left, context, walker);
+                    augmentResults(context, left);
+                    if (!context.success)
+                        return context;
+
+                    const semanticContext = context.executedPhases.inferType as TypeInferenceContext<LLVMIRType> | undefined;
+                    const targetSemanticType = semanticContext?.getType(expression)
+                        ?? semanticContext?.getType(expression.right)
+                        ?? ('internalType' in expression.right ? expression.right.internalType as Type<LLVMIRType> : undefined);
+                    const targetType = lowerSemanticType(targetSemanticType, context);
+                    if (!targetType)
+                        return context.reportRecoverableError('Could not infer type for cast expression', expression.loc);
+
+                    context.setType(expression.left, targetType);
+                    context.setType(expression, targetType);
+                    return context;
+                }
+
+                const semanticContext = context.executedPhases.inferType as TypeInferenceContext<LLVMIRType> | undefined;
+                const semanticOperators = expression.overloads
+                    ?? semanticContext?.operators.getAllForSymbol(expression.operator);
+                const hasSemanticOperandTypes = !!semanticContext?.getType(expression.left)
+                    && !!semanticContext.getType(expression.right);
+                const semanticOperator = hasSemanticOperandTypes && semanticContext?.findOverload && semanticOperators?.length
+                    ? semanticContext.findOverload(
+                        expression,
+                        semanticOperators,
+                        expression.left,
+                        expression.right,
+                    ) as Operator<LLVMIRType, ExpressionLite>
+                    : undefined;
+                if (semanticOperator?.llvmInferType)
+                {
+                    const replacement = semanticOperator.llvmInferType(context, expression.left, expression.right) as LocatedASTNode;
+                    if (replacement !== expression)
+                        return walker.llvmInferType(replacement, context, walker);
+                }
+
                 const left = walker.llvmInferType(expression.left, context, walker);
                 const right = walker.llvmInferType(expression.right, context, walker);
 
                 augmentResults(context, left);
                 augmentResults(context, right);
                 if (!context.success)
-                    context;
+                    return context;
 
                 let inferredType = getInferredLLVMType(context, expression);
                 if (!inferredType && expression.operator === '=')

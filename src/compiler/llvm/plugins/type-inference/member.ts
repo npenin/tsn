@@ -4,6 +4,7 @@ import type { MemberExpression } from '../../../../parser/expressions/member-exp
 import type { TypeInferenceContext } from '../../../semantic/plugins/type-inference.js';
 import type { TypeInferenceAnalyzer } from '../type-inference.js';
 import type { LLVMIRStructType, LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { i8Type } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { Statement } from '../../../../parser/statements/index.js';
 import { extendWalker } from '../../../../pipeline/types.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
@@ -100,6 +101,13 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                     {
                         semanticMemberType = { kind: 'native', native: llvmSourceType.native.to.elementType };
                     }
+                    else if (!semanticMemberType
+                        && isIndexAccess
+                        && llvmSourceType.native.kind === 'ptr'
+                        && llvmSourceType.native.to.kind !== 'struct')
+                    {
+                        semanticMemberType = { kind: 'native', native: llvmSourceType.native.to };
+                    }
                     else if (!semanticMemberType && isIndexAccess)
                     {
                         semanticMemberType = llvmSourceType;
@@ -107,7 +115,17 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                 }
             }
 
-            const inferredType = getInferredLLVMType(context, expression)
+            const memberName = expression.member.type === ExpressionType.ConstantExpression
+                ? (expression.member as ConstantExpression<string | number>).value
+                : undefined;
+            const isIndexAccess = typeof memberName !== 'string';
+            const isOpaquePointerIndex = isIndexAccess
+                && llvmSourceType?.kind === 'native'
+                && llvmSourceType.native.kind === 'ptr'
+                && llvmSourceType.native.to.kind === 'opaque';
+            const inferredType = isOpaquePointerIndex
+                ? { kind: 'native' as const, native: i8Type }
+                : getInferredLLVMType(context, expression)
                 ?? (semanticMemberType ? lowerSemanticType(semanticMemberType, context) : undefined);
             if (!inferredType)
                 return context.reportRecoverableError('Could not infer type for member expression', expression.loc);

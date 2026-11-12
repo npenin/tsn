@@ -98,10 +98,11 @@ export class TypeInferenceImportStatementPlugin
     ): PipelineRunResult<CompiledModuleInfo<LLVMIRType>> 
     {
 
-        const resolvedPath = resolveImportContext?.baseDir
-            ? resolveImportPath(expression.from, resolveImportContext.baseDir)
-            : expression.from;
+        const resolvedPath = resolveImportPath(expression.from, resolveImportContext?.baseDir ?? process.cwd());
 
+        const cachedResolved = context.modules.get(resolvedPath);
+        if (cachedResolved)
+            return cachedResolved;
         const cached = context.modules.get(expression.from);
         if (cached)
             return cached;

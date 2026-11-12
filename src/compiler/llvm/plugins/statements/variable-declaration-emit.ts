@@ -19,10 +19,22 @@ export class VariableDeclarationEmitPlugin
         if (typeof decl.name !== 'string')
             return context.reportRecoverableError('Destructuring variable declarations are not supported by the LLVM generator');
 
-        const type = (decl.declaredType as NativeType<LLVMIRType>).native
-            ?? (decl.initializer ? context.getType(decl.initializer) : undefined)
-            ?? i32Type;
+        const existingVariable = context.lookupVariable(decl.name);
+        const type = decl.declaredType?.kind === 'native' ? decl.declaredType.native
+            : existingVariable?.type.kind === 'native' ? existingVariable.type.native
+                : decl.initializer ? context.getType(decl.initializer) ?? i32Type
+                    : i32Type;
         const block = context.currentBlock!;
+
+        context.registerVariable({
+            name: decl.name,
+            type: { kind: 'native', native: type } as NativeType<LLVMIRType>,
+            mutable: !!decl.mutable,
+            exported: false,
+            ...(existingVariable && 'ssa' in existingVariable && typeof existingVariable.ssa === 'string'
+                ? { ssa: existingVariable.ssa }
+                : {}),
+        });
 
         if (decl.initializer)
         {

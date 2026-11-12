@@ -80,6 +80,10 @@ export function lowerSemanticType(
     if (resolvedType.kind === 'native' && resolvedType.native.kind === 'struct')
         return { kind: 'native', native: { kind: 'ptr', to: { kind: 'struct', name: resolvedType.native.name, fields: new Map() } } };
 
+    // At runtime a `string` value is an ECMAScriptString object (see string-emit.ts / ecmascript-base/string.ts).
+    if (resolvedType.kind === 'primitive' && resolvedType.name === 'string')
+        return { kind: 'native', native: { kind: 'ptr', to: { kind: 'struct', name: 'class.ECMAScriptString', fields: new Map() } } };
+
     return { kind: 'native', native: typeToLLVM(resolvedType) };
 }
 
@@ -161,4 +165,27 @@ export function getActiveSemanticVariableType(
             return type;
     }
     return undefined;
+}
+
+/**
+ * Follows `typeRef`s to the type they name: an embedded `base`, or the export
+ * of the module given by `modulePath` (e.g. an imported class such as `Math`).
+ */
+export function resolveTypeReference(
+    context: LLVMTypeInferenceContext,
+    type: Type<LLVMIRType> | undefined
+): Type<LLVMIRType> | undefined
+{
+    const seen = new Set<Type<LLVMIRType>>();
+    while (type?.kind === 'typeRef' && !seen.has(type))
+    {
+        seen.add(type);
+        if (type.base)
+            type = type.base;
+        else if (type.modulePath && type.name)
+            type = context.modules.get(type.modulePath)?.output?.exports[type.name] ?? type;
+        else
+            break;
+    }
+    return type;
 }

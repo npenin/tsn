@@ -1,0 +1,330 @@
+import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
+import type { BinaryExpression } from '../../../../parser/expressions/binary-expression.js';
+import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
+import { MemberExpression } from '../../../../parser/expressions/member-expression.js';
+import { ParameterExpression } from '../../../../parser/expressions/parameter-expression.js';
+import type { Statement } from '../../../../parser/statements/index.js';
+import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
+import { i1Type, isValue, type LLVMIRBinaryOp, type LLVMIRFCmp, type LLVMIRICmp, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import type { PipelineContext } from '../../../../pipeline/types.js';
+import { LLVMEmitPlugin, type CompilerResult } from '../../emit-plugin.js';
+import type { LLVMCodeGenContext } from '../../codeGenContext.js';
+
+const integerComparisons: Record<string, LLVMIRICmp['cond']> = {
+    '==': 'eq',
+    '===': 'eq',
+    '!=': 'ne',
+    '!==': 'ne',
+};
+
+const floatComparisons: Record<string, LLVMIRFCmp['cond']> = {
+    '==': 'oeq',
+    '===': 'oeq',
+    '!=': 'one',
+    '!==': 'one',
+    '<': 'olt',
+    '<=': 'ole',
+    '>': 'ogt',
+    '>=': 'oge',
+};
+
+export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryExpression<any>>
+{
+    can_emit(node: LocatedASTNode, context: PipelineContext<any>): node is Located & BinaryExpression<any>
+    {
+        // Also handles AssignmentExpression: operators such as `++` or `+=` are
+        // desugared into one during type inference, and it has the same left/right shape.
+        return context.currentPhase === 'emit'
+            && 'type' in node
+            && (node.type === ExpressionType.BinaryExpression || node.type === ExpressionType.AssignmentExpression);
+    }
+
+    emit(expression: BinaryExpression<ExpressionLite>, context: LLVMCodeGenContext, walker: LLVMEmitPlugin): CompilerResult
+    {
+        if (expression.operator === '=' || (expression as ExpressionLite).type === ExpressionType.AssignmentExpression)
+            return this.emitAssignment(expression, context, walker);
+
+        const leftResult = walker.emit(expression.left, context, walker);
+        if (!leftResult.success)
+            return leftResult;
+        if (!isValue(leftResult.output))
+            return context.reportRecoverableError(`Left operand of '${expression.operator}' did not produce a value`, expression.loc);
+
+        const rightResult = walker.emit(expression.right, context, walker);
+        if (!rightResult.success)
+            return rightResult;
+        if (!isValue(rightResult.output))
+            return context.reportRecoverableError(`Right operand of '${expression.operator}' did not produce a value`, expression.loc);
+
+        const leftIsUndefined = expression.left instanceof ParameterExpression && expression.left.name === 'undefined';
+        const rightIsUndefined = expression.right instanceof ParameterExpression && expression.right.name === 'undefined';
+        const operandType: LLVMIRType | undefined = leftIsUndefined
+            ? rightResult.output.type
+            : context.getType(expression.left) ?? leftResult.output.type;
+        if (!operandType)
+            return context.reportRecoverableError(`Unable to determine operand type for '${expression.operator}'`, expression.loc);
+
+        const pointerComparison = operandType.kind === 'ptr'
+            && (expression.operator === '==' || expression.operator === '===' || expression.operator === '!=' || expression.operator === '!==');
+        const leftValue = pointerComparison && leftIsUndefined
+            ? { kind: 'const-null' as const, type: operandType }
+            : leftResult.output;
+        const rightValue = pointerComparison && rightIsUndefined
+            ? { kind: 'const-null' as const, type: operandType }
+            : this.coerceValue(rightResult.output, operandType, context);
+        const coercedLeftValue = pointerComparison && rightIsUndefined
+            ? leftValue
+            : leftIsUndefined
+                ? leftValue
+                : this.coerceValue(leftValue, operandType, context);
+        if (!rightValue || !coercedLeftValue)
+            return context.reportRecoverableError(`Operands of '${expression.operator}' have incompatible types`, expression.loc);
+
+        const resultType = context.getType(expression);
+        if (!resultType)
+            return context.reportRecoverableError(`Unable to determine result type for '${expression.operator}'`, expression.loc);
+
+        const result = context.nextSSA();
+        const floatingPoint = operandType.kind === 'float' || operandType.kind === 'double';
+        const unsigned = operandType.kind.startsWith('u');
+        const comparison = floatingPoint
+            ? floatComparisons[expression.operator]
+            : integerComparisons[expression.operator]
+                ?? ({
+                    '<': unsigned ? 'ult' : 'slt',
+                    '<=': unsigned ? 'ule' : 'sle',
+                    '>': unsigned ? 'ugt' : 'sgt',
+                    '>=': unsigned ? 'uge' : 'sge',
+                } satisfies Partial<Record<string, LLVMIRICmp['cond']>>)[expression.operator];
+
+        if (comparison)
+        {
+            const instruction: LLVMIRICmp | LLVMIRFCmp = floatingPoint
+                ? { kind: 'fcmp', result, type: operandType, cond: comparison as LLVMIRFCmp['cond'], left: coercedLeftValue, right: rightValue }
+                : { kind: 'icmp', result, type: operandType, cond: comparison as LLVMIRICmp['cond'], left: coercedLeftValue, right: rightValue };
+            context.currentBlock!.instructions.push(instruction);
+            return context.pass({ kind: 'ssa', name: result, type: i1Type });
+        }
+
+        const op = this.getBinaryOp(expression.operator, operandType);
+        if (!op)
+            return context.reportRecoverableError(`LLVM binary operator '${expression.operator}' is not supported`, expression.loc);
+
+        // The instruction operates on `resultType`: both operands must have that type
+        // (e.g. an i32 variable used in an expression inferred as i64).
+        const binopLeft = this.coerceValue(coercedLeftValue, resultType, context);
+        const binopRight = this.coerceValue(rightValue, resultType, context);
+        if (!binopLeft || !binopRight)
+            return context.reportRecoverableError(`Operands of '${expression.operator}' cannot be converted to ${resultType.kind}`, expression.loc);
+
+        // Allocated after the casts above: unnamed LLVM values must be numbered in definition order.
+        const binopResult = context.nextSSA();
+        const instruction: LLVMIRBinaryOp = {
+            kind: 'binop',
+            op,
+            result: binopResult,
+            type: resultType,
+            left: binopLeft,
+            right: binopRight,
+        };
+        context.currentBlock!.instructions.push(instruction);
+        return context.pass({ kind: 'ssa', name: binopResult, type: resultType });
+    }
+
+    private emitAssignment(expression: BinaryExpression<ExpressionLite>, context: LLVMCodeGenContext, walker: LLVMEmitPlugin): CompilerResult
+    {
+        const rightResult = walker.emit(expression.right, context, walker);
+        if (!rightResult.success)
+            return rightResult;
+        if (!isValue(rightResult.output))
+            return context.reportRecoverableError('Assignment value did not produce an LLVM value', expression.loc);
+
+        let pointer: { kind: 'ssa'; name: string; type: LLVMIRType } | undefined;
+        let targetType: LLVMIRType | undefined;
+
+        if (expression.left instanceof ParameterExpression)
+        {
+            const variable = context.lookupVariable(expression.left.name);
+            const ssa = context.getVariableSSA(expression.left.name);
+            if (!variable || !ssa)
+                return context.reportRecoverableError(`Cannot assign to unknown variable '${expression.left.name}'`, expression.left.loc);
+            targetType = variable.type.kind === 'native' ? variable.type.native : undefined;
+            pointer = { kind: 'ssa', name: ssa, type: { kind: 'ptr', to: targetType ?? rightResult.output.type } };
+        }
+        else if (expression.left instanceof MemberExpression)
+        {
+            const sourceType = context.getType(expression.left.source);
+            const sourceResult = walker.emit(expression.left.source, context, walker);
+            if (!sourceResult.success)
+                return sourceResult;
+            if (!isValue(sourceResult.output))
+                return context.reportRecoverableError('Assignment target source did not produce a value', expression.left.loc);
+
+            const isIndexAccess = expression.left.member.type !== ExpressionType.ConstantExpression
+                || typeof expression.left.member.value !== 'string';
+            if (isIndexAccess)
+            {
+                if (!sourceType || sourceType.kind !== 'ptr')
+                    return context.reportRecoverableError('Indexed assignment requires a pointer-backed value', expression.left.loc);
+                const indexResult = walker.emit(expression.left.member, context, walker);
+                if (!indexResult.success || !isValue(indexResult.output))
+                    return indexResult;
+
+                let dataPointer = sourceResult.output;
+                let elementType = sourceType.to;
+                if (sourceType.to.kind === 'opaque')
+                {
+                    elementType = { kind: 'i8' };
+                    const castResult = context.nextSSA();
+                    context.currentBlock!.instructions.push({
+                        kind: 'cast',
+                        op: 'bitcast',
+                        result: castResult,
+                        value: sourceResult.output,
+                        toType: { kind: 'ptr', to: elementType },
+                    });
+                    dataPointer = { kind: 'ssa', name: castResult, type: { kind: 'ptr', to: elementType } };
+                }
+                if (sourceType.to.kind === 'struct' && sourceType.to.name === 'class.Uint8Array')
+                {
+                    const dataField = context.nextSSA();
+                    const dataType = { kind: 'ptr', to: { kind: 'i8' } } as const;
+                    context.currentBlock!.instructions.push({
+                        kind: 'gep',
+                        result: dataField,
+                        type: sourceType.to,
+                        ptr: sourceResult.output,
+                        indices: [
+                            { kind: 'const-int', value: 0, type: { kind: 'i32' } },
+                            { kind: 'const-int', value: context.getFieldIndex(sourceType.to, 'data'), type: { kind: 'i32' } },
+                        ],
+                    });
+                    const dataValue = context.nextSSA();
+                    context.currentBlock!.instructions.push({
+                        kind: 'load',
+                        result: dataValue,
+                        type: dataType,
+                        ptr: { kind: 'ssa', name: dataField, type: { kind: 'ptr', to: dataType } },
+                    });
+                    dataPointer = { kind: 'ssa', name: dataValue, type: dataType };
+                    elementType = { kind: 'i8' };
+                }
+                else if (sourceType.to.kind === 'struct')
+                {
+                    return context.reportRecoverableError(`Indexed assignment is not supported on ${sourceType.to.name}`, expression.left.loc);
+                }
+                targetType = elementType;
+                const elementPointer = context.nextSSA();
+                context.currentBlock!.instructions.push({
+                    kind: 'gep',
+                    result: elementPointer,
+                    type: elementType,
+                    ptr: dataPointer,
+                    indices: [indexResult.output],
+                });
+                pointer = { kind: 'ssa', name: elementPointer, type: { kind: 'ptr', to: targetType } };
+            }
+            else if (sourceType?.kind === 'ptr' && sourceType.to.kind === 'struct')
+            {
+                const fieldName = expression.left.member instanceof ParameterExpression
+                    ? expression.left.member.name
+                    : 'value' in expression.left.member ? String(expression.left.member.value) : undefined;
+                if (!fieldName)
+                    return context.reportRecoverableError('Assignment target field must have a name', expression.left.loc);
+
+                targetType = context.getType(expression.left);
+                if (!targetType)
+                    return context.reportRecoverableError(`Unable to determine type of field '${fieldName}'`, expression.left.loc);
+                const fieldPointer = context.nextSSA();
+                context.currentBlock!.instructions.push({
+                    kind: 'gep',
+                    result: fieldPointer,
+                    type: sourceType.to,
+                    ptr: sourceResult.output,
+                    indices: [
+                        { kind: 'const-int', value: 0, type: { kind: 'i32' } },
+                        { kind: 'const-int', value: context.getFieldIndex(sourceType.to, fieldName), type: { kind: 'i32' } },
+                    ],
+                });
+                pointer = { kind: 'ssa', name: fieldPointer, type: { kind: 'ptr', to: targetType } };
+            }
+            else
+            {
+                return context.reportRecoverableError('Assignment target is not a struct field', expression.left.loc);
+            }
+        }
+
+        if (!pointer || !targetType)
+            return context.reportRecoverableError('Unsupported assignment target', expression.left.loc);
+
+        const assignedValue = this.coerceValue(rightResult.output, targetType, context);
+        if (!assignedValue)
+            return context.reportRecoverableError(`Cannot assign ${rightResult.output.type.kind} to ${targetType.kind}`, expression.loc);
+
+        context.currentBlock!.instructions.push({
+            kind: 'store',
+            value: assignedValue,
+            ptr: pointer,
+        });
+        return context.pass(assignedValue);
+    }
+
+    private coerceValue(value: LLVMIRValue, targetType: LLVMIRType, context: LLVMCodeGenContext): LLVMIRValue | undefined
+    {
+        if (value.type.kind === targetType.kind)
+            return value;
+        if (value.type.kind === 'opaque' || targetType.kind === 'opaque')
+            return undefined;
+
+        const integerWidth = (type: LLVMIRType): number | undefined =>
+        {
+            switch (type.kind)
+            {
+                case 'i1': return 1;
+                case 'i8':
+                case 'u8': return 8;
+                case 'i16':
+                case 'u16': return 16;
+                case 'i32':
+                case 'u32': return 32;
+                case 'i64':
+                case 'u64': return 64;
+                case 'i128':
+                case 'u128': return 128;
+                default: return undefined;
+            }
+        };
+        const sourceWidth = integerWidth(value.type);
+        const targetWidth = integerWidth(targetType);
+        if (sourceWidth === undefined || targetWidth === undefined)
+            return undefined;
+        if (sourceWidth === targetWidth)
+            return { ...value, type: targetType };
+
+        const result = context.nextSSA();
+        const op = sourceWidth > targetWidth
+            ? 'trunc'
+            : value.type.kind.startsWith('u') || value.type.kind === 'i1' ? 'zext' : 'sext';
+        context.currentBlock!.instructions.push({ kind: 'cast', op, result, value, toType: targetType });
+        return { kind: 'ssa', name: result, type: targetType };
+    }
+
+    private getBinaryOp(operator: string, type: LLVMIRType): LLVMIRBinaryOp['op'] | undefined
+    {
+        const floatingPoint = type.kind === 'float' || type.kind === 'double';
+        switch (operator)
+        {
+            case '+': return floatingPoint ? 'fadd' : 'add';
+            case '-': return floatingPoint ? 'fsub' : 'sub';
+            case '*': return floatingPoint ? 'fmul' : 'mul';
+            case '/': return floatingPoint ? 'fdiv' : type.kind.startsWith('u') ? 'udiv' : 'sdiv';
+            case '%': return floatingPoint ? 'frem' : type.kind.startsWith('u') ? 'urem' : 'srem';
+            case '&': return 'and';
+            case '|': return 'or';
+            case '^': return 'xor';
+            case '&&': return 'and';
+            case '||': return 'or';
+            default: return undefined;
+        }
+    }
+}

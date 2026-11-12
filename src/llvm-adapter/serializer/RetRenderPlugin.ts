@@ -13,6 +13,6 @@ export class RetRenderPlugin extends BaseInstructionRenderPlugin<'ret'>
             return context.pass(`ret ${walker.renderType(node.value.type || { kind: 'i32' })} ${walker.renderValue(node.value)}`);
 
         else
-            return context.pass('${node.kind} void');
+            return context.pass('ret void');
     }
 }

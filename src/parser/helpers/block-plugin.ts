@@ -8,7 +8,7 @@ import type { ExpressionLite } from "../expressions/index.js";
 import { asStatement, ParseContext, type Parser, type StringCursor } from "../parser.js";
 import type { BlockStatement, Statement } from "../statements/index.js";
 import type { SourceSpan } from "../types.js";
-import { escapeRegex } from "./_uncategorized.js";
+import { decodeStringEscapes, escapeRegex } from "./_uncategorized.js";
 import type { Token } from "./token.js";
 
 export abstract class BlockStatementPlugin<TType> implements ParserWalkerPlugin<Located & BlockStatement, TType>
@@ -84,6 +84,12 @@ export abstract class BlockExpressionPlugin<T extends object = Located & Express
         }
     }
 
+    /** Decodes escape sequences in a string literal's raw text (no-op without an escape character). */
+    protected decode(raw: string): string
+    {
+        return this.rawEscapeChar ? decodeStringEscapes(raw, this.rawEscapeChar) : raw;
+    }
+
     initializeParser(parser: Parser<TNative>): void
     {
         this.startToken.registerKeyword(parser);
@@ -118,7 +124,7 @@ export abstract class BlockExpressionPlugin<T extends object = Located & Express
                     if (contents === null)
                         return context.reportUnrecoverableError(`Expected '${this.endToken.value}'`, source.getPosition());
 
-                    result = Object.assign(new ConstantExpression(contents[1]) as unknown as T, { loc: { start, end: source.getPosition() } });
+                    result = Object.assign(new ConstantExpression(this.decode(contents[1]!)) as unknown as T, { loc: { start, end: source.getPosition() } });
                     context.tokens.push({ start: start.offset - this.startToken.value.length, end: source.offset, type: 'string' })
                     break;
                 }
@@ -143,7 +149,7 @@ export abstract class BlockExpressionPlugin<T extends object = Located & Express
                         {
                             if (literal)
                             {
-                                expressions.push(Object.assign(new ConstantExpression(literal), { loc: { start: literalStart, end: source.getPosition() } }));
+                                expressions.push(Object.assign(new ConstantExpression(this.decode(literal)), { loc: { start: literalStart, end: source.getPosition() } }));
                                 literal = '';
                             }
 
@@ -165,7 +171,7 @@ export abstract class BlockExpressionPlugin<T extends object = Located & Express
                     if (!this.endToken.parse(source))
                         return context.reportUnrecoverableError(`Expected '${this.endToken.value}'`, source.getPosition());
                     if (literal || expressions.length === 0)
-                        expressions.push(Object.assign(new ConstantExpression(literal), { loc: { start: literalStart, end: source.getPosition() } }));
+                        expressions.push(Object.assign(new ConstantExpression(this.decode(literal)), { loc: { start: literalStart, end: source.getPosition() } }));
 
                     let expression = expressions[0]!;
                     for (const part of expressions.slice(1))

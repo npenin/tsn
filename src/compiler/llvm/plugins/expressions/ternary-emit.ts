@@ -10,7 +10,7 @@ import { TernaryExpression } from '../../../../parser/expressions/ternary-expres
 import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 import type { Statement } from '../../../../parser/statements/index.js';
-import { isValue, type LLVMIRSelect, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { i1Type, isValue, type LLVMIRICmp, type LLVMIRSelect, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { Located } from '../../../../shared/extensions.js';
 import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
 
@@ -29,42 +29,63 @@ export class TernaryEmitPlugin extends LLVMEmitPlugin<Located & TernaryExpressio
         if (!condition.success)
             return condition;
         if (!isValue(condition.output))
-            throw new Error('Expected condition to be an SSA value');
+            return context.reportRecoverableError('Ternary condition did not produce an LLVM value', expression.first.loc);
 
-        // Emit the true branch
-        const trueValue = walker.emit(expression.second, context, walker);
-        if (!trueValue.success)
-            return trueValue;
-        if (!isValue(trueValue.output))
-            throw new Error('Expected true branch to be an SSA value');
+        const isNullishCoalescing = expression.first === expression.second;
+        let conditionValue = condition.output;
+        let trueValue: LLVMIRValue;
 
-        // Emit the false branch
+        if (isNullishCoalescing)
+        {
+            trueValue = condition.output;
+            const present = context.nextSSA();
+            const missingValue: LLVMIRValue = condition.output.type.kind === 'ptr'
+                ? { kind: 'const-null', type: condition.output.type }
+                : { kind: 'const-int', value: -1, type: condition.output.type };
+            const presentCheck: LLVMIRICmp = {
+                kind: 'icmp',
+                result: present,
+                type: condition.output.type,
+                cond: 'ne',
+                left: condition.output,
+                right: missingValue,
+            };
+            context.currentBlock!.instructions.push(presentCheck);
+            conditionValue = { kind: 'ssa', name: present, type: i1Type };
+        } else
+        {
+            if (condition.output.type.kind !== i1Type.kind)
+                return context.reportRecoverableError('Ternary condition must have boolean type', expression.first.loc);
+
+            const emittedTrueValue = walker.emit(expression.second, context, walker);
+            if (!emittedTrueValue.success)
+                return emittedTrueValue;
+            if (!isValue(emittedTrueValue.output))
+                return context.reportRecoverableError('Ternary true branch did not produce an LLVM value', expression.second.loc);
+            trueValue = emittedTrueValue.output;
+        }
+
         const falseValue = walker.emit(expression.third, context, walker);
         if (!falseValue.success)
             return falseValue;
         if (!isValue(falseValue.output))
-            throw new Error('Expected false branch to be an SSA value');
+            return context.reportRecoverableError('Ternary false branch did not produce an LLVM value', expression.third.loc);
 
-        // Get the result type from the true branch (both branches should have same type)
         const resultType = context.getType(expression);
         if (!resultType)
-        {
             return context.reportRecoverableError('Unable to determine type of ternary expression');
-        }
 
-        // Generate select instruction: select i1 condition, type trueVal, type falseVal
         const ssa = context.nextSSA();
-
         const selectInstruction: LLVMIRSelect = {
             kind: 'select',
             result: ssa,
-            condition: condition.output,
-            trueValue: trueValue.output,
+            condition: conditionValue,
+            trueValue,
             falseValue: falseValue.output,
-            type: resultType
+            type: resultType,
         };
         context.currentBlock!.instructions.push(selectInstruction);
 
-        return context.pass(selectInstruction);
+        return context.pass({ kind: 'ssa', name: ssa, type: resultType });
     }
 }

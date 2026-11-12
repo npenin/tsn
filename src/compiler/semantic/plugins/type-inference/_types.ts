@@ -82,7 +82,9 @@ export function isType(t: unknown): t is Type<any>
 type TokenTypes = keyof typeof TokenType | (keyof typeof TokenType)[];
 
 export type BaseOperator<TNativeKind, TCombine extends MaybeLocated> = {
-    [phase in PhaseName]?: <T extends TCombine>(context: PipelineContext<phase>, ...args: T[]) => T
+    [phase in Exclude<PhaseName, 'emit'>]?: <T extends TCombine>(context: PipelineContext<phase>, ...args: T[]) => T
+} & {
+    emit?(context: PipelineContext<'emit'>, value: unknown, expression?: unknown, options?: unknown): unknown
 } & {
     operator: string,
     tokenType: TokenTypes,
@@ -315,6 +317,55 @@ TypedArrayClassType.instanceType.properties.set('subarray', {
     }
 })
 
+export const Uint8ArrayClassType = {
+    kind: 'class',
+    constructors: [{
+        kind: 'function',
+        parameters: [{ name: 'length', optional: true, rest: false, type: { kind: 'native', native: u32Type } }],
+        returnType: { kind: 'typeRef', name: 'Uint8Array' }
+    }],
+    superClass: undefined,
+    instanceType: {
+        properties: new Map<string, PropertyDescriptor<LLVMIRType>>([
+            ['length', { type: { kind: 'native', native: u32Type }, optional: false, readonly: false }],
+            ['subarray', {
+                type: {
+                    kind: 'function',
+                    parameters: [
+                        { name: 'start', optional: true, rest: false, type: { kind: 'native', native: u32Type } },
+                        { name: 'end', optional: true, rest: false, type: { kind: 'native', native: u32Type } },
+                    ],
+                    returnType: { kind: 'typeRef', name: 'Uint8Array' }
+                },
+                optional: false,
+                readonly: false
+            }],
+            ['slice', {
+                type: {
+                    kind: 'function',
+                    parameters: [
+                        { name: 'start', optional: true, rest: false, type: { kind: 'native', native: u32Type } },
+                        { name: 'end', optional: true, rest: false, type: { kind: 'native', native: u32Type } },
+                    ],
+                    returnType: { kind: 'typeRef', name: 'Uint8Array' }
+                },
+                optional: false,
+                readonly: false
+            }]
+        ]),
+        callSignatures: [],
+        indexSignature: {
+            keyType: numberType,
+            valueType: { kind: 'native', native: u8Type }
+        },
+        kind: 'object',
+    },
+    interfaces: [],
+    name: 'Uint8Array',
+    staticType: { kind: 'object', properties: new Map(), callSignatures: [], indexSignature: undefined },
+    typeParams: []
+} satisfies ClassType<LLVMIRType>;
+
 export const StringClassType = {
     kind: "class",
     name: "String",
@@ -451,6 +502,7 @@ export type Type<NativeKind> =
     ;
 
 export const u8 = { kind: 'native', native: u8Type } satisfies NativeType<LLVMIRType>;
+export const ptr = { kind: 'native', native: { kind: 'ptr', to: { kind: 'i8' } } } satisfies NativeType<LLVMIRType>;
 export const u32 = { kind: 'native', native: u32Type } satisfies NativeType<LLVMIRType>;
 export const i32 = { kind: 'native', native: i32Type } satisfies NativeType<LLVMIRType>;
 
@@ -470,6 +522,7 @@ export const BuiltInTypes = {
     u32: u32,
     i32: i32,
     u8: u8,
+    ptr: ptr,
     Exclude: {
         kind: 'generic',
         name: 'Exclude',
@@ -483,7 +536,7 @@ export const BuiltInTypes = {
         typeParams: [{ kind: 'typeParam', name: 'TIn' }, { kind: 'typeParam', name: 'TExclude' }]
     },
     [MandatoryType.name]: MandatoryType,
-    Uint8Array: { kind: 'typeRef', name: 'Uint8Array', base: TypedArrayClassType, typeArgs: [u8] },
+    Uint8Array: Uint8ArrayClassType,
     true: { kind: 'literal', parent: booleanType, value: true, tokenType: 'constant' },
     false: { kind: 'literal', parent: booleanType, value: false, tokenType: 'constant' },
     isFinite: { kind: 'function', parameters: [{ name: 'input', optional: false, rest: false, type: numberType }], returnType: booleanType },

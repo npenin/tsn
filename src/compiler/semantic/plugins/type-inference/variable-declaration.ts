@@ -45,8 +45,9 @@ export const BaseFactory = function <TNative>()
                         name: statement.name,
                         type: inferredType,
                         mutable: !!statement.mutable,
-                        exported: false,
+                        exported: !!statement.exported,
                     });
+                    break;
                 case 'object':
                     {
                         const multiple = statement.name as NewExpression<any>;

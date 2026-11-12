@@ -56,16 +56,28 @@ export class PipelineRunner<TContextMap extends { [key in PhaseName]: PipelineCo
                 this.loader.registerPlugin(plugin as any);
     }
 
+    /**
+     * Runs the configured phases.
+     *
+     * By default `parse` is always run first on `source`. When `resume` is
+     * given, `source` is instead the artifact produced by an earlier run
+     * (typically the parsed program) and only the configured non-parse phases
+     * run on it; `context.executedPhases` must already hold the contexts of the
+     * phases that ran before.
+     */
     run<TOutput = unknown>(
-        source: string | StringCursor,
+        source: string | StringCursor | unknown,
         context: PipelineContext<PhaseName> | null = null,
+        resume: boolean = false,
     ): PipelineRunResult<TOutput>
     {
         const configuredPhases = this.phases.map(toPhaseConfig).filter(phase => phase.enabled !== false);
         const nonParsePhases = configuredPhases.filter(phase => phase.name !== PARSE_PHASE);
-        const phasePlan: PipelinePhaseConfig[] = [{ name: PARSE_PHASE, enabled: true }, ...nonParsePhases];
+        const phasePlan: PipelinePhaseConfig[] = resume
+            ? nonParsePhases
+            : [{ name: PARSE_PHASE, enabled: true }, ...nonParsePhases];
 
-        context ??= new DefaultPipelineContext(phasePlan[0]!.name);
+        context ??= new DefaultPipelineContext(phasePlan[0]?.name ?? PARSE_PHASE);
 
         let currentArtifact: any = source;
 

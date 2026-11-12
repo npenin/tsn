@@ -2,7 +2,10 @@ import { LLVMEmitPlugin, type CompilerResult } from '../../emit-plugin.js';
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 
 import type { ForStatement, TraditionalForStatement, ForInStatement, ForOfStatement } from '../../../../parser/statements/index.js';
-import { i1Type, i32Type, i8Type, isValue, type LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { i1Type, i32Type, i8Type, isValue, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { castArrayValue, emitArrayFieldPointer, isLLVMArrayType } from '../parser/array-emit.js';
+
+const i8PointerType: LLVMIRType = { kind: 'ptr', to: i8Type };
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
 
@@ -73,9 +76,14 @@ export class ForStatementEmitPlugin extends LLVMEmitPlugin<Located & ForStatemen
         }
 
         block.instructions.push({ kind: 'label', text: bodyLabel });
+        context.pushLoopLabels(endLabel, incLabel);
         const bodyResult = walker.emit(statement.body, context, walker);
+        context.popLoopLabels();
         if (!bodyResult.success)
             return bodyResult;
+        const bodyScopeBlock = context.getScopeBlock(statement.body);
+        if (bodyScopeBlock && bodyScopeBlock !== block)
+            block.instructions.push(...bodyScopeBlock.instructions);
         block.instructions.push({ kind: 'br', label: incLabel });
 
         block.instructions.push({ kind: 'label', text: incLabel });
@@ -170,9 +178,14 @@ export class ForStatementEmitPlugin extends LLVMEmitPlugin<Located & ForStatemen
             context.setVariableSSA(statement.variable as string, keyReg);
 
             // Emit body statement
+            context.pushLoopLabels(endLabel, forLabel);
             const bodyResult = walker.emit(statement.body, context, walker);
+            context.popLoopLabels();
             if (!bodyResult.success)
                 return bodyResult;
+            const bodyScopeBlock = context.getScopeBlock(statement.body);
+            if (bodyScopeBlock && bodyScopeBlock !== block)
+                block.instructions.push(...bodyScopeBlock.instructions);
 
             // Increment counter
             const newCounterVal = context.nextSSA();
@@ -204,110 +217,104 @@ export class ForStatementEmitPlugin extends LLVMEmitPlugin<Located & ForStatemen
 
     private handleForOf(statement: Located & ForOfStatement, context: LLVMCodeGenContext, walker: LLVMEmitPlugin): CompilerResult
     {
+        if (typeof statement.variable !== 'string')
+            return context.reportRecoverableError('Destructuring in for-of loops is not supported by the LLVM generator', statement.loc);
+
+        const parentBlock = context.currentBlock!;
+        const iterableResult = walker.emit(statement.iterable, context, walker);
+        if (!iterableResult?.success || !iterableResult.output)
+            return augmentResults(context.reportRecoverableError('Failed to emit for-of iterable expression', statement.loc), iterableResult);
+        if (!isValue(iterableResult.output))
+            return augmentResults(context.reportRecoverableError('for-of iterable did not produce a value', statement.loc), iterableResult);
+        const iterable = iterableResult.output;
+        if (!isLLVMArrayType(iterable.type))
+            return context.reportRecoverableError(`for-of over '${iterable.type.kind}' is not supported; only arrays can be iterated`, statement.loc);
+
+        // The loop variable (with its element type) was registered in this scope by llvmInferType.
         context.enterScope(statement);
         try
         {
             const block = context.currentBlock!;
+            const id = this.labelCounter++;
+            const condLabel = `for.of.cond.${id}`;
+            const bodyLabel = `for.of.body.${id}`;
+            const incLabel = `for.of.inc.${id}`;
+            const endLabel = `for.of.end.${id}`;
 
-            // For for-of loops, we iterate over array elements
-            // This implementation assumes array support
+            const variable = context.lookupVariable(statement.variable);
+            const elementType: LLVMIRType | undefined = variable?.type.kind === 'native' ? variable.type.native : undefined;
+            if (!elementType)
+                return context.reportRecoverableError(`Could not determine the element type of '${statement.variable}'`, statement.loc);
+            // Allocates the loop variable's stack slot.
+            context.registerVariable({ name: statement.variable, type: { kind: 'native', native: elementType }, mutable: true, exported: false });
+            const variableSlot: LLVMIRValue = { kind: 'ssa', name: context.getVariableSSA(statement.variable)!, type: { kind: 'ptr', to: elementType } };
 
-            const forLabel = `for.of.${this.labelCounter}`;
-            const bodyLabel = `for.of.body.${this.labelCounter}`;
-            const endLabel = `for.of.end.${this.labelCounter}`;
-            this.labelCounter++;
+            // data pointer (typed) and length
+            const dataField = emitArrayFieldPointer(context, iterable, 0, i8PointerType);
+            const rawData = context.nextSSA();
+            block.instructions.push({ kind: 'load', result: rawData, type: i8PointerType, ptr: dataField });
+            const data = castArrayValue(context, { kind: 'ssa', name: rawData, type: i8PointerType }, { kind: 'ptr', to: elementType });
+            const lengthField = emitArrayFieldPointer(context, iterable, 1, i32Type);
+            const length = context.nextSSA();
+            block.instructions.push({ kind: 'load', result: length, type: i32Type, ptr: lengthField });
 
-            // Emit the iterable expression
-            const iterableResult = walker.emit(statement.iterable, context, walker);
-            if (!iterableResult?.success || !iterableResult.output)
-            {
-                return augmentResults(context.reportRecoverableError('Failed to emit for-of iterable expression'), iterableResult);
-            }
-            if (!isValue(iterableResult.output))
-                return augmentResults(context.reportRecoverableError('for-of iterable did not produce a value'), iterableResult);
-            const iterableValue = iterableResult.output;
+            const counter = context.nextSSA();
+            const counterSlot: LLVMIRValue = { kind: 'ssa', name: counter, type: { kind: 'ptr', to: i32Type } };
+            block.instructions.push(
+                { kind: 'alloca', result: counter, type: i32Type },
+                { kind: 'store', value: { kind: 'const-int', value: 0, type: i32Type }, ptr: counterSlot },
+                { kind: 'br', label: condLabel },
+                { kind: 'label', text: condLabel },
+            );
 
-            // Initialize counter to 0
-            const counterReg = context.nextSSA();
-            const counterPtrType: LLVMIRType = { kind: 'ptr', to: i32Type };
-            block.instructions.push({ kind: 'alloca', result: counterReg, type: i32Type });
-            block.instructions.push({ kind: 'store', value: { kind: 'const-int', value: 0, type: i32Type }, ptr: { kind: 'ssa', name: counterReg, type: counterPtrType } });
+            const index = context.nextSSA();
+            const keepGoing = context.nextSSA();
+            block.instructions.push(
+                { kind: 'load', result: index, type: i32Type, ptr: counterSlot },
+                { kind: 'icmp', cond: 'slt', type: i32Type, result: keepGoing, left: { kind: 'ssa', name: index, type: i32Type }, right: { kind: 'ssa', name: length, type: i32Type } },
+                { kind: 'condbr', condition: { kind: 'ssa', name: keepGoing, type: i1Type }, thenLabel: bodyLabel, elseLabel: endLabel },
+                { kind: 'label', text: bodyLabel },
+            );
 
-            // Get array length
-            const lengthReg = context.nextSSA();
-            block.instructions.push({ kind: 'comment', text: 'Length extraction for iterable (requires type information)' });
-            block.instructions.push({
-                kind: 'call',
-                result: lengthReg,
-                func: { kind: 'var', name: 'get_array_length', type: { kind: 'function', returnType: i32Type, parameters: [{ name: 'arr', type: { kind: 'ptr', to: i8Type } }] } },
-                args: [iterableValue],
-                type: i32Type
-            });
+            const elementPointer = context.nextSSA();
+            const element = context.nextSSA();
+            block.instructions.push(
+                { kind: 'gep', result: elementPointer, type: elementType, ptr: data, indices: [{ kind: 'ssa', name: index, type: i32Type }] },
+                { kind: 'load', result: element, type: elementType, ptr: { kind: 'ssa', name: elementPointer, type: { kind: 'ptr', to: elementType } } },
+                { kind: 'store', value: { kind: 'ssa', name: element, type: elementType }, ptr: variableSlot },
+            );
 
-            // Branch to loop condition
-            block.instructions.push({ kind: 'br', label: forLabel });
-
-            // Loop condition
-            block.instructions.push({ kind: 'label', text: forLabel });
-            const counterVal = context.nextSSA();
-            block.instructions.push({ kind: 'load', result: counterVal, type: i32Type, ptr: { kind: 'ssa', name: counterReg, type: counterPtrType } });
-            const cond = context.nextSSA();
-            block.instructions.push({
-                kind: 'icmp',
-                cond: 'slt',
-                type: i32Type,
-                result: cond,
-                left: { kind: 'ssa', name: counterVal, type: i32Type },
-                right: { kind: 'ssa', name: lengthReg, type: i32Type }
-            });
-            block.instructions.push({ kind: 'condbr', condition: { kind: 'ssa', name: cond, type: i1Type }, thenLabel: bodyLabel, elseLabel: endLabel });
-
-            // Loop body
-            block.instructions.push({ kind: 'label', text: bodyLabel });
-
-            // Get element at current index
-            const elemReg = context.nextSSA();
-            block.instructions.push({
-                kind: 'call',
-                result: elemReg,
-                func: { kind: 'var', name: 'get_array_element', type: { kind: 'function', returnType: { kind: 'ptr', to: i8Type }, parameters: [{ name: 'arr', type: { kind: 'ptr', to: i8Type } }, { name: 'index', type: i32Type }] } },
-                args: [iterableValue, { kind: 'ssa', name: counterVal, type: i32Type }],
-                type: { kind: 'ptr', to: i8Type }
-            });
-
-            // Store the element in the loop variable
-            context.setVariableSSA(statement.variable as string, elemReg);
-
-            // Emit body statement
+            context.pushLoopLabels(endLabel, incLabel);
             const bodyResult = walker.emit(statement.body, context, walker);
+            context.popLoopLabels();
             if (!bodyResult.success)
                 return bodyResult;
+            const bodyScopeBlock = context.getScopeBlock(statement.body);
+            if (bodyScopeBlock && bodyScopeBlock !== block)
+                block.instructions.push(...bodyScopeBlock.instructions);
+            const bodyTerminator = block.instructions.at(-1);
+            if (bodyTerminator?.kind !== 'ret' && bodyTerminator?.kind !== 'br' && bodyTerminator?.kind !== 'condbr')
+                block.instructions.push({ kind: 'br', label: incLabel });
 
-            // Increment counter
-            const newCounterVal = context.nextSSA();
-            block.instructions.push({
-                kind: 'binop',
-                op: 'add',
-                result: newCounterVal,
-                type: i32Type,
-                left: { kind: 'ssa', name: counterVal, type: i32Type },
-                right: { kind: 'const-int', value: 1, type: i32Type }
-            });
-            block.instructions.push({ kind: 'store', value: { kind: 'ssa', name: newCounterVal, type: i32Type }, ptr: { kind: 'ssa', name: counterReg, type: counterPtrType } });
-            block.instructions.push({ kind: 'br', label: forLabel });
-
-            // End label
-            block.instructions.push({ kind: 'label', text: endLabel });
+            const current = context.nextSSA();
+            const next = context.nextSSA();
+            block.instructions.push(
+                { kind: 'label', text: incLabel },
+                { kind: 'load', result: current, type: i32Type, ptr: counterSlot },
+                { kind: 'binop', op: 'add', result: next, type: i32Type, left: { kind: 'ssa', name: current, type: i32Type }, right: { kind: 'const-int', value: 1, type: i32Type } },
+                { kind: 'store', value: { kind: 'ssa', name: next, type: i32Type }, ptr: counterSlot },
+                { kind: 'br', label: condLabel },
+                { kind: 'label', text: endLabel },
+            );
             return context;
-        }
-        catch (e)
-        {
-            debugger;
-            throw e;
         }
         finally
         {
+            const loopBlock = context.getScopeBlock(statement);
             context.exitScope(statement);
+            // The loop lives in its own scope block: splice it back where the statement appears.
+            if (loopBlock && loopBlock !== parentBlock)
+                parentBlock.instructions.push(...loopBlock.instructions);
         }
     }
 }

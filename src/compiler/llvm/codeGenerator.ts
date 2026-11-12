@@ -15,6 +15,7 @@ import type { ExpressionLite } from '../../parser/expressions/expression.js';
 import { DefaultPipelineContextWithScope, PhaseHolder, type PipelineContext } from '../../pipeline/index.js';
 import type { VariableInfo } from '../../parser/types.js';
 import type { ExtensionLoader } from '../../shared/extension-loader.js';
+import { AsOperatorEmitPlugin } from './plugins/parser/as-operator-emit.js';
 
 export interface LLVMVariable extends VariableInfo<LLVMIRType>
 {
@@ -32,11 +33,11 @@ export class LLVMCodeGenerator extends PhaseHolder<LLVMIRType, 'emit', LLVMCodeG
 
     readonly phaseRoot = 'emit';
 
-    // firstTimeInitialize(loader: ExtensionLoader<LLVMIRType>): void
-    // {
-    //     super.firstTimeInitialize(loader);
-    //     // this.pluginOverrideRegistry.registerPlugins(loader.phasedRegistries.emit?.plugins as any);
-    // }
+    protected firstTimeInitialize(loader: ExtensionLoader<LLVMIRType>): void
+    {
+        super.firstTimeInitialize(loader);
+        this.pluginOverrideRegistry.registerPlugin(new AsOperatorEmitPlugin());
+    }
 
     createContext(context: PipelineContext<any>, loader: ExtensionLoader<LLVMIRType>, options: CompilationOptions<LLVMIRType>): LLVMCodeGenContext
     {

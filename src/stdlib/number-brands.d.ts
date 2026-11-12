@@ -8,7 +8,7 @@ declare global
     type i32 = number & { readonly __brand: 'i32' };
     type f32 = number & { readonly __brand: 'f32' };
     type f64 = number & { readonly __brand: 'f64' };
-    type ptr = number & { readonly __brand: 'ptr' };
+    type ptr = number & { readonly __brand: 'ptr' } & { [index: number]: u8 };
 }
 
 export { };

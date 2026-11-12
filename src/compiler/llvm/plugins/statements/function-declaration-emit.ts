@@ -1,11 +1,12 @@
 
-import { LLVMEmitPlugin, type CompilerResult } from '../../emit-plugin.js';
+import { LLVMEmitPlugin, type CompilerResult, type LLVMTypeInferenceContext } from '../../emit-plugin.js';
 import type { Expression } from '../../../../parser/expressions/expression.js';
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 import { i32Type, type LLVMIRType, type LLVMIRFunction, type LLVMIRBasicBlock, voidType } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { BlockStatement, FunctionDeclaration, Statement } from '../../../../parser/statements/index.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
-import type { NativeType } from '../../../semantic/plugins/type-inference/_types.js';
+import type { NativeType, Type } from '../../../semantic/plugins/type-inference/_types.js';
+import { lowerSemanticType } from '../type-inference/inferred-type.js';
 
 export class FunctionDeclarationEmitPlugin
     extends LLVMEmitPlugin<Located & FunctionDeclaration<LLVMIRType>>
@@ -22,12 +23,28 @@ export class FunctionDeclarationEmitPlugin
         if (!statement.returnType)
             return context.reportRecoverableError('Function declaration must have a return type');
 
+        const typeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext | undefined;
+        const parameterTypes = statement.parameters.map(param =>
+        {
+            const semanticType = param.declaredType as Type<LLVMIRType> | undefined;
+            const loweredType = lowerSemanticType(semanticType, typeContext);
+            return loweredType?.kind === 'native' ? loweredType.native : undefined;
+        });
+        const invalidParameterIndex = parameterTypes.findIndex(type => !type);
+        if (invalidParameterIndex >= 0)
+        {
+            return context.reportRecoverableError(
+                `Unable to lower parameter '${String(statement.parameters[invalidParameterIndex]!.name)}' to an LLVM type`,
+                statement.parameters[invalidParameterIndex]!.loc
+            );
+        }
+
         // Build LLVMIRFunction node
         const func: LLVMIRFunction = {
             kind: 'function',
             name: statement.name,
             returnType: (statement.returnType as NativeType<LLVMIRType>).native,
-            parameters: statement.parameters.map(param => ({ name: param.name as string, type: (param.declaredType as NativeType<LLVMIRType>).native })),
+            parameters: statement.parameters.map((param, index) => ({ name: param.name as string, type: parameterTypes[index]! })),
             blocks: [],
         };
         context.module.functions.push(func);
@@ -39,7 +56,14 @@ export class FunctionDeclarationEmitPlugin
         for (let i = 0; i < statement.parameters.length; i++)
         {
             const param = statement.parameters[i]!;
-            context.registerVariable({ ...param, name: param.name as string, type: param.declaredType! as NativeType<LLVMIRType>, isParameter: true, ssa: `%${i}`, exported: statement.exported });
+            context.registerVariable({
+                ...param,
+                name: param.name as string,
+                type: { kind: 'native', native: parameterTypes[i]! } as NativeType<LLVMIRType>,
+                isParameter: true,
+                ssa: `%${i}`,
+                exported: statement.exported,
+            });
         }
 
         const bodyResult = walker.emit(statement.body as Located & BlockStatement, context, walker);

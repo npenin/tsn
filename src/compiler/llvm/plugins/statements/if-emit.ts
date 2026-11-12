@@ -41,21 +41,31 @@ export class IfStatementEmitPlugin extends LLVMEmitPlugin<Located & IfStatement>
             elseLabel: statement.elseBranch ? elseLabel : endLabel
         });
         // Then branch
-        block.instructions.push({ kind: 'comment', text: `${thenLabel}:` });
+        block.instructions.push({ kind: 'label', text: thenLabel });
         const thenResult = walker.emit(statement.thenBranch, context, walker);
         if (!thenResult.success)
             return thenResult;
-        block.instructions.push({ kind: 'br', label: endLabel });
+        const thenScopeBlock = context.getScopeBlock(statement.thenBranch);
+        if (thenScopeBlock && thenScopeBlock !== block)
+            block.instructions.push(...thenScopeBlock.instructions);
+        const thenTerminator = block.instructions.at(-1);
+        if (thenTerminator?.kind !== 'ret' && thenTerminator?.kind !== 'br' && thenTerminator?.kind !== 'condbr')
+            block.instructions.push({ kind: 'br', label: endLabel });
         // Else branch
         if (statement.elseBranch)
         {
-            block.instructions.push({ kind: 'comment', text: `${elseLabel}:` });
+            block.instructions.push({ kind: 'label', text: elseLabel });
             const elseResult = walker.emit(statement.elseBranch, context, walker);
             if (!elseResult.success)
                 return elseResult;
-            block.instructions.push({ kind: 'br', label: endLabel });
+            const elseScopeBlock = context.getScopeBlock(statement.elseBranch);
+            if (elseScopeBlock && elseScopeBlock !== block)
+                block.instructions.push(...elseScopeBlock.instructions);
+            const elseTerminator = block.instructions.at(-1);
+            if (elseTerminator?.kind !== 'ret' && elseTerminator?.kind !== 'br' && elseTerminator?.kind !== 'condbr')
+                block.instructions.push({ kind: 'br', label: endLabel });
         }
-        block.instructions.push({ kind: 'comment', text: `${endLabel}:` });
+        block.instructions.push({ kind: 'label', text: endLabel });
         return context;
     }
 }

@@ -103,6 +103,7 @@ export class LLVMCodeGenContext extends CodeGenContextImpl<LLVMIRBasicBlock, LLV
     private readonly importMappings: Map<string, string> = new Map();  // local name -> mangled name
     private readonly classFieldMap: Map<string, Map<string, number>> = new Map();  // className -> fieldName -> fieldIndex
     private readonly scopeBlocks: Map<Scope<LLVMIRType>, LLVMIRBasicBlock> = new Map();  // Track the IR block associated with each scope
+    private readonly loopLabels: Array<{ breakLabel: string; continueLabel: string }> = [];
     // public currentModule: string = '';  // Track current module for name mangling
 
     constructor(public currentBlock: LLVMIRBasicBlock | null, options: CompilationOptions<LLVMIRType>, public readonly module: LLVMIRModule, scopes: ScopeInit<LLVMIRType>, executedPhases: { [key in PhaseName]?: PipelineContext<key> })
@@ -141,24 +142,44 @@ export class LLVMCodeGenContext extends CodeGenContextImpl<LLVMIRBasicBlock, LLV
         return exitedScope;
     }
 
+    getScopeBlock(statement: LocatedASTNode): LLVMIRBasicBlock | undefined
+    {
+        const scope = this.scopeMap.get(statement);
+        return scope ? this.scopeBlocks.get(scope) : undefined;
+    }
+
+    pushLoopLabels(breakLabel: string, continueLabel: string): void
+    {
+        this.loopLabels.push({ breakLabel, continueLabel });
+    }
+
+    popLoopLabels(): void
+    {
+        this.loopLabels.pop();
+    }
+
+    get currentLoopLabels(): { breakLabel: string; continueLabel: string } | undefined
+    {
+        return this.loopLabels.at(-1);
+    }
+
     target: CompilationTarget = CompilationTarget.LLVM_IR;
 
     registerVariable(variable: Omit<VariableInfo<LLVMIRType> & { ssa?: string; }, 'lifetime' | 'ownership' | 'borrowCount' | 'mutableBorrowed'>): void
     {
-        super.registerVariable(variable);
+        const ssa = variable.isExternal ? variable.ssa : variable.ssa ?? this.nextSSA();
+        super.registerVariable(ssa ? { ...variable, ssa } : variable);
 
         if (variable.isExternal)
         {
             return;
         }
 
-        // Allocate
-        variable.ssa ??= this.nextSSA();
         if (!variable.isParameter)
         {
             this.currentBlock!.instructions.push({
                 kind: 'alloca',
-                result: variable.ssa,
+                result: ssa!,
                 type: variable.type.kind === 'native' ? variable.type.native : { kind: 'opaque' }
             });
         }

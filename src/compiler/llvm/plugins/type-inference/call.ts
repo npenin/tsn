@@ -10,7 +10,7 @@ import type { ASTNode, Located, LocatedASTNode } from '../../../../shared/extens
 import { augmentResults } from '../../../../pipeline/runner.js';
 import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
 import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
-import { getActiveSemanticVariableType, getInferredLLVMType, getSemanticType, lowerSemanticType, registerSemanticIndexType } from './inferred-type.js';
+import { getActiveSemanticVariableType, getInferredLLVMType, getSemanticType, lowerSemanticType, registerSemanticIndexType, resolveTypeReference } from './inferred-type.js';
 import { BuiltInTypes } from '../../../semantic/plugins/type-inference/_types.js';
 
 function classConstructorType(
@@ -63,15 +63,27 @@ export class TypeInferenceCallExpressionWalkerPlugin
                 let sourceType = getSemanticType(context, expression.source);
                 if (!sourceType && 'name' in expression.source)
                     sourceType = getActiveSemanticVariableType(context, expression.source.name);
-                while (sourceType?.kind === 'typeRef' && sourceType.base)
-                    sourceType = sourceType.base;
-                const memberType = methodName && sourceType?.kind === 'class' && sourceType.instanceType.kind === 'object'
-                    ? sourceType.instanceType.properties.get(methodName)?.type
+                sourceType = resolveTypeReference(context, sourceType);
+                const sourceName = 'name' in expression.source && typeof expression.source.name === 'string'
+                    ? expression.source.name
+                    : undefined;
+                const isStaticAccess = sourceName !== undefined
+                    && sourceType?.kind === 'class'
+                    && (sourceName === sourceType.name || sourceName === `#${sourceType.name}`);
+                const structuralMemberType = methodName && sourceType?.kind === 'class' && sourceType.instanceType.kind === 'object'
+                    ? (isStaticAccess
+                        ? sourceType.staticType.properties.get(methodName)?.type
+                        : sourceType.instanceType.properties.get(methodName)?.type)
                     : methodName && sourceType?.kind === 'object'
                         ? sourceType.properties.get(methodName)?.type
                         : methodName && sourceType?.kind === 'native'
                             ? (sourceType.native as any).members?.get(methodName)?.type
                             : undefined;
+                // Fall back to the callee type computed by semantic inference
+                // (it already resolved members of imported classes).
+                const semanticMethodType = getSemanticType(context, expression.method);
+                const memberType = structuralMemberType
+                    ?? (semanticMethodType?.kind === 'function' ? semanticMethodType : undefined);
                 if (memberType?.kind === 'function')
                 {
                     const loweredReturnType = memberType.returnType

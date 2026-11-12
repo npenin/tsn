@@ -41,10 +41,17 @@ export class WhileStatementEmitPlugin extends LLVMEmitPlugin<Located & WhileStat
             elseLabel: endLabel
         });
         block.instructions.push({ kind: 'label', text: bodyLabel });
+        context.pushLoopLabels(endLabel, condLabel);
         const bodyResult = walker.emit(statement.body, context, walker);
+        context.popLoopLabels();
         if (!bodyResult.success)
             return bodyResult;
-        block.instructions.push({ kind: 'br', label: condLabel });
+        const bodyScopeBlock = context.getScopeBlock(statement.body);
+        if (bodyScopeBlock && bodyScopeBlock !== block)
+            block.instructions.push(...bodyScopeBlock.instructions);
+        const bodyTerminator = block.instructions.at(-1);
+        if (bodyTerminator?.kind !== 'ret' && bodyTerminator?.kind !== 'br' && bodyTerminator?.kind !== 'condbr')
+            block.instructions.push({ kind: 'br', label: condLabel });
         block.instructions.push({ kind: 'label', text: endLabel });
         return context;
     }

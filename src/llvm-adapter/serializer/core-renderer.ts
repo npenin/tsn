@@ -30,11 +30,23 @@ export class LLVMNodeRenderEngine extends PhaseHolder<LLVMIRType, 'llvm-serializ
         if (type.kind === 'array')
             return `[${type.count} x ${this.renderType(type.elementType)}]`;
         if (type.kind === 'struct')
-            return type.name || `{ ${[...type.fields?.values() ?? []].map(field => this.renderType(field)).join(', ') || ''} }`;
+            return type.name
+                ? (type.name.startsWith('%') ? type.name : `%${type.name}`)
+                : `{ ${[...type.fields?.values() ?? []].map(field => this.renderType(field)).join(', ') || ''} }`;
         if (type.kind === 'type')
             return `{ ${type.fields?.map(field => this.renderType(field)).join(', ') || ''} }`;
         if (type.kind === 'function')
             return `${this.renderType(type.returnType)} (${type.parameters.map(param => this.renderType(param.type)).join(', ')})`;
+        if (type.kind === 'u8')
+            return 'i8';
+        if (type.kind === 'u16')
+            return 'i16';
+        if (type.kind === 'u32')
+            return 'i32';
+        if (type.kind === 'u64')
+            return 'i64';
+        if (type.kind === 'u128')
+            return 'i128';
         return type.kind;
     }
 
@@ -48,7 +60,9 @@ export class LLVMNodeRenderEngine extends PhaseHolder<LLVMIRType, 'llvm-serializ
                         ? String.fromCharCode(byte)
                         : `\\${byte.toString(16).padStart(2, '0').toUpperCase()}`).join('')}"`;
             case 'const-int':
-                return String(value.value);
+                return value.type.kind === 'ptr' || value.type.kind === 'cstring'
+                    ? 'null'
+                    : String(value.value);
             case 'const-float':
                 return String(value.value);
             case 'const-bool':

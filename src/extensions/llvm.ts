@@ -1,5 +1,5 @@
 import { LLVMCodeGenerator } from '../compiler/llvm/codeGenerator.js';
-import { LLVMLoweringAnalyzer, LLVMAsExpressionLoweringPlugin, LLVMGenericLoweringWalker, LLVMStdlibCStringLoweringPlugin } from '../compiler/llvm/lowering.js';
+import { LLVMLoweringAnalyzer, LLVMGenericLoweringWalker, LLVMStdlibCStringLoweringPlugin } from '../compiler/llvm/lowering.js';
 import { withPresets, type ExtensionPreset } from './presets.js';
 
 import { Int32EmitPlugin } from '../compiler/llvm/plugins/parser/int32-emit.js';
@@ -7,9 +7,11 @@ import { StringLiteralEmitPlugin } from '../compiler/llvm/plugins/parser/string-
 import { IdentifierEmitPlugin } from '../compiler/llvm/plugins/parser/identifier-emit.js';
 import { CallEmitPlugin } from '../compiler/llvm/plugins/parser/call-emit.js';
 import { InstantiateEmitPlugin } from '../compiler/llvm/plugins/parser/instantiate-emit.js';
+import { ArrayEmitPlugin } from '../compiler/llvm/plugins/parser/array-emit.js';
 import { MemberEmitPlugin } from '../compiler/llvm/plugins/parser/member-emit.js';
-// import { AsOperatorEmitPlugin } from '../compiler/llvm/plugins/parser/as-operator-emit.js';
 import { TernaryEmitPlugin } from '../compiler/llvm/plugins/expressions/ternary-emit.js';
+import { BinaryExpressionEmitPlugin } from '../compiler/llvm/plugins/expressions/binary-emit.js';
+import { UnaryExpressionEmitPlugin } from '../compiler/llvm/plugins/expressions/unary-emit.js';
 
 // import { AdditionOperatorPlugin } from '../compiler/llvm/plugins/operators/addition-emit.js';
 // import { SubtractionOperatorPlugin } from '../compiler/llvm/plugins/operators/subtraction-emit.js';
@@ -179,9 +181,11 @@ function createEmitPlugins(preset: ExtensionPreset)
 
         withPresets(new CallEmitPlugin(), PRESET_FULL),
         withPresets(new InstantiateEmitPlugin(), PRESET_FULL),
+        withPresets(new ArrayEmitPlugin(), PRESET_FULL),
         withPresets(new TernaryEmitPlugin(), PRESET_FULL),
+        withPresets(new BinaryExpressionEmitPlugin(), PRESET_MINIMAL),
+        withPresets(new UnaryExpressionEmitPlugin(), PRESET_MINIMAL),
         withPresets(new MemberEmitPlugin(), PRESET_FULL),
-        // withPresets(new AsOperatorEmitPlugin(), PRESET_FULL),
 
         // withPresets(new BitwiseAndOperatorPlugin(), PRESET_FULL),
         // withPresets(new BitwiseOrOperatorPlugin(), PRESET_FULL),
@@ -232,7 +236,6 @@ export function createLLVMExtension(preset: ExtensionPreset): Extension<LLVMIRTy
             new TypeInferenceAnalyzer(),
             new LLVMLoweringAnalyzer(),
             new LLVMGenericLoweringWalker(),
-            new LLVMAsExpressionLoweringPlugin(),
             new LLVMStdlibCStringLoweringPlugin(),
             // Keep LLVMStringConcatLoweringPlugin disabled until runtime string lowering is ready.
             new LLVMStdlibUsageAnalyzer() as NoPhaseSupport<any, any, any>,

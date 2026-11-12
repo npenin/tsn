@@ -2,12 +2,15 @@ import { LLVMEmitPlugin, type CompilerResult, type IEmitPlugin, type ILLVMEmitPl
 
 import { MemberExpression } from '../../../../parser/expressions/member-expression.js';
 import { ParameterExpression } from '../../../../parser/expressions/parameter-expression.js';
+import { ConstantExpression } from '../../../../parser/expressions/constant-expression.js';
+import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 import { i32Type, isValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { ASTNode, Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import type { ASTNoPhaseSupport, PipelineContext } from '../../../../pipeline/types.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
 import type { ExpressionLite } from '../../../../parser/expressions/index.js';
+import { castArrayValue, emitArrayFieldPointer, isLLVMArrayType } from './array-emit.js';
 
 export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<any, any, any>>
 {
@@ -34,6 +37,8 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
 
     emit(expression: Located & (MemberExpression<any, any, any>), context: LLVMCodeGenContext, walker: ILLVMEmitPlugin): CompilerResult
     {
+        const isIndexAccess = expression.member.type !== ExpressionType.ConstantExpression
+            || typeof (expression.member as ConstantExpression<unknown>).value !== 'string';
         const sourceResult = walker.emit(expression.source as ASTNode as LocatedASTNode, context, walker);
         if (!sourceResult?.success || !sourceResult.output)
         {
@@ -43,25 +48,124 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
         }
 
 
-        let memberName: string | undefined;
-        switch (expression.member.type)
+        const sourceType = context.getType(expression.source);
+        if (isIndexAccess)
         {
-            case 'param':
-                memberName = expression.member.name;
-                break;
-            case 'const':
-                memberName = expression.member.value;
-                break;
+            if (!sourceType || sourceType.kind !== 'ptr' || !isValue(sourceResult.output))
+                return context.reportRecoverableError('Indexed access requires a pointer-backed value', expression.loc);
+
+            const indexResult = walker.emit(expression.member as ASTNode as LocatedASTNode, context, walker);
+            if (!indexResult?.success || !indexResult.output || !isValue(indexResult.output))
+                return indexResult ?? context.reportRecoverableError('Failed to emit array index', expression.loc);
+
+            let dataPointer = sourceResult.output;
+            let elementType = sourceType.to;
+            if (isLLVMArrayType(sourceType))
+            {
+                const dataField = emitArrayFieldPointer(context, sourceResult.output, 0, { kind: 'ptr', to: { kind: 'i8' } });
+                const dataValue = context.nextSSA();
+                context.currentBlock!.instructions.push({
+                    kind: 'load',
+                    result: dataValue,
+                    type: { kind: 'ptr', to: { kind: 'i8' } },
+                    ptr: dataField,
+                });
+                const memberType = context.getType(expression);
+                if (!memberType)
+                    return context.reportRecoverableError('Unable to determine array element type', expression.loc);
+                dataPointer = castArrayValue(context, { kind: 'ssa', name: dataValue, type: { kind: 'ptr', to: { kind: 'i8' } } }, { kind: 'ptr', to: memberType });
+                elementType = memberType;
+            }
+            else if (sourceType.to.kind === 'opaque')
+            {
+                elementType = { kind: 'i8' };
+                const castResult = context.nextSSA();
+                context.currentBlock!.instructions.push({
+                    kind: 'cast',
+                    op: 'bitcast',
+                    result: castResult,
+                    value: sourceResult.output,
+                    toType: { kind: 'ptr', to: elementType },
+                });
+                dataPointer = { kind: 'ssa', name: castResult, type: { kind: 'ptr', to: elementType } };
+            }
+            else if (sourceType.to.kind === 'struct' && sourceType.to.name === 'class.Uint8Array')
+            {
+                const dataField = context.nextSSA();
+                const dataType = { kind: 'ptr', to: { kind: 'i8' } } as const;
+                context.currentBlock!.instructions.push({
+                    kind: 'gep',
+                    result: dataField,
+                    type: sourceType.to,
+                    ptr: sourceResult.output,
+                    indices: [
+                        { kind: 'const-int', value: 0, type: i32Type },
+                        { kind: 'const-int', value: context.getFieldIndex(sourceType.to, 'data'), type: i32Type },
+                    ],
+                });
+                const dataValue = context.nextSSA();
+                context.currentBlock!.instructions.push({
+                    kind: 'load',
+                    result: dataValue,
+                    type: dataType,
+                    ptr: { kind: 'ssa', name: dataField, type: { kind: 'ptr', to: dataType } },
+                });
+                dataPointer = { kind: 'ssa', name: dataValue, type: dataType };
+                elementType = { kind: 'i8' };
+            }
+            else if (sourceType.to.kind === 'struct')
+            {
+                return context.reportRecoverableError(`Indexed access is not supported on ${sourceType.to.name}`, expression.loc);
+            }
+
+            const elementPointer = context.nextSSA();
+            context.currentBlock!.instructions.push({
+                kind: 'gep',
+                result: elementPointer,
+                type: elementType,
+                ptr: dataPointer,
+                indices: [indexResult.output],
+            });
+            const memberType = sourceType.to.kind === 'opaque'
+                ? elementType
+                : sourceType.to.kind === 'struct' && sourceType.to.name === 'class.Uint8Array'
+                ? elementType
+                : context.getType(expression) ?? elementType;
+            const loadResult = context.nextSSA();
+            context.currentBlock!.instructions.push({
+                kind: 'load',
+                result: loadResult,
+                type: memberType,
+                ptr: { kind: 'ssa', name: elementPointer, type: { kind: 'ptr', to: memberType } },
+            });
+            return context.pass({ kind: 'ssa', name: loadResult, type: memberType });
         }
+
+        if (!sourceType || sourceType.kind !== 'ptr' || sourceType.to.kind !== 'struct')
+            return context.reportRecoverableError(`Cannot access member on non-struct type: ${sourceType}`);
+
+        const memberName = expression.member instanceof ConstantExpression
+            ? String(expression.member.value)
+            : undefined;
 
         if (!memberName)
             return context.reportRecoverableError('Member name must be an identifier', (expression.member as unknown as Located).loc);
 
-        const sourceType = context.getType(expression.source);
-        if (!sourceType || sourceType.kind !== 'ptr' || sourceType.to.kind !== 'struct')
-            return context.reportRecoverableError(`Cannot access member on non-struct type: ${sourceType}`);
         if (!isValue(sourceResult.output))
             return context.reportRecoverableError('Member source did not produce a valid value');
+
+        if (isLLVMArrayType(sourceType) && memberName === 'length')
+        {
+            const lengthField = emitArrayFieldPointer(context, sourceResult.output, 1, i32Type);
+            const length = context.nextSSA();
+            context.currentBlock!.instructions.push({
+                kind: 'load',
+                result: length,
+                type: i32Type,
+                ptr: lengthField,
+            });
+            return context.pass({ kind: 'ssa', name: length, type: i32Type });
+        }
 
         const structType = sourceType.to;
         const fieldIndex = context.getFieldIndex ? context.getFieldIndex(structType, memberName) : 0;

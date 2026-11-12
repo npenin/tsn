@@ -21,8 +21,10 @@ import type { LLVMIRType } from '../../../llvm-adapter/llvm-ir-ast.js';
 import { augmentResults, extendWalker, PhaseHolder, type NoPhaseSupport, type PhaseSupport, type PipelineContext } from '../../../pipeline/index.js';
 import { SemanticContext } from '../../../shared/SemanticContext.js';
 import type { TypeInferenceContext } from '../../semantic/plugins/type-inference.js';
-import { StringClassType, type Operator, type Type } from '../../semantic/plugins/type-inference/_types.js';
+import { type Operator, type Type } from '../../semantic/plugins/type-inference/_types.js';
 import { ECMAScriptString } from '../../plugins/ecmascript-base/string.js';
+import { ecmascriptStringType } from '../../plugins/ecmascript-base/string.operators.js';
+import { fileURLToPath } from 'node:url';
 
 
 export interface LLVMStringUsageSummary
@@ -116,15 +118,24 @@ export class LLVMStringUsageAnalyzer
             return;
         }
 
-        const alreadyDefinesStringClass = node.statements.some((statement) =>
-            statement.statementKind === 'class-declaration'
-            && (statement as Located & ClassDeclaration<any>).name === 'ECMAScriptString');
-        if (alreadyDefinesStringClass)
+        const alreadyDefinesClass = (name: string): boolean => node.statements.some(statement =>
         {
-            return;
-        }
-
+            const declaration: unknown = statement.statementKind === 'export-declaration' && 'declaration' in statement
+                ? statement.declaration
+                : statement;
+            return typeof declaration === 'object'
+                && declaration !== null
+                && 'statementKind' in declaration
+                && declaration.statementKind === 'class-declaration'
+                && (declaration as Located & ClassDeclaration<any>).name === name;
+        });
         const stringModulePath = import.meta.resolve('../../../../src/compiler/plugins/ecmascript-base/string.ts');
+        const sourceFileName = (context.executedPhases.parse as { sourceFileName?: string } | undefined)?.sourceFileName;
+        const currentModulePath = sourceFileName?.startsWith('file://')
+            ? fileURLToPath(sourceFileName)
+            : sourceFileName;
+        const isCurrentModule = (moduleUrl: string): boolean => currentModulePath === fileURLToPath(moduleUrl);
+        const alreadyDefinesStringClass = alreadyDefinesClass('ECMAScriptString') || isCurrentModule(stringModulePath);
         const alreadyImportsStringClass = node.statements.some((statement) =>
         {
             if (statement.statementKind !== 'import-declaration')
@@ -140,16 +151,28 @@ export class LLVMStringUsageAnalyzer
 
             return importDecl.from == stringModulePath && importDecl.imports.some((spec) => spec.name === 'ECMAScriptString');
         });
-        if (alreadyImportsStringClass)
+        if (!alreadyDefinesStringClass && !alreadyImportsStringClass)
         {
-            return;
+            node.statements.unshift({
+                statementKind: 'import-declaration',
+                from: stringModulePath,
+                imports: [{ alias: '#ECMAScriptString', name: 'ECMAScriptString' }]
+            } as Located & ImportDeclaration);
         }
 
-        node.statements.unshift({
-            statementKind: 'import-declaration',
-            from: stringModulePath,
-            imports: [{ alias: '#ECMAScriptString', name: 'ECMAScriptString' }]
-        } as Located & ImportDeclaration);
+        const uint8ArrayModulePath = import.meta.resolve('../../../../src/compiler/plugins/ecmascript-base/uint8array.ts');
+        const alreadyImportsUint8Array = node.statements.some((statement) =>
+            statement.statementKind === 'import-declaration'
+            && (statement as Located & ImportDeclaration).from === uint8ArrayModulePath);
+        const alreadyDefinesUint8Array = alreadyDefinesClass('Uint8Array') || isCurrentModule(uint8ArrayModulePath);
+        if (!alreadyDefinesUint8Array && !alreadyImportsUint8Array)
+        {
+            node.statements.unshift({
+                statementKind: 'import-declaration',
+                from: uint8ArrayModulePath,
+                imports: [{ alias: '#Uint8Array', name: 'Uint8Array' }]
+            } as Located & ImportDeclaration);
+        }
 
         // const contextWithHelper = context as { __ecmascriptStringHelperDeclared?: boolean };
         // if (summary.usesStringLiteralHelper && !contextWithHelper.__ecmascriptStringHelperDeclared)
@@ -377,7 +400,7 @@ class StringUsageExpressionWalkerPlugin<TType>
                         if (c.value === ECMAScriptString)
                         {
                             const result = { type: ExpressionType.ParameterExpression, name: '#ECMAScriptString' } as ParameterExpression<any> & Located;
-                            (context.executedPhases.inferType as TypeInferenceContext<LLVMIRType>).setType(result, StringClassType);
+                            (context.executedPhases.inferType as TypeInferenceContext<LLVMIRType>).setType(result, ecmascriptStringType);
                             return context.pass(result);
                         }
                     }
@@ -482,7 +505,10 @@ class StringUsageExpressionWalkerPlugin<TType>
                     {
                         const memberExpr = expression as Located & MemberExpression<any, any, any>;
                         augmentResults(context, composer.walk(memberExpr.source as ExpressionLite as Located & ExpressionLite, context, composer));
-                        augmentResults(context, composer.walk(memberExpr.member as ExpressionLite as Located & ExpressionLite, context, composer));
+                        const isPropertyName = memberExpr.member.type === ExpressionType.ConstantExpression
+                            && typeof (memberExpr.member as ConstantExpression<unknown>).value === 'string';
+                        if (!isPropertyName)
+                            augmentResults(context, composer.walk(memberExpr.member as ExpressionLite as Located & ExpressionLite, context, composer));
                         break;
                     }
                 case ExpressionType.LambdaExpression:

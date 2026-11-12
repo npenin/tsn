@@ -1,10 +1,23 @@
 import { LLVMEmitPlugin, type CompilerResult } from '../../emit-plugin.js';
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 import type { BlockStatement, ClassDeclaration, Statement } from '../../../../parser/statements/index.js';
-import { createBlock, type LLVMIRFunction, type LLVMIRType, voidType } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { voidType, type LLVMIRFunction, type LLVMIRModule, type LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import type { PipelineContext } from '../../../../pipeline/types.js';
 import type { NativeType } from '../../../semantic/plugins/type-inference/_types.js';
+import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
+import { lowerSemanticType } from '../type-inference/inferred-type.js';
+
+function getParameterNativeType(
+    context: LLVMCodeGenContext,
+    declaration: LocatedASTNode,
+    name: string
+): NativeType<LLVMIRType> | undefined
+{
+    const typeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext | undefined;
+    const type = typeContext?.scopeMap.get(declaration)?.variables.get(name)?.type;
+    return type?.kind === 'native' ? type : undefined;
+}
 
 export class ClassDeclarationEmitPlugin
     extends LLVMEmitPlugin<Located & ClassDeclaration<LLVMIRType>>
@@ -36,7 +49,7 @@ export class ClassDeclarationEmitPlugin
                 throw new Error(`Expected native type for property ${prop.name}, got ${propType.kind}`);
             if (propType.native.kind == 'ptr' && propType.native.to.kind === 'struct')
             {
-                const classMatch = propType.native.to.name.match(/%class\.([A-Za-z_][A-Za-z0-9_]*)\*/);
+                const classMatch = propType.native.to.name.match(/^%?class\.([A-Za-z_][A-Za-z0-9_]*)$/);
                 if (classMatch?.[1] && classMatch[1] !== classDecl.name)
                 {
                     referencedClassNames.add(classMatch[1]);
@@ -46,15 +59,57 @@ export class ClassDeclarationEmitPlugin
 
         for (const referencedClass of referencedClassNames)
         {
-            const opaqueDecl = `class.${referencedClass} = type opaque`;
-            if (!opaqueClassTypes.has(opaqueDecl))
+            const importedModule = [...(context.options.compiledModules?.values() ?? [])]
+                .find(module => (module.output?.ir as LLVMIRModule | undefined)?.globals.some(global =>
+                    global.name === `class.${referencedClass}` && global.type.kind === 'struct'));
+            const importedIR = importedModule?.output?.ir as LLVMIRModule | undefined;
+            const importedStruct = importedIR?.globals.find(global =>
+                global.name === `class.${referencedClass}` && global.type.kind === 'struct');
+            if (importedStruct?.type.kind === 'struct')
             {
+                if (!context.module?.globals.some(global => global.name === importedStruct.name))
+                    context.module?.globals.push(importedStruct);
+                context.registerClassFields(referencedClass, [...importedStruct.type.fields].map(([name, type]) => ({ name, type })));
+                for (const importedFunction of importedIR!.functions.filter(func => func.name.startsWith(`${referencedClass}.`)))
+                {
+                    if (!context.module?.functions.some(func => func.name === importedFunction.name))
+                        context.module?.functions.push({ ...importedFunction, blocks: [] });
+                }
+                continue;
+            }
+
+            const importedClass = [...(context.options.compiledModules?.values() ?? [])]
+                .map(module => module.output?.program.statements.find(statement =>
+                    'statementKind' in statement
+                    && statement.statementKind === 'class-declaration'
+                    && 'name' in statement
+                    && statement.name === referencedClass))
+                .find(statement => statement !== undefined) as (Located & ClassDeclaration<LLVMIRType>) | undefined;
+            const importedFields = importedClass?.properties.map(prop => prop.type);
+            if (importedClass && importedFields?.every((type): type is NativeType<LLVMIRType> => type?.kind === 'native'))
+            {
+                const fields = importedClass.properties.map((prop, index) => [prop.name, importedFields[index]!.native] as const);
+                const globalName = `class.${referencedClass}`;
+                if (!context.module?.globals.some(global => global.name === globalName))
+                    context.module?.globals.push({
+                        kind: 'global',
+                        name: globalName,
+                        type: { kind: 'struct', name: globalName, fields: new Map(fields) },
+                    });
+                context.registerClassFields(referencedClass, fields.map(([name, type]) => ({ name, type })));
+            }
+            else
+            {
+                const opaqueDecl = `%class.${referencedClass} = type opaque`;
+                if (!opaqueClassTypes.has(opaqueDecl))
+                {
                 context.module?.globals.push({
                     kind: 'global',
-                    name: `class.${referencedClass}`,
+                    name: `%class.${referencedClass}`,
                     type: { kind: 'opaque' }
                 });
                 opaqueClassTypes.add(opaqueDecl);
+                }
             }
         }
 
@@ -73,107 +128,198 @@ export class ClassDeclarationEmitPlugin
             type: (prop.type as NativeType<LLVMIRType>)!.native
         })));
 
+        for (const method of classDecl.methods)
+        {
+            const methodParameterTypes = method.parameters.map(param =>
+                getParameterNativeType(context, method, String(param.name)));
+            if (methodParameterTypes.some(type => !type))
+                return context.reportRecoverableError(`Unable to determine LLVM types for method '${method.name}' parameters`, method.loc);
+            const returnType = lowerSemanticType(
+                method.returnType,
+                context.executedPhases.llvmInferType as LLVMTypeInferenceContext,
+            );
+            if (returnType?.kind !== 'native')
+                return context.reportRecoverableError(`Unable to determine LLVM return type for method '${method.name}'`, method.loc);
+
+            const methodName = `${classDecl.name}.${method.name}`;
+            if (context.module?.functions.some(func => func.name === methodName))
+                continue;
+
+            context.module?.functions.push({
+                kind: 'function',
+                name: methodName,
+                returnType: returnType.native,
+                parameters: [
+                    ...(!method.static
+                        ? [{ name: 'this', type: { kind: 'ptr' as const, to: { kind: 'struct' as const, name: classStructName, fields: new Map(llvmFieldTypes.map(t => [t.name, t.type.native])) } } }]
+                        : []),
+                    ...method.parameters.map((param, index) => ({
+                        name: String(param.name),
+                        type: methodParameterTypes[index]!.native,
+                    })),
+                ],
+                blocks: [],
+            });
+        }
+
         if (classDecl.constructor)
         {
-            const constructorName = context.mangleName(`${classDecl.name}.constructor`);
+            if (!classDecl.constructor.body)
+                return context.reportRecoverableError('Class constructor has no body', classDecl.constructor.loc);
+
+            const constructorName = `${classDecl.name}.constructor`;
+            const constructorParameterTypes = classDecl.constructor.parameters.map(param =>
+                getParameterNativeType(context, classDecl.constructor!, String(param.name)));
+            if (constructorParameterTypes.some(type => !type))
+                return context.reportRecoverableError('Unable to determine LLVM types for constructor parameters', classDecl.constructor.loc);
 
             const thisType = { kind: 'ptr', to: { kind: 'struct', name: classStructName, fields: new Map(llvmFieldTypes.map(t => [t.name, t.type.native])) } } as const;
+            context.enterScope(classDecl.constructor.body!);
             const constructorFn: LLVMIRFunction = {
                 kind: 'function',
                 name: constructorName,
                 returnType: voidType,
                 parameters: [
                     { name: 'this', type: thisType },
-                    ...classDecl.constructor.parameters.map(p => ({ name: p.name as string, type: (p.declaredType! as NativeType<LLVMIRType>).native }))
+                    ...classDecl.constructor.parameters.map((p, index) => ({ name: p.name as string, type: constructorParameterTypes[index]!.native }))
                 ],
-                blocks: [{
-                    kind: 'block',
-                    label: context.nextLabel('entry'),
-                    instructions: []
-                }],
+                blocks: [context.currentBlock!],
             };
 
             context.module?.functions.push(constructorFn);
 
-            const block = constructorFn.blocks[0]!;
-            const prevBlock = context.currentBlock;
-            context.currentBlock = block;
-            context.enterScope(classDecl);
+            context.registerVariable({
+                name: 'this',
+                type: { kind: 'native', native: thisType },
+                mutable: false,
+                exported: false,
+                isParameter: true,
+                ssa: 'this',
+            });
+            for (const param of classDecl.constructor.parameters)
+            {
+                const name = String(param.name);
+                const type = getParameterNativeType(context, classDecl.constructor, name);
+                if (!type)
+                    return context.reportRecoverableError(`Unable to determine LLVM type for constructor parameter '${name}'`, param.loc);
+                context.registerVariable({
+                    ...param,
+                    name,
+                    type,
+                    isParameter: true,
+                    ssa: name,
+                    exported: false,
+                });
+            }
 
             const result = walker.emit(classDecl.constructor.body as Located & BlockStatement<Located & Statement>, context, walker);
 
-            const lastInstr = block.instructions.at(-1);
+            const lastInstr = context.currentBlock!.instructions.at(-1);
             if (lastInstr?.kind !== 'ret')
             {
-                block.instructions.push({
+                context.currentBlock!.instructions.push({
                     kind: 'ret',
                 });
             }
 
             if (!result.success)
             {
-                context.exitScope(classDecl);
-                context.currentBlock = prevBlock;
+                context.exitScope(classDecl.constructor.body);
                 return result;
             }
 
-            context.exitScope(classDecl);
-            context.currentBlock = prevBlock;
+            context.exitScope(classDecl.constructor.body);
         }
 
         for (const method of classDecl.methods)
         {
             const methodName = `${classDecl.name}.${method.name}`;
+            const methodParameterTypes = method.parameters.map(param =>
+                getParameterNativeType(context, method, String(param.name)));
+            if (methodParameterTypes.some(type => !type))
+                return context.reportRecoverableError(`Unable to determine LLVM types for method '${method.name}' parameters`, method.loc);
 
-            const returnType = method.returnType!;
+            const returnType = lowerSemanticType(
+                method.returnType,
+                context.executedPhases.llvmInferType as LLVMTypeInferenceContext,
+            );
+            if (returnType?.kind !== 'native')
+                return context.reportRecoverableError(`Unable to determine LLVM return type for method '${method.name}'`, method.loc);
 
             const thisType = { kind: 'ptr', to: { kind: 'struct', name: classStructName, fields: new Map(llvmFieldTypes.map(t => [t.name, t.type.native])) } } as const;
+            if (!method.body)
+                return context.reportRecoverableError(`Method '${method.name}' has no body`, method.loc);
+            context.enterScope(method.body);
             const methodFn: LLVMIRFunction = {
                 kind: 'function',
                 name: methodName,
-                returnType: (returnType as NativeType<LLVMIRType>).native,
+                returnType: returnType.native,
                 parameters: [
-                    { name: 'this', type: thisType },
-                    ...method.parameters.map(p => ({ name: p.name as string, type: (p.declaredType! as NativeType<LLVMIRType>).native }))
+                    ...(!method.static ? [{ name: 'this', type: thisType }] : []),
+                    ...method.parameters.map((p, index) => ({ name: p.name as string, type: methodParameterTypes[index]!.native }))
                 ],
-                blocks: []
+                blocks: [context.currentBlock!]
             };
-            context.module?.functions.push(methodFn);
+            const existingMethodIndex = context.module?.functions.findIndex(func => func.name === methodName) ?? -1;
+            if (existingMethodIndex >= 0)
+                context.module!.functions[existingMethodIndex] = methodFn;
+            else
+                context.module?.functions.push(methodFn);
 
-            const block = createBlock(methodFn);
-            const prevBlock = context.currentBlock;
-            context.currentBlock = block;
-            context.enterScope(method);
+            if (!method.static)
+            {
+                context.registerVariable({
+                    name: 'this',
+                    type: { kind: 'native', native: thisType },
+                    mutable: false,
+                    exported: false,
+                    isParameter: true,
+                    ssa: 'this',
+                });
+            }
+            for (const param of method.parameters)
+            {
+                const name = String(param.name);
+                const type = getParameterNativeType(context, method, name);
+                if (!type)
+                    return context.reportRecoverableError(`Unable to determine LLVM type for method parameter '${name}'`, param.loc);
+                context.registerVariable({
+                    ...param,
+                    name,
+                    type,
+                    isParameter: true,
+                    ssa: name,
+                    exported: false,
+                });
+            }
 
             const result = walker.emit(method.body as Located & BlockStatement<Located & Statement>, context, walker);
 
-            const lastInstr = block.instructions.at(-1);
+            const lastInstr = context.currentBlock!.instructions.at(-1);
             if (lastInstr?.kind !== 'ret')
             {
-                if ((returnType as NativeType<LLVMIRType>).native === voidType)
+                if (returnType.native === voidType)
                 {
-                    block.instructions.push({
+                    context.currentBlock!.instructions.push({
                         kind: 'ret',
                     });
                 }
                 else
                 {
-                    block.instructions.push({
+                    context.currentBlock!.instructions.push({
                         kind: 'ret',
-                        value: { kind: 'const-int', value: 0, type: (returnType as NativeType<LLVMIRType>).native },
+                        value: { kind: 'const-int', value: 0, type: returnType.native },
                     });
                 }
             }
 
             if (!result.success)
             {
-                context.exitScope(method);
-                context.currentBlock = prevBlock;
+                context.exitScope(method.body);
                 return result;
             }
 
-            context.exitScope(method);
-            context.currentBlock = prevBlock;
+            context.exitScope(method.body);
         }
         return context;
     }

@@ -206,7 +206,7 @@ export const TypeScriptExtension: Extension<any> = {
             tokenType: 'keyword',
             associativity: 'left',
             parsingModes: ['expressions'],
-            precedence: 5,
+            precedence: 50,
             kind: 'function',
             associative: false,
             commutative: false,
@@ -339,7 +339,7 @@ export const TypeScriptExtension: Extension<any> = {
             type: 'infix',
             associativity: 'left',
             parsingModes: ['expressions'],
-            precedence: 5,
+            precedence: 50,
             kind: 'function',
             associative: false,
             commutative: false,
@@ -463,7 +463,7 @@ export const TypeScriptExtension: Extension<any> = {
                 type: 'infix',
                 associativity: 'left',
                 parsingModes: ['expressions'],
-                precedence: 5,
+                precedence: 50,
                 kind: 'function',
                 associative: false,
                 commutative: false,
@@ -511,7 +511,8 @@ export const TypeScriptExtension: Extension<any> = {
                                 break;
                             }
                             default:
-                                debugger;
+                                break;
+                            // debugger;
                         }
                     }
                     return left;

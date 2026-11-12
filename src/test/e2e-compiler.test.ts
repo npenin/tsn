@@ -237,6 +237,7 @@ describe('End-to-End Compiler Tests', () =>
             assert.ok(result.output.includes('declare i32 @puts(i8*)'), 'Missing puts declaration with @ prefix');
             assert.ok(result.output.includes('call i32 @puts('), 'Missing call to @puts');
         });
+
     });
 
     describe('Operator Precedence', () =>

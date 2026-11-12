@@ -206,7 +206,7 @@ export class LLVMStdlibCStringLoweringPlugin
                 && typeof firstArgument.value === 'string')
             {
                 call.method = new ConstantExpression(methodName);
-                const lowered = new ConstantExpression(decodeCStringEscapes(firstArgument.value)) as ConstantExpression<string> & { llvmCString: true };
+                const lowered = new ConstantExpression(firstArgument.value) as ConstantExpression<string> & { llvmCString: true };
                 if (firstArgument.loc)
                     lowered.loc = firstArgument.loc;
                 lowered.llvmCString = true;
@@ -258,25 +258,4 @@ export class LLVMStringConcatLoweringPlugin
         { precedence: 3 }
     )
 {
-}
-
-function decodeCStringEscapes(value: string): string
-{
-    return value.replace(/\\([\\'"nrtbvf0])/g, (_, escape: string) =>
-    {
-        switch (escape)
-        {
-            case '\\': return '\\';
-            case "'": return "'";
-            case '"': return '"';
-            case 'n': return '\n';
-            case 'r': return '\r';
-            case 't': return '\t';
-            case 'b': return '\b';
-            case 'f': return '\f';
-            case 'v': return '\v';
-            case '0': return '\0';
-            default: return escape;
-        }
-    });
 }

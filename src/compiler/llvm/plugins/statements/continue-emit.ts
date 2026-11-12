@@ -13,10 +13,12 @@ export class ContinueStatementEmitPlugin extends LLVMEmitPlugin<Located & Contin
         return 'statementKind' in expression && expression.statementKind === 'continue';
     }
 
-    emit(_statement: ContinueStatement, context: LLVMCodeGenContext): CompilerResult
+    emit(statement: ContinueStatement, context: LLVMCodeGenContext): CompilerResult
     {
-        context.currentBlock!.instructions.push({ kind: 'comment', text: 'continue - jump to loop header' });
-        context.currentBlock!.instructions.push({ kind: 'br', label: 'loop.cond' }); // TODO: replace with actual label
+        const loop = context.currentLoopLabels;
+        if (!loop)
+            return context.reportRecoverableError('Continue statement is not inside a loop', statement.loc);
+        context.currentBlock!.instructions.push({ kind: 'br', label: loop.continueLabel });
         return context;
     }
 }

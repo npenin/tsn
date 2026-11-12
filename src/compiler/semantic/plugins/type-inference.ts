@@ -61,6 +61,7 @@ import type { NarrowingFact } from "./type-inference/_narrowing.js";
 import { parseModifiers, type Modifiers } from "../../plugins/statements/class-member-utils.js";
 import { TypeInferenceSpreadPlugin } from "./type-inference/spread.js";
 import { TypeInferenceEnumDeclarationPlugin } from "./type-inference/enum.js";
+import { TypeInferenceExpressionStatementWalkerPlugin } from "./type-inference/expression-statement.js";
 
 // ============================================================================
 // Type Inference Analyzer
@@ -366,6 +367,7 @@ export class TypeInferenceAnalyzer<TNative>
         this.pluginOverrideRegistry.registerPlugin(new TypeInferenceIfStatementWalkerPlugin());
         this.pluginOverrideRegistry.registerPlugin(new TypeInferenceTypeExpressionWalkerPlugin());
         this.pluginOverrideRegistry.registerPlugin(new TypeInferenceOperatorWalkerPlugin())
+        this.pluginOverrideRegistry.registerPlugin(new TypeInferenceExpressionStatementWalkerPlugin());
         // TypeInferenceBinaryExpressionWalkerPlugin.operators.push(
         //     ...operators.filter(f => f.parameters.length === 2),
         //     ...operators.filter(f => f.type === 'infix' && f.commutative && f.parameters.length === 2 && f.parameters[0]!.type != f.parameters[1]!.type).map(o => ({ ...o, parameters: [o.parameters[1]!, o.parameters[0]!] })),
@@ -420,7 +422,7 @@ export class TypeInferenceAnalyzer<TNative>
         {
             context.registerVariable({
                 name: type[0],
-                exported: true,
+                exported: false,
                 mutable: false,
                 type: type[1] as Type<TNative>
             });

@@ -28,6 +28,7 @@ import
     type Extension,
     ExtensionLoader,
     ImportResolverAnalyzer,
+    type NativeRuntime,
 } from './compiler/index.js';
 
 import fs from 'node:fs/promises';
@@ -51,6 +52,7 @@ interface CLIOptions
     source?: string;
     output?: string;
     target: CompilationTarget;
+    runtime?: NativeRuntime;
     optimize?: boolean;
     debug?: boolean;
     extensions: string[];
@@ -90,6 +92,17 @@ function parseArgs(args: string[]): CLIOptions
             {
                 console.error(`Unknown target: ${target}`);
                 console.error(`Available: ${Object.values(CompilationTarget).join(', ')}`);
+                process.exit(1);
+            }
+        } else if (arg === '--runtime')
+        {
+            const runtime = args[++i];
+            if (runtime === 'libc' || runtime === 'musl')
+                options.runtime = runtime;
+            else
+            {
+                console.error(`Unknown runtime: ${runtime}`);
+                console.error('Available: libc, musl');
                 process.exit(1);
             }
         } else if (arg === '-O' || arg === '--optimize')
@@ -149,6 +162,7 @@ Usage: compiler [options] <input>
 Options:
   -o, --output <file>     Output file path
   -t, --target <target>   Compilation target (web, x64, arm64, llvm-ir)
+      --runtime <runtime> Native runtime for executable targets (libc, musl)
   -O, --optimize          Enable optimizations
   -g, --debug             Include debug information
   -p, --preset <preset>   Extension preset (none, minimal, basic, full)
@@ -346,7 +360,7 @@ async function handleLLVMOutput(ir: LLVMIRModule, options: CLIOptions, modules: 
     if (modules.size > 0)
     {
         const outputDir = path.dirname(outputPath);
-        const modulePaths = writeModuleOutputs(modules, options.loader!, outputDir);
+        const modulePaths = writeModuleOutputs(modules, options.loader!, outputDir, options.source);
         for (const modulePath of modulePaths)
         {
             console.log(`Generated module: ${modulePath}`);
@@ -370,11 +384,16 @@ async function handleNativeOutput(ir: LLVMIRModule, options: CLIOptions, modules
     await fs.writeFile(llFile, serialized.output!);
 
     // Write imported modules
-    const moduleLlFiles = writeModuleOutputs(modules, options.loader!, process.cwd());
+    const moduleLlFiles = writeModuleOutputs(modules, options.loader!, process.cwd(), options.source);
 
     // Detect architecture
     const arch = os.arch() === 'arm64' ? 'arm64' : 'x86_64';
-    const triple = os.platform() === 'darwin'
+    const runtime = options.runtime ?? 'libc';
+    if (runtime === 'musl' && os.platform() !== 'linux')
+        throw new Error('The musl runtime is supported only when linking on a Linux host.');
+    const triple = runtime === 'musl'
+        ? `${arch}-unknown-linux-musl`
+        : os.platform() === 'darwin'
         ? `${arch}-apple-macos`
         : `${arch}-unknown-linux-gnu`;
 
@@ -393,7 +412,8 @@ async function handleNativeOutput(ir: LLVMIRModule, options: CLIOptions, modules
     // Link with clang
     console.log('Linking...');
     const allObjects = [objFile, ...moduleObjFiles].join(' ');
-    await runCommand(`clang ${allObjects} -o ${exeFile}`);
+    const linker = runtime === 'musl' ? 'musl-gcc' : 'clang';
+    await runCommand(`${linker} ${allObjects} -o ${exeFile}`);
 
     console.log(`Generated executable: ${exeFile}`);
 
@@ -406,11 +426,19 @@ async function handleNativeOutput(ir: LLVMIRModule, options: CLIOptions, modules
     }
 }
 
-function writeModuleOutputs(modules: Map<string, PipelineRunResult<{ ir: LLVMIRModule }>>, loader: ExtensionLoader<LLVMIRType>, outputDir: string): string[]
+function writeModuleOutputs(
+    modules: Map<string, PipelineRunResult<{ ir: LLVMIRModule }>>,
+    loader: ExtensionLoader<LLVMIRType>,
+    outputDir: string,
+    rootModulePath?: string,
+): string[]
 {
     const outputs: string[] = [];
+    const resolvedRootPath = rootModulePath ? path.resolve(rootModulePath) : undefined;
     for (const [modulePath, module] of modules)
     {
+        if (resolvedRootPath && path.resolve(modulePath) === resolvedRootPath)
+            continue;
         if (!module.success)
             continue;
         if (!module.output?.ir)

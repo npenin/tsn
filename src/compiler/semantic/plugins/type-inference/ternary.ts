@@ -11,6 +11,7 @@ import { augmentResults } from '../../../../pipeline/runner.js';
 import type { Type } from './_types.js';
 import { applyFacts, factsOf, widen } from './_narrowing.js';
 import { isAssignableTo, isImplicitlyConvertible, typesEqual, unionOf } from './_type-match.js';
+import { insertImplicitCast } from './_implicit-casts.js';
 
 export class TypeInferenceTernaryExpressionWalkerPlugin
 
@@ -86,7 +87,21 @@ export class TypeInferenceTernaryExpressionWalkerPlugin
                 inferredType = secondType ?? thirdType;
 
             if (inferredType)
+            {
+                expression.second = insertImplicitCast(
+                    expression.second,
+                    secondType,
+                    inferredType,
+                    context,
+                ) as typeof expression.second;
+                expression.third = insertImplicitCast(
+                    expression.third,
+                    thirdType,
+                    inferredType,
+                    context,
+                ) as typeof expression.third;
                 context.setType(expression, inferredType);
+            }
             return context;
         })
 {

@@ -12,10 +12,12 @@ export class BreakStatementEmitPlugin extends LLVMEmitPlugin<Located & BreakStat
         return 'statementKind' in expression && expression.statementKind === 'break';
     }
 
-    emit(_statement: BreakStatement, context: LLVMCodeGenContext): CompilerResult
+    emit(statement: BreakStatement, context: LLVMCodeGenContext): CompilerResult
     {
-        context.currentBlock!.instructions.push({ kind: 'comment', text: 'break - jump to loop end' });
-        context.currentBlock!.instructions.push({ kind: 'br', label: 'loop.end' }); // TODO: replace with actual label
+        const loop = context.currentLoopLabels;
+        if (!loop)
+            return context.reportRecoverableError('Break statement is not inside a loop', statement.loc);
+        context.currentBlock!.instructions.push({ kind: 'br', label: loop.breakLabel });
         return context;
     }
 }

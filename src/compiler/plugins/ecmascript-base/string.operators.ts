@@ -1,8 +1,49 @@
 import type { LLVMIRType } from "../../../llvm-adapter/llvm-ir-ast.js";
 import type { ExpressionLite } from "../../../parser/expressions/expression.js";
 import { CallExpression, ExpressionType } from "../../../parser/expressions/index.js";
-import type { FunctionType, Operator } from "../../semantic/plugins/type-inference/_types.js";
+import { ArrayClassType, type ClassType, type FunctionType, type Operator } from "../../semantic/plugins/type-inference/_types.js";
+import type { LLVMCodeGenContext } from "../../llvm/codeGenContext.js";
+import { emitECMAScriptStringToCString } from "../../llvm/plugins/operators/ecmascript-string-cstring.js";
 import { ECMAScriptString } from "./string.js";
+
+/** Compile-time type of the `ECMAScriptString` runtime class (as referenced by lowered string calls). */
+export const ecmascriptStringType: ClassType<LLVMIRType> = {
+    kind: 'class',
+    name: 'ECMAScriptString',
+    superClass: undefined,
+    interfaces: [],
+    instanceType: { kind: 'object', properties: new Map(), callSignatures: [] },
+    staticType: { kind: 'object', properties: new Map(), callSignatures: [] },
+    constructors: [],
+};
+ecmascriptStringType.staticType.properties.set('concat', {
+    optional: false,
+    readonly: true,
+    type: {
+        kind: 'function',
+        parameters: [{
+            name: 'others',
+            optional: false,
+            rest: true,
+            type: {
+                kind: 'typeRef',
+                name: 'Array<ECMAScriptString>',
+                base: ArrayClassType,
+                typeArgs: [ecmascriptStringType],
+            },
+        }],
+        returnType: ecmascriptStringType,
+    },
+});
+
+function emitStringToCString(context: unknown, value: unknown, options: unknown)
+{
+    const isVariableReference = typeof options === 'object'
+        && options !== null
+        && 'isVariableReference' in options
+        && options.isVariableReference === true;
+    return emitECMAScriptStringToCString(value, context as LLVMCodeGenContext, isVariableReference);
+}
 
 const binaryStringFunction = {
     kind: 'function',
@@ -42,22 +83,44 @@ export const operators: Operator<any, ExpressionLite>[] = [
         }
     },
     {
+        // ECMAScriptString instance -> cstring (same runtime representation as `string`)
+        kind: 'function',
+        type: 'implicit',
+        parameters: [
+            { name: 'this', rest: false, optional: false, type: ecmascriptStringType },
+        ],
+        returnType: { kind: 'native', native: { kind: 'cstring' } },
+        operator: '<>',
+        tokenType: 'operator',
+        precedence: 0,
+        parsingModes: ['expressions'],
+        emit(context, value, _expression, options)
+        {
+            return emitStringToCString(context, value, options);
+        },
+    },
+    {
+        // string -> cstring (e.g. when passing a string to a libc function)
         kind: 'function',
         type: 'implicit',
         parameters: [
             { name: 'this', rest: false, optional: false, type: { kind: 'primitive', name: 'string' } },
         ],
-        returnType: { kind: 'native', native: 'cstring' },
+        returnType: { kind: 'native', native: { kind: 'cstring' } },
         operator: '<>',
         tokenType: 'operator',
         precedence: 0,
-        parsingModes: ['expressions']
+        parsingModes: ['expressions'],
+        emit(context, value, _expression, options)
+        {
+            return emitStringToCString(context, value, options);
+        },
     },
     {
         kind: 'function',
         type: 'implicit',
         parameters: [
-            { name: 'this', rest: false, optional: false, type: { kind: 'native', native: 'cstring' } },
+            { name: 'this', rest: false, optional: false, type: { kind: 'native', native: { kind: 'cstring' } } },
         ],
         returnType: { kind: 'primitive', name: 'string' },
         operator: '<>',

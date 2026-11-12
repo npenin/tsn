@@ -17,7 +17,8 @@ export class TypeInferenceClassDeclarationPlugin
         function (expression: LocatedASTNode): expression is Located & ClassDeclaration<Type<any>>
         {
             // classes carrying extension-defined modifiers (e.g. `native`) are handled by the extension that registered them
-            return 'statementKind' in expression && expression.statementKind === 'class-declaration';// && !(expression as ClassDeclaration<any>).modifiers?.custom?.length;
+            return 'statementKind' in expression && expression.statementKind === 'class-declaration'
+                && !(expression as ClassDeclaration<any>).modifiers?.isNative;
         },
 
         function (

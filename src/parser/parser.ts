@@ -9,6 +9,7 @@ import { type SourcePosition, type TypeExpression } from './types.js';
 import { augmentResults } from '../pipeline/runner.js';
 import { DefaultPipelineContext } from '../pipeline/context.js';
 import type { ExtensionLoader } from '../shared/extension-loader.js';
+import { OperatorRegistry } from '../shared/operator-registry.js';
 import type { Type } from '../compiler/semantic/plugins/type-inference/_types.js';
 import { ExpressionType } from './expressions/expression-type.js';
 import type { CommentExpression } from './expressions/comment-expression.js';
@@ -550,6 +551,8 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
     public createContext(context: PipelineContext<'parse'>, _loader: ExtensionLoader<TNative>, options: CompilationOptions<TNative>): ParseContext
     {
         this.initialize();
+        for (const plugin of this.plugins.values())
+            (plugin as { clearCache?: () => void }).clearCache?.();
         return new ParseContext(options.source, context.executedPhases);
     }
 
@@ -639,11 +642,18 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
         previous?: TOutput
     ): PipelineRunResult<TOutput>
     {
-        const registeredPlugin = this.canParseWith(plugin, source, context, minPrecedence, previous);
-        if (!registeredPlugin.success)
-            return context;
+        // forced dispatch: the plugin must be registered, but its can_parse is deliberately not consulted
+        const registeredPlugin = typeof plugin === 'function'
+            ? Array.from(this.plugins).find(candidate => candidate.constructor === plugin)
+            : this.plugins.has(plugin as any) ? plugin : undefined;
 
-        return registeredPlugin.output?.parse(source, context, this, previous, minPrecedence) as PipelineRunResult<TOutput>;
+        if (!registeredPlugin)
+            return context.reportUnrecoverableError(`Parser plugin '${typeof plugin === 'function' ? plugin.name : plugin.constructor.name}' is not registered`, source.getPosition()) as unknown as PipelineRunResult<TOutput>;
+
+        if (typeof registeredPlugin.parse !== 'function')
+            return context.reportUnrecoverableError(`Parser plugin '${registeredPlugin.constructor.name}' cannot parse input`, source.getPosition()) as unknown as PipelineRunResult<TOutput>;
+
+        return registeredPlugin.parse(source, context, this, previous, minPrecedence) as PipelineRunResult<TOutput>;
     }
 
     parsePostFix<T extends MaybeLocated>(source: StringCursor, context: ParseContext, minPrecedence: number, left: T): PipelineRunResult<T>
@@ -682,6 +692,8 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
         const nesting: string[] = [];
         // const maxOffset = Math.min(source.length, offset + 10000);
         const eventPattern = createDelimitedEventPattern(delimiter, this.delimiterPairs, this.endOfStatement);
+        // whole-event match, no /g state: a string such as "a;b" must not count as a terminator
+        const statementEnd = new RegExp(`^(?:${this.endOfStatement.source})$`);
 
         // source.offset = offset;
         while (true)
@@ -697,7 +709,7 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
             //     continue;
             // }
 
-            if (nesting.length === 0 && this.endOfStatement.test(value) && !isIgnoredLexicalEvent(value, this.delimiterPairs))
+            if (nesting.length === 0 && statementEnd.test(value) && !value.startsWith('//') && !value.startsWith('/*'))
                 return false;
 
             if (nesting.length === 0 && (/\s/.test(delimiter)
@@ -829,7 +841,10 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
             loc: { start: { line: 0, column: 0, offset: 0 }, end: source.getPosition() }
         } as Located & Program<MaybeLocated & Statement>;
 
-        this.options.compiledModules!.get(context.sourceFileName!)!.output = { program: pgm, exports: {}, imports: {} };
+        // a standalone parse (no Compiler / resolveImport) has no registered module to record the program in
+        const compiledModule = this.options.compiledModules?.get(context.sourceFileName!);
+        if (compiledModule)
+            compiledModule.output = { program: pgm, exports: {}, imports: {} };
         return context.pass(pgm);
     }
 
@@ -854,6 +869,14 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
     constructor(public readonly options: Partial<CompilationOptions<TNative>> = {}, public readonly identifier: RegExp | null = /[a-zA-Z_]\w*/g, public readonly endOfStatement: RegExp = /;/g)
     {
         super('parse');
+        if (options && !options.compiledModules)
+            (options as Partial<CompilationOptions<TNative>>).compiledModules = new Map();
+        if (options?.loader && !options.operators)
+        {
+            // standalone parser (no Compiler): own the operator registry and let the loader's option plugins fill it
+            (options as Partial<CompilationOptions<TNative>>).operators = new OperatorRegistry<TNative>('=');
+            options.loader.initializeOptions(options as CompilationOptions<TNative>);
+        }
         if (options?.loader)
             this.registerPlugins(options.loader.phasedRegistries.parse?.plugins as unknown as ParserPlugin<LocatedASTNode, TNative>[] ?? []);
         if (this.identifier && !this.identifier.global)

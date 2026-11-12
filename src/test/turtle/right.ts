@@ -77,11 +77,9 @@ export class RightCommandPlugin implements StatementPlugin<Located & RightStatem
 
     walk(statement: Located & RightStatement, context: PipelineContext<any>, walker: any): PipelineRunResult<Located & RightStatement>
     {
-        const angleResult = walker.emit(statement.angle, context, walker);
-        if (!angleResult?.success || !angleResult.output)
-            return augmentResults(context.reportRecoverableError('Failed to emit right angle expression'), angleResult);
-
-        return context.pass(statement);
+        // generic traversal (any phase): visit the angle expression, emitting is done in `emit`
+        augmentResults(context, walker.walk(statement.angle, context, walker));
+        return context;
     }
 
     emit(statement: RightStatement, context: LLVMCodeGenContext, walker: any): PipelineRunResult<LLVMOutput>

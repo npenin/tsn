@@ -233,16 +233,17 @@ describe('ECMAScriptString ECMA-262 Standard Methods', () =>
             assert.strictEqual(decoder.decode(str.repeat(5 as u32).buffer), 'xxxxx');
         });
 
-        it('should return empty string for negative count', () =>
+        // ECMA-262 String.prototype.repeat throws a RangeError for negative or infinite counts
+        it('should throw a RangeError for negative count', () =>
         {
             const str = new ECMAScriptString(encoder.encode('hello'));
-            assert.strictEqual(decoder.decode(str.repeat(-1 as unknown as u32).buffer), '');
+            assert.throws(() => str.repeat(-1 as unknown as u32), RangeError);
         });
 
-        it('should return empty string for infinity', () =>
+        it('should throw a RangeError for infinity', () =>
         {
             const str = new ECMAScriptString(encoder.encode('hello'));
-            assert.strictEqual(decoder.decode(str.repeat(Infinity as u32).buffer), '');
+            assert.throws(() => str.repeat(Infinity as u32), RangeError);
         });
     });
 

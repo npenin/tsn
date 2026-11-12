@@ -81,6 +81,12 @@ export abstract class CachedParserPlugin<
         this.cache.set(CachedParserPlugin.cacheKey(sourcePath, offset, mode), cache);
     }
 
+    /** Matches are keyed by (file, offset): drop them when a new parse of possibly different text starts. */
+    public clearCache(): void
+    {
+        this.cache.clear();
+    }
+
     public getMatches(sourcePath: string | undefined, offset: number, mode: string): TCache | undefined
     {
         return this.cache.get(CachedParserPlugin.cacheKey(sourcePath, offset, mode))

@@ -20,12 +20,13 @@ import
     type Extension
 } from '../compiler/index.js';
 import { formatAnalysisError } from '../index.js';
-import type { LLVMIRType } from '../llvm-adapter/llvm-ir-ast.js';
+import { compileToLLVM } from '../shared/compile-to-llvm.js';
+import type { LLVMIRType, LLVMIRModule } from '../llvm-adapter/llvm-ir-ast.js';
 import type { LLVMOutput } from '../compiler/llvm/index.js';
 
 describe('Class Implementation', () =>
 {
-    let compiler: Compiler<LLVMIRType, LLVMOutput>;
+    let compiler: Compiler<LLVMIRType, LLVMIRModule>;
     let parser: Parser<LLVMIRType>;
     let loader: ExtensionLoader<LLVMIRType>;
     before(() =>
@@ -41,8 +42,7 @@ describe('Class Implementation', () =>
             target: CompilationTarget.LLVM_IR,
             debug: false,
             isScript: false,
-            loader,
-            phases: ['parse', 'inferType', 'emit', 'llvm-serialize']
+            loader
         });
         loader.registerPlugin(parser);
     });
@@ -69,11 +69,11 @@ describe('Class Implementation', () =>
 
         compiler = new Compiler(parser.options);
 
-        const result = compiler.compile(source);
+        const result = compileToLLVM(compiler, source);
 
         assert(result.success, `Compilation failed: ${result.diagnostics.map(x => formatAnalysisError(x)).join(', ')}`);
         assert(result.output, 'No code generated');
-        const output = result.output as unknown as string;
+        const output = result.output;
 
         // Check that the struct type is defined
         assert(output.includes('%class.Person'), 'Class struct type not generated');
@@ -92,35 +92,34 @@ describe('Class Implementation', () =>
     {
         const source = `
             class Calculator {
-                public value: i32
+                public value: u32
 
-                constructor(v: i32) {
+                constructor(v: u32) {
                     this.value = v;
                 }
 
-                public add(x: i32): i32 {
+                public add(x: u32): u32 {
                     return this.value + x;
                 }
 
-                public multiply(x: i32): i32 {
+                public multiply(x: u32): u32 {
                     return this.value * x;
                 }
             }
         `;
 
-        const compiler = new Compiler({
+        const compiler = new Compiler<LLVMIRType, LLVMIRModule>({
             target: CompilationTarget.LLVM_IR,
             debug: false,
             isScript: false,
-            loader,
-            phases: ['parse', 'inferType', 'emit', 'llvm-serialize']
+            loader
         });
 
-        const result = compiler.compile(source);
+        const result = compileToLLVM(compiler, source);
 
         assert(result.success, `Compilation failed: ${result.diagnostics.map(x => formatAnalysisError(x)).join(', ')}`);
         assert(result.output, 'No code generated');
-        const output = result.output as unknown as string;
+        const output = result.output;
 
         // Check that the struct type is defined
         assert(output.includes('%class.Calculator'), 'Class struct type not generated');
@@ -145,25 +144,24 @@ describe('Class Implementation', () =>
                     this.y = py;
                 }
 
-                public distance() {
-                    return 0;
+                public distance(): i32 {
+                    return 0 as i32;
                 }
             }
         `;
 
-        const compiler = new Compiler({
+        const compiler = new Compiler<LLVMIRType, LLVMIRModule>({
             target: CompilationTarget.LLVM_IR,
             debug: false,
             isScript: false,
-            loader,
-            phases: ['parse', 'inferType', 'emit', 'llvm-serialize']
+            loader
         });
 
-        const result = compiler.compile(source);
+        const result = compileToLLVM(compiler, source);
 
         assert(result.success, `Compilation failed: ${result.diagnostics.map(x => formatAnalysisError(x)).join(', ')}`);
         assert(result.output, 'No code generated');
-        const output = result.output as unknown as string;
+        const output = result.output;
 
         // Check struct definition with 2 fields
         assert(output.includes('%class.Point = type { i32, i32 }'),
@@ -175,7 +173,7 @@ describe('Class Implementation', () =>
 
         // Check that method has correct parameters (only self)
         const methodMatch = output.match(/define i32 @Point\.distance\(%class\.Point\* %this\)/);
-        assert(methodMatch, 'Method function signature not found - expected: define void @Point.distance(%class.Point*)');
+        assert(methodMatch, 'Method function signature not found - expected: define i32 @Point.distance(%class.Point*)');
 
         console.log('\nGenerated LLVM IR for Point class:');
         console.log(output);

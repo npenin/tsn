@@ -18,9 +18,12 @@ function createParser(): Parser
     return parser;
 }
 
+// parser caches matches per (file, offset): every parse needs its own name
+let parseCounter = 0;
+
 function createExpressionContext(): ParseContext
 {
-    return Object.assign(new DefaultPipelineContext('parse'), { currentMode: 'expressions' }) as ParseContext;
+    return new ParseContext(`memory:${++parseCounter}`);
 }
 
 describe('Tagged template parsing', () =>
@@ -33,7 +36,8 @@ describe('Tagged template parsing', () =>
         assert(result.output instanceof TaggedTemplateExpression);
         assert.equal(result.output.tag.type, 'member');
         assert(result.output.template instanceof ConstantExpression);
-        assert.equal(result.output.template.value, '\\s');
+        // the constant holds the cooked text; the tag also gets the raw text (what String.raw returns)
+        assert.equal(result.output.raw, '\\s');
     });
 
     it('continues to parse an untagged backtick string as a constant', () =>

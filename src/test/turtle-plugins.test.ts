@@ -12,7 +12,7 @@ import assert from 'node:assert';
 import { Compiler } from '../compiler/compiler.js';
 import { ParseContext, Parser, StringCursor } from '../parser/parser.js';
 import { TurtleExtension } from './turtle/config.js';
-import { BaseExtension, LLVMExtension, MathExtension } from '../extensions/index.js';
+import { BaseExtension, LLVMExtension, MathExtension, TypeScriptExtension } from '../extensions/index.js';
 import type { ForwardStatement } from './turtle/forward.js';
 import type { RepeatStatement } from './turtle/repeat.js';
 import { ExtensionLoader, type Extension } from '../compiler/index.js';
@@ -22,7 +22,7 @@ import { DefaultPipelineContext } from '../pipeline/context.js';
 
 const loader = new ExtensionLoader<LLVMIRType>();
 // Register base extensions for parsing numbers and basic statements
-for (const ext of [BaseExtension, MathExtension, LLVMExtension])
+for (const ext of [BaseExtension, MathExtension, TypeScriptExtension, LLVMExtension])
 {
     loader.registerExtension(ext);
 }
@@ -32,9 +32,12 @@ loader.registerExtension(TurtleExtension as Extension<LLVMIRType>);
 const parser = new Parser({ loader }, /[a-zA-Z_]\w*/, /;/g)
 loader.registerPlugin(parser);
 
+// parser caches matches per (file, offset): every parse needs its own name
+let parseCounter = 0;
+
 function createStatementParseContext(): ParseContext
 {
-    return new ParseContext(import.meta.url);
+    return new ParseContext(`memory:${++parseCounter}`);
 }
 
 describe('Turtle Statement Plugins', () =>

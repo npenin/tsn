@@ -25,6 +25,7 @@ import type { LLVMIRType } from '../../llvm-adapter/llvm-ir-ast.js';
  */
 export const TurtleExtension: Extension<LLVMIRType> =
 {
+    metadata: { name: 'turtle', version: '1.0.0', description: 'Toy turtle graphics statements' },
     plugins:
         [
             // Movement

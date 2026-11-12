@@ -99,7 +99,7 @@ describe('Dynamic import parser plugin', () =>
         const program = {
             statementKind: 'program',
             statements: [{
-                statementKind: 'function-declaration',
+                type: 'function-declaration',
                 returnType: { kind: 'typeRef', name: 'printf', modulePath: 'std:libc' },
                 body: {
                     statementKind: 'block',
@@ -112,7 +112,7 @@ describe('Dynamic import parser plugin', () =>
         analyzer.initialize(context.loader);
         const result = analyzer.resolveImport(program, context);
 
-        assert.strictEqual(result.success, true);
+        assert.strictEqual(result.success, true, result.diagnostics.map(d => d.message).join('\n'));
         assert.deepStrictEqual(context.discoveredImports?.map(importInfo => ({
             importPath: importInfo.importPath,
             typeOnly: importInfo.imports[0]?.typeOnly ?? false

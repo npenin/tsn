@@ -281,7 +281,7 @@ export class Compiler<Kind, TOutput>
     /**
      * Full compilation pipeline: parse -> analyze -> generate.
      */
-    compile(source: string, sourceFileName: string = '<anonymous>', isModule: boolean = false): PipelineRunResult<TOutput>
+    compile(source: string, sourceFileName: string = this.options.source, isModule: boolean = false): PipelineRunResult<TOutput>
     {
         if (!isModule)
         {

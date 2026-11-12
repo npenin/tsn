@@ -1,4 +1,4 @@
-import { i32Type, i64Type, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { i32Type, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 
 const bytePointerType: LLVMIRType = { kind: 'ptr', to: { kind: 'i8' } };
@@ -179,36 +179,27 @@ export function emitECMAScriptStringToCString(
         },
     );
 
-    // size_t is i64 on 64-bit targets: widen the length, then add the NUL byte in i64
-    // so the +1 cannot overflow either.
-    const byteLength64 = context.nextSSA();
-    instructions.push({
-        kind: 'cast', // adapt to your IR's zext instruction
-        op: 'zext',
-        result: byteLength64,
-        toType: i64Type,
-        value: { kind: 'ssa', name: byteLength, type: i32Type },
-    });
-
+    // The libc table (StandardLibraries) and every other emitter pass sizes as i32, so stay
+    // consistent: mixing i32 and i64 calls to the same libc function gives invalid IR.
     const allocationLength = context.nextSSA();
     instructions.push({
         kind: 'binop',
         op: 'add',
         result: allocationLength,
-        type: i64Type,
-        left: { kind: 'ssa', name: byteLength64, type: i64Type },
-        right: { kind: 'const-int', value: 1, type: i64Type },
+        type: i32Type,
+        left: { kind: 'ssa', name: byteLength, type: i32Type },
+        right: { kind: 'const-int', value: 1, type: i32Type },
     });
 
     // TODO: null-check the calloc result
     const allocated = emitExternalCall(context, 'calloc', bytePointerType, [
-        { kind: 'ssa', name: allocationLength, type: i64Type },
-        { kind: 'const-int', value: 1, type: i64Type },
+        { kind: 'ssa', name: allocationLength, type: i32Type },
+        { kind: 'const-int', value: 1, type: i32Type },
     ]);
     emitExternalCall(context, 'memcpy', bytePointerType, [
         allocated,
         { kind: 'ssa', name: sourceData, type: bytePointerType },
-        { kind: 'ssa', name: byteLength64, type: i64Type },
+        { kind: 'ssa', name: byteLength, type: i32Type },
     ]);
 
     // TODO: the copy is never freed; the caller should free it after puts

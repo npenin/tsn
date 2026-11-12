@@ -28,9 +28,12 @@ import { numberType } from '../compiler/semantic/plugins/type-inference/_types.j
 //     }
 // }
 
+// parser caches matches per (file, offset): every parse needs its own name
+let parseCounter = 0;
+
 function createExpressionParseContext(): ParseContext
 {
-    return new ParseContext(import.meta.url);
+    return new ParseContext(`memory:${++parseCounter}`);
 }
 
 describe('Power Operator (**)', () =>
@@ -50,7 +53,7 @@ describe('Power Operator (**)', () =>
         // loader.registerPlugin(new TestPowerOperatorPlugin());
         loader.registerPlugin(parser = new Parser({ loader }));
         parser.options.operators?.register({
-            operator: '**', precedence: 30, associativity: 'right',
+            operator: '**', precedence: 80, associativity: 'right',
             tokenType: 'operator',
             associative: true,
             commutative: false,

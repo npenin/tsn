@@ -55,6 +55,14 @@ function compileToLLVM(source: string, failOnError: boolean = true): PipelineRun
 
 }
 
+
+/** Parse phase only: syntax tests use undeclared identifiers (`values`, `object`), so they can't go through type inference. */
+function parseOnly(source: string): PipelineRunResult<unknown>
+{
+    const compiler = new Compiler<LLVMIRType, LLVMIRModule>({ ...options, phases: ['parse'] });
+    return compiler.compile(source);
+}
+
 // ============================================================================
 // Tests
 // ============================================================================
@@ -128,7 +136,7 @@ describe('Enhanced For Loops', () =>
     {
         it('should parse for-in loop syntax', () =>
         {
-            const result = compileToLLVM(`
+            const result = parseOnly(`
                 for (const key in {a: 1, b: 2}) {
                     return key;
                 }
@@ -142,7 +150,7 @@ describe('Enhanced For Loops', () =>
 
         it('should parse for-in with simple identifiers', () =>
         {
-            const result = compileToLLVM(`
+            const result = parseOnly(`
                 for (const prop in object) {
                     return prop;
                 }
@@ -154,7 +162,7 @@ describe('Enhanced For Loops', () =>
 
         it('should parse for-in with let keyword', () =>
         {
-            const result = compileToLLVM(`
+            const result = parseOnly(`
                 for (let item in collection) {
                     return item;
                 }
@@ -166,7 +174,7 @@ describe('Enhanced For Loops', () =>
 
         it('should resolve iteration variable in single-statement for-in body', () =>
         {
-            const result = compileToLLVM(`
+            const result = parseOnly(`
                 for (const key in object)
                     return key;
             `);
@@ -180,7 +188,7 @@ describe('Enhanced For Loops', () =>
     {
         it('should parse for-of loop syntax', () =>
         {
-            const result = compileToLLVM(`
+            const result = parseOnly(`
                 for (const item of [1, 2, 3]) {
                     return item;
                 }
@@ -194,7 +202,7 @@ describe('Enhanced For Loops', () =>
 
         it('should parse for-of with simple identifiers', () =>
         {
-            const result = compileToLLVM(`
+            const result = parseOnly(`
                 for (const element of array) {
                     return element;
                 }
@@ -207,7 +215,7 @@ describe('Enhanced For Loops', () =>
 
         it('should parse for-of with let keyword', () =>
         {
-            const result = compileToLLVM(`
+            const result = parseOnly(`
                 for (let value of values) {
                     return value;
                 }
@@ -220,7 +228,7 @@ describe('Enhanced For Loops', () =>
 
         it('should handle nested for-of loops', () =>
         {
-            const result = compileToLLVM(`
+            const result = parseOnly(`
                 for (const outer of outerArray) {
                     for (const inner of innerArray) {
                         return inner;
@@ -235,7 +243,7 @@ describe('Enhanced For Loops', () =>
 
         it('should resolve iteration variable in single-statement for-of body', () =>
         {
-            const result = compileToLLVM(`
+            const result = parseOnly(`
                 for (const value of values)
                     return value;
             `);
@@ -287,7 +295,7 @@ describe('Enhanced For Loops', () =>
     {
         it('should parse for-in in function', () =>
         {
-            const result = compileToLLVM(`
+            const result = parseOnly(`
                 function iterate() {
                     for (const key in obj) {
                         return key;
@@ -301,7 +309,7 @@ describe('Enhanced For Loops', () =>
 
         it('should parse for-of in if statement', () =>
         {
-            const result = compileToLLVM(`
+            const result = parseOnly(`
                 if (true) {
                     for (const item of arr) {
                         return item;
@@ -315,7 +323,7 @@ describe('Enhanced For Loops', () =>
 
         it('should parse for-in with block statement', () =>
         {
-            const result = compileToLLVM(`
+            const result = parseOnly(`
                 function main() {
                 const object={a:1,b:2};
                 for (const key in object) {

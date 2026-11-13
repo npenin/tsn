@@ -20,6 +20,7 @@ import { Uint8ArrayClassType } from '../../../semantic/plugins/type-inference/_t
 import type { TypeInferenceContext } from '../../../semantic/plugins/type-inference.js';
 import { getActiveSemanticVariableType, getSemanticType, lowerSemanticType, resolveTypeReference } from '../type-inference/inferred-type.js';
 import { emitCollectionCall, isCollectionCall } from './collection-emit.js';
+import { arrayCallbackMethods, emitArrayMethod } from './array-methods-emit.js';
 import { arrayElementType, emitArrayPop, emitArrayPush, emitArrayValues, isLLVMArrayType } from './array-emit.js';
 
 export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<any, any>>
@@ -139,6 +140,8 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
                     return context.reportRecoverableError('Unable to determine array element type for pop()', expression.loc);
                 return context.pass(emitArrayPop(context, sourceValue, popElementType));
             }
+            if (isLLVMArrayType(receiverType) && arrayCallbackMethods.has(methodName))
+                return emitArrayMethod(expression, methodName, sourceValue, context, walker);
             if (isLLVMArrayType(receiverType) && methodName === 'push')
             {
                 for (const arg of expression.arguments)

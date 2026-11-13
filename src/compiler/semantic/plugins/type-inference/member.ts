@@ -10,7 +10,7 @@ import { augmentResults } from '../../../../pipeline/runner.js';
 import { anyType, numberType, stringType, unknownType, type ClassType, type Type, type TypeReference } from './_types.js';
 import { isAssignableTo, isImplicitlyConvertible } from './_type-match.js';
 import type { SourceSpan } from '../../../../parser/types.js';
-import { StringClassType, RegExpClassType } from './_types.js'
+import { ArrayClassType, StringClassType, RegExpClassType } from './_types.js'
 import type { ConstantExpression } from '../../../../parser/expressions/index.js';
 
 export class TypeInferenceMemberExpressionWalkerPlugin
@@ -242,7 +242,7 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                     return TypeInferenceMemberExpressionWalkerPlugin.getMember(resolvedType, member, context, loc, isStaticAccess);
                 }
 
-                let classType = context.lookupVariable(sourceType.name!)?.type;
+                let classType: Type<any> | undefined = sourceType.name === 'Array' ? ArrayClassType : context.lookupVariable(sourceType.name!)?.type;
                 if (classType?.kind !== 'class')
                 {
                     if (classType?.kind === 'typeRef')
@@ -266,12 +266,18 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                             }
                         }
                     }
+                    if (classType?.kind === 'typeRef' && classType.base?.kind === 'class')
+                        classType = classType.base;
                     if (classType?.kind !== 'class' && classType?.kind !== 'enum')
                     {
                         context.reportUnrecoverableError('No typeRef base specified', loc);
                         return unknownType;
                     }
                 }
+
+                // `Array<number>` named without a base: bind the class's type parameters to the reference's arguments
+                if (classType?.kind === 'class' && classType.typeParams?.length && sourceType.typeArgs?.length)
+                    classType = context.resolveGeneric!(classType, ...sourceType.typeArgs);
 
                 return TypeInferenceMemberExpressionWalkerPlugin.getMember(classType, member, context, loc, isStaticAccess);
             }

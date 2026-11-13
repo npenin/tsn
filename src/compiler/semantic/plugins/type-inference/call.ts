@@ -9,7 +9,7 @@ import { augmentResults } from '../../../../pipeline/runner.js';
 import type { FunctionType, Type, TypeReference } from './_types.js';
 import { TypeInferenceMemberExpressionWalkerPlugin } from './member.js';
 import type { ConstantExpression } from '../../../../parser/expressions/index.js';
-import { formatType, returnTypeOf, specializeFunction } from './_type-match.js';
+import { formatType, returnTypeOf, specializeFunction, substituteTypeParams } from './_type-match.js';
 import { insertImplicitCast } from './_implicit-casts.js';
 import { NumberRuntimeMarker, numberRuntimeType } from '../../../plugins/ecmascript-base/number-runtime.js';
 import { widen } from './_narrowing.js';
@@ -80,12 +80,52 @@ export class TypeInferenceCallExpressionWalkerPlugin
             }
             augmentResults(context, walker.inferType(expression.method as ExpressionLite as LocatedASTNode, context, walker, previous));
 
+            // A lambda whose parameters carry no annotation takes them from the callee's callback parameter
+            // (`xs.map(x => x * 2)`); it is inferred after the other arguments, which may bind type parameters.
+            const needsContext = (argument: unknown): boolean =>
+            {
+                const candidate = argument as { type?: string; name?: unknown; parameters?: { declaredType?: unknown }[] };
+                return candidate.type === 'function-declaration' && typeof candidate.name === 'string' && candidate.name.startsWith('anonymous<')
+                    && !!candidate.parameters?.some(parameter => !parameter.declaredType);
+            };
+            const contextual = expression.arguments.map((argument, index) => needsContext(argument) ? index : -1).filter(index => index >= 0);
             for (let i = 0; i < expression.arguments.length; i++)
             {
+                if (contextual.includes(i))
+                    continue;
                 const newArg = walker.inferType(expression.arguments[i] as ASTNode as LocatedASTNode, context, walker);
                 augmentResults(context, newArg);
                 if (newArg.output)
                     expression.arguments[i] = newArg.output as any;
+            }
+            if (contextual.length)
+            {
+                const callee = calleeSignature(expression, context, previous);
+                const names = new Set((callee?.typeParams ?? []).map(param => param.name));
+                const bindings = new Map<string, Type<any>>();
+                callee?.parameters.forEach((parameter, i) =>
+                {
+                    const argument = expression.arguments[i] as ExpressionLite | undefined;
+                    const argumentType = argument && !contextual.includes(i) ? context.getType(argument) : undefined;
+                    if (argumentType)
+                        bindTypeParams(parameter.type, argumentType, names, bindings);
+                });
+                for (const i of contextual)
+                {
+                    const callback = callee?.parameters[i]?.type;
+                    const lambda = expression.arguments[i] as unknown as { parameters: { declaredType?: Type<any> }[] };
+                    if (callback?.kind === 'function')
+                        lambda.parameters.forEach((parameter, j) =>
+                        {
+                            const expected = callback.parameters[j]?.type;
+                            if (!parameter.declaredType && expected)
+                                parameter.declaredType = bindings.size ? substituteTypeParams(expected, bindings) : expected;
+                        });
+                    const newArg = walker.inferType(expression.arguments[i] as ASTNode as LocatedASTNode, context, walker);
+                    augmentResults(context, newArg);
+                    if (newArg.output)
+                        expression.arguments[i] = newArg.output as any;
+                }
             }
 
             let returnType: Type<any> | undefined;
@@ -248,6 +288,13 @@ function bindTypeParams(parameter: Type<any>, argument: Type<any>, names: Set<st
             bindings.set(name, actual.kind === 'literal' ? actual.parent : actual);
         return;
     }
+    // a callback: `(value: T) => U` against the lambda's own function type
+    if (parameter.kind === 'function' && actual.kind === 'function')
+    {
+        bindTypeParams(parameter.returnType, actual.returnType, names, bindings);
+        parameter.parameters.forEach((callbackParameter, i) => { if (actual.parameters[i]) bindTypeParams(callbackParameter.type, actual.parameters[i]!.type, names, bindings); });
+        return;
+    }
     if (parameter.kind === 'typeRef' && actual.kind === 'typeRef' && parameter.typeArgs && actual.typeArgs)
         parameter.typeArgs.forEach((typeArg, i) => { if (actual.typeArgs![i]) bindTypeParams(typeArg, actual.typeArgs![i]!, names, bindings); });
 }
@@ -272,4 +319,22 @@ function specializeGenericCall(fn: FunctionType<any>, expression: CallExpression
             bindTypeParams(parameter.type, argumentType, names, bindings);
     });
     return specializeFunction(fn, fn.typeParams.map(param => bindings.get(param.name) ?? (param.constraint ?? unknownType)));
+}
+
+
+/** the declared signature of the function a call targets (before generic specialization), if it can be told early */
+function calleeSignature(expression: CallExpression<any, any>, context: TypeInferenceContext<any>, previous: (Located & ExpressionLite) | undefined): FunctionType<any> | undefined
+{
+    if (!expression.source)
+    {
+        const name = (expression.method as { name?: unknown }).name;
+        const type = typeof name === 'string' ? context.lookupVariable(name)?.type : undefined;
+        return type?.kind === 'function' ? type : undefined;
+    }
+    const sourceType = previous ? context.getType(previous) : undefined;
+    const method = (expression.method as { value?: unknown }).value;
+    if (!sourceType || typeof method !== 'string')
+        return undefined;
+    const member = TypeInferenceMemberExpressionWalkerPlugin.getMember(sourceType, method, context, expression.loc!);
+    return member?.kind === 'function' ? member : undefined;
 }

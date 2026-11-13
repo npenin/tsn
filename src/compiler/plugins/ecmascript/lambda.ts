@@ -33,6 +33,21 @@ export class LambdaPlugin<TNative> extends CachedParserPlugin<Located & { isAsyn
         if (cache)
             return true;
 
+        // `x => x + 1`: a single parameter without parentheses
+        const bare = source.freeze();
+        const bareName = parser.readIdentifier(bare);
+        if (bareName)
+        {
+            bare.skipWhitespaceAndComments(context.tokens);
+            if (lambdaToken.can_parse(bare))
+            {
+                const bareLoc = { start: source.getPosition(), end: bare.getPosition() };
+                const parameter = { name: bareName, type: 'parameter-declaration', declaredType: undefined, mutable: true, optional: false, exported: false, rest: false, initializer: undefined, loc: bareLoc } as unknown as ParameterDeclaration<TNative>;
+                this.addToCache(context.sourceFileName, source.offset, context.currentMode, { loc: bareLoc, parameters: context.clone().pass([parameter]), isAsync: false, returnType: undefined });
+                return true;
+            }
+        }
+
         const view = source.freeze();
         const clonedContext = context.clone();
         // const singleParam = parser.readIdentifier(view);

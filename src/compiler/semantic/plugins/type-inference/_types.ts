@@ -280,6 +280,32 @@ ArrayClassType.instanceType.properties.set('concat', {
         returnType: { kind: 'typeRef', name: '', base: ArrayClassType, typeArgs: [{ kind: 'typeRef', name: 'T' }] }
     }
 })
+// Callback based methods (compiled as inline loops, see array-methods-emit.ts)
+{
+    const T: Type<any> = { kind: 'typeRef', name: 'T' };
+    const U: Type<any> = { kind: 'typeRef', name: 'U' };
+    // no `base`: the class is looked up by name when the member is used, after a method-level type parameter (`U`) is bound
+    const arrayOf = (item: Type<any>): Type<any> => ({ kind: 'typeRef', name: 'Array', typeArgs: [item] });
+    const callback = (returnType: Type<any>, ...parameters: Type<any>[]): Type<any> => ({
+        kind: 'function',
+        parameters: parameters.map((type, i) => ({ name: ['value', 'index', 'array'][i]!, optional: false, rest: false, type })),
+        returnType,
+    });
+    const method = (name: string, parameters: { name: string; type: Type<any> }[], returnType: Type<any>, typeParams: Type<any>[] = []): void =>
+    {
+        ArrayClassType.instanceType.properties.set(name, {
+            optional: false, readonly: false,
+            type: { kind: 'function', parameters: parameters.map(parameter => ({ ...parameter, optional: false, rest: false })), returnType, typeParams: typeParams as any },
+        });
+    };
+    method('forEach', [{ name: 'callback', type: callback(voidType, T, numberType) }], voidType);
+    method('map', [{ name: 'callback', type: callback(U, T, numberType) }], arrayOf(U), [{ kind: 'typeParam', name: 'U' }]);
+    method('filter', [{ name: 'callback', type: callback(booleanType, T, numberType) }], arrayOf(T));
+    method('some', [{ name: 'callback', type: callback(booleanType, T, numberType) }], booleanType);
+    method('every', [{ name: 'callback', type: callback(booleanType, T, numberType) }], booleanType);
+    method('findIndex', [{ name: 'callback', type: callback(booleanType, T, numberType) }], numberType);
+    method('reduce', [{ name: 'callback', type: callback(U, U, T, numberType) }, { name: 'initial', type: U }], U, [{ kind: 'typeParam', name: 'U' }]);
+}
 ArrayClassType.instanceType.properties.set('pop', {
     optional: false, readonly: false, type: {
         kind: 'function',

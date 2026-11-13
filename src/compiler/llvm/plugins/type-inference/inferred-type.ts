@@ -122,6 +122,10 @@ export function lowerSemanticType(
         || resolvedType.kind === 'typeRef' && !resolvedType.base && !resolvedType.modulePath && !resolvedType.typeArgs?.length && isTypeParamName(resolvedType.name))
         return erasedSlot;
 
+    // `Array<U>` named without a base (result of a generic array method): the native array object
+    if (resolvedType.kind === 'typeRef' && !resolvedType.base && resolvedType.name === 'Array')
+        return { kind: 'native', native: { kind: 'ptr', to: { kind: 'struct', name: 'class.Array', fields: new Map() } } };
+
     const optionalMember = nullableMember(resolvedType);
     if (optionalMember)
         return lowerSemanticType(optionalMember, context);

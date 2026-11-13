@@ -128,4 +128,32 @@ function sum(...xs: number[]): number { let t = 0; for (const x of xs) t += x; r
 class Calc { add(a: number, b: number = 2): number { return a + b; } }`));
         assert.equal(out, '3\n11\n');
     });
+
+    it('Array callbacks: forEach, map, filter, reduce, some, every, findIndex', () =>
+    {
+        const out = runProgram(program(`
+    const xs: number[] = [1, 2, 3];
+    let total = 0;
+    xs.forEach((x: number): void => { total += x; });
+    puts(total.toString());
+    puts(xs.map((x: number): number => x * 2)[2].toString());
+    puts(xs.filter((x: number): boolean => x > 1).length.toString());
+    puts(xs.reduce((acc: number, x: number): number => acc + x, 10).toString());
+    puts(xs.some((x: number): boolean => x === 2) ? "y" : "n");
+    puts(xs.every((x: number): boolean => x > 1) ? "y" : "n");
+    puts(xs.findIndex((x: number): boolean => x === 3).toString());`));
+        assert.equal(out, '6\n6\n2\n16\ny\nn\n2\n');
+    });
+
+    it('lambda parameters take their types from the callee (bare and parenthesised)', () =>
+    {
+        const out = runProgram(program(`
+    const xs: number[] = [1, 2, 3];
+    puts(xs.map(x => x * 2)[2].toString());
+    puts(xs.map((x) => x + 1)[0].toString());
+    puts(xs.reduce((acc, x) => acc + x, 10).toString());
+    puts(apply(x => x + 1, 4).toString());`, `
+function apply(f: (x: number) => number, v: number): number { return f(v); }`));
+        assert.equal(out, '6\n2\n16\n5\n');
+    });
 });

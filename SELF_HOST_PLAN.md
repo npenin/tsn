@@ -171,3 +171,25 @@ Add failing probe in `src/test/selfhost/`, fix compiler, keep 249 tests green, r
   unknown objects (`any`), `Object.keys`, tagged `Value` for `any`/`typeof` (values are still statically typed
   slots), property enumeration order guarantees, getters on static members, interop typed `Foo` <-> struct.
   Tests: `selfhost/plain-classes.test.ts` (10), `selfhost/native-classes.test.ts` (8), 317 total.
+- 2026-11-13 rung 5 DONE (functions as values; `selfhost/closures.test.ts`, 13 programs; 332 tests):
+  * Function values are CLOSURES: heap `{i8* fn, i8* env}` (`class.Closure`, `statements/closure.ts`); `lowerSemanticType`
+    lowers every function type to a closure pointer. Lambdas / arrows / function expressions are anonymous
+    `function-declaration` nodes (arrow expression bodies are turned into `return`); they are lifted to
+    `lambda.N(env, params...)`, captured variables go into `env` as slots. Variables a lambda captures
+    (`capturedByLambdas`) live on the HEAP (`heapVariables`, `isCell`) so closures share them and they outlive the
+    frame; params / consts are captured by value. Named functions used as values get a `name.__thunk`.
+    Calls through a function value: `emitClosureCall` (load fn+env, call with env first). Function types in type
+    position are real `{kind:'function'}` types (`lambda-type.ts`), and the return type of an unannotated lambda is
+    inferred from its returns.
+  * Parameters: default values work for functions, methods, constructors and lambdas (`prependDefaultParameterInit`
+    now also in `class-method.ts`); a missing argument is passed as `undefined` (NaN for numbers, -1 ints, null ptr,
+    `padArguments`) and the callee's `undefined === p` test understands it; parameters the body assigns get a stack slot
+    (`parameters.ts`). Rest parameters already worked.
+  * Array callbacks `forEach/map/filter/some/every/findIndex/reduce`: inline loops (`array-methods-emit.ts`),
+    typed in `ArrayClassType`; generic methods bind `U` from the callback (`bindTypeParams` follows function types);
+    `map` returns `Array<U>` as a base-less typeRef resolved by name.
+  * Contextual typing: unannotated lambda parameters take the callee's callback parameter types (inferred after
+    the other arguments so `reduce`'s `U` is bound by the initial value); `x => ...` without parentheses parses.
+  Not done: `find`/`indexOf`/`includes`/`join`/`sort`/`slice` etc. on arrays, mutated captured *parameters*,
+  `this` in lambdas (arrow functions inside methods do not capture `this` yet), `arguments`, async.
+- NEXT rung 6: object literals + interfaces (structural), destructuring, spread; then rung 7 (throw/try).

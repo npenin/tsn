@@ -3,6 +3,7 @@ import { ExpressionType } from '../../../../parser/expressions/expression-type.j
 import { ParameterExpression } from '../../../../parser/expressions/parameter-expression.js';
 import { MemberExpression } from '../../../../parser/expressions/member-expression.js';
 import { ConstantExpression } from '../../../../parser/expressions/constant-expression.js';
+import { CallExpression } from '../../../../parser/expressions/call-expression.js';
 import { BinaryExpression } from '../../../../parser/expressions/binary-expression.js';
 
 import type { TypeInferenceContext } from '../type-inference.js';
@@ -14,6 +15,7 @@ import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
 import { numberType, undefinedType, type ClassType, type Type } from './_types.js';
 import { isAssignableTo } from './_type-match.js';
+import { baseClassName, findClassDeclaration, resolveClassType } from './_inheritance.js';
 
 export class TypeInferenceClassDeclarationPlugin
     extends extendWalker<'inferType', TypeInferenceContext<any>, LocatedASTNode, Located & ClassDeclaration<Type<any>>, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, TypeInferenceAnalyzer<any>>('inferType',
@@ -30,7 +32,15 @@ export class TypeInferenceClassDeclarationPlugin
             composer: TypeInferenceAnalyzer<any>
         )
         {
+            const flagged = classDecl as { inferenceStarted?: boolean };
+            if (flagged.inferenceStarted)
+                return context;
+            flagged.inferenceStarted = true;
+
             desugarFieldInitializers(classDecl, context);
+            const base = inheritFromBase(classDecl, context, composer);
+            if (base === null)
+                return context;
             const self: ClassType<any> = {
                 kind: 'class',
                 constructors: [],
@@ -48,8 +58,16 @@ export class TypeInferenceClassDeclarationPlugin
                     indexSignature: undefined,
                     properties: new Map()
                 },
-                superClass: undefined,
+                superClass: base?.type,
+                ownMethods: new Set(classDecl.methods.filter(m => !m.static).map(m => m.name)),
                 typeParams: []
+            }
+            if (base)
+            {
+                for (const [name, descriptor] of (base.type.instanceType as { properties: Map<string, any> }).properties)
+                    (self.instanceType as { properties: Map<string, any> }).properties.set(name, descriptor);
+                for (const [name, descriptor] of (base.type.staticType as { properties: Map<string, any> }).properties)
+                    (self.staticType as { properties: Map<string, any> }).properties.set(name, descriptor);
             }
 
             //TODO: implement indexer syntax
@@ -71,6 +89,8 @@ export class TypeInferenceClassDeclarationPlugin
 
             for (const prop of classDecl.properties)
             {
+                if ((prop as { inherited?: boolean }).inherited)
+                    continue;
                 augmentResults(context, composer.inferType(prop as Located & ClassProperty<Type<any>>, context, composer))
                 const propType = prop.type!;
                 if (prop.static)
@@ -281,4 +301,67 @@ function desugarFieldInitializers(classDecl: Located & ClassDeclaration<Type<any
         static: false,
         loc: classDecl.loc,
     };
+}
+
+
+/**
+ * `class D extends B`: the base is inferred first, its (non-static) fields become the prefix of D's layout
+ * (so a `D*` is also a valid `B*`), and D gets a constructor forwarding to `super(...)` when it has none.
+ * Returns `undefined` without a base class, `null` when the base cannot be resolved (error reported).
+ */
+function inheritFromBase(classDecl: Located & ClassDeclaration<Type<any>>, context: TypeInferenceContext<any>, composer: TypeInferenceAnalyzer<any>): { type: ClassType<any> } | undefined | null
+{
+    const baseName = baseClassName(classDecl);
+    if (!baseName)
+        return undefined;
+
+    const variable = context.lookupVariable(baseName);
+    const baseDecl = findClassDeclaration(context, baseName, variable?.type.kind === 'typeRef' ? variable.type.modulePath : undefined);
+    if (baseDecl && baseDecl !== classDecl && !(baseDecl as { inferenceStarted?: boolean }).inferenceStarted)
+        augmentResults(context, composer.inferType(baseDecl as LocatedASTNode, context, composer));
+
+    const baseType = resolveClassType(context, context.lookupVariable(baseName)?.type);
+    if (!baseType)
+    {
+        context.reportRecoverableError(`Cannot resolve base class '${baseName}'`, classDecl.loc);
+        return null;
+    }
+
+    if (baseDecl)
+    {
+        const own = new Set(classDecl.properties.map(property => property.name));
+        const inherited = baseDecl.properties
+            .filter(property => !property.static)
+            .map(property => ({ ...property, inherited: true }));
+        const inheritedNames = new Set(inherited.map(property => property.name));
+        const properties = classDecl.properties as unknown as ClassProperty<Type<any>>[];
+        // a redeclared field keeps the base's slot
+        for (let i = properties.length - 1; i >= 0; i--)
+            if (inheritedNames.has(properties[i]!.name))
+                properties.splice(i, 1);
+        properties.unshift(...inherited as unknown as ClassProperty<Type<any>>[]);
+        void own;
+
+        if (!classDecl.constructor && baseDecl.constructor)
+        {
+            const parameters = baseDecl.constructor.parameters.map(parameter => ({ ...parameter }));
+            const loc = classDecl.loc;
+            const superCall = Object.assign(new CallExpression(
+                undefined as any,
+                Object.assign(new ParameterExpression('super'), { loc }) as any,
+                parameters.map(parameter => Object.assign(new ParameterExpression(String(parameter.name)), { loc })) as any,
+                false), { loc });
+            (classDecl as { constructor: unknown }).constructor = {
+                type: 'function-declaration',
+                name: 'constructor',
+                isAsync: false,
+                parameters,
+                body: { statementKind: 'block', statements: [{ statementKind: 'expression', expression: superCall, loc }], loc },
+                visibility: 'public',
+                static: false,
+                loc,
+            };
+        }
+    }
+    return { type: baseType };
 }

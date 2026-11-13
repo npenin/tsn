@@ -195,6 +195,8 @@ export interface ClassType<TNative>
     instanceType: ObjectType<TNative>;   // the shape of `new C()`
     staticType: ObjectType<TNative>;     // the shape of `C` itself
     constructors: FunctionType<TNative>[];
+    /** names of the instance methods this class declares itself (not inherited) */
+    ownMethods?: Set<string>;
 }
 
 export const ArrayClassType = {

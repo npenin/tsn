@@ -13,6 +13,9 @@ import { formatType, returnTypeOf } from './_type-match.js';
 import { insertImplicitCast } from './_implicit-casts.js';
 import { NumberRuntimeMarker, numberRuntimeType } from '../../../plugins/ecmascript-base/number-runtime.js';
 import { widen } from './_narrowing.js';
+import { findClassDeclaration, resolveClassType } from './_inheritance.js';
+import { voidType } from './_types.js';
+import type { ClassDeclaration } from '../../../../parser/statements/index.js';
 
 
 export class TypeInferenceCallExpressionWalkerPlugin
@@ -29,6 +32,9 @@ export class TypeInferenceCallExpressionWalkerPlugin
             walker: TypeInferenceAnalyzer<any>
         ): PipelineRunResult<LocatedASTNode>
         {
+            if (!expression.source && (expression.method as { name?: unknown }).name === 'super')
+                return inferSuperCall(expression, context, walker);
+
             let previous = expression.source as ExpressionLite as Located & ExpressionLite | undefined;
             if (previous && (previous as ExpressionLite & { value?: unknown }).value !== NumberRuntimeMarker)
             {
@@ -191,4 +197,28 @@ export class TypeInferenceCallExpressionWalkerPlugin
             return context;
         })
 {
+}
+
+/** `super(args)` inside a constructor: a call of the base class constructor on `this` (emit reads `superTarget`). */
+function inferSuperCall(expression: Located & CallExpression<any, any>, context: TypeInferenceContext<Type<any>>, walker: TypeInferenceAnalyzer<any>): PipelineRunResult<LocatedASTNode>
+{
+    const self = resolveClassType(context, context.lookupVariable('this')?.type);
+    const base = resolveClassType(context, self?.superClass);
+    if (!self || !base)
+        return context.reportRecoverableError("'super' call outside of a derived class constructor", expression.loc);
+
+    const baseDecl = findClassDeclaration(context, base.name) as (Located & ClassDeclaration<Type<any>>) | undefined;
+    const parameters = baseDecl?.constructor?.parameters ?? [];
+    for (let i = 0; i < expression.arguments.length; i++)
+    {
+        const inferred = walker.inferType(expression.arguments[i] as ASTNode as LocatedASTNode, context, walker);
+        augmentResults(context, inferred);
+        if (inferred.output)
+            expression.arguments[i] = inferred.output as any;
+        const argument = expression.arguments[i] as ExpressionLite;
+        expression.arguments[i] = insertImplicitCast(argument, context.getType(argument), parameters[i]?.declaredType, context) as typeof expression.arguments[number];
+    }
+    (expression as { superTarget?: string }).superTarget = base.name;
+    context.setType(expression, voidType as Type<any>);
+    return context;
 }

@@ -1,0 +1,18 @@
+import { puts } from 'std:libc';
+class Animal
+{
+    age: number;
+    constructor(age: number) { this.age = age; }
+    double(): number { return this.age * 2; }
+}
+class Dog extends Animal
+{
+    constructor(age: number) { super(age); }
+}
+export function main(): i32
+{
+    const d = new Dog(7);
+    puts(d.age.toString());
+    puts(d.double().toString());
+    return 0 as i32;
+}

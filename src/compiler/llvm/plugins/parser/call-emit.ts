@@ -2,6 +2,8 @@ import type { CompilerResult, ILLVMEmitPlugin, LLVMEmitPlugin } from '../../emit
 import { coerceNumeric } from '../../numeric-coerce.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 
+import { ParameterExpression } from '../../../../parser/expressions/parameter-expression.js';
+import { definingClass } from '../../../semantic/plugins/type-inference/_inheritance.js';
 import { CallExpression } from '../../../../parser/expressions/call-expression.js';
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
@@ -72,6 +74,10 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         if (!methodName)
             return context.reportRecoverableError(`Only constant method calls can be emitted directly, got ${expression.method.type}`);
 
+        const superTarget = (expression as { superTarget?: string }).superTarget;
+        if (methodName === 'super' && superTarget && !expression.source)
+            return this.emitSuperCall(expression, superTarget, context, walker);
+
         let sourceValue: LLVMIRValue | undefined;
         const staticClassName = sourceSemanticType?.kind === 'class'
             && (sourceName === sourceSemanticType.name
@@ -126,9 +132,13 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             }
             if (!staticClassName && receiverType?.kind === 'ptr' && receiverType.to.kind === 'struct')
             {
-                const className = receiverType.to.name.replace(/^%?class\./, '');
+                let className = receiverType.to.name.replace(/^%?class\./, '');
+                const definer = this.definingClassName(context, sourceSemanticType, methodName);
+                if (definer)
+                    className = definer;
                 emittedMethodName = `${className}.${methodName}`;
-                argValues.push(sourceValue);
+                const declared = context.module.functions.find(func => func.name === emittedMethodName)?.parameters[0];
+                argValues.push(declared?.name === 'this' ? this.upcastPointer(sourceValue, declared.type, context) : sourceValue);
             }
         }
 
@@ -278,6 +288,8 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             if (!parameterType)
                 return context.reportUnrecoverableError(`Missing parameter type ${i} for call to ${emittedMethodName}`);
 
+            if (actualValue.type.kind === 'ptr' && parameterType.kind === 'ptr')
+                actualValue = this.upcastPointer(actualValue, parameterType, context);
             if (actualValue.type.kind !== parameterType.kind)
             {
                 const coerced = this.coerceIntegerArgument(actualValue, parameterType, context);
@@ -341,6 +353,67 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         return resultReg
             ? context.pass({ kind: 'ssa', name: resultReg, type: returnType })
             : context.pass(callInstruction);
+    }
+
+    /** `D*` passed where `B*` is expected (D extends B, B's fields are a prefix of D's): a bitcast. */
+    private upcastPointer(value: LLVMIRValue, target: LLVMIRType, context: LLVMCodeGenContext): LLVMIRValue
+    {
+        if (value.type.kind !== 'ptr' || target.kind !== 'ptr')
+            return value;
+        const from = value.type.to, to = target.to;
+        if (from.kind === 'struct' && to.kind === 'struct' && from.name === to.name)
+            return value;
+        if (from.kind !== 'struct' || to.kind !== 'struct')
+            return value;
+        const result = context.nextSSA();
+        context.currentBlock!.instructions.push({ kind: 'cast', op: 'bitcast', result, value, toType: target });
+        return { kind: 'ssa', name: result, type: target };
+    }
+
+    /** The class (receiver's class or one of its bases) that declares instance method `methodName`. */
+    private definingClassName(context: LLVMCodeGenContext, receiver: Type<any> | undefined, methodName: string): string | undefined
+    {
+        const semanticContext = context.executedPhases.inferType as TypeInferenceContext<LLVMIRType> | undefined;
+        if (!semanticContext || receiver?.kind !== 'class')
+            return undefined;
+        return definingClass(semanticContext, receiver, methodName)?.name;
+    }
+
+    /** `super(args)`: `Base.constructor(this as Base*, args)`. */
+    private emitSuperCall(expression: Located & CallExpression<any, any>, baseName: string, context: LLVMCodeGenContext, walker: ILLVMEmitPlugin): CompilerResult
+    {
+        const thisResult = walker.emit(Object.assign(new ParameterExpression('this'), { loc: expression.loc }) as unknown as LocatedASTNode, context, walker);
+        if (!thisResult?.success || !thisResult.output || !isValue(thisResult.output))
+            return thisResult ?? context.reportRecoverableError("'super' used outside of a constructor", expression.loc);
+
+        const constructorName = `${baseName}.constructor`;
+        const constructor = context.module.functions.find(func => func.name === constructorName);
+        if (!constructor)
+            return context.reportRecoverableError(`Base class '${baseName}' has no constructor to call`, expression.loc);
+
+        const args: LLVMIRValue[] = [this.upcastPointer(thisResult.output, constructor.parameters[0]!.type, context)];
+        for (let i = 0; i < expression.arguments.length; i++)
+        {
+            const argResult = walker.emit(expression.arguments[i] as ASTNode as LocatedASTNode, context, walker);
+            if (!argResult?.success || !argResult.output || !isValue(argResult.output))
+                return argResult ?? context.reportRecoverableError(`Failed to emit super argument ${i}`, expression.loc);
+            const parameterType = constructor.parameters[i + 1]?.type;
+            if (!parameterType)
+                return context.reportRecoverableError(`'${baseName}' constructor does not accept argument ${i}`, expression.loc);
+            let value = argResult.output;
+            if (value.type.kind === 'ptr' && parameterType.kind === 'ptr')
+                value = this.upcastPointer(value, parameterType, context);
+            else if (value.type.kind !== parameterType.kind)
+                value = this.coerceIntegerArgument(value, parameterType, context) ?? value;
+            args.push(value);
+        }
+        context.currentBlock!.instructions.push({
+            kind: 'call',
+            func: { kind: 'var', name: constructorName, type: { kind: 'function', returnType: constructor.returnType, parameters: constructor.parameters } },
+            args,
+            type: constructor.returnType,
+        });
+        return context.pass({ kind: 'const-int', value: 0, type: i32Type });
     }
 
     private coerceIntegerArgument(value: LLVMIRValue, targetType: LLVMIRType, context: LLVMCodeGenContext): LLVMIRValue | undefined

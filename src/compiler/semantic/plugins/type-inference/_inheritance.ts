@@ -67,3 +67,34 @@ export function definingClass(context: TypeInferenceContext<any>, cls: ClassType
             return current;
     return undefined;
 }
+
+
+/**
+ * Classes by name, recorded when their declaration is inferred. Later phases (emit) run after the
+ * inference scopes are gone, so they look classes up here. Names are not module-qualified: the last class
+ * inferred under a name wins (same limitation as the rest of the emit-time class lookups).
+ */
+const classRegistry = new Map<string, ClassType<any>>();
+
+export function registerClassType(type: ClassType<any>): void
+{
+    classRegistry.set(type.name, type);
+}
+
+export function lookupRegisteredClass(name: string): ClassType<any> | undefined
+{
+    return classRegistry.get(name);
+}
+
+/** `definingClass` for emit time (no inference context): follows `superClass` through the registry. */
+export function definingRegisteredClass(cls: ClassType<any> | undefined, name: string): ClassType<any> | undefined
+{
+    for (let current = cls; current; )
+    {
+        if (current.ownMethods?.has(name))
+            return current;
+        const base = current.superClass;
+        current = base?.kind === 'class' ? base : base?.name ? lookupRegisteredClass(base.name) : undefined;
+    }
+    return undefined;
+}

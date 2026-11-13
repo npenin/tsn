@@ -70,8 +70,21 @@ export class NewPlugin<TType = string> implements ParserPlugin<Located & Instant
         {
             return context.reportUnrecoverableError(`Expected call expression after 'new'`, source.getPosition());
         }
+        // `new A().m().n`: `new` binds to the innermost call on the left spine (`A()`), the rest applies to the new object
+        const spine: { source?: unknown; type?: string }[] = [];
+        for (let node = call.output as { source?: unknown; type?: string } | undefined; node && (node.type === 'call' || node.type === 'member'); node = node.source as typeof node)
+            spine.push(node);
+        let deepestCall = -1;
+        spine.forEach((node, index) => { if (node.type === 'call') deepestCall = index; });
+        const end = source.getPosition();
+        if (deepestCall > 0)
+        {
+            const inner = spine[deepestCall] as unknown as Located & CallExpression<any, any>;
+            (spine[deepestCall - 1] as { source?: unknown }).source = Object.assign(new InstantiateExpression(inner), { loc: { start, end: inner.loc?.end ?? end } });
+            return context.pass(call.output as unknown as Located & InstantiateExpression);
+        }
         const callExpr = call.output as Located & (CallExpression<any, any>);
-        return context.pass(Object.assign(new InstantiateExpression(callExpr), { loc: { start, end: source.getPosition() } }));
+        return context.pass(Object.assign(new InstantiateExpression(callExpr), { loc: { start, end } }));
     }
 }
 

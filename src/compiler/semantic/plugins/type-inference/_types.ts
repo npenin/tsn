@@ -197,6 +197,11 @@ export interface ClassType<TNative>
     constructors: FunctionType<TNative>[];
     /** names of the instance methods this class declares itself (not inherited) */
     ownMethods?: Set<string>;
+    /**
+     * Virtual dispatch table layout (method names, base slots first). Present on every class of an
+     * inheritance hierarchy; instances then carry the table pointer in their first field (`__vtable`).
+     */
+    virtualSlots?: string[];
 }
 
 export const ArrayClassType = {

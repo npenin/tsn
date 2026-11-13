@@ -357,7 +357,8 @@ export interface LLVMIRCall
 {
     kind: 'call';
     result?: string;
-    func: LLVMIRVariable;
+    /** a global function (`@name`) or, for virtual calls, an SSA function pointer */
+    func: LLVMIRVariable | LLVMIRSSA;
     args: LLVMIRValue[];
     type: LLVMIRType;
     optional?: boolean;

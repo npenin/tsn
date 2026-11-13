@@ -15,7 +15,7 @@ import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
 import { numberType, undefinedType, type ClassType, type Type } from './_types.js';
 import { isAssignableTo } from './_type-match.js';
-import { baseClassName, findClassDeclaration, resolveClassType } from './_inheritance.js';
+import { baseClassName, findClassDeclaration, registerClassType, resolveClassType } from './_inheritance.js';
 
 export class TypeInferenceClassDeclarationPlugin
     extends extendWalker<'inferType', TypeInferenceContext<any>, LocatedASTNode, Located & ClassDeclaration<Type<any>>, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, TypeInferenceAnalyzer<any>>('inferType',
@@ -41,6 +41,17 @@ export class TypeInferenceClassDeclarationPlugin
             const base = inheritFromBase(classDecl, context, composer);
             if (base === null)
                 return context;
+            if (!classDecl.constructor)
+                (classDecl as { constructor: unknown }).constructor = {
+                    type: 'function-declaration',
+                    name: 'constructor',
+                    isAsync: false,
+                    parameters: [],
+                    body: { statementKind: 'block', statements: [], loc: classDecl.loc },
+                    visibility: 'public',
+                    static: false,
+                    loc: classDecl.loc,
+                };
             const self: ClassType<any> = {
                 kind: 'class',
                 constructors: [],
@@ -62,6 +73,13 @@ export class TypeInferenceClassDeclarationPlugin
                 ownMethods: new Set(classDecl.methods.filter(m => !m.static).map(m => m.name)),
                 typeParams: []
             }
+            const virtualSlots = computeVirtualSlots(classDecl, base?.type, context);
+            if (virtualSlots)
+            {
+                self.virtualSlots = virtualSlots;
+                if (!base?.type.virtualSlots)
+                    (classDecl.properties as unknown as ClassProperty<Type<any>>[]).unshift(vtableProperty(classDecl));
+            }
             if (base)
             {
                 for (const [name, descriptor] of (base.type.instanceType as { properties: Map<string, any> }).properties)
@@ -80,6 +98,7 @@ export class TypeInferenceClassDeclarationPlugin
                 };
             }
 
+            registerClassType(self);
             context.registerVariable({
                 name: classDecl.name,
                 type: self,
@@ -89,7 +108,7 @@ export class TypeInferenceClassDeclarationPlugin
 
             for (const prop of classDecl.properties)
             {
-                if ((prop as { inherited?: boolean }).inherited)
+                if ((prop as { inherited?: boolean }).inherited || (prop as { synthetic?: boolean }).synthetic)
                     continue;
                 augmentResults(context, composer.inferType(prop as Located & ClassProperty<Type<any>>, context, composer))
                 const propType = prop.type!;
@@ -364,4 +383,41 @@ function inheritFromBase(classDecl: Located & ClassDeclaration<Type<any>>, conte
         }
     }
     return { type: baseType };
+}
+
+
+/**
+ * Classes of an inheritance hierarchy (they extend something, or something extends them) dispatch
+ * their instance methods through a per-class table: slots = base slots, then the new methods.
+ */
+function computeVirtualSlots(classDecl: Located & ClassDeclaration<Type<any>>, base: ClassType<any> | undefined, context: TypeInferenceContext<any>): string[] | undefined
+{
+    const ownMethods = classDecl.methods.filter(method => !method.static).map(method => method.name);
+    if (base)
+    {
+        const slots = [...(base.virtualSlots ?? [])];
+        for (const name of ownMethods)
+            if (!slots.includes(name))
+                slots.push(name);
+        return slots;
+    }
+    const hasSubclass = [...context.modules.values()].some(module => module.output?.program?.statements.some(statement =>
+        'statementKind' in statement && statement.statementKind === 'class-declaration'
+        && baseClassName(statement as ClassDeclaration<any>) === classDecl.name));
+    return hasSubclass ? ownMethods : undefined;
+}
+
+/** the hidden first field of a class that has a vtable: `i8**` */
+function vtableProperty(classDecl: Located & ClassDeclaration<Type<any>>): ClassProperty<Type<any>>
+{
+    return {
+        statementKind: 'class-property',
+        name: '__vtable',
+        type: { kind: 'native', native: { kind: 'ptr', to: { kind: 'ptr', to: { kind: 'i8' } } } },
+        visibility: 'public',
+        static: false,
+        readonly: false,
+        synthetic: true,
+        loc: classDecl.loc,
+    } as unknown as ClassProperty<Type<any>>;
 }

@@ -8,6 +8,7 @@ import { f64Type, i32Type, i8Type, isValue, type LLVMIRType, type LLVMIRValue, v
 import { coerceNumeric } from '../../numeric-coerce.js';
 import { castArrayValue, emitCall, ensureArrayType } from './array-emit.js';
 import type { ASTNode } from '../../../../shared/extensions.js';
+import { ensureFunctionDeclared, semanticClass } from '../statements/vtable.js';
 import { getSemanticType } from '../type-inference/inferred-type.js';
 import type { ASTNoPhaseSupport, Located, LocatedASTNode, PipelineContext } from '../../../../index.js';
 import type { TypeInference, TypeInferenceContext } from '../../../semantic/plugins/type-inference.js';
@@ -160,6 +161,19 @@ export class InstantiateEmitPlugin implements ILLVMEmitPlugin<Located & Instanti
         ]);
         const instanceValue = castArrayValue(context, rawInstance, structPtrType);
         const instancePtr = (instanceValue as { name: string }).name;
+
+        if (semanticClass(context, className)?.virtualSlots)
+        {
+            const initName = `${className}.__initvt`;
+            if (!ensureFunctionDeclared(context, initName))
+                context.module.functions.unshift({ kind: 'function', name: initName, returnType: voidType, parameters: [{ name: 'this', type: structPtrType }], blocks: [], linkage: 'external' });
+            context.currentBlock!.instructions.push({
+                kind: 'call',
+                func: { kind: 'var', name: initName, type: { kind: 'function', returnType: voidType, parameters: [{ name: 'this', type: structPtrType }] } },
+                args: [instanceValue],
+                type: voidType,
+            });
+        }
 
         const declaredConstructor = context.module.functions.find(func => func.name === `${className}.constructor`);
         const argValues: LLVMIRValue[] = [instanceValue];

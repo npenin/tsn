@@ -3,7 +3,8 @@ import { coerceNumeric } from '../../numeric-coerce.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 
 import { ParameterExpression } from '../../../../parser/expressions/parameter-expression.js';
-import { definingClass } from '../../../semantic/plugins/type-inference/_inheritance.js';
+import { emitVirtualCall, semanticClass } from '../statements/vtable.js';
+import { definingRegisteredClass, lookupRegisteredClass } from '../../../semantic/plugins/type-inference/_inheritance.js';
 import { CallExpression } from '../../../../parser/expressions/call-expression.js';
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
@@ -102,6 +103,7 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         }
 
         let emittedMethodName = methodName;
+        let virtualSlot = -1;
         const argValues: LLVMIRValue[] = [];
         if (staticClassName)
             emittedMethodName = `${staticClassName}.${methodName}`;
@@ -133,7 +135,8 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             if (!staticClassName && receiverType?.kind === 'ptr' && receiverType.to.kind === 'struct')
             {
                 let className = receiverType.to.name.replace(/^%?class\./, '');
-                const definer = this.definingClassName(context, sourceSemanticType, methodName);
+                virtualSlot = semanticClass(context, className)?.virtualSlots?.indexOf(methodName) ?? -1;
+                const definer = this.definingClassName(context, sourceSemanticType?.kind === 'class' ? sourceSemanticType : lookupRegisteredClass(className), methodName);
                 if (definer)
                     className = definer;
                 emittedMethodName = `${className}.${methodName}`;
@@ -331,6 +334,11 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         }
 
         const returnType = (context.getType(expression) ?? i32Type) as LLVMIRType;
+        if (virtualSlot >= 0 && hasReceiver && methodHasReceiver)
+        {
+            const result = emitVirtualCall(context, argValues[0]!, virtualSlot, returnType, funcType.parameters.slice(1), argValues.slice(1));
+            return context.pass(result ?? { kind: 'const-int', value: 0, type: i32Type });
+        }
         const resultReg = returnType.kind === 'void' ? undefined : context.nextSSA();
         const callInstruction = {
             kind: 'call',
@@ -373,10 +381,7 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
     /** The class (receiver's class or one of its bases) that declares instance method `methodName`. */
     private definingClassName(context: LLVMCodeGenContext, receiver: Type<any> | undefined, methodName: string): string | undefined
     {
-        const semanticContext = context.executedPhases.inferType as TypeInferenceContext<LLVMIRType> | undefined;
-        if (!semanticContext || receiver?.kind !== 'class')
-            return undefined;
-        return definingClass(semanticContext, receiver, methodName)?.name;
+        return definingRegisteredClass(receiver?.kind === 'class' ? receiver : undefined, methodName)?.name;
     }
 
     /** `super(args)`: `Base.constructor(this as Base*, args)`. */

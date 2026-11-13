@@ -32,6 +32,10 @@ export class InstantiateExpressionWalkerPlugin
 
     walk(expression: InstantiateExpression, context: PipelineContext<any>, composer: NoPhaseSupport<ExpressionLite | Statement>): PipelineRunResult<any>
     {
-        return composer.walk(expression.callExpression, context, composer);
+        // keep the `new` wrapper: replacing it by its call would turn `new A().m()` into `A().m()`
+        const result = composer.walk(expression.callExpression, context, composer);
+        if (result?.output && (result.output as { type?: string }).type === 'call')
+            (expression as { callExpression: unknown }).callExpression = result.output;
+        return augmentResults(context, result);
     }
 }

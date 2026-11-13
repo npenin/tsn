@@ -1,0 +1,165 @@
+import type { LLVMCodeGenContext } from '../../codeGenContext.js';
+import { i32Type, i8Type, voidType, type LLVMIRFunction, type LLVMIRModule, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import type { ClassType } from '../../../semantic/plugins/type-inference/_types.js';
+import { definingRegisteredClass, lookupRegisteredClass } from '../../../semantic/plugins/type-inference/_inheritance.js';
+import { castArrayValue, emitCall } from '../parser/array-emit.js';
+
+const bytePointer: LLVMIRType = { kind: 'ptr', to: i8Type };
+/** the dispatch table: an array of function pointers stored (as `i8*`) in the first field of an instance */
+export const vtableType: LLVMIRType = { kind: 'ptr', to: bytePointer };
+
+/** Semantic class named `className` as seen by the type inference phase. */
+export function semanticClass(context: LLVMCodeGenContext, className: string): ClassType<any> | undefined
+{
+    return lookupRegisteredClass(className);
+}
+
+/** Makes sure `name` is callable from this module: copies the declaration from the module that defines it. */
+export function ensureFunctionDeclared(context: LLVMCodeGenContext, name: string): LLVMIRFunction | undefined
+{
+    const existing = context.module.functions.find(func => func.name === name);
+    if (existing)
+        return existing;
+    for (const module of context.options.compiledModules?.values() ?? [])
+    {
+        const imported = (module.output?.ir as LLVMIRModule | undefined)?.functions.find(func => func.name === name);
+        if (imported)
+        {
+            const declaration: LLVMIRFunction = { ...imported, blocks: [], linkage: 'external' };
+            context.module.functions.unshift(declaration);
+            return declaration;
+        }
+    }
+    return undefined;
+}
+
+/** The function implementing virtual method `slot` for `cls`: `Definer.slot`. */
+export function slotImplementation(context: LLVMCodeGenContext, cls: ClassType<any>, slot: string): LLVMIRFunction | undefined
+{
+    const definer = definingRegisteredClass(cls, slot);
+    return definer ? ensureFunctionDeclared(context, `${definer.name}.${slot}`) : undefined;
+}
+
+/**
+ * `C.__initvt(this)`: builds C's dispatch table and stores it in the instance. Called by every `new C(...)`
+ * before the constructor runs (so a constructor already sees its own class's overrides).
+ * The table is allocated per instance (never freed, like all heap data for now).
+ */
+export function emitVtableInit(context: LLVMCodeGenContext, className: string, cls: ClassType<any>, thisType: LLVMIRType): void
+{
+    const slots = cls.virtualSlots ?? [];
+    const name = `${className}.__initvt`;
+    const fn: LLVMIRFunction = {
+        kind: 'function',
+        name,
+        returnType: voidType,
+        parameters: [{ name: 'this', type: thisType }],
+        blocks: [{ kind: 'block', label: `${name}_entry`, instructions: [] }],
+    };
+    const index = context.module.functions.findIndex(func => func.name === name);
+    if (index >= 0)
+        context.module.functions[index] = fn;
+    else
+        context.module.functions.push(fn);
+
+    const outer = context.currentBlock;
+    context.currentBlock = fn.blocks[0]!;
+    try
+    {
+        const raw = emitCall(context, 'calloc', bytePointer, [
+            { kind: 'const-int', value: Math.max(slots.length, 1), type: i32Type },
+            { kind: 'const-int', value: 8, type: i32Type },
+        ]);
+        const table = castArrayValue(context, raw, vtableType);
+        slots.forEach((slot, i) =>
+        {
+            const implementation = slotImplementation(context, cls, slot);
+            if (!implementation)
+                return;
+            const functionPointer: LLVMIRType = { kind: 'ptr', to: { kind: 'function', returnType: implementation.returnType, parameters: implementation.parameters } };
+            const asBytes = context.nextSSA();
+            context.currentBlock!.instructions.push({
+                kind: 'cast', op: 'bitcast', result: asBytes,
+                value: { kind: 'var', name: implementation.name, type: functionPointer },
+                toType: bytePointer,
+            });
+            const entry = context.nextSSA();
+            context.currentBlock!.instructions.push({
+                kind: 'gep', result: entry, type: bytePointer, ptr: table,
+                indices: [{ kind: 'const-int', value: i, type: i32Type }],
+            });
+            context.currentBlock!.instructions.push({
+                kind: 'store',
+                value: { kind: 'ssa', name: asBytes, type: bytePointer },
+                ptr: { kind: 'ssa', name: entry, type: { kind: 'ptr', to: bytePointer } },
+            });
+        });
+        const structType = thisType.kind === 'ptr' ? thisType.to : undefined;
+        const field = context.nextSSA();
+        context.currentBlock!.instructions.push({
+            kind: 'gep', result: field, type: structType!, ptr: { kind: 'ssa', name: 'this', type: thisType },
+            indices: [{ kind: 'const-int', value: 0, type: i32Type }, { kind: 'const-int', value: 0, type: i32Type }],
+        });
+        context.currentBlock!.instructions.push({
+            kind: 'store', value: table,
+            ptr: { kind: 'ssa', name: field, type: { kind: 'ptr', to: vtableType } },
+        });
+        context.currentBlock!.instructions.push({ kind: 'ret' });
+    }
+    finally
+    {
+        context.currentBlock = outer;
+    }
+}
+
+/**
+ * `receiver.method(args)` through the dispatch table. Returns the call result (or `undefined` for void).
+ */
+export function emitVirtualCall(
+    context: LLVMCodeGenContext,
+    receiver: LLVMIRValue,
+    slotIndex: number,
+    returnType: LLVMIRType,
+    parameters: { name: string; type: LLVMIRType }[],
+    args: LLVMIRValue[],
+): LLVMIRValue | undefined
+{
+    const structType = receiver.type.kind === 'ptr' ? receiver.type.to : undefined;
+    const tableField = context.nextSSA();
+    context.currentBlock!.instructions.push({
+        kind: 'gep', result: tableField, type: structType!, ptr: receiver,
+        indices: [{ kind: 'const-int', value: 0, type: i32Type }, { kind: 'const-int', value: 0, type: i32Type }],
+    });
+    const table = context.nextSSA();
+    context.currentBlock!.instructions.push({
+        kind: 'load', result: table, type: vtableType,
+        ptr: { kind: 'ssa', name: tableField, type: { kind: 'ptr', to: vtableType } },
+    });
+    const entry = context.nextSSA();
+    context.currentBlock!.instructions.push({
+        kind: 'gep', result: entry, type: bytePointer, ptr: { kind: 'ssa', name: table, type: vtableType },
+        indices: [{ kind: 'const-int', value: slotIndex, type: i32Type }],
+    });
+    const rawFunction = context.nextSSA();
+    context.currentBlock!.instructions.push({
+        kind: 'load', result: rawFunction, type: bytePointer,
+        ptr: { kind: 'ssa', name: entry, type: { kind: 'ptr', to: bytePointer } },
+    });
+    const functionType = { kind: 'function' as const, returnType, parameters: [{ name: 'this', type: receiver.type }, ...parameters] };
+    const functionPointer: LLVMIRType = { kind: 'ptr', to: functionType };
+    const callee = context.nextSSA();
+    context.currentBlock!.instructions.push({
+        kind: 'cast', op: 'bitcast', result: callee,
+        value: { kind: 'ssa', name: rawFunction, type: bytePointer },
+        toType: functionPointer,
+    });
+    const result = returnType.kind === 'void' ? undefined : context.nextSSA();
+    context.currentBlock!.instructions.push({
+        kind: 'call',
+        ...(result ? { result } : {}),
+        func: { kind: 'ssa', name: callee, type: functionPointer },
+        args: [receiver, ...args],
+        type: returnType,
+    });
+    return result ? { kind: 'ssa', name: result, type: returnType } : undefined;
+}

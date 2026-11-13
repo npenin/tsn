@@ -6,6 +6,7 @@ import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import type { PipelineContext } from '../../../../pipeline/types.js';
 import type { NativeType } from '../../../semantic/plugins/type-inference/_types.js';
 import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
+import { emitVtableInit, semanticClass } from './vtable.js';
 import { lowerSemanticType } from '../type-inference/inferred-type.js';
 
 function getParameterNativeType(
@@ -327,6 +328,13 @@ export class ClassDeclarationEmitPlugin
 
             context.exitScope(method.body);
         }
+
+        const semantic = semanticClass(context, classDecl.name);
+        if (semantic?.virtualSlots)
+            emitVtableInit(context, classDecl.name, semantic, {
+                kind: 'ptr',
+                to: { kind: 'struct', name: classStructName, fields: new Map(llvmFieldTypes.map(t => [t.name, t.type.native])) },
+            });
         return context;
     }
 }

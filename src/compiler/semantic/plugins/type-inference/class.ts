@@ -36,6 +36,7 @@ export class TypeInferenceClassDeclarationPlugin
                 return context;
             flagged.inferenceStarted = true;
 
+            desugarParameterProperties(classDecl, context);
             desugarFieldInitializers(classDecl, context);
             const accessors = desugarAccessors(classDecl);
             registerTypeParams(classDecl.types);
@@ -453,4 +454,30 @@ function forwardingConstructor(classDecl: Located & ClassDeclaration<Type<any>>,
         static: false,
         loc,
     };
+}
+
+
+/** `constructor(public readonly x: T)`: declares property `x` and the constructor starts with `this.x = x;` */
+function desugarParameterProperties(classDecl: Located & ClassDeclaration<Type<any>>, context: TypeInferenceContext<any>): void
+{
+    const constructor = classDecl.constructor;
+    const marked = classDecl as { parameterPropertiesDesugared?: boolean };
+    if (!constructor?.body || marked.parameterPropertiesDesugared)
+        return;
+    marked.parameterPropertiesDesugared = true;
+    const assignments: unknown[] = [];
+    for (const parameter of constructor.parameters as unknown as { name: unknown; declaredType?: Type<any>; propertyModifiers?: { visibility?: string; isReadonly?: boolean }; optional?: boolean; loc: any }[])
+    {
+        if (!parameter.propertyModifiers || typeof parameter.name !== 'string')
+            continue;
+        const loc = parameter.loc;
+        (classDecl.properties as unknown as unknown[]).push({
+            statementKind: 'class-property', name: parameter.name, type: parameter.declaredType ?? { kind: 'primitive', name: 'unknown' },
+            visibility: parameter.propertyModifiers.visibility ?? 'public', static: false, readonly: !!parameter.propertyModifiers.isReadonly, optional: !!parameter.optional, loc,
+        });
+        const target = Object.assign(new MemberExpression(Object.assign(new ParameterExpression('this'), { loc }) as any, Object.assign(new ConstantExpression(parameter.name), { loc }) as any, false), { loc });
+        const assign = Object.assign(new BinaryExpression(target as any, '=', Object.assign(new ParameterExpression(parameter.name), { loc }) as any), { loc, overloads: context.operators.getAllForSymbol('=') });
+        assignments.push({ statementKind: 'expression', expression: assign, loc });
+    }
+    constructor.body.statements.unshift(...assignments as never[]);
 }

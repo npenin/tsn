@@ -1,0 +1,119 @@
+import type { ClassDeclaration, Program } from '../../../../parser/statements/index.js';
+import type { ClassType, ObjectType, Type } from './_types.js';
+import { baseClassName } from './_inheritance.js';
+
+/**
+ * The DECLARATION view of a module: the type of an exported class / interface / enum / function built from its
+ * annotations only (no bodies are inferred). Modules are inferred one after another, so a module that refers to a
+ * type of a module not inferred yet (type-only imports, or a later module of the same cycle-free order) reads it
+ * through `exports`, which falls back to this builder (`lazyExports`).
+ */
+type AnyDeclaration = { statementKind?: string; type?: string; name?: string; declaration?: unknown };
+
+function topLevelDeclarations(program: Program): AnyDeclaration[]
+{
+    return (program.statements as unknown as AnyDeclaration[]).map(statement =>
+        statement.statementKind === 'export-declaration' && statement.declaration ? statement.declaration as AnyDeclaration : statement);
+}
+
+export function declareExport(program: Program, name: string, depth = 0): Type<any> | undefined
+{
+    if (depth > 8)
+        return undefined;
+    const declaration = topLevelDeclarations(program).find(candidate =>
+        candidate.name === name && (candidate.statementKind === 'class-declaration' || candidate.statementKind === 'interface-declaration' || candidate.type === 'function-declaration'));
+    if (!declaration)
+        return undefined;
+
+    if (declaration.statementKind === 'class-declaration')
+        return declareClass(program, declaration as unknown as ClassDeclaration<any>, depth);
+
+    if (declaration.statementKind === 'interface-declaration')
+    {
+        const interfaceDeclaration = declaration as unknown as { properties: { name: string; type: Type<any>; optional: boolean; readonly: boolean }[]; methods: { name: string; parameters: { name: unknown; declaredType?: Type<any>; optional?: boolean; rest?: boolean }[]; returnType?: Type<any> }[] };
+        const properties = new Map<string | number | Symbol, any>();
+        for (const property of interfaceDeclaration.properties)
+            properties.set(property.name, { optional: property.optional, readonly: property.readonly, type: property.type });
+        for (const method of interfaceDeclaration.methods)
+            properties.set(method.name, { optional: false, readonly: true, type: functionSignature(method) });
+        return { kind: 'object', properties, callSignatures: [], indexSignature: undefined } as ObjectType<any>;
+    }
+
+    return functionSignature(declaration as never);
+}
+
+function functionSignature(method: { parameters: { name: unknown; declaredType?: Type<any>; optional?: boolean; rest?: boolean }[]; returnType?: Type<any>; generic?: unknown[] }): Type<any>
+{
+    return {
+        kind: 'function',
+        parameters: method.parameters.map(parameter => ({ name: String(parameter.name), optional: !!parameter.optional, rest: !!parameter.rest, type: parameter.declaredType ?? { kind: 'primitive', name: 'unknown' } })),
+        returnType: method.returnType ?? { kind: 'primitive', name: 'unknown' },
+        typeParams: method.generic ?? [],
+    } as Type<any>;
+}
+
+function declareClass(program: Program, declaration: ClassDeclaration<any>, depth: number): ClassType<any>
+{
+    const properties = new Map<string | number | Symbol, any>();
+    const staticProperties = new Map<string | number | Symbol, any>();
+    const baseName = baseClassName(declaration);
+    const base = baseName ? declareExport(program, baseName, depth + 1) : undefined;
+    if (base?.kind === 'class')
+        for (const [name, descriptor] of base.instanceType.properties)
+            properties.set(name, descriptor);
+
+    for (const property of declaration.properties)
+        (property.static ? staticProperties : properties).set(property.name, { optional: !!property.initializer, readonly: property.readonly, type: property.type });
+    for (const method of declaration.methods)
+        (method.static ? staticProperties : properties).set(method.name, { optional: false, readonly: false, type: functionSignature(method as never) });
+    for (const accessor of declaration.accessors)
+        (accessor.static ? staticProperties : properties).set(accessor.name, { optional: false, readonly: accessor.kind === 'get', type: accessor.type });
+
+    const self: ClassType<any> = {
+        kind: 'class',
+        name: declaration.name,
+        native: !!declaration.modifiers?.isNative,
+        typeParams: (declaration.types ?? []) as never,
+        superClass: base?.kind === 'class' ? base : undefined,
+        interfaces: [],
+        constructors: [],
+        instanceType: { kind: 'object', properties, callSignatures: [], indexSignature: undefined },
+        staticType: { kind: 'object', properties: staticProperties, callSignatures: [], indexSignature: undefined },
+        ownMethods: new Set(declaration.methods.filter(method => !method.static).map(method => method.name)),
+    };
+    const constructorSignature = declaration.constructor
+        ? functionSignature({ ...(declaration.constructor as never as { parameters: never[] }), returnType: self } as never)
+        : ({ kind: 'function', parameters: [], returnType: self } as Type<any>);
+    self.constructors.push(constructorSignature as never);
+    return self;
+}
+
+/** `exports` that builds the declaration of a missing name from the module's program */
+export function lazyExports<T extends Record<PropertyKey, Type<any>>>(exports: T, program: () => Program | undefined): T
+{
+    const building = new Set<string>();
+    return new Proxy(exports, {
+        get(target, key, receiver)
+        {
+            if (typeof key === 'string' && !(key in target) && !building.has(key))
+            {
+                const current = program();
+                if (current)
+                {
+                    building.add(key);
+                    try
+                    {
+                        const declared = declareExport(current, key);
+                        if (declared)
+                            return declared;
+                    }
+                    finally
+                    {
+                        building.delete(key);
+                    }
+                }
+            }
+            return Reflect.get(target, key, receiver);
+        },
+    });
+}

@@ -238,6 +238,8 @@ export class FunctionDeclarationPlugin<TNative> implements ParserWalkerPlugin<Lo
                         optional: decl.output.optional,
                         exported: false,
                         rest,
+                        // `constructor(public readonly x: T)`: this parameter also declares a property
+                        ...(memberVisibility && (memberVisibility.visibility || memberVisibility.isReadonly) ? { propertyModifiers: memberVisibility } : {}),
                         initializer: decl.output.initializer,
                         loc: { start: paramStart, end: source.getPosition() }
                     });

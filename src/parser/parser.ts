@@ -1,3 +1,4 @@
+import { lazyExports } from '../compiler/semantic/plugins/type-inference/_declare.js';
 import { PluginRegistry } from '../pipeline/plugin-registry.js';
 import type { CompilationOptions } from '../compiler/types.js';
 import { type PhaseName, type PhaseSupport, type PipelineContext, type PipelineRunResult } from '../pipeline/types.js';
@@ -866,7 +867,7 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
         // a standalone parse (no Compiler / resolveImport) has no registered module to record the program in
         const compiledModule = this.options.compiledModules?.get(context.sourceFileName!);
         if (compiledModule)
-            compiledModule.output = { program: pgm, exports: {}, imports: {} };
+            compiledModule.output = { program: pgm, exports: lazyExports({}, () => pgm), imports: {} };
         return context.pass(pgm);
     }
 

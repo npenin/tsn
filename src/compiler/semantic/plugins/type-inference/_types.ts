@@ -202,6 +202,8 @@ export interface ClassType<TNative>
      * inheritance hierarchy; instances then carry the table pointer in their first field (`__vtable`).
      */
     virtualSlots?: string[];
+    /** `get x()` / `set x(v)` members: compiled as methods `__get_x` / `__set_x`, member access calls them */
+    accessors?: Map<string, { get: boolean; set: boolean; static: boolean }>;
 }
 
 export const ArrayClassType = {

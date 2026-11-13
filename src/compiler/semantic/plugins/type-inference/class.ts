@@ -13,7 +13,7 @@ import type { ClassAccessor, ClassDeclaration, ClassMethod, ClassProperty, State
 import { extendWalker, type PipelineRunResult } from '../../../../pipeline/types.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
-import { numberType, undefinedType, type ClassType, type Type } from './_types.js';
+import { numberType, undefinedType, voidType as semanticVoidType, type ClassType, type Type } from './_types.js';
 import { isAssignableTo } from './_type-match.js';
 import { baseClassName, findClassDeclaration, registerClassType, resolveClassType } from './_inheritance.js';
 
@@ -38,6 +38,7 @@ export class TypeInferenceClassDeclarationPlugin
             flagged.inferenceStarted = true;
 
             desugarFieldInitializers(classDecl, context);
+            const accessors = desugarAccessors(classDecl);
             const base = inheritFromBase(classDecl, context, composer);
             if (base === null)
                 return context;
@@ -72,6 +73,12 @@ export class TypeInferenceClassDeclarationPlugin
                 superClass: base?.type,
                 ownMethods: new Set(classDecl.methods.filter(m => !m.static).map(m => m.name)),
                 typeParams: []
+            }
+            if (accessors.size || base?.type.accessors)
+            {
+                self.accessors = new Map([...(base?.type.accessors ?? new Map()).entries()].filter(([, a]) => !a.static));
+                for (const [name, accessor] of accessors)
+                    self.accessors.set(name, accessor);
             }
             const virtualSlots = computeVirtualSlots(classDecl, base?.type, context);
             if (virtualSlots)
@@ -233,23 +240,7 @@ export class TypeInferenceClassDeclarationPlugin
                 augmentResults(context, composer.inferType(method as Located & ClassMethod<Type<any>>, context, composer))
             }
 
-            for (const prop of classDecl.accessors)
-            {
-                if (!prop.static && prop.body)
-                {
-                    context.enterScope(prop.body);
-
-                    context.registerVariable({
-                        name: 'this',
-                        type: self,
-                        mutable: false,
-                        exported: false,
-                    });
-
-                    context.exitScope(prop.body);
-                }
-                augmentResults(context, composer.inferType(prop as Located & ClassAccessor<Type<any>>, context, composer))
-            }
+            // accessor bodies were moved into the `__get_x` / `__set_x` methods (inferred above)
 
             if (classDecl.constructor)
             {
@@ -420,4 +411,35 @@ function vtableProperty(classDecl: Located & ClassDeclaration<Type<any>>): Class
         synthetic: true,
         loc: classDecl.loc,
     } as unknown as ClassProperty<Type<any>>;
+}
+
+
+/**
+ * `get x(): T {..}` / `set x(v: T) {..}` become the methods `__get_x(): T` / `__set_x(v: T): void`.
+ * The accessor entries stay in `classDecl.accessors` (they declare the property `x`); member reads and
+ * writes of `x` are turned into calls of these methods at emit time.
+ */
+function desugarAccessors(classDecl: Located & ClassDeclaration<Type<any>>): Map<string, { get: boolean; set: boolean; static: boolean }>
+{
+    const accessors = new Map<string, { get: boolean; set: boolean; static: boolean }>();
+    for (const accessor of classDecl.accessors)
+    {
+        if (!accessor.body)
+            continue;
+        const entry = accessors.get(accessor.name) ?? { get: false, set: false, static: accessor.static };
+        entry[accessor.kind] = true;
+        accessors.set(accessor.name, entry);
+        (classDecl.methods as unknown as unknown[]).push({
+            type: 'function-declaration',
+            name: `__${accessor.kind}_${accessor.name}`,
+            isAsync: false,
+            parameters: accessor.kind === 'set' ? (accessor.parameters ?? []) : [],
+            returnType: accessor.kind === 'get' ? accessor.type : semanticVoidType,
+            body: accessor.body,
+            visibility: accessor.visibility,
+            static: accessor.static,
+            loc: accessor.loc,
+        });
+    }
+    return accessors;
 }

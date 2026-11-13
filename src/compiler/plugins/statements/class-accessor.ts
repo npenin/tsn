@@ -96,6 +96,8 @@ export class ClassAccessorPlugin<TNative = string> implements ParserWalkerPlugin
             visibility: modifiers.visibility ?? 'public',
             static: modifiers.isStatic ?? false,
             body: funcDecl.body,
+            parameters: funcDecl.parameters,
+            returnType: funcDecl.returnType,
             loc: { start, end: source.getPosition() }
         };
 

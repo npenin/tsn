@@ -49,6 +49,9 @@ export interface ClassAccessor<TType> extends Statement
     readonly static: boolean;
     readonly body?: BlockStatement | undefined;
     readonly isAbstract?: boolean | undefined;
+    /** a setter's parameter list (`set x(v: T)`) */
+    readonly parameters?: any[] | undefined;
+    readonly returnType?: TType | undefined;
 }
 
 /**

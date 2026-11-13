@@ -3,6 +3,8 @@ import { arrayElementType, castArrayValue, emitArrayFieldPointer, isLLVMArrayTyp
 import { coerceNumeric } from '../../numeric-coerce.js';
 import type { BinaryExpression } from '../../../../parser/expressions/binary-expression.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
+import { emitMethodCallOn } from '../statements/vtable.js';
+import { lookupRegisteredClass } from '../../../semantic/plugins/type-inference/_inheritance.js';
 import { MemberExpression } from '../../../../parser/expressions/member-expression.js';
 import { ParameterExpression } from '../../../../parser/expressions/parameter-expression.js';
 import type { Statement } from '../../../../parser/statements/index.js';
@@ -266,6 +268,15 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
                     : 'value' in expression.left.member ? String(expression.left.member.value) : undefined;
                 if (!fieldName)
                     return context.reportRecoverableError('Assignment target field must have a name', expression.left.loc);
+
+                const accessorClass = lookupRegisteredClass(sourceType.to.name.replace(/^%?class\./, ''));
+                if (accessorClass?.accessors?.get(fieldName)?.set && !accessorClass.accessors.get(fieldName)!.static)
+                {
+                    const stored = emitMethodCallOn(context, sourceResult.output, accessorClass, `__set_${fieldName}`, [rightResult.output]);
+                    if (stored === null)
+                        return context.reportRecoverableError(`Unable to call setter '${fieldName}'`, expression.left.loc);
+                    return context.pass(rightResult.output);
+                }
 
                 targetType = context.getType(expression.left);
                 if (!targetType)

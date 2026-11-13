@@ -3,6 +3,7 @@ import { i32Type, i8Type, voidType, type LLVMIRFunction, type LLVMIRModule, type
 import type { ClassType } from '../../../semantic/plugins/type-inference/_types.js';
 import { definingRegisteredClass, lookupRegisteredClass } from '../../../semantic/plugins/type-inference/_inheritance.js';
 import { castArrayValue, emitCall } from '../parser/array-emit.js';
+import { coerceNumeric } from '../../numeric-coerce.js';
 
 const bytePointer: LLVMIRType = { kind: 'ptr', to: i8Type };
 /** the dispatch table: an array of function pointers stored (as `i8*`) in the first field of an instance */
@@ -162,4 +163,53 @@ export function emitVirtualCall(
         type: returnType,
     });
     return result ? { kind: 'ssa', name: result, type: returnType } : undefined;
+}
+
+
+/** `D*` passed where `B*` is expected (D extends B, B's fields are a prefix of D's): a bitcast. */
+export function upcastPointer(context: LLVMCodeGenContext, value: LLVMIRValue, target: LLVMIRType): LLVMIRValue
+{
+    if (value.type.kind !== 'ptr' || target.kind !== 'ptr')
+        return value;
+    const from = value.type.to, to = target.to;
+    if (from.kind !== 'struct' || to.kind !== 'struct' || from.name === to.name)
+        return value;
+    const result = context.nextSSA();
+    context.currentBlock!.instructions.push({ kind: 'cast', op: 'bitcast', result, value, toType: target });
+    return { kind: 'ssa', name: result, type: target };
+}
+
+/**
+ * Calls instance method `method` of class `cls` on `receiver`: through the vtable when the class is part of
+ * a hierarchy, otherwise directly (on the class that declares it). `null` when the method cannot be found.
+ */
+export function emitMethodCallOn(context: LLVMCodeGenContext, receiver: LLVMIRValue, cls: ClassType<any>, method: string, args: LLVMIRValue[]): LLVMIRValue | undefined | null
+{
+    const definer = definingRegisteredClass(cls, method);
+    const implementation = definer ? ensureFunctionDeclared(context, `${definer.name}.${method}`) : undefined;
+    if (!implementation)
+        return null;
+    const parameters = implementation.parameters.slice(1);
+    const converted = args.map((arg, i) =>
+    {
+        const target = parameters[i]?.type;
+        if (!target)
+            return arg;
+        if (arg.type.kind === 'ptr' && target.kind === 'ptr')
+            return upcastPointer(context, arg, target);
+        return arg.type.kind === target.kind ? arg : coerceNumeric(arg, target, context) ?? arg;
+    });
+    const slot = cls.virtualSlots?.indexOf(method) ?? -1;
+    if (slot >= 0)
+        return emitVirtualCall(context, receiver, slot, implementation.returnType, parameters, converted);
+
+    const result = implementation.returnType.kind === 'void' ? undefined : context.nextSSA();
+    context.currentBlock!.instructions.push({
+        kind: 'call',
+        ...(result ? { result } : {}),
+        func: { kind: 'var', name: implementation.name, type: { kind: 'function', returnType: implementation.returnType, parameters: implementation.parameters } },
+        args: [upcastPointer(context, receiver, implementation.parameters[0]!.type), ...converted],
+        type: implementation.returnType,
+    });
+    return result ? { kind: 'ssa', name: result, type: implementation.returnType } : undefined;
 }

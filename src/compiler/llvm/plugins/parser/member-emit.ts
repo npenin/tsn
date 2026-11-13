@@ -10,6 +10,8 @@ import type { ASTNode, Located, LocatedASTNode } from '../../../../shared/extens
 import type { ASTNoPhaseSupport, PipelineContext } from '../../../../pipeline/types.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
 import type { ExpressionLite } from '../../../../parser/expressions/index.js';
+import { emitMethodCallOn } from '../statements/vtable.js';
+import { lookupRegisteredClass } from '../../../semantic/plugins/type-inference/_inheritance.js';
 import { coerceNumeric } from '../../numeric-coerce.js';
 import { castArrayValue, emitArrayFieldPointer, isLLVMArrayType } from './array-emit.js';
 
@@ -173,6 +175,15 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
             const lengthValue: LLVMIRValue = { kind: 'ssa', name: length, type: i32Type };
             // `length` is typed `number`, which lowers to double
             return context.pass(context.getType(expression)?.kind === 'double' ? coerceNumeric(lengthValue, f64Type, context) ?? lengthValue : lengthValue);
+        }
+
+        const accessorClass = lookupRegisteredClass(sourceType.to.name.replace(/^%?class\./, ''));
+        if (accessorClass?.accessors?.get(memberName)?.get && !accessorClass.accessors.get(memberName)!.static)
+        {
+            const value = emitMethodCallOn(context, sourceResult.output, accessorClass, `__get_${memberName}`, []);
+            if (!value)
+                return context.reportRecoverableError(`Unable to call getter '${memberName}'`, expression.loc);
+            return context.pass(value);
         }
 
         const structType = sourceType.to;

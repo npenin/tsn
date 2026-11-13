@@ -27,9 +27,7 @@ export class ClassDeclarationEmitPlugin
 
     can_emit(expression: LocatedASTNode, context: PipelineContext<any>): expression is Located & ClassDeclaration<LLVMIRType>
     {
-        return context.currentPhase == 'emit' && 'statementKind' in expression && expression.statementKind === 'class-declaration'
-            // `native` classes are handled by NativeClassEmitPlugin (native-class extension)
-            && !(expression as ClassDeclaration<LLVMIRType>).modifiers?.isNative;
+        return context.currentPhase == 'emit' && 'statementKind' in expression && expression.statementKind === 'class-declaration';
     }
 
     emit(classDecl: Located & ClassDeclaration<LLVMIRType>, context: LLVMCodeGenContext, walker: LLVMEmitPlugin): CompilerResult

@@ -1,6 +1,8 @@
 ///<reference path="../../../llvm.d.ts" />
 
 // uint8array first: modules are emitted in import order and string.ts needs its struct layout.
+'use native';
+
 import { Uint8Array } from './uint8array.js';
 import { ECMAScriptString } from './string.js';
 

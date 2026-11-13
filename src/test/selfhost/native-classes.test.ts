@@ -4,7 +4,7 @@ import { runProgram } from './run-program.js';
 
 const program = (body: string, extra = ''): string => `import { puts } from 'std:libc';\n${extra}\nexport function main(): i32\n{\n${body}\n    return 0 as i32;\n}\n`;
 
-describe('classes (runtime)', () =>
+describe('native classes (runtime)', () =>
 {
     it('inheritance with super(...) and inherited field/method', () =>
     {
@@ -12,13 +12,13 @@ describe('classes (runtime)', () =>
     const d = new Dog(7);
     puts(d.age.toString());
     puts(d.double().toString());`, `
-class Animal
+native class Animal
 {
     age: number;
     constructor(age: number) { this.age = age; }
     double(): number { return this.age * 2; }
 }
-class Dog extends Animal
+native class Dog extends Animal
 {
     constructor(age: number) { super(age); }
 }`));
@@ -31,8 +31,8 @@ class Dog extends Animal
     const a: Animal = new Dog();
     puts(a.speak().toString());
     puts(new Animal().speak().toString());`, `
-class Animal { speak(): number { return 1; } }
-class Dog extends Animal { speak(): number { return 2; } }`));
+native class Animal { speak(): number { return 1; } }
+native class Dog extends Animal { speak(): number { return 2; } }`));
         assert.equal(out, '2\n1\n');
     });
 
@@ -42,7 +42,7 @@ class Dog extends Animal { speak(): number { return 2; } }`));
     const b = new Box();
     b.value = 5;
     puts(b.value.toString());`, `
-class Box
+native class Box
 {
     _v: number = 0;
     get value(): number { return this._v + 1; }
@@ -56,7 +56,7 @@ class Box
         const out = runProgram(program(`
     puts(Util.twice(4).toString());
     puts(Util.base.toString());`, `
-class Util
+native class Util
 {
     static base: number = 3;
     static twice(x: number): number { return x * 2; }
@@ -69,7 +69,7 @@ class Util
         const out = runProgram(program(`
     const b = new Box<number>(4);
     puts(b.get().toString());`, `
-class Box<T>
+native class Box<T>
 {
     v: T;
     constructor(v: T) { this.v = v; }
@@ -84,7 +84,7 @@ class Box<T>
     const b = new Box<string>("hi");
     puts(b.get());
     puts(first<number>(7).toString());`, `
-class Box<T>
+native class Box<T>
 {
     v: T;
     constructor(v: T) { this.v = v; }
@@ -100,13 +100,13 @@ function first<T>(x: T): T { return x; }`));
     Counter.count = 5;
     puts(new Dog().run().toString());
     puts(Counter.count.toString());`, `
-class Counter { static count: number = 0; }
-class Animal
+native class Counter { static count: number = 0; }
+native class Animal
 {
     name(): number { return 1; }
     run(): number { Counter.count = Counter.count + 1; return this.name(); }
 }
-class Dog extends Animal { name(): number { return 2; } }`));
+native class Dog extends Animal { name(): number { return 2; } }`));
         assert.equal(out, '2\n6\n');
     });
 
@@ -116,13 +116,13 @@ class Dog extends Animal { name(): number { return 2; } }`));
     const d = new Child();
     d.size = 4;
     puts(d.size.toString());`, `
-class Base
+native class Base
 {
     _n: number = 0;
     get size(): number { return this._n * 2; }
     set size(v: number) { this._n = v; }
 }
-class Child extends Base { }`));
+native class Child extends Base { }`));
         assert.equal(out, '8\n');
     });
 });

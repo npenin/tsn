@@ -55,9 +55,19 @@ describe('native class modifier', () =>
         assert.match(r.ir, /@Vec\.one/);
     });
 
-    it('is not recognised without the extension (core is unaffected)', () =>
+    it('is built in: no extension needed', () =>
     {
-        assert.equal(compile(vec(''), false).ok, false);
+        const r = compile(vec(''), false);
+        assert.ok(r.ok, r.output);
+        assert.match(r.ir, /Vec\.constructor/);
+    });
+
+    it("'use native' makes every class of the file native", () =>
+    {
+        const r = compile(`'use native';\nclass Vec { public x: u32\n constructor(a: u32) { } }\nfunction main(): u32 { return 1; }\n`, false);
+        assert.ok(r.ok, r.output);
+        assert.match(r.ir, /Vec\.constructor/);
+        assert.doesNotMatch(r.ir, /use native/);
     });
 
     it('does not change plain classes, with or without the extension', () =>
@@ -80,12 +90,14 @@ describe('native class modifier', () =>
     {
         const r = compile(vec('public bad(): u32 { return this.z; }'), true);
         assert.equal(r.ok, false);
-        assert.match(r.output, /fixed layout/);
+        assert.match(r.output, /cannot access z/);
     });
 
-    it('rejects extending another class and static properties', () =>
+    it('supports inheritance and static members', () =>
     {
-        assert.equal(compile(`class A { }\nnative class B extends A { public x: u32 }\nfunction main(): u32 { return 1; }\n`, true).ok, false);
-        assert.equal(compile(`native class B { static y: u32 }\nfunction main(): u32 { return 1; }\n`, true).ok, false);
+        const r = compile(`native class A { public x: u32\n constructor() { } }\nnative class B extends A { public y: u32\n constructor() { super(); } }\nnative class C { static y: u32 = 1 }\nfunction main(): u32 { return 1; }\n`, false);
+        assert.ok(r.ok, r.output);
+        assert.match(r.ir, /@B\.constructor/);
+        assert.match(r.ir, /@C\.y/);
     });
 });

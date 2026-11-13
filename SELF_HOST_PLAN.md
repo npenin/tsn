@@ -144,3 +144,12 @@ Add failing probe in `src/test/selfhost/`, fix compiler, keep 249 tests green, r
   `uint8array` before `string` (the auto-injected import comes too late for ordering).
 - Known: u32 vs `number` operands give "AmbiguousOverloadError" (e.g. `i < arr.length`); fix by
   cast today, better by a tie-break rule in `findOverload` later.
+- 2026-11-13 DESIGN SPLIT (decided with the user): `native class` = fixed struct layout, vtable dispatch, accessors
+  as methods, static globals, erased generics (everything described under rung 4). Plain `class` = ECMAScript
+  semantics (prototype chain, dynamic properties, tagged `Value`), to be built in step 2.
+  Step 1 DONE: `native` modifier is core now (`class-declaration.ts`; `extensions/native-class.ts` is an empty shim);
+  `'use native';` at the top of a file marks every class in it native (parser skips the directive, needed because
+  runtime files must stay valid TS): string.ts, uint8array.ts, number.ts, collections.tsn, number-string.tsn use it.
+  rung-4 tests moved to `selfhost/native-classes.test.ts` (use `native class`). 306 tests green.
+  Until step 2 lands, plain classes still fall through to the same struct pipeline (the gate `class.ts`
+  can_inferType / `class-declaration-emit.ts` can_emit currently accepts both); step 2 must split those gates.

@@ -1,5 +1,7 @@
 ///<reference path="../../../llvm.d.ts" />
 
+'use native';
+
 import { Math } from './number.js'
 // ECMAScript-like String class - pure algorithmic implementation (compilable to LLVM)
 export class ECMAScriptString

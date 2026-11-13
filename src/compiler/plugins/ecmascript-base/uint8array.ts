@@ -1,5 +1,7 @@
 ///<reference path="../../../llvm.d.ts" />
 
+'use native';
+
 import { calloc } from 'std:libc';
 
 export class Uint8Array

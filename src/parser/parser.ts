@@ -404,11 +404,33 @@ export class StringCursor implements Cursor
                 this.skipWhitespace();
                 continue;
             }
+            const directive = this.nativeDirective;
+            if (directive && this.offset === directive.start)
+            {
+                tokens.push({ start: directive.start, end: directive.end, type: 'comment' });
+                this.offset = directive.end;
+                this.skipWhitespace();
+                continue;
+            }
             break;
         }
         return comments;
     }
+
+    private _nativeDirective: { start: number, end: number } | null | undefined;
+    /** where the file's `'use native';` directive is (it only marks classes; it is not code), if any */
+    public get nativeDirective(): { start: number, end: number } | null
+    {
+        if (this._nativeDirective === undefined)
+        {
+            const match = NATIVE_DIRECTIVE.exec(this.string);
+            this._nativeDirective = match ? { start: match[1]!.length, end: match[0].length } : null;
+        }
+        return this._nativeDirective;
+    }
 }
+
+export const NATIVE_DIRECTIVE = /^(\s*(?:(?:\/\/[^\n]*\n|\/\*[\s\S]*?\*\/)\s*)*)(['"])use native\2;?/;
 
 export class ParseContext extends DefaultPipelineContext<'parse'> implements PipelineContext<'parse'>
 {

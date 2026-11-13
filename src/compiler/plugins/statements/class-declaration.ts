@@ -55,6 +55,9 @@ export class ClassDeclarationPlugin<TNative> implements ParserWalkerPlugin<Locat
         // ExportToken.registerKeyword(parser);
         initializeClassMemberTokens(parser);
         parser.registerScopedModifier({ modifier: 'Abstract', token: new Token('abstract') }, 'class', 'class-method', 'class-accessor', 'class-property');
+        // `native class` = fixed-layout struct class; a plain `class` follows ECMAScript prototype semantics
+        parser.registerScopedModifier({ modifier: 'Native', token: new Token('native') }, 'class');
+        parser.nonReservedKeywords.add('native');
         parser.registerScopedModifier({ modifier: 'Static', token: new Token('static') }, 'class', 'class-method', 'class-property', 'class-accessor');
     }
 
@@ -97,6 +100,9 @@ export class ClassDeclarationPlugin<TNative> implements ParserWalkerPlugin<Locat
         // const modifiers = parseModifiers(source, { visibility: false });
         const modifiers = ClassDeclarationPlugin.parseClassModifiers(source, context, parser);
         modifiers.visibility = exported ? 'public' : modifiers.visibility;
+        // a `'use native';` directive at the top of a file makes every class in it native (for files that must stay valid TypeScript)
+        if (!modifiers.isNative && source.nativeDirective)
+            modifiers.isNative = true;
         source.skipWhitespaceAndComments(context.tokens);
 
         if (!ClassToken.parse(source))

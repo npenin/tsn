@@ -32,8 +32,11 @@ export const BaseFactory = function <TNative>()
             }
 
             const declaredType = statement.declaredType;
-            const inferredType = declaredType
+            let inferredType = declaredType
                 ?? (statement.initializer ? context.getType(statement.initializer) : undefined);
+            // `let x = 1` is a mutable `number`, not the literal type `1`
+            if (!declaredType && !statement.isConst && inferredType?.kind === 'literal')
+                inferredType = inferredType.parent;
 
             if (!inferredType)
                 return context.reportRecoverableError('Could not infer type for variable declaration', statement.loc);

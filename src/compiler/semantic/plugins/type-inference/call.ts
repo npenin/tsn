@@ -11,6 +11,8 @@ import { TypeInferenceMemberExpressionWalkerPlugin } from './member.js';
 import type { ConstantExpression } from '../../../../parser/expressions/index.js';
 import { formatType, returnTypeOf } from './_type-match.js';
 import { insertImplicitCast } from './_implicit-casts.js';
+import { NumberRuntimeMarker, numberRuntimeType } from '../../../plugins/ecmascript-base/number-runtime.js';
+import { widen } from './_narrowing.js';
 
 
 export class TypeInferenceCallExpressionWalkerPlugin
@@ -28,12 +30,29 @@ export class TypeInferenceCallExpressionWalkerPlugin
         ): PipelineRunResult<LocatedASTNode>
         {
             let previous = expression.source as ExpressionLite as Located & ExpressionLite | undefined;
-            if (previous)
+            if (previous && (previous as ExpressionLite & { value?: unknown }).value !== NumberRuntimeMarker)
             {
                 const sourceResult = walker.inferType(expression.source as ExpressionLite as LocatedASTNode, context, walker)
                 augmentResults(context, sourceResult);
                 if (sourceResult.success)
                     previous = (sourceResult.output ?? previous) as Located & ExpressionLite | undefined;
+
+                // `(n).toString()` on a number -> `NumberRuntime.toString(n)` (runtime written in the language itself)
+                const receiverType = context.getType(previous as ExpressionLite);
+                const plainType = receiverType ? widen(receiverType) : undefined;
+                const isNumber = plainType !== undefined
+                    && ((plainType.kind === 'primitive' && plainType.name === 'number')
+                        || (plainType.kind === 'literal' && plainType.parent.kind === 'primitive' && plainType.parent.name === 'number'));
+                if (isNumber && expression.method.type === ExpressionType.ConstantExpression
+                    && (expression.method as ConstantExpression<string>).value === 'toString'
+                    && expression.arguments.length === 0)
+                {
+                    const marker = { type: ExpressionType.ConstantExpression, value: NumberRuntimeMarker, loc: expression.loc } as unknown as Located & ExpressionLite;
+                    context.setType(marker, numberRuntimeType as Type<any>);
+                    (expression as { arguments: unknown[] }).arguments = [previous];
+                    expression.source = marker as any;
+                    previous = marker;
+                }
             }
             augmentResults(context, walker.inferType(expression.method as ExpressionLite as LocatedASTNode, context, walker, previous));
 
@@ -101,8 +120,9 @@ export class TypeInferenceCallExpressionWalkerPlugin
                 const className = sourceType.kind === 'class' || sourceType.kind === 'typeRef'
                     ? sourceType.name
                     : undefined;
-                const isStaticAccess = sourceName !== undefined
-                    && (sourceName === className || sourceName === `#${className}`);
+                const isStaticAccess = (sourceName !== undefined
+                    && (sourceName === className || sourceName === `#${className}`))
+                    || (expression.source as ExpressionLite & { value?: unknown }).value === NumberRuntimeMarker;
                 const member = TypeInferenceMemberExpressionWalkerPlugin.getMember(
                     sourceType,
                     (expression.method as ConstantExpression<string>).value,

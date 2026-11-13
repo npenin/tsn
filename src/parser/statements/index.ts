@@ -64,6 +64,8 @@ export interface VariableDeclarationNode<TNative>
 {
     readonly name: VariableDeclarationTarget<TNative>;
     readonly mutable: boolean;
+    /** declared with `const` (its literal type is kept); otherwise `let`/`var` widen literals */
+    readonly isConst?: boolean;
     readonly declaredType: Type<TNative> | undefined;
     readonly optional: boolean
     initializer: (ExpressionLite) | undefined;

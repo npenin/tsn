@@ -40,7 +40,11 @@ export class TypeInferenceBinaryExpressionWalkerPlugin
                     if (!targetType)
                         return context.reportRecoverableError('Could not infer type for cast expression', expression.loc);
 
-                    context.setType(expression.left, targetType);
+                    // only a literal is retyped; a runtime operand keeps its own type and is converted at emit time
+                    const leftType = context.getType(expression.left);
+                    const leftNative = leftType?.kind === 'native' ? leftType.native : undefined;
+                    if (expression.left.type === ExpressionType.ConstantExpression || !leftNative || leftNative.kind === 'opaque')
+                        context.setType(expression.left, targetType);
                     context.setType(expression, targetType);
                     return context;
                 }

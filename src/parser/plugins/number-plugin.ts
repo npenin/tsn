@@ -20,14 +20,17 @@ export class Int32Plugin implements ParserPlugin<Located & ConstantExpression<nu
     parse(source: StringCursor, context: ParseContext, parser: Parser, previous?: Located & (ExpressionLite))
     {
         const start = source.getPosition();
-        const numStr = source.exec(/(0b([01_]+))|(0x([0-9a-fA-F_]+))|[\d_]+/)!;
+        const numStr = source.exec(/(0b([01_]+))|(0x([0-9a-fA-F_]+))|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?/)!;
 
         context.tokens.push({ start: start.offset, end: source.offset, type: 'number' });
-        if (numStr[3]?.startsWith('0b'))
-            return context.pass(Object.assign(new ConstantExpression(Number.parseInt(numStr[4]!, 2)), { loc: { start, end: source.getPosition() } }));
-        else if (numStr[1]?.startsWith('0x'))
-            return context.pass(Object.assign(new ConstantExpression(Number.parseInt(numStr[2]!, 16)), { loc: { start, end: source.getPosition() } }));
+        const loc = { start, end: source.getPosition() };
+        let value: number;
+        if (numStr[1]?.startsWith('0b'))
+            value = Number.parseInt(numStr[2]!.replaceAll('_', ''), 2);
+        else if (numStr[3]?.startsWith('0x'))
+            value = Number.parseInt(numStr[4]!.replaceAll('_', ''), 16);
         else
-            return context.pass(Object.assign(new ConstantExpression(Number(numStr[0])), { loc: { start, end: source.getPosition() } }));
+            value = Number(numStr[0].replaceAll('_', ''));
+        return context.pass(Object.assign(new ConstantExpression(value), { loc }));
     }
 }

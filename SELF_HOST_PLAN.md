@@ -49,11 +49,18 @@ Add failing probe in `src/test/selfhost/`, fix compiler, keep 249 tests green, r
   non-literals (kept as a binary `as` node; class casts still just retype), constructors of
   imported classes get a `declare`, bare `typeRef` return types from other modules resolve to the
   exported class. Tests: 251 incl. 2 new in `number-double.test.ts`.
-- NEXT rung 1b (finish): make `(n).toString()` work: `member.ts` `case 'primitive'` is still an
-  empty stub. Idea: for `number`/`toString` return the `NumberRuntime.toString` static, and have
-  `call.ts` desugar to `NumberRuntime.toString(receiver)` (like string `+` -> `concat`), plus
-  make `llvm-string-usage` import `number-string.ts` when used. Then fractions (needs
-  double->digits). Target probe: `src/llvm-adapter/ssa.ts`.
+- 2026-11-13 rung 1b DONE (integers): `(n).toString()` on a number is desugared in `call.ts` to
+  `<marker>.toString(n)` (`ecmascript-base/number-runtime.ts`: marker + compile-time class type);
+  `llvm-string-usage` swaps the marker for `#NumberRuntime` and injects the `number-string.tsn`
+  import. `src/llvm-adapter/ssa.ts` now compiles end to end. Tests: 258/258, build clean.
+- 2026-11-13 rung 1c DONE: ssa.ts IR bugs fixed. `x++`/`x--` return the old value (`postfix` flag on
+  the desugared assignment); module-level `let`/`const` in non-script modules become `@globals`
+  (`isModuleLevel`, `variablePointer`); `let x = 1` widens to `number` (`isConst` on the declaration);
+  declared `string` lowers to `ECMAScriptString*`; decimal/exponent number literals parse; `as` no
+  longer retypes non-literal operands; `NumberRuntime.toString` handles up to 6 fraction digits.
+- NEXT rung 2: `boolean`/`string` ops used by the compiler (`slice`, `indexOf`, template literals),
+  `null/undefined`, unions. Next probe: `src/parser/helpers/token.ts` / `src/parser/types.ts`.
+  Known gap: script-mode top-level variables are still stack locals of `main` (not visible to functions).
 - Gotcha: modules are emitted in import order; a module using `ECMAScriptString` must import
   `uint8array` before `string` (the auto-injected import comes too late for ordering).
 - Known: u32 vs `number` operands give "AmbiguousOverloadError" (e.g. `i < arr.length`); fix by

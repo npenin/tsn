@@ -69,6 +69,15 @@ export class IdentifierEmitPlugin implements ILLVMEmitPlugin<Located & Parameter
         if (variable)
         {
             const type = variable.type.kind === 'native' ? variable.type.native : { kind: 'opaque' as const };
+            if (variable.isGlobal)
+            {
+                const result = context.nextSSA();
+                context.currentBlock!.instructions.push({
+                    kind: 'load', result, type,
+                    ptr: context.variablePointer(expression.name.toString(), type) as any,
+                });
+                return context.pass({ kind: 'ssa', name: result, type });
+            }
             if (!variable.isParameter && !variable.isExternal)
             {
                 const result = context.nextSSA();

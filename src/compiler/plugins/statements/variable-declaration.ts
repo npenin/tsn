@@ -247,6 +247,7 @@ export class VariableDeclarationPlugin<TNative> implements ParserWalkerPlugin<Lo
                 statementKind: 'variable-declaration',
                 name: decl.output.name,
                 mutable,
+                isConst: !!isConst,
                 optional: decl.output.optional,
                 exported: !!isExported,
                 declaredType: decl.output.declaredType,

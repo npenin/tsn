@@ -120,6 +120,8 @@ export interface VariableInfo<TNative = string>
     /** Whether this is an external symbol (from imports or system libs) */
     isExternal?: boolean;
     isParameter?: boolean;
+    /** Module-level variable stored in an LLVM global (`@name`) instead of a stack slot */
+    isGlobal?: boolean;
     exported: boolean;
 }
 

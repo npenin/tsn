@@ -1,0 +1,29 @@
+import type { LLVMIRType } from "../../../llvm-adapter/llvm-ir-ast.js";
+import { numberType, type ClassType } from "../../semantic/plugins/type-inference/_types.js";
+import { ecmascriptStringType } from "./string.operators.js";
+
+/**
+ * Compile-time marker for the `NumberRuntime` class (see number-string.tsn).
+ * `(n).toString()` is desugared in inferType to `<marker>.toString(n)`; the llvm-string-usage
+ * phase then swaps the marker for the `#NumberRuntime` import alias.
+ */
+export const NumberRuntimeMarker: object = Object.freeze({ name: 'NumberRuntime' });
+
+export const numberRuntimeType: ClassType<LLVMIRType> = {
+    kind: 'class',
+    name: 'NumberRuntime',
+    superClass: undefined,
+    interfaces: [],
+    instanceType: { kind: 'object', properties: new Map(), callSignatures: [] },
+    staticType: { kind: 'object', properties: new Map(), callSignatures: [] },
+    constructors: [],
+};
+numberRuntimeType.staticType.properties.set('toString', {
+    optional: false,
+    readonly: true,
+    type: {
+        kind: 'function',
+        parameters: [{ name: 'value', optional: false, rest: false, type: numberType }],
+        returnType: ecmascriptStringType,
+    },
+});

@@ -27,7 +27,11 @@ export class TypeInferenceReturnStatementWalkerPlugin
 
             if (statement.value)
             {
-                augmentResults(context, walker.inferType(statement.value as LocatedASTNode, context, walker));
+                const valueResult = walker.inferType(statement.value as LocatedASTNode, context, walker);
+                augmentResults(context, valueResult);
+                // operators with a `replace` hook (`x++`, `+=`, `??`) return a new node
+                if (valueResult.output && valueResult.output !== statement.value as unknown)
+                    (statement as { value: unknown }).value = valueResult.output;
             }
 
             // if (!currentFunction)

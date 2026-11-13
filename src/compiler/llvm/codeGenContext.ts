@@ -3,7 +3,7 @@
  * Manages state during LLVM IR code generation.
  */
 
-import { type LLVMIRModule, type LLVMIRFunction, type LLVMIRBasicBlock, type LLVMIRInstruction, type LLVMIRType, type LLVMIRParameter, type LLVMIRStructType } from '../../llvm-adapter/llvm-ir-ast.js';
+import { type LLVMIRModule, type LLVMIRFunction, type LLVMIRBasicBlock, type LLVMIRInstruction, type LLVMIRType, type LLVMIRParameter, type LLVMIRStructType, type LLVMIRValue } from '../../llvm-adapter/llvm-ir-ast.js';
 import { CompilationTarget, type CompilationOptions } from '../types.js';
 import { nextSSA } from '../../llvm-adapter/ssa.js';
 import { CodeGenContextImpl } from '../CodeGenContextImpl.js';
@@ -170,7 +170,7 @@ export class LLVMCodeGenContext extends CodeGenContextImpl<LLVMIRBasicBlock, LLV
         const ssa = variable.isExternal ? variable.ssa : variable.ssa ?? this.nextSSA();
         super.registerVariable(ssa ? { ...variable, ssa } : variable);
 
-        if (variable.isExternal)
+        if (variable.isExternal || variable.isGlobal)
         {
             return;
         }
@@ -188,6 +188,24 @@ export class LLVMCodeGenContext extends CodeGenContextImpl<LLVMIRBasicBlock, LLV
     getTargetType(type: TypeExpression<LLVMIRType>)
     {
         return type.internalType;
+    }
+
+    /** Scope of the program being emitted; variables declared directly in it are globals in module (non-script) mode. */
+    programScope?: Scope<LLVMIRType>;
+
+    get isModuleLevel(): boolean
+    {
+        return this.options.isScript === false && this.programScope !== undefined && this.currentScope === this.programScope;
+    }
+
+    /** Pointer value to a variable's storage (`@name` for globals, `%ssa` for stack slots). */
+    variablePointer(name: string, type: LLVMIRType): LLVMIRValue
+    {
+        const variable = this.lookupVariable(name) as (VariableInfo<LLVMIRType> & { ssa?: string }) | undefined;
+        const ptrType: LLVMIRType = { kind: 'ptr', to: type };
+        if (variable?.isGlobal)
+            return { kind: 'var', name, type: ptrType };
+        return { kind: 'ssa', name: variable?.ssa ?? name, type: ptrType };
     }
 
     getVariableSSA(name: string): string | undefined

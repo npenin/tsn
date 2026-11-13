@@ -4,30 +4,66 @@
 import { Uint8Array } from './uint8array.js';
 import { ECMAScriptString } from './string.js';
 
-// Runtime behind `(n).toString()`. Integers only for now (fractions are truncated).
+// Runtime behind `(n).toString()`. Up to 6 fractional digits, trailing zeros stripped.
 export class NumberRuntime
 {
     static toString(value: number): ECMAScriptString
     {
         const negative = value < 0;
-        let remaining = (negative ? 0 - value : value) as u32;
+        const magnitude = negative ? 0 - value : value;
+        let whole = magnitude as u32;
+
+        // fraction rounded to 6 digits; a carry bumps the integer part
+        let fraction = ((magnitude - (whole as number)) * 1000000 + 0.5) as u32;
+        if (fraction >= 1000000)
+        {
+            whole = (whole + 1) as u32;
+            fraction = (fraction - 1000000) as u32;
+        }
+
+        let fractionDigits = 6 as u32;
+        while (fractionDigits > 0 && fraction % 10 === 0)
+        {
+            fraction = (fraction / 10) as u32;
+            fractionDigits--;
+        }
 
         let digits = 1 as u32;
-        let probe = remaining;
+        let probe = whole;
         while (probe >= 10)
         {
             probe = (probe / 10) as u32;
             digits++;
         }
 
-        const total = (negative ? digits + 1 : digits) as u32;
+        let total = digits;
+        if (negative)
+            total = total + 1;
+        if (fractionDigits > 0)
+            total = total + 1 + fractionDigits;
+
         const buffer = new Uint8Array(total);
         let index = total;
-        while (index > 0)
+        while (fractionDigits > 0)
         {
             index--;
-            buffer.set(index as u32, (48 + remaining % 10) as u8);
-            remaining = (remaining / 10) as u32;
+            buffer.set(index as u32, (48 + fraction % 10) as u8);
+            fraction = (fraction / 10) as u32;
+            fractionDigits--;
+        }
+        if (index < total)
+        {
+            index--;
+            buffer.set(index as u32, 46 as u8);
+        }
+        let rest = whole;
+        let written = 0 as u32;
+        while (written < digits)
+        {
+            index--;
+            buffer.set(index as u32, (48 + rest % 10) as u8);
+            rest = (rest / 10) as u32;
+            written++;
         }
         if (negative)
             buffer.set(0 as u32, 45 as u8);

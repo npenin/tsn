@@ -244,6 +244,7 @@ export const operators = [
         {
             return {
                 type: ExpressionType.AssignmentExpression,
+                postfix: true,
                 left: arg.operand,
                 right:
                     {
@@ -292,6 +293,7 @@ export const operators = [
         {
             return {
                 type: ExpressionType.AssignmentExpression,
+                postfix: true,
                 left: arg.operand,
                 right:
                     {

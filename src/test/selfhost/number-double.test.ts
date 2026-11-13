@@ -56,4 +56,32 @@ describe('number is double', () =>
             + 'export function main(): i32 { puts("n="); puts(NumberRuntime.toString(1234)); return 0 as i32; }');
         assert.match(ir, /call %class\.ECMAScriptString\* @NumberRuntime\.toString\(double 1234\.0\)/);
     });
+
+    it('desugars (n).toString() to NumberRuntime.toString', () =>
+    {
+        const ir = compile(
+            "import { puts } from 'std:libc';\n"
+            + 'export function main(): i32 { const n = 42; puts(n.toString()); return 0 as i32; }');
+        assert.match(ir, /call %class\.ECMAScriptString\* @\S*NumberRuntime\.toString\(double/);
+    });
+
+    it('x++ yields the old value and a `let` number stays a double global', () =>
+    {
+        const ir = compile('let id = 1;\nexport function next(): number { return id++; }');
+        assert.match(ir, /@id = global double 1\.0/);
+        assert.match(ir, /%(\d+) = load double, double\* @id[\s\S]*store double %\d+, double\* @id[\s\S]*ret double %\1\b/);
+    });
+
+    it('lowers a `string` return type to ECMAScriptString', () =>
+    {
+        const ir = compile('export function f(): string { return "a"; }');
+        assert.match(ir, /define %class\.ECMAScriptString\* @f\(\)/);
+    });
+
+    it('parses decimal literals and keeps cast operands typed', () =>
+    {
+        const ir = compile('export function f(m: number): u32 { return (m * 2 + 0.5) as u32; }');
+        assert.match(ir, /fadd double %\d+, 0\.5/);
+        assert.match(ir, /fptoui double %\d+ to i32/);
+    });
 });

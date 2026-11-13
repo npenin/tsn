@@ -91,6 +91,10 @@ export function lowerSemanticType(
     if (!canConvertToLLVM(resolvedType))
         return undefined;
 
+    // The built-in `String` class (what the `string` annotation resolves to) is backed by the ECMAScriptString runtime class.
+    if (resolvedType.kind === 'class' && resolvedType.name === 'String')
+        return { kind: 'native', native: { kind: 'ptr', to: { kind: 'struct', name: 'class.ECMAScriptString', fields: new Map() } } };
+
     if (resolvedType.kind === 'class')
         return { kind: 'native', native: { kind: 'ptr', to: { kind: 'struct', name: `class.${resolvedType.name}`, fields: new Map() } } };
 

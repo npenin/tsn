@@ -22,6 +22,7 @@ import { augmentResults, extendWalker, PhaseHolder, type NoPhaseSupport, type Ph
 import { SemanticContext } from '../../../shared/SemanticContext.js';
 import type { TypeInferenceContext } from '../../semantic/plugins/type-inference.js';
 import { type Operator, type Type } from '../../semantic/plugins/type-inference/_types.js';
+import { NumberRuntimeMarker, numberRuntimeType } from '../../plugins/ecmascript-base/number-runtime.js';
 import { ECMAScriptString } from '../../plugins/ecmascript-base/string.js';
 import { ecmascriptStringType } from '../../plugins/ecmascript-base/string.operators.js';
 import { fileURLToPath } from 'node:url';
@@ -32,6 +33,7 @@ export interface LLVMStringUsageSummary
     usesStringType: boolean;
     usesStringLiteralHelper: boolean;
     usesStringToCStringHelper: boolean;
+    usesNumberRuntime?: boolean;
 }
 
 /**
@@ -158,6 +160,19 @@ export class LLVMStringUsageAnalyzer
                 from: stringModulePath,
                 imports: [{ alias: '#ECMAScriptString', name: 'ECMAScriptString' }]
             } as Located & ImportDeclaration);
+        }
+
+        if (summary.usesNumberRuntime)
+        {
+            const numberRuntimePath = import.meta.resolve('../../../../src/compiler/plugins/ecmascript-base/number-string.tsn');
+            const hasIt = node.statements.some(st => st.statementKind === 'import-declaration'
+                && (st as Located & ImportDeclaration).from === numberRuntimePath);
+            if (!hasIt)
+                node.statements.unshift({
+                    statementKind: 'import-declaration',
+                    from: numberRuntimePath,
+                    imports: [{ alias: '#NumberRuntime', name: 'NumberRuntime' }]
+                } as Located & ImportDeclaration);
         }
 
         const uint8ArrayModulePath = import.meta.resolve('../../../../src/compiler/plugins/ecmascript-base/uint8array.ts');
@@ -397,6 +412,14 @@ class StringUsageExpressionWalkerPlugin<TType>
                 case ExpressionType.ConstantExpression:
                     {
                         const c = expression as Located & ConstantExpression<any>;
+                        if (c.value === NumberRuntimeMarker)
+                        {
+                            context.stringUsage.usesNumberRuntime = true;
+                            composer.markStringType(context.stringUsage);
+                            const result = { type: ExpressionType.ParameterExpression, name: '#NumberRuntime' } as ParameterExpression<any> & Located;
+                            (context.executedPhases.inferType as TypeInferenceContext<LLVMIRType>).setType(result, numberRuntimeType);
+                            return context.pass(result);
+                        }
                         if (c.value === ECMAScriptString)
                         {
                             const result = { type: ExpressionType.ParameterExpression, name: '#ECMAScriptString' } as ParameterExpression<any> & Located;

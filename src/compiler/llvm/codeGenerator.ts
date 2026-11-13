@@ -86,6 +86,7 @@ export class LLVMCodeGenerator extends PhaseHolder<LLVMIRType, 'emit', LLVMCodeG
         });
         const shouldCreateScriptMain = isScript && !hasEntryPoint;
         context.enterScope(program);
+        context.programScope = context.currentScope;
 
         if (shouldCreateScriptMain)
         {

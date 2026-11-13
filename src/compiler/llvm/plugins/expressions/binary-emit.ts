@@ -140,13 +140,24 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
 
     private emitAssignment(expression: BinaryExpression<ExpressionLite>, context: LLVMCodeGenContext, walker: LLVMEmitPlugin): CompilerResult
     {
+        // `x++` / `x--` evaluate to the value before the update
+        let previousValue: LLVMIRValue | undefined;
+        if ((expression as { postfix?: boolean }).postfix)
+        {
+            const previousResult = walker.emit(expression.left, context, walker);
+            if (!previousResult.success)
+                return previousResult;
+            if (isValue(previousResult.output))
+                previousValue = previousResult.output;
+        }
+
         const rightResult = walker.emit(expression.right, context, walker);
         if (!rightResult.success)
             return rightResult;
         if (!isValue(rightResult.output))
             return context.reportRecoverableError('Assignment value did not produce an LLVM value', expression.loc);
 
-        let pointer: { kind: 'ssa'; name: string; type: LLVMIRType } | undefined;
+        let pointer: LLVMIRValue | undefined;
         let targetType: LLVMIRType | undefined;
 
         if (expression.left instanceof ParameterExpression)
@@ -156,7 +167,7 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
             if (!variable || !ssa)
                 return context.reportRecoverableError(`Cannot assign to unknown variable '${expression.left.name}'`, expression.left.loc);
             targetType = variable.type.kind === 'native' ? variable.type.native : undefined;
-            pointer = { kind: 'ssa', name: ssa, type: { kind: 'ptr', to: targetType ?? rightResult.output.type } };
+            pointer = context.variablePointer(expression.left.name, targetType ?? rightResult.output.type) as typeof pointer;
         }
         else if (expression.left instanceof MemberExpression)
         {
@@ -273,7 +284,7 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
             value: assignedValue,
             ptr: pointer,
         });
-        return context.pass(assignedValue);
+        return context.pass(previousValue ?? assignedValue);
     }
 
     private coerceValue(value: LLVMIRValue, targetType: LLVMIRType, context: LLVMCodeGenContext): LLVMIRValue | undefined

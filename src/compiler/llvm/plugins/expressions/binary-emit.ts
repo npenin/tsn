@@ -3,6 +3,11 @@ import { arrayElementType, castArrayValue, emitArrayFieldPointer, isLLVMArrayTyp
 import { coerceNumeric } from '../../numeric-coerce.js';
 import type { BinaryExpression } from '../../../../parser/expressions/binary-expression.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
+import { getSemanticType } from '../type-inference/inferred-type.js';
+import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
+import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
+import { concreteForSlot, convertArgument, isTypeParameter } from '../erasure.js';
+import { erasedSlotType } from '../type-inference/inferred-type.js';
 import { emitMethodCallOn } from '../statements/vtable.js';
 import { lookupRegisteredClass } from '../../../semantic/plugins/type-inference/_inheritance.js';
 import { MemberExpression } from '../../../../parser/expressions/member-expression.js';
@@ -156,6 +161,12 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
         return descriptor && descriptor.type.kind !== 'function' ? `${cls.name}.${field}` : undefined;
     }
 
+    private semanticTypeOf(node: ExpressionLite, context: LLVMCodeGenContext): Type<any> | undefined
+    {
+        const typeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext | undefined;
+        return typeContext ? getSemanticType(typeContext, node as unknown as LocatedASTNode) : undefined;
+    }
+
     private emitAssignment(expression: BinaryExpression<ExpressionLite>, context: LLVMCodeGenContext, walker: LLVMEmitPlugin): CompilerResult
     {
         // `x++` / `x--` evaluate to the value before the update
@@ -177,6 +188,7 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
 
         let pointer: LLVMIRValue | undefined;
         let targetType: LLVMIRType | undefined;
+        let storedValue: LLVMIRValue | undefined;
 
         if (expression.left instanceof ParameterExpression)
         {
@@ -297,7 +309,7 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
                 const accessorClass = lookupRegisteredClass(sourceType.to.name.replace(/^%?class\./, ''));
                 if (accessorClass?.accessors?.get(fieldName)?.set && !accessorClass.accessors.get(fieldName)!.static)
                 {
-                    const stored = emitMethodCallOn(context, sourceResult.output, accessorClass, `__set_${fieldName}`, [rightResult.output]);
+                    const stored = emitMethodCallOn(context, sourceResult.output, accessorClass, `__set_${fieldName}`, [concreteForSlot(context, rightResult.output, this.semanticTypeOf(expression.right, context))]);
                     if (stored === null)
                         return context.reportRecoverableError(`Unable to call setter '${fieldName}'`, expression.left.loc);
                     return context.pass(rightResult.output);
@@ -306,6 +318,12 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
                 targetType = context.getType(expression.left);
                 if (!targetType)
                     return context.reportRecoverableError(`Unable to determine type of field '${fieldName}'`, expression.left.loc);
+                // a field declared with a type parameter holds a slot
+                if (accessorClass?.instanceType.kind === 'object' && isTypeParameter(accessorClass.instanceType.properties.get(fieldName)?.type))
+                {
+                    storedValue = convertArgument(context, concreteForSlot(context, rightResult.output, this.semanticTypeOf(expression.right, context)), erasedSlotType);
+                    targetType = erasedSlotType;
+                }
                 const fieldPointer = context.nextSSA();
                 context.currentBlock!.instructions.push({
                     kind: 'gep',
@@ -328,7 +346,7 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
         if (!pointer || !targetType)
             return context.reportRecoverableError('Unsupported assignment target', expression.left.loc);
 
-        const assignedValue = this.coerceValue(rightResult.output, targetType, context);
+        const assignedValue = this.coerceValue(storedValue ?? rightResult.output, targetType, context);
         if (!assignedValue)
             return context.reportRecoverableError(`Cannot assign ${rightResult.output.type.kind} to ${targetType.kind}`, expression.loc);
 

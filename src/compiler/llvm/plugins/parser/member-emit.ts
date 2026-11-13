@@ -10,6 +10,8 @@ import type { ASTNode, Located, LocatedASTNode } from '../../../../shared/extens
 import type { ASTNoPhaseSupport, PipelineContext } from '../../../../pipeline/types.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
 import type { ExpressionLite } from '../../../../parser/expressions/index.js';
+import { convertResult, isTypeParameter } from '../erasure.js';
+import { erasedSlotType } from '../type-inference/inferred-type.js';
 import { emitMethodCallOn } from '../statements/vtable.js';
 import { lookupRegisteredClass } from '../../../semantic/plugins/type-inference/_inheritance.js';
 import { coerceNumeric } from '../../numeric-coerce.js';
@@ -209,7 +211,7 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
             const value = emitMethodCallOn(context, sourceResult.output, accessorClass, `__get_${memberName}`, []);
             if (!value)
                 return context.reportRecoverableError(`Unable to call getter '${memberName}'`, expression.loc);
-            return context.pass(value);
+            return context.pass(convertResult(context, value, context.getType(expression)));
         }
 
         const structType = sourceType.to;
@@ -227,7 +229,11 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
             ]
         });
 
-        const memberType = context.getType(expression) ?? i32Type;
+        const expectedType = context.getType(expression) ?? i32Type;
+        // a field declared with a type parameter (`v: T`) holds a slot; the use site sees the concrete type
+        const erased = accessorClass?.instanceType.kind === 'object'
+            && isTypeParameter(accessorClass.instanceType.properties.get(memberName)?.type);
+        const memberType = erased ? erasedSlotType : expectedType;
         const loadResult = context.nextSSA();
         context.currentBlock!.instructions.push({
             kind: 'load',
@@ -236,6 +242,6 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
             ptr: { kind: 'ssa', name: gepResult, type: { kind: 'ptr', to: memberType } }
         });
 
-        return context.pass({ kind: 'ssa', name: loadResult, type: memberType });
+        return context.pass(convertResult(context, { kind: 'ssa', name: loadResult, type: memberType }, expectedType));
     }
 }

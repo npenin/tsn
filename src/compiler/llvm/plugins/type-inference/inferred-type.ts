@@ -1,3 +1,4 @@
+import { isTypeParamName } from '../../../semantic/plugins/type-inference/_inheritance.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 import type { Statement } from '../../../../parser/statements/index.js';
 import type { LocatedASTNode } from '../../../../shared/extensions.js';
@@ -80,6 +81,10 @@ function exportedByName(context: LLVMTypeInferenceContext, name: string): Type<L
     return undefined;
 }
 
+/** The representation of a value whose static type is a type parameter: a pointer-sized slot. */
+export const erasedSlotType: LLVMIRType = { kind: 'ptr', to: { kind: 'i8' } };
+const erasedSlot: Type<LLVMIRType> = { kind: 'native', native: erasedSlotType };
+
 export function lowerSemanticType(
     type: Type<LLVMIRType> | undefined,
     context?: LLVMTypeInferenceContext
@@ -88,7 +93,10 @@ export function lowerSemanticType(
     if (!type)
         return undefined;
 
-    let resolvedType = type;
+    if (type.kind === 'typeParam')
+        return erasedSlot;
+
+    let resolvedType: Type<LLVMIRType> = type;
     const seen = new Set<Type<LLVMIRType>>();
     while (resolvedType.kind === 'typeRef' && !seen.has(resolvedType))
     {
@@ -106,6 +114,11 @@ export function lowerSemanticType(
         else
             break;
     }
+
+    // an unresolved reference to a type parameter (`T` inside `class Box<T>`): generics are erased to a slot
+    if (resolvedType.kind === 'typeParam'
+        || resolvedType.kind === 'typeRef' && !resolvedType.base && !resolvedType.modulePath && !resolvedType.typeArgs?.length && isTypeParamName(resolvedType.name))
+        return erasedSlot;
 
     const optionalMember = nullableMember(resolvedType);
     if (optionalMember)

@@ -3,6 +3,7 @@ import { coerceNumeric } from '../../numeric-coerce.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 
 import { ParameterExpression } from '../../../../parser/expressions/parameter-expression.js';
+import { concreteForSlot, convertArgument, convertResult, isSlotType } from '../erasure.js';
 import { emitVirtualCall, semanticClass } from '../statements/vtable.js';
 import { definingRegisteredClass, lookupRegisteredClass } from '../../../semantic/plugins/type-inference/_inheritance.js';
 import { CallExpression } from '../../../../parser/expressions/call-expression.js';
@@ -291,7 +292,9 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             if (!parameterType)
                 return context.reportUnrecoverableError(`Missing parameter type ${i} for call to ${emittedMethodName}`);
 
-            if (actualValue.type.kind === 'ptr' && parameterType.kind === 'ptr')
+            if (isSlotType(parameterType) && !isSlotType(actualValue.type))
+                actualValue = convertArgument(context, concreteForSlot(context, actualValue, typeContext ? getSemanticType(typeContext, arg as ASTNode as LocatedASTNode) : undefined), parameterType);
+            else if (actualValue.type.kind === 'ptr' && parameterType.kind === 'ptr')
                 actualValue = this.upcastPointer(actualValue, parameterType, context);
             if (actualValue.type.kind !== parameterType.kind)
             {
@@ -333,11 +336,14 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             argValues.push(emitArrayValues(context, restValues, elementType));
         }
 
-        const returnType = (context.getType(expression) ?? i32Type) as LLVMIRType;
+        const expectedType = (context.getType(expression) ?? i32Type) as LLVMIRType;
+        // a generic callee returns a slot (`T`); the caller sees the concrete type
+        const slotReturn = methodFunction !== undefined && isSlotType(methodFunction.returnType) && !isSlotType(expectedType);
+        const returnType = slotReturn ? methodFunction!.returnType : expectedType;
         if (virtualSlot >= 0 && hasReceiver && methodHasReceiver)
         {
             const result = emitVirtualCall(context, argValues[0]!, virtualSlot, returnType, funcType.parameters.slice(1), argValues.slice(1));
-            return context.pass(result ?? { kind: 'const-int', value: 0, type: i32Type });
+            return context.pass(result ? convertResult(context, result, expectedType) : { kind: 'const-int', value: 0, type: i32Type });
         }
         const resultReg = returnType.kind === 'void' ? undefined : context.nextSSA();
         const callInstruction = {
@@ -359,7 +365,7 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         } as const;
         context.currentBlock!.instructions.push(callInstruction);
         return resultReg
-            ? context.pass({ kind: 'ssa', name: resultReg, type: returnType })
+            ? context.pass(convertResult(context, { kind: 'ssa', name: resultReg, type: returnType }, expectedType))
             : context.pass(callInstruction);
     }
 

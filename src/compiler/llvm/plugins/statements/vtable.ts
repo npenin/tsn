@@ -3,7 +3,7 @@ import { i32Type, i8Type, voidType, type LLVMIRFunction, type LLVMIRModule, type
 import type { ClassType } from '../../../semantic/plugins/type-inference/_types.js';
 import { definingRegisteredClass, lookupRegisteredClass } from '../../../semantic/plugins/type-inference/_inheritance.js';
 import { castArrayValue, emitCall } from '../parser/array-emit.js';
-import { coerceNumeric } from '../../numeric-coerce.js';
+import { convertArgument, isSlotType } from '../erasure.js';
 
 const bytePointer: LLVMIRType = { kind: 'ptr', to: i8Type };
 /** the dispatch table: an array of function pointers stored (as `i8*`) in the first field of an instance */
@@ -195,9 +195,9 @@ export function emitMethodCallOn(context: LLVMCodeGenContext, receiver: LLVMIRVa
         const target = parameters[i]?.type;
         if (!target)
             return arg;
-        if (arg.type.kind === 'ptr' && target.kind === 'ptr')
+        if (arg.type.kind === 'ptr' && target.kind === 'ptr' && !isSlotType(target))
             return upcastPointer(context, arg, target);
-        return arg.type.kind === target.kind ? arg : coerceNumeric(arg, target, context) ?? arg;
+        return convertArgument(context, arg, target);
     });
     const slot = cls.virtualSlots?.indexOf(method) ?? -1;
     if (slot >= 0)

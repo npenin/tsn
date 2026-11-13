@@ -77,4 +77,52 @@ class Box<T>
 }`));
         assert.equal(out, '4\n');
     });
+
+    it('generic class over a pointer type and a generic function', () =>
+    {
+        const out = runProgram(program(`
+    const b = new Box<string>("hi");
+    puts(b.get());
+    puts(first<number>(7).toString());`, `
+class Box<T>
+{
+    v: T;
+    constructor(v: T) { this.v = v; }
+    get(): T { return this.v; }
+}
+function first<T>(x: T): T { return x; }`));
+        assert.equal(out, 'hi\n7\n');
+    });
+
+    it('static property write and this-calls dispatch virtually', () =>
+    {
+        const out = runProgram(program(`
+    Counter.count = 5;
+    puts(new Dog().run().toString());
+    puts(Counter.count.toString());`, `
+class Counter { static count: number = 0; }
+class Animal
+{
+    name(): number { return 1; }
+    run(): number { Counter.count = Counter.count + 1; return this.name(); }
+}
+class Dog extends Animal { name(): number { return 2; } }`));
+        assert.equal(out, '2\n6\n');
+    });
+
+    it('accessors are inherited', () =>
+    {
+        const out = runProgram(program(`
+    const d = new Child();
+    d.size = 4;
+    puts(d.size.toString());`, `
+class Base
+{
+    _n: number = 0;
+    get size(): number { return this._n * 2; }
+    set size(v: number) { this._n = v; }
+}
+class Child extends Base { }`));
+        assert.equal(out, '8\n');
+    });
 });

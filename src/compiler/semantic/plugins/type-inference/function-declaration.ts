@@ -6,6 +6,7 @@ import type { TypeInferenceContext } from '../type-inference.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { extendWalker } from '../../../../pipeline/types.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
+import { registerTypeParams } from './_inheritance.js';
 import { undefinedType, unknownType, voidType, type Type } from './_types.js';
 
 export class TypeInferenceFunctionDeclarationWalkerPlugin
@@ -21,6 +22,7 @@ export class TypeInferenceFunctionDeclarationWalkerPlugin
             walker
         )
         {
+            registerTypeParams((statement as { generic?: readonly { name?: unknown }[] }).generic);
             const functionStack = context.functionStack ??= [];
             functionStack.push({ name: statement.name, modifiers: { isAsync: statement.isAsync }, returnTypes: [statement.returnType] });
 

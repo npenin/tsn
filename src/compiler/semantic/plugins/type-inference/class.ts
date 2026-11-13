@@ -15,7 +15,7 @@ import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
 import { numberType, undefinedType, voidType as semanticVoidType, type ClassType, type Type } from './_types.js';
 import { isAssignableTo } from './_type-match.js';
-import { baseClassName, findClassDeclaration, registerClassType, resolveClassType } from './_inheritance.js';
+import { baseClassName, findClassDeclaration, registerTypeParams, registerClassType, resolveClassType } from './_inheritance.js';
 
 export class TypeInferenceClassDeclarationPlugin
     extends extendWalker<'inferType', TypeInferenceContext<any>, LocatedASTNode, Located & ClassDeclaration<Type<any>>, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, TypeInferenceAnalyzer<any>>('inferType',
@@ -39,6 +39,9 @@ export class TypeInferenceClassDeclarationPlugin
 
             desugarFieldInitializers(classDecl, context);
             const accessors = desugarAccessors(classDecl);
+            registerTypeParams(classDecl.types);
+            for (const method of classDecl.methods)
+                registerTypeParams(method.generic);
             const base = inheritFromBase(classDecl, context, composer);
             if (base === null)
                 return context;
@@ -72,7 +75,7 @@ export class TypeInferenceClassDeclarationPlugin
                 },
                 superClass: base?.type,
                 ownMethods: new Set(classDecl.methods.filter(m => !m.static).map(m => m.name)),
-                typeParams: []
+                typeParams: (classDecl.types ?? []) as any
             }
             if (accessors.size || base?.type.accessors)
             {

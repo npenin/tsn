@@ -98,3 +98,23 @@ export function definingRegisteredClass(cls: ClassType<any> | undefined, name: s
     }
     return undefined;
 }
+
+
+/**
+ * Names of every type parameter declared so far (`class Box<T>`, `function id<T>`, `method<U>`).
+ * Generics are erased in the backend: an unresolved reference to one of these names lowers to a
+ * pointer-sized slot (`i8*`), and values are converted to/from it where they cross a generic boundary.
+ */
+const typeParamNames = new Set<string>();
+
+export function registerTypeParams(params: readonly { name?: unknown }[] | undefined): void
+{
+    for (const param of params ?? [])
+        if (typeof param.name === 'string')
+            typeParamNames.add(param.name);
+}
+
+export function isTypeParamName(name: string | undefined): boolean
+{
+    return name !== undefined && typeParamNames.has(name);
+}

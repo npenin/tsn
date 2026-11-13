@@ -9,12 +9,12 @@ import { augmentResults } from '../../../../pipeline/runner.js';
 import type { FunctionType, Type, TypeReference } from './_types.js';
 import { TypeInferenceMemberExpressionWalkerPlugin } from './member.js';
 import type { ConstantExpression } from '../../../../parser/expressions/index.js';
-import { formatType, returnTypeOf } from './_type-match.js';
+import { formatType, returnTypeOf, specializeFunction } from './_type-match.js';
 import { insertImplicitCast } from './_implicit-casts.js';
 import { NumberRuntimeMarker, numberRuntimeType } from '../../../plugins/ecmascript-base/number-runtime.js';
 import { widen } from './_narrowing.js';
 import { findClassDeclaration, resolveClassType } from './_inheritance.js';
-import { voidType } from './_types.js';
+import { unknownType, voidType } from './_types.js';
 import type { ClassDeclaration } from '../../../../parser/statements/index.js';
 
 
@@ -108,6 +108,7 @@ export class TypeInferenceCallExpressionWalkerPlugin
                 }
                 if (type?.kind === 'function')
                 {
+                    type = specializeGenericCall(type, expression, context);
                     returnType = type.returnType;
                     callableParameters = type.parameters;
                 }
@@ -152,8 +153,9 @@ export class TypeInferenceCallExpressionWalkerPlugin
 
                 if (member?.kind === 'function')
                 {
-                    returnType = member.returnType ?? returnTypeOf(member);
-                    callableParameters = member.parameters;
+                    const callee = specializeGenericCall(member, expression, context);
+                    returnType = callee.returnType ?? returnTypeOf(callee);
+                    callableParameters = callee.parameters;
                 }
                 if (member?.kind === 'class')
                 {
@@ -221,4 +223,42 @@ function inferSuperCall(expression: Located & CallExpression<any, any>, context:
     (expression as { superTarget?: string }).superTarget = base.name;
     context.setType(expression, voidType as Type<any>);
     return context;
+}
+
+
+/** `T` in `x: T` / `xs: Array<T>` bound from the argument types (first binding of a name wins) */
+function bindTypeParams(parameter: Type<any>, argument: Type<any>, names: Set<string>, bindings: Map<string, Type<any>>): void
+{
+    const actual: Type<any> = widen(argument) ?? argument;
+    if (parameter.kind === 'typeParam' || parameter.kind === 'typeRef' && !parameter.base && !parameter.typeArgs?.length && parameter.name && names.has(parameter.name))
+    {
+        const name = (parameter as { name: string }).name;
+        if (!bindings.has(name))
+            bindings.set(name, actual.kind === 'literal' ? actual.parent : actual);
+        return;
+    }
+    if (parameter.kind === 'typeRef' && actual.kind === 'typeRef' && parameter.typeArgs && actual.typeArgs)
+        parameter.typeArgs.forEach((typeArg, i) => { if (actual.typeArgs![i]) bindTypeParams(typeArg, actual.typeArgs![i]!, names, bindings); });
+}
+
+/**
+ * Generic function / method call: the type arguments are the explicit ones (`f<number>(x)`) or are
+ * inferred from the argument types. Returns the specialized function type (or `fn` when not generic).
+ */
+function specializeGenericCall(fn: FunctionType<any>, expression: CallExpression<any, any>, context: TypeInferenceContext<any>): FunctionType<any>
+{
+    if (!fn.typeParams?.length)
+        return fn;
+    const explicit = (expression.typeArgs ?? []) as Type<any>[];
+    const names = new Set(fn.typeParams.map(param => param.name));
+    const bindings = new Map<string, Type<any>>();
+    fn.typeParams.forEach((param, i) => { if (explicit[i]) bindings.set(param.name, explicit[i]!); });
+    fn.parameters.forEach((parameter, i) =>
+    {
+        const argument = expression.arguments[i] as ExpressionLite | undefined;
+        const argumentType = argument ? context.getType(argument) : undefined;
+        if (argumentType)
+            bindTypeParams(parameter.type, argumentType, names, bindings);
+    });
+    return specializeFunction(fn, fn.typeParams.map(param => bindings.get(param.name) ?? (param.constraint ?? unknownType)));
 }

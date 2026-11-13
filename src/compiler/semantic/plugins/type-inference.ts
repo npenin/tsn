@@ -449,8 +449,11 @@ export class TypeInferenceAnalyzer<TNative>
         // (before their definition, and recursively).
         for (const statement of program.statements ?? [])
         {
-            const wrapper = statement as unknown as { statementKind?: string; declaration?: unknown };
-            const declaration = (wrapper.statementKind === 'export-declaration' && wrapper.declaration ? wrapper.declaration : statement) as unknown as { type?: string; name?: string; parameters?: { declaredType?: Type<TNative> }[]; returnType?: Type<TNative>; exported?: boolean };
+            const wrapper = statement as unknown as { statementKind?: string; declaration?: unknown; expression?: unknown };
+            // a plain `function f() {}` statement is parsed as an expression statement holding the declaration
+            const declaration = (wrapper.statementKind === 'export-declaration' && wrapper.declaration ? wrapper.declaration
+                : wrapper.statementKind === 'expression' && (wrapper.expression as { type?: string } | undefined)?.type === 'function-declaration' ? wrapper.expression
+                    : statement) as unknown as { type?: string; name?: string; parameters?: { declaredType?: Type<TNative> }[]; returnType?: Type<TNative>; exported?: boolean; generic?: TypeParam<TNative>[] };
             if (declaration.type !== 'function-declaration' || typeof declaration.name !== 'string' || context.lookupVariable(declaration.name))
                 continue;
             context.registerVariable({
@@ -461,6 +464,7 @@ export class TypeInferenceAnalyzer<TNative>
                     kind: 'function',
                     parameters: (declaration.parameters ?? []).map(parameter => ({ ...(parameter as object), type: parameter.declaredType ?? unknownType })) as never,
                     returnType: declaration.returnType ?? voidType,
+                    ...(declaration.generic?.length ? { typeParams: declaration.generic } : {}),
                 } as Type<TNative>,
             });
         }

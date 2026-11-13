@@ -1,0 +1,55 @@
+import type { LLVMCodeGenContext } from '../codeGenContext.js';
+import { f64Type, type LLVMIRType, type LLVMIRValue } from '../../../llvm-adapter/llvm-ir-ast.js';
+import type { Type } from '../../semantic/plugins/type-inference/_types.js';
+import { isTypeParamName } from '../../semantic/plugins/type-inference/_inheritance.js';
+import { coerceNumeric } from '../numeric-coerce.js';
+import { fromSlot, toSlot } from './parser/collection-emit.js';
+
+/**
+ * Generic erasure. A value whose declared type is a type parameter (`T`) is stored and passed as a
+ * pointer-sized slot (`i8*`). Where it meets a concrete type (`Box<number>` -> `number`) it is converted:
+ * `toSlot` / `fromSlot` (double <-> bits, integers <-> pointer-sized, pointers <-> bitcast).
+ */
+export const isSlotType = (type: LLVMIRType | undefined): boolean => type?.kind === 'ptr' && type.to.kind === 'i8';
+
+/** is the declared (semantic) type a type parameter? */
+export function isTypeParameter(type: Type<any> | undefined): boolean
+{
+    if (!type)
+        return false;
+    if (type.kind === 'typeParam')
+        return true;
+    return type.kind === 'typeRef' && !type.base && !type.modulePath && !type.typeArgs?.length && isTypeParamName(type.name);
+}
+
+/** converts `value` for passing as a parameter of type `parameter` (concrete -> slot, or numeric coercion) */
+export function convertArgument(context: LLVMCodeGenContext, value: LLVMIRValue, parameter: LLVMIRType): LLVMIRValue
+{
+    if (isSlotType(parameter))
+    {
+        if (isSlotType(value.type))
+            return value;
+        return toSlot(context, value) ?? value;
+    }
+    return value.type.kind === parameter.kind ? value : coerceNumeric(value, parameter, context) ?? value;
+}
+
+/**
+ * A `number` literal is emitted as an integer constant until something converts it. Before it goes into a slot
+ * (which forgets the type) it must already be a double, or it would be read back as raw bits.
+ */
+export function concreteForSlot(context: LLVMCodeGenContext, value: LLVMIRValue, semantic: Type<any> | undefined): LLVMIRValue
+{
+    const isNumber = semantic !== undefined
+        && (semantic.kind === 'primitive' && semantic.name === 'number'
+            || semantic.kind === 'literal' && semantic.parent.kind === 'primitive' && semantic.parent.name === 'number');
+    return isNumber && value.type.kind !== 'double' ? coerceNumeric(value, f64Type, context) ?? value : value;
+}
+
+/** a call returned a slot but the caller expects a concrete type */
+export function convertResult(context: LLVMCodeGenContext, value: LLVMIRValue, expected: LLVMIRType | undefined): LLVMIRValue
+{
+    if (!expected || !isSlotType(value.type) || isSlotType(expected))
+        return value;
+    return fromSlot(context, value, expected) ?? value;
+}

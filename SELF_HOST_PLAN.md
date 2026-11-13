@@ -225,3 +225,27 @@ Add failing probe in `src/test/selfhost/`, fix compiler, keep 249 tests green, r
   `catch (e)` types them as Error), stack traces, `e.name`, `async`.
 - NEXT rung 8: host IO (`node:fs`, `node:path`, `process.argv`) via a small libc shim module, then rung 9 (compile leaf
   modules of the compiler itself, starting with `src/llvm-adapter/ssa.ts`, `parser/types.ts`, `helpers/token.ts`).
+- 2026-11-13 rung 9 STARTED (`src/parser/types.ts`, `helpers/token.ts` as probes). Done so far:
+  * ZERO value-import cycles in `src/` (checked with a small SCC script over non-`import type` imports; the old
+    `--import-tree` over-reports because it counts type imports). Leaves added: `llvm/plugins/slots.ts`,
+    `statements/closure-types.ts`, `parser/helpers/punctuation.ts`.
+  * Module-level initializers: non-constant `const x = new X()` / `{..}` run in a per-module init function registered in
+    `@llvm.global_ctors` (priority = emission order, imported modules first); a file that defines `main` is a module,
+    not a script (`context.moduleMode`). Functions/classes may use module variables declared later
+    (`_pending.ts`: inferred on demand in the program scope, in both inferType and llvmInferType; globals pre-registered
+    at emit). `ensureFunctionDeclared` compiles the defining module on demand (`classModulePath`, `runtimeModules`).
+  * Parser gaps fixed on real sources: `typeof x` / `typeof x[number]` in types, `keyof`, indexed access types
+    (`T['k']` approximated by `any`), `A.B` qualified type names (enum members lower to string/number), `x as const`,
+    `readonly T[]`, `(A & B)[]` function return types, type-only words (`infer`, `keyof`) usable as identifiers,
+    bad type operands are diagnostics not crashes. `typeof x` in code answers from the static type.
+  * BLOCKER (architectural, next): `import type` of a class (e.g. token.ts -> `StringCursor` from parser.ts) is not
+    resolved, because modules are inferred one after another in value-import order and type-only edges are ignored,
+    so `source.freeze()` has no type. Needs a DECLARATION PASS before bodies: for every module reachable (type-only
+    imports included) register classes / interfaces / enums / aliases / function signatures from annotations only
+    (`class.ts` pass 1 already builds the member signatures; split it into `declareClass` called at resolveImport time
+    and reused by the full inference), then infer bodies. Until then compiler modules with type-only cross references
+    cannot be compiled.
+  * Smaller known gaps hit: `in` narrowing / member access on `unknown`/`object` values (needs `any` = tagged value),
+    abstract base classes in other modules need the declaration pass too, `Object.keys/entries` runtime, `JSON`,
+    `node:fs` / `node:path` / `process` shims (rung 8), `WeakMap`, `Symbol`, regex literals runtime, string methods
+    (`split/slice/indexOf` runtimes), template literals.

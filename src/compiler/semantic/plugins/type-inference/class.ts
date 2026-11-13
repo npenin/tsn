@@ -110,7 +110,7 @@ export class TypeInferenceClassDeclarationPlugin
                 };
             }
 
-            registerClassType(self);
+            registerClassType(self, (context as { options?: { source?: string } }).options?.source);
             context.registerVariable({
                 name: classDecl.name,
                 type: self,

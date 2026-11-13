@@ -1,7 +1,7 @@
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 import { i32Type, i8Type, voidType, type LLVMIRFunction, type LLVMIRModule, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { ClassType } from '../../../semantic/plugins/type-inference/_types.js';
-import { definingRegisteredClass, lookupRegisteredClass } from '../../../semantic/plugins/type-inference/_inheritance.js';
+import { classModulePath, definingRegisteredClass, lookupRegisteredClass } from '../../../semantic/plugins/type-inference/_inheritance.js';
 import { fileURLToPath } from 'node:url';
 import { ImportResolverAnalyzer } from '../../../semantic/plugins/resolve-import/root.js';
 import { castArrayValue, emitCall } from '../parser/array-emit.js';
@@ -46,10 +46,12 @@ export function ensureFunctionDeclared(context: LLVMCodeGenContext, name: string
     if (!imported)
     {
         // a runtime module that was injected too late to have been compiled yet: compile it now
-        const relative = runtimeModules[name.split('.')[0]!];
-        if (relative)
+        const prefix = name.split('.')[0]!;
+        const relative = runtimeModules[prefix];
+        const modulePath = relative ? fileURLToPath(import.meta.resolve(relative)) : classModulePath(prefix);
+        if (modulePath && modulePath !== context.options.source)
         {
-            ImportResolverAnalyzer.importModule(fileURLToPath(import.meta.resolve(relative)), context.options);
+            ImportResolverAnalyzer.importModule(modulePath, context.options);
             imported = findCompiledFunction(context, name);
         }
     }

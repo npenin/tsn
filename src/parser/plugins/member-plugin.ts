@@ -60,6 +60,11 @@ export class MemberPlugin implements ParserPlugin<Located & MemberExpression<any
             return context.reportUnrecoverableError(`Expected member name after '.'`, source.getPosition());
         }
 
+        // `Enum.Member` / `ns.Type` in a type position is a qualified type name
+        const base = previous as unknown as { kind?: string; name?: string };
+        if (context.currentMode === 'type' && base.kind === 'typeRef' && typeof base.name === 'string')
+            return context.pass({ ...(previous as object), name: `${base.name}.${memberName}`, loc: { start, end: source.getPosition() } } as unknown as Located & MemberExpression<any, any, any>);
+
         // Create a constant expression for the member name
         const memberExpr = Object.assign(new ConstantExpression(memberName), { loc: { start: memberStart, end: source.getPosition() } });
 

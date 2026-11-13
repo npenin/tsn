@@ -98,6 +98,19 @@ export function lowerSemanticType(
     if (type.kind === 'typeParam')
         return erasedSlot;
 
+    // `Enum.Member` used as a type: the member's value type (a string or number literal)
+    if (type.kind === 'typeRef' && !type.base && type.name?.includes('.') && context)
+    {
+        const [head, member] = type.name.split('.') as [string, string];
+        const found = getActiveSemanticVariableType(context, head) ?? exportedByName(context, head);
+        const declared = found ? resolveTypeReference(context, found) ?? found : undefined;
+        if (declared?.kind === 'enum')
+        {
+            const value = declared.members.get(member);
+            return lowerSemanticType(typeof value === 'number' ? { kind: 'primitive', name: 'number' } : { kind: 'primitive', name: 'string' }, context);
+        }
+    }
+
     let resolvedType: Type<LLVMIRType> = type;
     const seen = new Set<Type<LLVMIRType>>();
     while (resolvedType.kind === 'typeRef' && !seen.has(resolvedType))

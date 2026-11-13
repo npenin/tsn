@@ -76,9 +76,19 @@ export function definingClass(context: TypeInferenceContext<any>, cls: ClassType
  */
 const classRegistry = new Map<string, ClassType<any>>();
 
-export function registerClassType(type: ClassType<any>): void
+const classModules = new Map<string, string>();
+
+export function registerClassType(type: ClassType<any>, modulePath?: string): void
 {
     classRegistry.set(type.name, type);
+    if (modulePath)
+        classModules.set(type.name, modulePath);
+}
+
+/** the source file that declares class `name` (emit-time code uses it to compile the module on demand) */
+export function classModulePath(name: string): string | undefined
+{
+    return classModules.get(name);
 }
 
 export function lookupRegisteredClass(name: string): ClassType<any> | undefined

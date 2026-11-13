@@ -21,7 +21,8 @@ export class TypeofOperatorPlugin<TType> implements ParserPlugin<Located & Unary
 
     can_parse(source: StringCursor, context: ParseContext): boolean
     {
-        return (context.currentMode === 'expressions' || context.currentMode === 'type') && TypeofToken.can_parse(source, /\s/g);
+        // in code `typeof x` is the registered prefix operator; only the type query form is parsed here
+        return context.currentMode === 'type' && TypeofToken.can_parse(source, /\s/g);
     }
 
     parse(source: StringCursor, context: ParseContext, parser: Parser<TType>): PipelineRunResult<Located & UnaryExpression>

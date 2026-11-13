@@ -1,0 +1,24 @@
+import type { LLVMCodeGenContext } from '../../codeGenContext.js';
+import { ConstantExpression } from '../../../../parser/expressions/constant-expression.js';
+import type { LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { closureStruct } from '../statements/closure-types.js';
+import { emitECMAScriptStringLiteral } from './string-emit.js';
+
+/**
+ * `typeof x`: values are statically typed (no run-time tags), so the answer comes from the LLVM type of the
+ * operand: numbers, booleans, strings, functions (closures) and objects (everything else that is a pointer).
+ */
+export function emitTypeofName(context: LLVMCodeGenContext, value: LLVMIRValue, _operand: unknown): LLVMIRValue
+{
+    const type = value.type;
+    let name = 'object';
+    if (type.kind === 'i1')
+        name = 'boolean';
+    else if (type.kind === 'double' || type.kind === 'float' || /^(?:i|u)(8|16|32|64)$/.test(type.kind))
+        name = 'number';
+    else if (type.kind === 'ptr' && type.to.kind === 'struct')
+        name = type.to.name === 'class.ECMAScriptString' ? 'string' : type.to.name === closureStruct.name ? 'function' : 'object';
+    else if (type.kind === 'void')
+        name = 'undefined';
+    return emitECMAScriptStringLiteral(new ConstantExpression(name), context);
+}

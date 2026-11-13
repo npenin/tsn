@@ -112,7 +112,7 @@ function emitFieldPointer(
     return { kind: 'ssa', name: result, type: { kind: 'ptr', to: fieldType } };
 }
 
-function emitECMAScriptStringLiteral(expression: ConstantExpression<string>, context: LLVMCodeGenContext): LLVMIRValue
+export function emitECMAScriptStringLiteral(expression: ConstantExpression<string>, context: LLVMCodeGenContext): LLVMIRValue
 {
     for (const { name, type } of [
         { name: 'class.Uint8Array', type: uint8ArrayStruct },

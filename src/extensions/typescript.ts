@@ -50,6 +50,7 @@ import { DeleteOperatorPlugin } from '../compiler/plugins/ecmascript/delete-oper
 // import { MandatoryPlugin, MandatoryChainingPlugin } from '../compiler/plugins/ecmascript/mandatory-chaining.js';
 // import { InstanceofOperatorPlugin } from '../compiler/plugins/operators/instanceof.js';
 
+import { emitTypeofName } from '../compiler/llvm/plugins/parser/typeof-emit.js';
 import { emitThrow } from '../compiler/llvm/plugins/statements/try-emit.js';
 import type { LLVMCodeGenContext } from '../compiler/llvm/codeGenContext.js';
 import type { LLVMIRValue } from '../llvm-adapter/llvm-ir-ast.js';
@@ -196,8 +197,11 @@ export const TypeScriptExtension: Extension<any> = {
                 }
             ],
             returnType: unknownType,
-            parse(_context, source, member)
+            parse(context, source, member)
             {
+                // `T['key']` in a type position is an indexed access type (approximated by `any`)
+                if ((context as { currentMode?: string }).currentMode === 'type')
+                    return { kind: 'primitive', name: 'any' } as never;
                 return new MemberExpression(source, member, false);
             },
             narrow(leftType, _, _leftKey, rightKey)
@@ -665,6 +669,22 @@ export const TypeScriptExtension: Extension<any> = {
             optionalCallOperator,
             genericCallOperator,
             ternaryConditionOperator,
+            {
+                // `typeof x` in code: the name of the static type (values are statically typed, there are no run-time tags)
+                kind: 'function',
+                tokenType: 'keyword',
+                operator: 'typeof',
+                type: 'prefix',
+                associativity: 'right',
+                parsingModes: ['expressions'],
+                precedence: 90,
+                parameters: [{ name: 'operand', type: anyType, parsingMode: 'expressions' }],
+                returnType: stringType,
+                emit(context: unknown, value: unknown, operand: unknown)
+                {
+                    return emitTypeofName(context as LLVMCodeGenContext, value as LLVMIRValue, operand);
+                },
+            },
             {
                 kind: 'function',
                 tokenType: 'keyword',

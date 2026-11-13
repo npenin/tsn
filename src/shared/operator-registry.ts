@@ -256,7 +256,12 @@ export class OperatorRegistry<Kind>
             const token = declaration.type === 'ternary' || declaration.type === 'delimited'
                 ? declaration.operator.substring(0, declaration.operator.indexOf(','))
                 : declaration.operator;
-            parser.reservedKeywords.add(token);
+            // a word that is only an operator in type positions (`keyof`, `infer`) is still a valid name in code
+            const typeOnlyWord = /^[A-Za-z]+$/.test(token) && !declaration.parsingModes.some(mode => mode === 'expressions' || mode === 'statements');
+            if (typeOnlyWord)
+                parser.nonReservedKeywords.add(token);
+            else
+                parser.reservedKeywords.add(token);
         }
     }
 }

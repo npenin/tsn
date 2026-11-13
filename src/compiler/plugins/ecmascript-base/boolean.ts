@@ -8,9 +8,10 @@ import { TokenType } from "../../../language-service.js";
 
 const binaryFunction = {
     kind: 'function',
+    // JS truthiness: any operands (objects, numbers, strings, unions with undefined) are conditions
     parameters: [
-        { name: 'left', rest: false, optional: false, type: booleanType },
-        { name: 'right', rest: false, optional: false, type: booleanType },
+        { name: 'left', rest: false, optional: false, type: unknownType },
+        { name: 'right', rest: false, optional: false, type: unknownType },
     ],
     returnType: booleanType
 } satisfies FunctionType<LLVMIRType>;

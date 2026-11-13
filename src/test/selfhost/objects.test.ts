@@ -95,3 +95,24 @@ export function main(): i32
         assert.equal(out, '4\n7\n');
     });
 });
+
+describe('short-circuit && / || (runtime)', () =>
+{
+    it('the right side is not evaluated when the left decides, any operand is a condition', () =>
+    {
+        const out = runProgram(`import { puts } from 'std:libc';
+class B { n: number = 4; }
+export function main(): i32
+{
+    const none: B | undefined = undefined;
+    const some: B | undefined = new B();
+    puts(none && none.n ? "y" : "n");
+    puts(some && some.n ? "y" : "n");
+    puts(none || some ? "y" : "n");
+    puts(0 || 0 ? "y" : "n");
+    return 0 as i32;
+}
+`);
+        assert.equal(out, 'n\ny\ny\nn\n');
+    });
+});

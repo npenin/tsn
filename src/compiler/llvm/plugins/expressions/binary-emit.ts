@@ -1,5 +1,6 @@
 import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
 import { arrayElementType, castArrayValue, emitArrayFieldPointer, isLLVMArrayType } from '../parser/array-emit.js';
+import { emitTruthiness } from '../../truthiness.js';
 import { coerceNumeric } from '../../numeric-coerce.js';
 import type { BinaryExpression } from '../../../../parser/expressions/binary-expression.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
@@ -54,6 +55,8 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
     {
         if (expression.operator === '=' || (expression as ExpressionLite).type === ExpressionType.AssignmentExpression)
             return this.emitAssignment(expression, context, walker);
+        if (expression.operator === '&&' || expression.operator === '||')
+            return this.emitShortCircuit(expression, context, walker);
         if (expression.operator === 'instanceof')
         {
             // `x instanceof Foo`: is `Foo.prototype` on x's prototype chain (plain classes)
@@ -215,6 +218,36 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
             return undefined;
         const descriptor = cls.staticType.properties.get(field);
         return descriptor && descriptor.type.kind !== 'function' ? `${cls.name}.${field}` : undefined;
+    }
+
+    /** `a && b` / `a || b` on any operands (JS truthiness); `b` is only evaluated when `a` does not decide */
+    private emitShortCircuit(expression: BinaryExpression<ExpressionLite>, context: LLVMCodeGenContext, walker: LLVMEmitPlugin): CompilerResult
+    {
+        const left = walker.emit(expression.left, context, walker);
+        if (!left.success || !isValue(left.output))
+            return left.success ? context.reportRecoverableError(`Left operand of '${expression.operator}' did not produce a value`, expression.loc) : left;
+        const leftTruth = emitTruthiness(left.output, context);
+        if (!leftTruth)
+            return context.reportRecoverableError(`Left operand of '${expression.operator}' cannot be used as a condition`, expression.loc);
+        const instructions = () => context.currentBlock!.instructions;
+        const slot = context.nextSSA();
+        instructions().push({ kind: 'alloca', result: slot, type: i1Type });
+        const slotValue: LLVMIRValue = { kind: 'ssa', name: slot, type: { kind: 'ptr', to: i1Type } };
+        instructions().push({ kind: 'store', value: leftTruth, ptr: slotValue });
+        const rightLabel = context.nextLabel('sc_right'), endLabel = context.nextLabel('sc_end');
+        instructions().push(expression.operator === '&&'
+            ? { kind: 'condbr', condition: leftTruth, thenLabel: rightLabel, elseLabel: endLabel }
+            : { kind: 'condbr', condition: leftTruth, thenLabel: endLabel, elseLabel: rightLabel }, { kind: 'label', text: rightLabel });
+        const right = walker.emit(expression.right, context, walker);
+        if (!right.success || !isValue(right.output))
+            return right.success ? context.reportRecoverableError(`Right operand of '${expression.operator}' did not produce a value`, expression.loc) : right;
+        const rightTruth = emitTruthiness(right.output, context);
+        if (!rightTruth)
+            return context.reportRecoverableError(`Right operand of '${expression.operator}' cannot be used as a condition`, expression.loc);
+        instructions().push({ kind: 'store', value: rightTruth, ptr: slotValue }, { kind: 'br', label: endLabel }, { kind: 'label', text: endLabel });
+        const result = context.nextSSA();
+        instructions().push({ kind: 'load', result, type: i1Type, ptr: slotValue });
+        return context.pass({ kind: 'ssa', name: result, type: i1Type });
     }
 
     private semanticTypeOf(node: ExpressionLite, context: LLVMCodeGenContext): Type<any> | undefined

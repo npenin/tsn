@@ -1,11 +1,12 @@
 import { LLVMEmitPlugin, type CompilerResult } from '../../emit-plugin.js';
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 import type { BlockStatement, ClassDeclaration, Statement } from '../../../../parser/statements/index.js';
-import { voidType, type LLVMIRFunction, type LLVMIRModule, type LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { isValue, voidType, type LLVMIRFunction, type LLVMIRModule, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import type { PipelineContext } from '../../../../pipeline/types.js';
 import type { NativeType } from '../../../semantic/plugins/type-inference/_types.js';
 import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
+import { coerceNumeric } from '../../numeric-coerce.js';
 import { emitVtableInit, semanticClass } from './vtable.js';
 import { lowerSemanticType } from '../type-inference/inferred-type.js';
 
@@ -43,7 +44,8 @@ export class ClassDeclarationEmitPlugin
         contextWithTypeState.__opaqueClassTypes = opaqueClassTypes;
 
         const referencedClassNames = new Set<string>();
-        for (const prop of classDecl.properties)
+        const instanceProperties = classDecl.properties.filter(prop => !prop.static);
+        for (const prop of instanceProperties)
         {
             const propType = prop.type!;
             if (propType.kind !== 'native')
@@ -86,10 +88,10 @@ export class ClassDeclarationEmitPlugin
                     && 'name' in statement
                     && statement.name === referencedClass))
                 .find(statement => statement !== undefined) as (Located & ClassDeclaration<LLVMIRType>) | undefined;
-            const importedFields = importedClass?.properties.map(prop => prop.type);
+            const importedFields = importedClass?.properties.filter(prop => !prop.static).map(prop => prop.type);
             if (importedClass && importedFields?.every((type): type is NativeType<LLVMIRType> => type?.kind === 'native'))
             {
-                const fields = importedClass.properties.map((prop, index) => [prop.name, importedFields[index]!.native] as const);
+                const fields = importedClass.properties.filter(prop => !prop.static).map((prop, index) => [prop.name, importedFields[index]!.native] as const);
                 const globalName = `class.${referencedClass}`;
                 if (!context.module?.globals.some(global => global.name === globalName))
                     context.module?.globals.push({
@@ -115,7 +117,7 @@ export class ClassDeclarationEmitPlugin
         }
 
         const classStructName = `class.${classDecl.name}`;
-        const llvmFieldTypes = classDecl.properties.map(prop => ({ name: prop.name, type: prop.type as NativeType<LLVMIRType> })!);
+        const llvmFieldTypes = instanceProperties.map(prop => ({ name: prop.name, type: prop.type as NativeType<LLVMIRType> })!);
 
         context.module?.globals.push({
             kind: 'global',
@@ -124,7 +126,32 @@ export class ClassDeclarationEmitPlugin
             private: isExported
         });
 
-        context.registerClassFields(classDecl.name, classDecl.properties.map(prop => ({
+        for (const prop of classDecl.properties.filter(property => property.static))
+        {
+            const type = (prop.type as NativeType<LLVMIRType>).native;
+            let initial: LLVMIRValue | undefined;
+            if (prop.initializer)
+            {
+                const value = walker.emit(prop.initializer as unknown as LocatedASTNode, context, walker);
+                if (!value?.success || !value.output || !isValue(value.output))
+                    return context.reportRecoverableError(`Cannot emit initializer of static '${prop.name}'`, classDecl.loc);
+                initial = coerceNumeric(value.output, type, context) ?? value.output;
+                if (initial.kind !== 'const-int' && initial.kind !== 'const-float' && initial.kind !== 'const-bool' && initial.kind !== 'const-null')
+                    return context.reportRecoverableError(`Initializer of static '${classDecl.name}.${prop.name}' must be a constant`, classDecl.loc);
+            }
+            const staticName = `${classDecl.name}.${prop.name}`;
+            const earlier = context.module?.globals.findIndex(global => global.name === staticName) ?? -1;
+            if (earlier >= 0)
+                context.module!.globals.splice(earlier, 1);
+            context.module?.globals.push({
+                kind: 'global',
+                name: staticName,
+                type,
+                value: initial ?? (type.kind === 'ptr' ? { kind: 'const-null', type } : type.kind === 'double' || type.kind === 'float' ? { kind: 'const-float', value: 0, type } : { kind: 'const-int', value: 0, type }),
+            } as any);
+        }
+
+        context.registerClassFields(classDecl.name, instanceProperties.map(prop => ({
             name: prop.name,
             type: (prop.type as NativeType<LLVMIRType>)!.native
         })));

@@ -142,6 +142,20 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
         return context.pass({ kind: 'ssa', name: binopResult, type: resultType });
     }
 
+    /** `Class.field = ...` on a static property: the name of the global holding it. */
+    private staticTarget(left: MemberExpression<any, any, any>, context: LLVMCodeGenContext): string | undefined
+    {
+        const source = left.source as { type?: string; name?: unknown };
+        if (source.type !== 'param' || typeof source.name !== 'string' || context.lookupVariable(source.name))
+            return undefined;
+        const cls = lookupRegisteredClass(source.name.replace(/^#/, ''));
+        const field = (left.member as { value?: unknown }).value;
+        if (!cls || typeof field !== 'string' || cls.staticType.kind !== 'object')
+            return undefined;
+        const descriptor = cls.staticType.properties.get(field);
+        return descriptor && descriptor.type.kind !== 'function' ? `${cls.name}.${field}` : undefined;
+    }
+
     private emitAssignment(expression: BinaryExpression<ExpressionLite>, context: LLVMCodeGenContext, walker: LLVMEmitPlugin): CompilerResult
     {
         // `x++` / `x--` evaluate to the value before the update
@@ -172,6 +186,17 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
                 return context.reportRecoverableError(`Cannot assign to unknown variable '${expression.left.name}'`, expression.left.loc);
             targetType = variable.type.kind === 'native' ? variable.type.native : undefined;
             pointer = context.variablePointer(expression.left.name, targetType ?? rightResult.output.type) as typeof pointer;
+        }
+        else if (expression.left instanceof MemberExpression && this.staticTarget(expression.left, context))
+        {
+            const target = this.staticTarget(expression.left, context)!;
+            const type = context.getType(expression.left);
+            if (!type)
+                return context.reportRecoverableError(`Unable to determine type of static '${target}'`, expression.left.loc);
+            if (!context.module.globals.some(global => global.name === target))
+                context.module.globals.push({ kind: 'global', name: target, type, external: true });
+            targetType = type;
+            pointer = { kind: 'var', name: target, type: { kind: 'ptr', to: type } };
         }
         else if (expression.left instanceof MemberExpression)
         {

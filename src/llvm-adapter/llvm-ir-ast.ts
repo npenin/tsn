@@ -86,6 +86,8 @@ export interface LLVMIRGlobal
     isConst?: boolean;
     private?: boolean;
     internal?: boolean;
+    /** declared here, defined by another module */
+    external?: boolean;
 }
 
 export interface LLVMIRFunction

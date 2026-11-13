@@ -38,10 +38,36 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
         return this.can_walk(node);
     }
 
+    /** `Class.field` where `field` is a static property: a load of the global `Class.field`. */
+    private emitStaticRead(expression: Located & MemberExpression<any, any, any>, context: LLVMCodeGenContext): CompilerResult | undefined
+    {
+        const source = expression.source as { type?: string; name?: unknown };
+        if (source.type !== 'param' || typeof source.name !== 'string')
+            return undefined;
+        const cls = lookupRegisteredClass(source.name.replace(/^#/, ''));
+        const fieldName = String((expression.member as ConstantExpression<unknown>).value);
+        const descriptor = cls?.staticType.kind === 'object' ? cls.staticType.properties.get(fieldName) : undefined;
+        if (!cls || !descriptor || descriptor.type.kind === 'function' || cls.accessors?.get(fieldName)?.static)
+            return undefined;
+        const type = context.getType(expression);
+        if (!type)
+            return context.reportRecoverableError(`Unable to determine type of static '${cls.name}.${fieldName}'`, expression.loc);
+        const globalName = `${cls.name}.${fieldName}`;
+        if (!context.module.globals.some(global => global.name === globalName))
+            context.module.globals.push({ kind: 'global', name: globalName, type, external: true });
+        const result = context.nextSSA();
+        context.currentBlock!.instructions.push({ kind: 'load', result, type, ptr: { kind: 'var', name: globalName, type: { kind: 'ptr', to: type } } });
+        return context.pass({ kind: 'ssa', name: result, type });
+    }
+
     emit(expression: Located & (MemberExpression<any, any, any>), context: LLVMCodeGenContext, walker: ILLVMEmitPlugin): CompilerResult
     {
         const isIndexAccess = expression.member.type !== ExpressionType.ConstantExpression
             || typeof (expression.member as ConstantExpression<unknown>).value !== 'string';
+        const staticRead = isIndexAccess ? undefined : this.emitStaticRead(expression, context);
+        if (staticRead)
+            return staticRead;
+
         const sourceResult = walker.emit(expression.source as ASTNode as LocatedASTNode, context, walker);
         if (!sourceResult?.success || !sourceResult.output)
         {

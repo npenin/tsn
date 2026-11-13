@@ -75,7 +75,13 @@ export class TypeInferenceInstantiateExpressionWalkerPlugin
                 if (type?.kind === 'function')
                     returnType = type.returnType;
                 if (type?.kind === 'class')
-                    returnType = type;
+                {
+                    // `new Map<string, X>()`: bind the class's type parameters to the explicit type arguments
+                    const typeArgs = expression.callExpression.typeArgs as Type<any>[] | undefined;
+                    returnType = typeArgs?.length && type.typeParams?.length
+                        ? { kind: 'typeRef', name: type.name, base: type, typeArgs } as Type<any>
+                        : type;
+                }
                 // if (type?.kind === 'native' && type.constructors)
                 // {
                 //     context.findOverload!(expression.callExpression, type.constructors, ...expression.callExpression.arguments);

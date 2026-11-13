@@ -115,8 +115,9 @@ export class FunctionDeclarationPlugin<TNative> implements ParserWalkerPlugin<Lo
                 statementKind: 'if',
                 condition: {
                     type: 'binary', operator: '===',
-                    left: Object.assign(new ParameterExpression(param.name as string), { loc: param.loc }),
-                    right: Object.assign(new ParameterExpression(BuiltInTypes.undefined.name), { loc: param.loc }),
+                    // `undefined === param`: the declared `===` overload has `undefined` on the left
+                    left: Object.assign(new ParameterExpression(BuiltInTypes.undefined.name), { loc: param.loc }),
+                    right: Object.assign(new ParameterExpression(param.name as string), { loc: param.loc }),
                     loc: (param.initializer)?.loc,
                 } as Located & BinaryExpression<ExpressionLite>,
                 thenBranch: {

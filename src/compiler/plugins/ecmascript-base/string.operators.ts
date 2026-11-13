@@ -1,7 +1,7 @@
 import type { LLVMIRType } from "../../../llvm-adapter/llvm-ir-ast.js";
 import type { ExpressionLite } from "../../../parser/expressions/expression.js";
 import { CallExpression, ExpressionType } from "../../../parser/expressions/index.js";
-import { ArrayClassType, type ClassType, type FunctionType, type Operator } from "../../semantic/plugins/type-inference/_types.js";
+import { ArrayClassType, StringClassType, type Type, type ClassType, type FunctionType, type Operator } from "../../semantic/plugins/type-inference/_types.js";
 import type { LLVMCodeGenContext } from "../../llvm/codeGenContext.js";
 import { emitECMAScriptStringToCString } from "../../llvm/plugins/operators/ecmascript-string-cstring.js";
 import { ECMAScriptString } from "./string.js";
@@ -36,6 +36,20 @@ ecmascriptStringType.staticType.properties.set('concat', {
     },
 });
 
+for (const name of ['equals', 'notEquals'])
+    ecmascriptStringType.staticType.properties.set(name, {
+        optional: false,
+        readonly: true,
+        type: {
+            kind: 'function',
+            parameters: [
+                { name: 'left', optional: false, rest: false, type: ecmascriptStringType },
+                { name: 'right', optional: false, rest: false, type: ecmascriptStringType },
+            ],
+            returnType: { kind: 'primitive', name: 'boolean' },
+        },
+    });
+
 function emitStringToCString(context: unknown, value: unknown, options: unknown)
 {
     const isVariableReference = typeof options === 'object'
@@ -54,7 +68,43 @@ const binaryStringFunction = {
     returnType: { kind: 'primitive', name: 'string' }
 } satisfies FunctionType<LLVMIRType>;
 
+const stringEquality = (operator: string, runtimeMethod: 'equals' | 'notEquals', leftType: Type<any>, rightType: Type<any>): Operator<any, ExpressionLite> => ({
+    kind: 'function',
+    operator,
+    tokenType: 'operator',
+    type: 'infix',
+    associative: false,
+    commutative: false,
+    distributive: false,
+    precedence: 45,
+    associativity: 'left',
+    parsingModes: ['expressions'],
+    parameters: [
+        { name: 'left', rest: false, optional: false, type: leftType },
+        { name: 'right', rest: false, optional: false, type: rightType },
+    ],
+    returnType: { kind: 'primitive', name: 'boolean' },
+    replace(_context, left: ExpressionLite, right: ExpressionLite)
+    {
+        return {
+            type: ExpressionType.CallExpression,
+            arguments: [left, right],
+            optional: false,
+            source: { type: ExpressionType.ConstantExpression, value: ECMAScriptString },
+            method: { type: ExpressionType.ConstantExpression, value: runtimeMethod },
+        } as CallExpression<any, any>;
+    },
+});
+
 export const operators: Operator<any, ExpressionLite>[] = [
+    // a declared `string` is the `String` class; a literal is the primitive
+    ...[{ kind: 'primitive', name: 'string' } as Type<any>, StringClassType as Type<any>].flatMap(leftType =>
+        [{ kind: 'primitive', name: 'string' } as Type<any>, StringClassType as Type<any>].flatMap(rightType => [
+            stringEquality('===', 'equals', leftType, rightType),
+            stringEquality('==', 'equals', leftType, rightType),
+            stringEquality('!==', 'notEquals', leftType, rightType),
+            stringEquality('!=', 'notEquals', leftType, rightType),
+        ])),
     {
         ...binaryStringFunction,
         tokenType: 'operator',

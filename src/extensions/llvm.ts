@@ -116,6 +116,8 @@ import { LLVMNodeRenderEngine } from '../llvm-adapter/serializer/core-renderer.j
 import { operators as u32Operators } from "../compiler/plugins/ecmascript-base/u32.js";
 import { operators as i1Operators } from "../compiler/plugins/ecmascript-base/i1.js";
 import { operators as u8Operators } from "../compiler/plugins/ecmascript-base/u8.js";
+import { operators as i32Operators } from "../compiler/plugins/ecmascript-base/i32.js";
+import { operators as ptrOperators } from "../compiler/plugins/ecmascript-base/ptr.js";
 import { operatorPlugin } from '../shared/operator-registry.js';
 
 const PRESET_MINIMAL: ExtensionPreset[] = ['minimal', 'basic', 'full'];
@@ -144,6 +146,8 @@ function createEmitPlugins(preset: ExtensionPreset)
         withPresets(operatorPlugin(...i1Operators), PRESET_MINIMAL),
         withPresets(operatorPlugin(...u32Operators), PRESET_MINIMAL),
         withPresets(operatorPlugin(...u8Operators), PRESET_MINIMAL),
+        withPresets(operatorPlugin(...i32Operators), PRESET_MINIMAL),
+        withPresets(operatorPlugin(...ptrOperators), PRESET_MINIMAL),
         // withPresets(new AdditionOperatorPlugin(), PRESET_BASIC),
         // withPresets(new SubtractionOperatorPlugin(), PRESET_BASIC),
         // withPresets(new MultiplicationOperatorPlugin(), PRESET_BASIC),

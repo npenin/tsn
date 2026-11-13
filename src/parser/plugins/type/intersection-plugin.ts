@@ -40,11 +40,11 @@ export const operator: InfixOperator<any, ExpressionLite> = {
             throw new Error('left or right are not types');
         if (left.kind === 'intersection')
             if (right.kind === 'intersection')
-                return { kind: 'intersection', members: [...left.members, right.members] } as T
+                return { kind: 'intersection', members: [...left.members, ...right.members] } as T
             else
                 return { kind: 'intersection', members: [...left.members, right] } as T
         else if (right.kind === 'intersection')
-            return { kind: 'intersection', members: [left, right.members] } as T
+            return { kind: 'intersection', members: [left, ...right.members] } as T
         else
             return { kind: 'intersection', members: [left, right] } as T
     },

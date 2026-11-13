@@ -8,6 +8,20 @@ import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
 
 type InferenceNode = ExpressionLite | Statement;
 
+/**
+ * `T | undefined` / `T | null` (optional values) are represented as `T` itself: a null pointer for
+ * pointer types. Returns `T`, or undefined if the union is not of that shape.
+ */
+function nullableMember(type: Type<LLVMIRType>): Type<LLVMIRType> | undefined
+{
+    if (type.kind !== 'union')
+        return undefined;
+    const isAbsent = (member: Type<LLVMIRType>): boolean =>
+        member.kind === 'primitive' && (member.name === 'undefined' || member.name === 'null' || member.name === 'void');
+    const present = type.members.filter(member => !isAbsent(member));
+    return present.length === 1 && present.length < type.members.length ? present[0] : undefined;
+}
+
 function canConvertToLLVM(type: Type<LLVMIRType>, seen = new Set<object>()): boolean
 {
     if (seen.has(type))
@@ -30,6 +44,11 @@ function canConvertToLLVM(type: Type<LLVMIRType>, seen = new Set<object>()): boo
         case 'function':
             return type.parameters.every(parameter => canConvertToLLVM(parameter.type, seen))
                 && canConvertToLLVM(type.returnType, seen);
+        case 'union':
+        {
+            const member = nullableMember(type);
+            return member !== undefined && canConvertToLLVM(member, seen);
+        }
         default:
             return false;
     }
@@ -88,6 +107,25 @@ export function lowerSemanticType(
             break;
     }
 
+    const optionalMember = nullableMember(resolvedType);
+    if (optionalMember)
+        return lowerSemanticType(optionalMember, context);
+
+    // `"a"` is a string: a literal type lowers like the primitive it narrows
+    if (resolvedType.kind === 'literal' && resolvedType.parent.kind === 'primitive' && resolvedType.parent.name === 'string')
+        return lowerSemanticType(resolvedType.parent, context);
+
+    // `c ? "a" : "b"`: a union whose members all lower to the same LLVM type is that type
+    if (resolvedType.kind === 'union')
+    {
+        const lowered = resolvedType.members.map(member => lowerSemanticType(member, context));
+        const first = lowered[0];
+        if (first?.kind === 'native' && lowered.every(member => member?.kind === 'native'
+            && JSON.stringify(member.native, (_key, value) => value instanceof Map ? [...value] : value) === JSON.stringify(first.native, (_key, value) => value instanceof Map ? [...value] : value)))
+            return first;
+        return undefined;
+    }
+
     if (!canConvertToLLVM(resolvedType))
         return undefined;
 
@@ -105,6 +143,24 @@ export function lowerSemanticType(
     // At runtime a `string` value is an ECMAScriptString object (see string-emit.ts / ecmascript-base/string.ts).
     if (resolvedType.kind === 'primitive' && resolvedType.name === 'string')
         return { kind: 'native', native: { kind: 'ptr', to: { kind: 'struct', name: 'class.ECMAScriptString', fields: new Map() } } };
+
+    // parameters / return of a function type are lowered with the same rules (unions, strings, classes)
+    if (resolvedType.kind === 'function')
+    {
+        const lowerMember = (member: Type<LLVMIRType>): LLVMIRType =>
+        {
+            const lowered = lowerSemanticType(member, context);
+            return lowered?.kind === 'native' ? lowered.native : typeToLLVM(member);
+        };
+        return {
+            kind: 'native',
+            native: {
+                kind: 'function',
+                parameters: resolvedType.parameters.map(parameter => ({ name: parameter.name as string, type: lowerMember(parameter.type) })),
+                returnType: lowerMember(resolvedType.returnType),
+            },
+        };
+    }
 
     return { kind: 'native', native: typeToLLVM(resolvedType) };
 }

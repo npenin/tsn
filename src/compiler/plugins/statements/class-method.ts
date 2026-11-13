@@ -98,7 +98,8 @@ export class ClassMethodPlugin<TNative = string> implements ParserWalkerPlugin<L
         }
 
         // A method must be followed by '(' (not ':' which would be a property)
-        return signature.success && (!parser.reservedKeywords.has(identifier) || identifier == 'constructor');
+        // Reserved words are valid member names in JS (`map.delete(key)`); in a class body, `name(` can only be a method.
+        return signature.success;
     }
 
     private cachedSignature?: Located & { signature: FunctionSignatureParseResult<TNative>, tokens: ParseContext['tokens'] };

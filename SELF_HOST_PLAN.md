@@ -61,6 +61,60 @@ Add failing probe in `src/test/selfhost/`, fix compiler, keep 249 tests green, r
 - NEXT rung 2: `boolean`/`string` ops used by the compiler (`slice`, `indexOf`, template literals),
   `null/undefined`, unions. Next probe: `src/parser/helpers/token.ts` / `src/parser/types.ts`.
   Known gap: script-mode top-level variables are still stack locals of `main` (not visible to functions).
+- 2026-11-13 rung 2 started: parser fix. `x as A & B<C>` used to stop the type at `A` because `as` binds
+  at 50 and type `&`/`|` at 30/20; the rest was then parsed as an expression-mode bitwise `&`.
+  `InfixPlugin` now parses a `type`-mode right operand with binding power 0. Also fixed union/intersection
+  merge (`right.members` was not spread). `parser.ts` now gets past this. Test: `selfhost/type-operand.test.ts`.
+  NEXT parse blocker for `token.ts`: index signature in type literal `{ kind?: string;[key: string]: unknown }`
+  (`_type-match.ts:67`, "Expected ']' after complex object key").
+- 2026-11-13 rung 2 parse blockers cleared: index signatures in type literals (`[key: string]: V`,
+  `json-plugin.ts`), `(type): type is X` (contextual keyword as predicate subject, `named-type-plugin.ts`),
+  and a missing receiver type is now a diagnostic instead of a TypeError (`call.ts`).
+  `token.ts` now parses with all imports; it stops in inferType at `Object.entries(...)` in
+  `parser/expressions/binary-operator.ts`: JS globals (`Object`, `Map`, `Set`, `Array`, ...) have no types or
+  runtime yet. That is rung 3 (and part of 8); next step is to give `Object.entries/keys` etc. a shim.
+- 2026-11-13 rung 2 (cont.): `!x` now works for any operand with JS truthiness (`!` takes `unknown`, has an
+  `emit`; shared `llvm/truthiness.ts`: double `fcmp one 0.0`, ints `icmp ne 0`, pointers `icmp ne null`, i1
+  as is). Before, `!b` was silently dropped from the IR and `if (n)` branched on a `double`. `if`/`while`
+  conditions go through the same lowering. TODO: empty string is still truthy (needs a length check);
+  `&&`/`||`/ternary operands are not coerced yet.
+  Inference: member access on literals (`"abc".length`, `/a/.test()`), string methods
+  (slice/indexOf/startsWith/split/...), `RegExp` and an `Object.keys/values/entries` global are typed; none
+  has a runtime yet. Default params with a class-typed param no longer fail (`undefined === p`).
+  `token.ts` now stops at `super(...)` in a constructor (`parameter-expression.ts`): class inheritance = rung 4.
+  Tests: `selfhost/truthiness.test.ts`, `selfhost/globals-members.test.ts`. 276 tests.
+- 2026-11-13 rung 3 DONE (arrays, Map, Set; all verified by running native programs, `selfhost/arrays.test.ts`,
+  `collections.test.ts`, `basics-runtime.test.ts`; helper `selfhost/run-program.ts` builds + runs in a temp dir).
+  * Arrays stay native (`{i8* data, i32 length}`, `array-emit.ts`) but are now correct: element type/size from
+    `T` (double = 8 bytes), numeric conversion on literals/push/index/assign, `a[i]`/`a[i] = v` with a double
+    index, `length`/`push` typed `number`, new `pop()`, empty `[]` typed from its target (`this.x = []`).
+  * `Map<K,V>` / `Set<T>`: NOT generic at runtime. `ecmascript-base/collections.tsn` stores pointer-sized slots,
+    linear lookup, never frees; `kind` (hidden ctor arg, 1 = string keys) selects content equality. The compiler
+    converts values to/from slots at each call (`collection-emit.ts`: double -> bitcast i64 -> inttoptr, etc.),
+    injects the import when a program does `new Map/Set` (`string-usage.ts`), types are `MapClassType` /
+    `SetClassType` in `_types.ts`. Missing key reads as the null slot (so `Map<string, number>` miss = 0).
+    Swap in a hash table later behind the same interface. Not done: iteration protocol (`for..of m`), `forEach`,
+    `entries()`, WeakMap.
+  * Language/backend fixes found on the way (all pre-existing): same-module function calls never worked
+    (top-level functions are now hoisted into scope); `return` did not convert to the return type
+    (`ret i32 0` in a `u8` function broke hello-world); `new` used `alloca` (now `calloc`, args converted);
+    field initializers were never run (desugared into the constructor); `!x` / truthiness (see above);
+    string `===`/`!==` (-> `ECMAScriptString.equals`); `String` -> cstring implicit cast; `ptr === ptr`;
+    `T | undefined` lowers as `T`; `new Map<K,V>()` keeps its type arguments (`CallExpression.typeArgs`);
+    reserved words (`delete`) allowed as method names; `0 - 1` on number literals; null pointer literals.
+  * The three gaps found at the end of rung 3 are fixed (tests in `basics-runtime.test.ts`):
+    - ternary of string literals (`puts(c ? "a" : "b")`): branches of two literals of one primitive become a
+      union of those literals (`ternary.ts`; `let` widens it back to the primitive), literal string types and unions of identical LLVM types lower to one type;
+    - `T | undefined` parameters: the parser built `string | undefined` in a parameter as a bitwise-or
+      `BinaryExpression` (the `parse` hook of type operators was only called for rest-delimited operators);
+      `InfixPlugin` now calls the type operator's `parse`. Function types also lower their members via
+      `lowerSemanticType`;
+    - `i32` operators (`+ - * / %`, comparisons) in `ecmascript-base/i32.ts`.
+  * Still open: generic user classes (`class Box<T>`) do not work (rung 4).
+- NEXT rung 4: classes: inheritance + `super(...)` (blocks `parameter-expression.ts` -> `token.ts`), getters/setters,
+  static members, generic classes (monomorphize).
+- Gotcha: after deleting anything in `dist`, delete `tsconfig.tsbuildinfo` too (or `rm -rf dist tsconfig.tsbuildinfo`);
+  `tsc` is incremental and can skip re-emitting. Leftover `console.error` debug lines in `dist` break tests that grep output.
 - Gotcha: modules are emitted in import order; a module using `ECMAScriptString` must import
   `uint8array` before `string` (the auto-injected import comes too late for ordering).
 - Known: u32 vs `number` operands give "AmbiguousOverloadError" (e.g. `i < arr.length`); fix by

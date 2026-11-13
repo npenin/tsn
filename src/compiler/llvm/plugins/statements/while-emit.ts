@@ -3,6 +3,7 @@ import type { Expression } from '../../../../parser/expressions/expression.js';
 import type { Parser } from '../../../../parser/parser.js';
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 import type { Statement, WhileStatement } from '../../../../parser/statements/index.js';
+import { emitTruthiness } from '../../truthiness.js';
 import { isValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 
@@ -34,9 +35,12 @@ export class WhileStatementEmitPlugin extends LLVMEmitPlugin<Located & WhileStat
         if (!isValue(condValue.output))
             return context.reportRecoverableError('While condition did not produce a valid value');
 
+        const whileCondition = emitTruthiness(condValue.output, context);
+        if (!whileCondition)
+            return context.reportRecoverableError('While condition cannot be converted to a boolean');
         block.instructions.push({
             kind: 'condbr',
-            condition: condValue.output,
+            condition: whileCondition,
             thenLabel: bodyLabel,
             elseLabel: endLabel
         });

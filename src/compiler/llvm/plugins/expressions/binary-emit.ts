@@ -1,4 +1,5 @@
 import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
+import { arrayElementType, castArrayValue, emitArrayFieldPointer, isLLVMArrayType } from '../parser/array-emit.js';
 import { coerceNumeric } from '../../numeric-coerce.js';
 import type { BinaryExpression } from '../../../../parser/expressions/binary-expression.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
@@ -113,7 +114,8 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
             return context.pass({ kind: 'ssa', name: result, type: i1Type });
         }
 
-        const op = this.getBinaryOp(expression.operator, operandType);
+        // `0 - 1` (int literals) typed `number`: the instruction is chosen by the result type
+        const op = this.getBinaryOp(expression.operator, resultType.kind === 'float' || resultType.kind === 'double' ? resultType : operandType);
         if (!op)
             return context.reportRecoverableError(`LLVM binary operator '${expression.operator}' is not supported`, expression.loc);
 
@@ -227,10 +229,25 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
                     dataPointer = { kind: 'ssa', name: dataValue, type: dataType };
                     elementType = { kind: 'i8' };
                 }
+                else if (isLLVMArrayType(sourceType))
+                {
+                    const arrayElement = arrayElementType(context, expression.left.source);
+                    if (!arrayElement)
+                        return context.reportRecoverableError('Unable to determine array element type', expression.left.loc);
+                    const bytePointer = { kind: 'ptr', to: { kind: 'i8' } } as const;
+                    const dataField = emitArrayFieldPointer(context, sourceResult.output, 0, bytePointer);
+                    const dataValue = context.nextSSA();
+                    context.currentBlock!.instructions.push({ kind: 'load', result: dataValue, type: bytePointer, ptr: dataField });
+                    dataPointer = castArrayValue(context, { kind: 'ssa', name: dataValue, type: bytePointer }, { kind: 'ptr', to: arrayElement });
+                    elementType = arrayElement;
+                }
                 else if (sourceType.to.kind === 'struct')
                 {
                     return context.reportRecoverableError(`Indexed assignment is not supported on ${sourceType.to.name}`, expression.left.loc);
                 }
+                const assignIndex = indexResult.output.type.kind === 'double' || indexResult.output.type.kind === 'float'
+                    ? coerceNumeric(indexResult.output, { kind: 'i32' }, context) ?? indexResult.output
+                    : indexResult.output;
                 targetType = elementType;
                 const elementPointer = context.nextSSA();
                 context.currentBlock!.instructions.push({
@@ -238,7 +255,7 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
                     result: elementPointer,
                     type: elementType,
                     ptr: dataPointer,
-                    indices: [indexResult.output],
+                    indices: [assignIndex],
                 });
                 pointer = { kind: 'ssa', name: elementPointer, type: { kind: 'ptr', to: targetType } };
             }

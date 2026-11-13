@@ -39,7 +39,14 @@ export class TypeInferenceCallExpressionWalkerPlugin
 
                 // `(n).toString()` on a number -> `NumberRuntime.toString(n)` (runtime written in the language itself)
                 const receiverType = context.getType(previous as ExpressionLite);
-                const plainType = receiverType ? widen(receiverType) : undefined;
+                let plainType = receiverType ? widen(receiverType) : undefined;
+                // `number | undefined` (e.g. `map.get(k).toString()`): the value's own type
+                if (plainType?.kind === 'union')
+                {
+                    const present = plainType.members.filter(t => !(t.kind === 'primitive' && (t.name === 'undefined' || t.name === 'null')));
+                    if (present.length === 1)
+                        plainType = present[0];
+                }
                 const isNumber = plainType !== undefined
                     && ((plainType.kind === 'primitive' && plainType.name === 'number')
                         || (plainType.kind === 'literal' && plainType.parent.kind === 'primitive' && plainType.parent.name === 'number'));
@@ -113,7 +120,11 @@ export class TypeInferenceCallExpressionWalkerPlugin
             }
             else
             {
-                const sourceType = context.getType(expression.source)!;
+                const sourceType = context.getType(expression.source);
+                if (!sourceType)
+                    return context.reportUnrecoverableError(
+                        `cannot infer the type of the receiver${'name' in expression.source && typeof expression.source.name === 'string' ? ` '${expression.source.name}'` : ''} (unknown global or unsupported expression)`,
+                        expression.loc);
                 const sourceName = 'name' in expression.source && typeof expression.source.name === 'string'
                     ? expression.source.name
                     : undefined;

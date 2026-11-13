@@ -42,7 +42,7 @@ import type { Located, LocatedASTNode, MaybeLocated } from '../../../shared/exte
 import { ExpressionType, TernaryExpression, type ExpressionLite, type IdentifierExpression } from '../../../parser/expressions/index.js';
 import type { ExtensionLoader } from '../../../shared/extension-loader.js';
 import type { Program } from '../../../parser/statements/index.js';
-import { booleanType, BuiltInTypes, neverType, undefinedType, type FunctionType, type ImplicitOperator, type Operator, type Type, type TypeParam } from './type-inference/_types.js';
+import { booleanType, BuiltInTypes, neverType, undefinedType, unknownType, voidType, type FunctionType, type ImplicitOperator, type Operator, type Type, type TypeParam } from './type-inference/_types.js';
 // import { operators as numberOperators } from "../../plugins/ecmascript-base/number.js";
 // import { operators as stringOperators } from "../../plugins/ecmascript-base/string.js";
 // import { operators as booleanOperators } from "../../plugins/ecmascript-base/boolean.js";
@@ -443,6 +443,26 @@ export class TypeInferenceAnalyzer<TNative>
                         typeArgs: []
                     }
                 });
+        }
+
+        // Hoist top-level function declarations so they can be called from anywhere in the module
+        // (before their definition, and recursively).
+        for (const statement of program.statements ?? [])
+        {
+            const wrapper = statement as unknown as { statementKind?: string; declaration?: unknown };
+            const declaration = (wrapper.statementKind === 'export-declaration' && wrapper.declaration ? wrapper.declaration : statement) as unknown as { type?: string; name?: string; parameters?: { declaredType?: Type<TNative> }[]; returnType?: Type<TNative>; exported?: boolean };
+            if (declaration.type !== 'function-declaration' || typeof declaration.name !== 'string' || context.lookupVariable(declaration.name))
+                continue;
+            context.registerVariable({
+                name: declaration.name,
+                exported: !!declaration.exported || wrapper.statementKind === 'export-declaration',
+                mutable: false,
+                type: {
+                    kind: 'function',
+                    parameters: (declaration.parameters ?? []).map(parameter => ({ ...(parameter as object), type: parameter.declaredType ?? unknownType })) as never,
+                    returnType: declaration.returnType ?? voidType,
+                } as Type<TNative>,
+            });
         }
 
         const result = super.walk(program, context, this);

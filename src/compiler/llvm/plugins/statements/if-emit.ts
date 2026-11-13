@@ -3,6 +3,7 @@ import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 
 import type { IfStatement, Statement } from '../../../../parser/statements/index.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
+import { emitTruthiness } from '../../truthiness.js';
 import { isValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { Located } from '../../../../shared/extensions.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
@@ -33,10 +34,14 @@ export class IfStatementEmitPlugin extends LLVMEmitPlugin<Located & IfStatement>
         if (!isValue(condValue.output))
             return context.reportRecoverableError('Expected condition to be an SSA value');
 
+        const condition = emitTruthiness(condValue.output, context);
+        if (!condition)
+            return context.reportRecoverableError('If condition cannot be converted to a boolean');
+
         // Use condbr and br instructions in LLVM IR AST
         block.instructions.push({
             kind: 'condbr',
-            condition: condValue.output,
+            condition,
             thenLabel,
             elseLabel: statement.elseBranch ? elseLabel : endLabel
         });

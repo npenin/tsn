@@ -9,6 +9,22 @@ export function coerceNumeric(value: LLVMIRValue, targetType: LLVMIRType, contex
     if (value.type.kind === 'opaque' || targetType.kind === 'opaque')
         return undefined;
 
+    // pointer targets: `undefined` / `0` literals are the null pointer; other pointers are bitcast
+    if (targetType.kind === 'ptr' || targetType.kind === 'cstring')
+    {
+        if (value.kind === 'const-null')
+            return { ...value, type: targetType };
+        if (value.kind === 'const-int' && (value.value === 0 || value.value === -1))
+            return { kind: 'const-null', type: targetType };
+        if (value.type.kind === 'ptr' || value.type.kind === 'cstring')
+        {
+            const result = context.nextSSA();
+            context.currentBlock!.instructions.push({ kind: 'cast', op: 'bitcast', result, value, toType: targetType });
+            return { kind: 'ssa', name: result, type: targetType };
+        }
+        return undefined;
+    }
+
     const integerWidth = (type: LLVMIRType): number | undefined =>
     {
         switch (type.kind)

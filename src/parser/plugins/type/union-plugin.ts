@@ -35,11 +35,11 @@ export const operator: InfixOperator<any, ExpressionLite> = {
             throw new Error('left or right are not types');
         if (left.kind === 'union')
             if (right.kind === 'union')
-                return { kind: 'union', members: [...left.members, right.members] } as T
+                return { kind: 'union', members: [...left.members, ...right.members] } as T
             else
                 return { kind: 'union', members: [...left.members, right] } as T
         else if (right.kind === 'union')
-            return { kind: 'union', members: [left, right.members] } as T
+            return { kind: 'union', members: [left, ...right.members] } as T
         else
             return { kind: 'union', members: [left, right] } as T
     },

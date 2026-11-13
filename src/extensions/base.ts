@@ -67,6 +67,14 @@ export const BaseExtension: Extension<any> = {
             typeParams: [{ kind: 'typeParam', name: 'TVar' }, { kind: 'typeParam', name: 'TInit' }],
             replace(context, left, right): AssignmentExpression<ExpressionLite>
             {
+                // `this.items = []`: an empty array literal takes the element type of its target
+                const literal = right as { newType?: string; init?: unknown[] };
+                if (literal.newType === '[' && literal.init?.length === 0)
+                {
+                    const targetType = (context as { getType?(node: unknown): { kind: string; typeArgs?: unknown[] } | undefined }).getType?.(left);
+                    if (targetType?.kind === 'typeRef' && targetType.typeArgs?.length)
+                        (context as { setType?(node: unknown, type: unknown): void }).setType?.(right, targetType);
+                }
                 return {
                     left,
                     right,

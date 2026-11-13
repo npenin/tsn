@@ -143,19 +143,20 @@ export const genericCallOperator: Operator<any> = {
     {
         const previous = source as unknown as MaybeLocated & ExpressionLite;
 
+        const typeArgs = Array.isArray(types) ? types : types === undefined ? [] : [types];
         if (previous.type == 'member')
             return Object.assign(new CallExpression<any, any>(
                 (previous as MemberExpression<any, any, any>).source,
                 (previous as MemberExpression<any, any, any>).member,
                 args as unknown as StrictExpressions[],
                 false
-            ), { loc: { start: ((previous as MemberExpression<any, any, any>).member as MaybeLocated).loc?.start, end: (args as any)[(args as any).length - 1]?.loc?.end } }) as any;
+            ), { typeArgs, loc: { start: ((previous as MemberExpression<any, any, any>).member as MaybeLocated).loc?.start, end: (args as any)[(args as any).length - 1]?.loc?.end } }) as any;
         return Object.assign(new CallExpression<any, any>(
             null as any,
             previous as TypedExpression<any>,
             args as unknown as StrictExpressions[],
             false
-        ), { loc: { start: previous.loc?.start, end: (args as any)[(args as any).length - 1]?.loc?.end } }) as any;
+        ), { typeArgs, loc: { start: previous.loc?.start, end: (args as any)[(args as any).length - 1]?.loc?.end } }) as any;
     }
 }
 

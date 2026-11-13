@@ -24,7 +24,11 @@ export class TypeNamePlugin<TNative extends string> implements ParserPlugin<Loca
     can_parse(source: StringCursor, context: ParseContext, parser: Parser<TNative>, previous?: Type<TNative>): boolean
     {
         const view = source.freeze();
-        return context.currentMode === 'type' && (parser.canParseNonKeyword(source, context.tokens, { allowTrailingWhiteSpace: true, onlyReserved: false }) || VoidToken.can_parse(source) || constToken.can_parse(source) || previous?.kind === 'function' && previous.parameters.some(p => view.read(p.name as string)));
+        // `(type): type is X` - a contextual keyword used as the parameter name of a type predicate
+        const predicateView = source.freeze();
+        const predicateId = context.currentMode === 'type' ? parser.readIdentifier(predicateView) : undefined;
+        const isPredicateSubject = !!predicateId && !parser.reservedKeywords.has(predicateId) && /^\s+is\b/.test(predicateView.string.slice(predicateView.offset));
+        return context.currentMode === 'type' && (isPredicateSubject || parser.canParseNonKeyword(source, context.tokens, { allowTrailingWhiteSpace: true, onlyReserved: false }) || VoidToken.can_parse(source) || constToken.can_parse(source) || previous?.kind === 'function' && previous.parameters.some(p => view.read(p.name as string)));
     }
 
     parse(source: StringCursor, context: ParseContext, parser: Parser<TNative>, previous?: ExpressionLite)

@@ -71,7 +71,10 @@ export class FunctionDeclarationEmitPlugin
             });
         }
 
+        const outerReturnType = context.currentReturnType;
+        context.currentReturnType = returnNative;
         const bodyResult = walker.emit(statement.body as Located & BlockStatement, context, walker);
+        context.currentReturnType = outerReturnType;
 
         // Ensure function ends with a return
         const lastInstr = context.currentBlock!.instructions.at(-1);

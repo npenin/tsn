@@ -108,9 +108,56 @@ export class LLVMStringUsageAnalyzer
         super.walk(node, context, composer ?? this, previous);
 
         if ('statementKind' in node && node.statementKind === 'program')
+        {
+            this.injectCollectionsIfNeeded(node as Located & Program<Located & Statement>, context as StringAnalysisContext);
             this.injectHelpersIfNeeded(node as Located & Program<Located & Statement>, context as StringAnalysisContext, context.stringUsage);
+        }
 
         return context;
+    }
+
+    /** `new Map(...)` / `new Set(...)` pull in the collections runtime (`collections.tsn`), which uses strings. */
+    private injectCollectionsIfNeeded(node: Located & Program<Located & Statement>, context: StringAnalysisContext): void
+    {
+        const collectionsPath = import.meta.resolve('../../../../src/compiler/plugins/ecmascript-base/collections.tsn');
+        const sourceFileName = (context.executedPhases.parse as { sourceFileName?: string } | undefined)?.sourceFileName;
+        const currentModulePath = sourceFileName?.startsWith('file://') ? fileURLToPath(sourceFileName) : sourceFileName;
+        if (currentModulePath === fileURLToPath(collectionsPath))
+            return;
+
+        const used = new Set<string>();
+        const seen = new Set<object>();
+        const scan = (value: unknown): void =>
+        {
+            if (typeof value !== 'object' || value === null || seen.has(value))
+                return;
+            seen.add(value);
+            const candidate = value as { type?: string; callExpression?: { method?: { name?: string; value?: unknown } } };
+            if (candidate.type === ExpressionType.Instantiate)
+            {
+                const method = candidate.callExpression?.method;
+                const name = typeof method?.name === 'string' ? method.name : typeof method?.value === 'string' ? method.value : undefined;
+                if (name === 'Map' || name === 'Set')
+                    used.add(name);
+            }
+            for (const child of Array.isArray(value) ? value : Object.values(value))
+                scan(child);
+        };
+        for (const statement of node.statements)
+            if ((statement as { statementKind?: string }).statementKind !== 'import-declaration')
+                scan(statement);
+        if (!used.size)
+            return;
+
+        context.stringUsage.usesStringType = true;
+        const hasIt = node.statements.some(st => st.statementKind === 'import-declaration'
+            && (st as Located & ImportDeclaration).from === collectionsPath);
+        if (!hasIt)
+            node.statements.unshift({
+                statementKind: 'import-declaration',
+                from: collectionsPath,
+                imports: [...used].map(name => ({ alias: `#${name}`, name })),
+            } as Located & ImportDeclaration);
     }
 
     private injectHelpersIfNeeded(node: Located & Program<Located & Statement>, context: StringAnalysisContext, summary: LLVMStringUsageSummary): void

@@ -148,10 +148,14 @@ export class InfixPlugin<TExpression extends ExpressionLite = BinaryExpression, 
         if (rightMode)
             context.enterMode(rightMode);
 
+        // A type operand (`x as A & B<C>`) owns its own operators (`&`, `|`, ...), which bind looser than the
+        // expression operator in front of it, so it must be parsed in full.
+        const rightPower = rightMode === 'type' ? 0 : rightBindingPower;
+
         if (previous === undefined)
             return context.reportUnrecoverableError("Left expression is required for binary operator", source.getPosition());
 
-        const right = parser.parseWithPostfix<ExpressionLite>(source, context, rightBindingPower);
+        const right = parser.parseWithPostfix<ExpressionLite>(source, context, rightPower);
         augmentResults(context, right);
         if (rightTokenType)
             context.tokens.push({ start: rightStart, end: source.offset, type: rightTokenType as keyof typeof TokenType });
@@ -186,6 +190,12 @@ export class InfixPlugin<TExpression extends ExpressionLite = BinaryExpression, 
             }
             return context.pass(operator.parse(context, ...operands as any));
         }
+
+        // Infix operators with a `parse` hook and plain operands: type operators (`A | B`, `A & B`) build a type
+        const typeOperator = matchingOperator!.operators.find(candidate => candidate.type === 'infix' && candidate.parse
+            && candidate.parsingModes.every(mode => mode.startsWith('type')));
+        if (typeOperator?.parse && right.output && context.currentMode.startsWith('type'))
+            return context.pass(Object.assign(typeOperator.parse(context, ...operands as any) as object, { loc: { start, end: source.getPosition() } }) as unknown as TExpression);
 
         return context.pass(Object.assign(
             new BinaryExpression<ExpressionLite>(previous, matchingOperator!.token.value, right.output) as unknown as TExpression,

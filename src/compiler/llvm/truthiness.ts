@@ -1,0 +1,33 @@
+import type { LLVMIRValue } from '../../llvm-adapter/llvm-ir-ast.js';
+import { i1Type } from '../../llvm-adapter/llvm-ir-ast.js';
+import type { LLVMCodeGenContext } from './codeGenContext.js';
+
+/** Lowers any value to an `i1` using JS-like truthiness: non-zero numbers and non-null pointers are true. */
+export function emitTruthiness(value: LLVMIRValue, context: LLVMCodeGenContext): LLVMIRValue | undefined
+{
+    const type = value.type;
+    if (type.kind === 'i1')
+        return value;
+
+    const block = context.currentBlock!;
+    const result = context.nextSSA();
+    switch (type.kind)
+    {
+        case 'float':
+        case 'double':
+            // NaN is falsy in JS, `une` is true for NaN, so compare `one` (ordered, not equal).
+            block.instructions.push({ kind: 'fcmp', result, type, cond: 'one', left: value, right: { kind: 'const-float', value: 0, type } });
+            break;
+        case 'i8': case 'u8': case 'i16': case 'u16': case 'i32': case 'u32':
+        case 'i64': case 'u64': case 'i128': case 'u128':
+            block.instructions.push({ kind: 'icmp', result, type, cond: 'ne', left: value, right: { kind: 'const-int', value: 0, type } });
+            break;
+        case 'ptr':
+        case 'cstring':
+            block.instructions.push({ kind: 'icmp', result, type, cond: 'ne', left: value, right: { kind: 'const-null', type } });
+            break;
+        default:
+            return undefined;
+    }
+    return { kind: 'ssa', name: result, type: i1Type };
+}

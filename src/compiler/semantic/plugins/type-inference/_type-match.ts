@@ -792,10 +792,15 @@ export function findCastOperator<Kind>(
     const candidates = lookupCastOperators?.(source);
     if (!candidates?.length) return undefined;
 
+    // A declared `string` is the `String` class, but string conversions are declared on the primitive.
+    const aliases: Type<Kind>[] = source.kind === 'class' && source.name === 'String'
+        ? [source, { kind: 'primitive', name: 'string' } as Type<Kind>]
+        : [source];
+
     return candidates.find(op =>
         op.operator === '<>'
         && op.parameters.length === 1
-        && (typesEqual(source, op.parameters[0]!.type) || isAssignableTo(source, op.parameters[0]!.type))
+        && aliases.some(alias => typesEqual(alias, op.parameters[0]!.type) || isAssignableTo(alias, op.parameters[0]!.type))
         && (typesEqual(op.returnType, target) || isAssignableTo(op.returnType, target))
     );
 }

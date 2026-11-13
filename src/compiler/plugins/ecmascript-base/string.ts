@@ -143,6 +143,27 @@ export class ECMAScriptString
         return ECMAScriptString.concat(this, ...others);
     }
 
+    /** `a === b`: value equality (what `===` on strings lowers to). */
+    static equals(left: ECMAScriptString, right: ECMAScriptString): boolean
+    {
+        // an optional string (`string | undefined`) compared to `undefined` also lands here
+        if (left === undefined)
+            return right === undefined;
+        if (right === undefined)
+            return false;
+        return left.matches(right);
+    }
+
+    /** `a !== b` */
+    static notEquals(left: ECMAScriptString, right: ECMAScriptString): boolean
+    {
+        if (left === undefined)
+            return right !== undefined;
+        if (right === undefined)
+            return true;
+        return !left.matches(right);
+    }
+
     static concat(...others: ECMAScriptString[]): ECMAScriptString
     {
         if (others.length === 0)

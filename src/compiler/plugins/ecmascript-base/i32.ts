@@ -1,0 +1,43 @@
+import type { LLVMIRType } from "../../../llvm-adapter/llvm-ir-ast.js";
+import type { ExpressionLite } from "../../../parser/expressions/expression.js";
+import { i32, type Operator } from "../../semantic/plugins/type-inference/_types.js";
+import { i1 } from "./i1.js";
+
+const params = [
+    { name: 'left', rest: false, optional: false, type: i32 },
+    { name: 'right', rest: false, optional: false, type: i32 },
+];
+
+const common = {
+    kind: 'function',
+    tokenType: 'operator',
+    type: 'infix',
+    distributive: false,
+    associativity: 'left',
+    parsingModes: ['expressions'],
+    parameters: params,
+} as const;
+
+const arithmetic = (operator: string, precedence: number, commutative: boolean, follow?: RegExp) => ({
+    ...common, operator, precedence, commutative, associative: commutative, returnType: i32, assignable: true, ...(follow ? { follow } : {}),
+});
+const comparison = (operator: string, precedence: number, commutative: boolean) => ({
+    ...common, operator, precedence, commutative, associative: false, returnType: i1,
+});
+
+/** Signed 32-bit integer operators (`i32` values, e.g. libc results and `as i32` casts). */
+export const operators = [
+    arithmetic('+', 60, true, /(?!\+)/),
+    arithmetic('-', 60, false, /(?!-)/),
+    arithmetic('*', 70, true),
+    arithmetic('/', 70, false),
+    arithmetic('%', 70, false),
+    comparison('<', 50, false),
+    comparison('<=', 50, false),
+    comparison('>', 50, false),
+    comparison('>=', 50, false),
+    comparison('==', 45, true),
+    comparison('===', 45, true),
+    comparison('!=', 45, true),
+    comparison('!==', 45, true),
+] as unknown as Operator<LLVMIRType, ExpressionLite>[];

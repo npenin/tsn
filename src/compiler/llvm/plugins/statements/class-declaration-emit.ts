@@ -212,7 +212,10 @@ export class ClassDeclarationEmitPlugin
                 });
             }
 
+            const outerReturnType = context.currentReturnType;
+            context.currentReturnType = voidType;
             const result = walker.emit(classDecl.constructor.body as Located & BlockStatement<Located & Statement>, context, walker);
+            context.currentReturnType = outerReturnType;
 
             const lastInstr = context.currentBlock!.instructions.at(-1);
             if (lastInstr?.kind !== 'ret')
@@ -293,7 +296,10 @@ export class ClassDeclarationEmitPlugin
                 });
             }
 
+            const outerReturnType = context.currentReturnType;
+            context.currentReturnType = returnType.native;
             const result = walker.emit(method.body as Located & BlockStatement<Located & Statement>, context, walker);
+            context.currentReturnType = outerReturnType;
 
             const lastInstr = context.currentBlock!.instructions.at(-1);
             if (lastInstr?.kind !== 'ret')

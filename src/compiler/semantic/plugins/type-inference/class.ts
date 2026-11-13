@@ -1,6 +1,9 @@
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
-import type { ParameterExpression } from '../../../../parser/expressions/parameter-expression.js';
+import { ParameterExpression } from '../../../../parser/expressions/parameter-expression.js';
+import { MemberExpression } from '../../../../parser/expressions/member-expression.js';
+import { ConstantExpression } from '../../../../parser/expressions/constant-expression.js';
+import { BinaryExpression } from '../../../../parser/expressions/binary-expression.js';
 
 import type { TypeInferenceContext } from '../type-inference.js';
 import type { TypeInferenceAnalyzer } from '../type-inference.js';
@@ -27,6 +30,7 @@ export class TypeInferenceClassDeclarationPlugin
             composer: TypeInferenceAnalyzer<any>
         )
         {
+            desugarFieldInitializers(classDecl, context);
             const self: ClassType<any> = {
                 kind: 'class',
                 constructors: [],
@@ -229,4 +233,52 @@ export class TypeInferenceClassDeclarationPlugin
         })
 {
 
+}
+
+/**
+ * `class P { v = 7 }` -> the constructor starts with `this.v = 7;` (created when the class has none).
+ * Idempotent: the initializers are consumed from the declaration's point of view once prepended.
+ */
+function desugarFieldInitializers(classDecl: Located & ClassDeclaration<Type<any>>, context: TypeInferenceContext<any>): void
+{
+    const marked = classDecl as { fieldInitializersDesugared?: boolean };
+    if (marked.fieldInitializersDesugared)
+        return;
+    marked.fieldInitializersDesugared = true;
+
+    const initialized = classDecl.properties.filter(property => !property.static && property.initializer);
+    if (!initialized.length)
+        return;
+
+    const assignment = context.operators.getAllForSymbol('=');
+    const statements = initialized.map(property =>
+    {
+        const loc = property.initializer!.loc;
+        const target = Object.assign(
+            new MemberExpression(
+                Object.assign(new ParameterExpression('this'), { loc }) as any,
+                Object.assign(new ConstantExpression(property.name), { loc }) as any,
+                false),
+            { loc });
+        const assign = Object.assign(new BinaryExpression(target as any, '=', property.initializer as any), { loc, overloads: assignment });
+        return { statementKind: 'expression', expression: assign, loc } as unknown as Located & Statement;
+    });
+
+    const existing = classDecl.constructor;
+    if (existing?.body)
+    {
+        existing.body.statements.unshift(...statements);
+        return;
+    }
+
+    (classDecl as { constructor: unknown }).constructor = {
+        type: 'function-declaration',
+        name: 'constructor',
+        isAsync: false,
+        parameters: [],
+        body: { statementKind: 'block', statements, loc: classDecl.loc },
+        visibility: 'public',
+        static: false,
+        loc: classDecl.loc,
+    };
 }

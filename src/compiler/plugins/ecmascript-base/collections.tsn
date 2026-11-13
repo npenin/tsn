@@ -1,0 +1,182 @@
+///<reference path="../../../llvm.d.ts" />
+
+// uint8array first: modules are emitted in import order and string.ts needs its struct layout.
+import { Uint8Array } from './uint8array.js';
+import { ECMAScriptString } from './string.js';
+
+// Runtime behind `Map<K, V>` and `Set<T>`.
+//
+// It is not generic: keys and values are stored as pointer-sized slots, and the compiler converts values
+// to and from slots at every call site (see collection-emit.ts). Lookup is a linear scan and nothing is
+// ever freed; both are fine for now (the compiler's own maps are small) and can be replaced by a hash
+// table behind the same interface.
+//
+// `kind` tells how keys are compared: 1 = string content, anything else = identity (pointer / number bits).
+// A missing key reads as the null slot (so a `Map<string, number>` miss reads as 0).
+
+export class Map
+{
+    keySlots: ptr[];
+    valueSlots: ptr[];
+    kind: number;
+    size: number;
+
+    constructor(kind: number = 0)
+    {
+        this.keySlots = [];
+        this.valueSlots = [];
+        this.kind = kind;
+        this.size = 0;
+    }
+
+    private find(key: ptr): number
+    {
+        for (let i = 0; i < this.size; i++)
+        {
+            if (this.kind === 1)
+            {
+                if (ECMAScriptString.equals(this.keySlots[i] as ECMAScriptString, key as ECMAScriptString))
+                    return i;
+            }
+            else if (this.keySlots[i] === key)
+                return i;
+        }
+        return 0 - 1;
+    }
+
+    get(key: ptr): ptr
+    {
+        const index = this.find(key);
+        if (index < 0)
+            return undefined;
+        return this.valueSlots[index];
+    }
+
+    set(key: ptr, value: ptr): Map
+    {
+        const index = this.find(key);
+        if (index < 0)
+        {
+            this.keySlots.push(key);
+            this.valueSlots.push(value);
+            this.size = this.size + 1;
+        }
+        else
+            this.valueSlots[index] = value;
+        return this;
+    }
+
+    has(key: ptr): boolean
+    {
+        return this.find(key) >= 0;
+    }
+
+    delete(key: ptr): boolean
+    {
+        const index = this.find(key);
+        if (index < 0)
+            return false;
+        for (let i = index; i < this.size - 1; i++)
+        {
+            this.keySlots[i] = this.keySlots[i + 1];
+            this.valueSlots[i] = this.valueSlots[i + 1];
+        }
+        this.keySlots.pop();
+        this.valueSlots.pop();
+        this.size = this.size - 1;
+        return true;
+    }
+
+    clear(): void
+    {
+        this.keySlots = [];
+        this.valueSlots = [];
+        this.size = 0;
+    }
+
+    keys(): ptr[]
+    {
+        const result: ptr[] = [];
+        for (let i = 0; i < this.size; i++)
+            result.push(this.keySlots[i]);
+        return result;
+    }
+
+    values(): ptr[]
+    {
+        const result: ptr[] = [];
+        for (let i = 0; i < this.size; i++)
+            result.push(this.valueSlots[i]);
+        return result;
+    }
+}
+
+export class Set
+{
+    slots: ptr[];
+    kind: number;
+    size: number;
+
+    constructor(kind: number = 0)
+    {
+        this.slots = [];
+        this.kind = kind;
+        this.size = 0;
+    }
+
+    private find(value: ptr): number
+    {
+        for (let i = 0; i < this.size; i++)
+        {
+            if (this.kind === 1)
+            {
+                if (ECMAScriptString.equals(this.slots[i] as ECMAScriptString, value as ECMAScriptString))
+                    return i;
+            }
+            else if (this.slots[i] === value)
+                return i;
+        }
+        return 0 - 1;
+    }
+
+    add(value: ptr): Set
+    {
+        if (this.find(value) < 0)
+        {
+            this.slots.push(value);
+            this.size = this.size + 1;
+        }
+        return this;
+    }
+
+    has(value: ptr): boolean
+    {
+        return this.find(value) >= 0;
+    }
+
+    delete(value: ptr): boolean
+    {
+        const index = this.find(value);
+        if (index < 0)
+            return false;
+        for (let i = index; i < this.size - 1; i++)
+            this.slots[i] = this.slots[i + 1];
+        this.slots.pop();
+        this.size = this.size - 1;
+        return true;
+    }
+
+    clear(): void
+    {
+        this.slots = [];
+        this.size = 0;
+    }
+
+    values(): ptr[]
+    {
+        const result: ptr[] = [];
+        for (let i = 0; i < this.size; i++)
+            result.push(this.slots[i]);
+        return result;
+    }
+}

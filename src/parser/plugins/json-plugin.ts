@@ -222,6 +222,7 @@ export class NewObjectPlugin<TNative = string> implements ParserPlugin<Located &
             return context.reportUnrecoverableError(`Expected 'new' keyword`, source.getPosition());
 
         const objectMembers: MemberExpression<any, any, any>[] = [];
+        let indexSignature: { keyType: Type<TNative>; valueType: Type<TNative> } | undefined;
         while (true)
         {
             source.skipWhitespaceAndComments(context.tokens);
@@ -234,6 +235,31 @@ export class NewObjectPlugin<TNative = string> implements ParserPlugin<Located &
                     return context.reportUnrecoverableError(`Expected expression`, source.getPosition());
 
                 objectMembers.push(new MemberExpression(new SpreadExpression(member.output) as any, new ConstantExpression('...'), false));
+            }
+            else if (readMode === 'type' && /^\[\s*[A-Za-z_$][\w$]*\s*:/.test(source.string.slice(source.offset)))
+            {
+                // Index signature: `[key: K]: V`
+                newArrayStartToken.parse(source);
+                parser.readIdentifier(source);
+                source.skipWhitespaceAndComments(context.tokens);
+                colonToken.parse(source);
+                source.skipWhitespaceAndComments(context.tokens);
+                const keyType = parser.parseType(source, context);
+                augmentResults(context, keyType);
+                if (!keyType.success || !keyType.output)
+                    return context;
+                source.skipWhitespaceAndComments(context.tokens);
+                if (!newArrayEndToken.parse(source))
+                    return context.reportUnrecoverableError(`Expected ']' after index signature key type`, source.getPosition());
+                source.skipWhitespaceAndComments(context.tokens);
+                if (!colonToken.parse(source))
+                    return context.reportUnrecoverableError(`Expected ':' after index signature`, source.getPosition());
+                source.skipWhitespaceAndComments(context.tokens);
+                const valueType = parser.parseType(source, context);
+                augmentResults(context, valueType);
+                if (!valueType.success || !valueType.output)
+                    return context;
+                indexSignature = { keyType: keyType.output as Type<TNative>, valueType: valueType.output as Type<TNative> };
             }
             else if (newArrayStartToken.parse(source))
             {
@@ -384,7 +410,7 @@ export class NewObjectPlugin<TNative = string> implements ParserPlugin<Located &
                     kind: 'object',
                     callSignatures: [],
                     loc: { start, end: source.getPosition() },
-                    indexSignature: undefined,
+                    indexSignature,
                     properties: new Map(objectMembers.map(member => [member.member.toString(), { type: (member.source as unknown as TypeExpression<Type<TNative>>).internalType, optional: member.optional, readonly: false }] as const))
                 } as Located & ObjectType<TNative>
             )

@@ -1,5 +1,7 @@
-import type { LLVMIRType } from "../../../llvm-adapter/llvm-ir-ast.js";
-import { booleanType, type FunctionType, type Operator } from "../../semantic/plugins/type-inference/_types.js";
+import { i1Type, type LLVMIRType, type LLVMIRValue } from "../../../llvm-adapter/llvm-ir-ast.js";
+import { emitTruthiness } from "../../llvm/truthiness.js";
+import type { LLVMCodeGenContext } from "../../llvm/codeGenContext.js";
+import { booleanType, unknownType, type FunctionType, type Operator } from "../../semantic/plugins/type-inference/_types.js";
 import { invertFacts, factsOf, wrapNarrow } from "../../semantic/plugins/type-inference/_narrowing.js";
 import type { ExpressionLite } from "../../../parser/expressions/index.js";
 import { TokenType } from "../../../language-service.js";
@@ -50,7 +52,10 @@ export const operators = [
         shortCircuit: 'whenFalse',
     },
     {
-        ...unaryFunction, operator: '!',
+        ...unaryFunction,
+        // JS truthiness: `!x` is valid for any operand (objects, strings, numbers, unions with null/undefined)
+        parameters: [{ name: 'operand', rest: false, optional: false, type: unknownType }],
+        operator: '!',
         tokenType: 'operator',
         type: 'prefix',
         precedence: 90,
@@ -60,6 +65,15 @@ export const operators = [
         {
             const facts = factsOf(operandType);
             return facts.length ? wrapNarrow(booleanType, invertFacts(facts)) : undefined;
+        },
+        emit(context, value)
+        {
+            const truthy = emitTruthiness(value as LLVMIRValue, context as LLVMCodeGenContext);
+            if (!truthy)
+                return { error: `Cannot compute the truthiness of a value of type ${(value as LLVMIRValue).type.kind}` };
+            const result = (context as LLVMCodeGenContext).nextSSA();
+            (context as LLVMCodeGenContext).currentBlock!.instructions.push({ kind: 'binop', op: 'xor', result, type: i1Type, left: truthy, right: { kind: 'const-bool', value: true, type: i1Type } });
+            return { kind: 'ssa', name: result, type: i1Type };
         },
     }
 ] satisfies Operator<LLVMIRType, ExpressionLite>[];

@@ -4,6 +4,7 @@ import type { Parser } from '../../../../parser/parser.js';
 
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 import type { ReturnStatement, Statement } from '../../../../parser/statements/index.js';
+import { coerceNumeric } from '../../numeric-coerce.js';
 import { isValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
@@ -30,9 +31,15 @@ export class ReturnStatementEmitPlugin
             if (!isValue(value.output))
                 return context.reportRecoverableError('Expected return value to be an SSA value');
 
+            // The function being emitted is the last one pushed; convert the value (e.g. an `i32` literal
+            // returned from a `u8` / `double` function) to its declared return type.
+            const returnType = context.currentReturnType;
+            const returned = returnType && returnType.kind !== 'void' && returnType.kind !== value.output.type.kind
+                ? coerceNumeric(value.output, returnType, context) ?? value.output
+                : value.output;
             block.instructions.push({
                 kind: 'ret',
-                value: value.output
+                value: returned
             });
         }
         else

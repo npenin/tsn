@@ -10,7 +10,7 @@ import { augmentResults } from '../../../../pipeline/runner.js';
 import { anyType, numberType, stringType, unknownType, type ClassType, type Type, type TypeReference } from './_types.js';
 import { isAssignableTo, isImplicitlyConvertible } from './_type-match.js';
 import type { SourceSpan } from '../../../../parser/types.js';
-import { StringClassType } from './_types.js'
+import { StringClassType, RegExpClassType } from './_types.js'
 import type { ConstantExpression } from '../../../../parser/expressions/index.js';
 
 export class TypeInferenceMemberExpressionWalkerPlugin
@@ -147,6 +147,9 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                 switch (sourceType.name)
                 {
                     case 'string':
+                        return TypeInferenceMemberExpressionWalkerPlugin.getMember(StringClassType, member, context, loc);
+                    case 'regex':
+                        return TypeInferenceMemberExpressionWalkerPlugin.getMember(RegExpClassType, member, context, loc);
                     case 'number':
                     case 'bigint':
                     case 'boolean':
@@ -209,12 +212,18 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                     return undefined as unknown as Type<any>;
                 }
             case 'union': {
+                // non-strict null semantics: `x.y` on `T | undefined` is `T`'s member (what `map.get(k).y` relies on)
+                const present = sourceType.members.filter(t => !(t.kind === 'primitive' && (t.name === 'undefined' || t.name === 'null')));
+                if (present.length === 1 && present.length < sourceType.members.length)
+                    return TypeInferenceMemberExpressionWalkerPlugin.getMember(present[0], member, context, loc, isStaticAccess);
                 const membersMember = sourceType.members.map(t => TypeInferenceMemberExpressionWalkerPlugin.getMember(t, member, context, loc));
                 if (!context.success)
                     return undefined;
                 return { kind: 'union', members: membersMember as Type<any>[] }
             }
             case 'literal':
+                // `'abc'.length`, `/a/.test(x)`: members come from the primitive the literal widens to
+                return TypeInferenceMemberExpressionWalkerPlugin.getMember(sourceType.parent as Type<any>, member, context, loc, isStaticAccess);
             case 'typeParam':
             case 'generic':
             case 'intersection':

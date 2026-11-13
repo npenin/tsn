@@ -6,13 +6,14 @@ import { CallExpression } from '../../../../parser/expressions/call-expression.j
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
 import type { Statement } from '../../../../parser/statements/index.js';
-import { i32Type, isValue, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { f64Type, i32Type, isValue, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { ASTNode, ASTNoPhaseSupport, Located, LocatedASTNode, PipelineContext, PipelineRunResult } from '../../../../index.js';
 import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
 import { Uint8ArrayClassType } from '../../../semantic/plugins/type-inference/_types.js';
 import type { TypeInferenceContext } from '../../../semantic/plugins/type-inference.js';
 import { getActiveSemanticVariableType, getSemanticType, lowerSemanticType, resolveTypeReference } from '../type-inference/inferred-type.js';
-import { emitArrayPush, emitArrayValues, isLLVMArrayType } from './array-emit.js';
+import { emitCollectionCall, isCollectionCall } from './collection-emit.js';
+import { arrayElementType, emitArrayPop, emitArrayPush, emitArrayValues, isLLVMArrayType } from './array-emit.js';
 
 export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<any, any>>
 {
@@ -101,6 +102,15 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         if (sourceValue && expression.source)
         {
             const receiverType = context.getType(expression.source);
+            if (isCollectionCall(receiverType, methodName))
+                return emitCollectionCall(expression, methodName, sourceValue, context, walker);
+            if (isLLVMArrayType(receiverType) && methodName === 'pop')
+            {
+                const popElementType = arrayElementType(context, expression.source);
+                if (!popElementType)
+                    return context.reportRecoverableError('Unable to determine array element type for pop()', expression.loc);
+                return context.pass(emitArrayPop(context, sourceValue, popElementType));
+            }
             if (isLLVMArrayType(receiverType) && methodName === 'push')
             {
                 for (const arg of expression.arguments)
@@ -110,7 +120,9 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
                         return argResult || context.reportRecoverableError('Array push argument did not produce a value', expression.loc);
                     argValues.push(argResult.output);
                 }
-                return context.pass(emitArrayPush(context, sourceValue, argValues));
+                const newLength = emitArrayPush(context, sourceValue, argValues, arrayElementType(context, expression.source));
+                // `push` returns a `number`
+                return context.pass(coerceNumeric(newLength, f64Type, context) ?? newLength);
             }
             if (!staticClassName && receiverType?.kind === 'ptr' && receiverType.to.kind === 'struct')
             {

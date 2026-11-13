@@ -5,11 +5,12 @@ import { ParameterExpression } from '../../../../parser/expressions/parameter-ex
 import { ConstantExpression } from '../../../../parser/expressions/constant-expression.js';
 import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
-import { i32Type, isValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { f64Type, i32Type, isValue, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { ASTNode, Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import type { ASTNoPhaseSupport, PipelineContext } from '../../../../pipeline/types.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
 import type { ExpressionLite } from '../../../../parser/expressions/index.js';
+import { coerceNumeric } from '../../numeric-coerce.js';
 import { castArrayValue, emitArrayFieldPointer, isLLVMArrayType } from './array-emit.js';
 
 export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<any, any, any>>
@@ -57,6 +58,11 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
             const indexResult = walker.emit(expression.member as ASTNode as LocatedASTNode, context, walker);
             if (!indexResult?.success || !indexResult.output || !isValue(indexResult.output))
                 return indexResult ?? context.reportRecoverableError('Failed to emit array index', expression.loc);
+
+            // `a[i]` with a `number` (double) index: the gep needs an integer
+            const indexValue = indexResult.output.type.kind === 'double' || indexResult.output.type.kind === 'float'
+                ? coerceNumeric(indexResult.output, i32Type, context) ?? indexResult.output
+                : indexResult.output;
 
             let dataPointer = sourceResult.output;
             let elementType = sourceType.to;
@@ -124,7 +130,7 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
                 result: elementPointer,
                 type: elementType,
                 ptr: dataPointer,
-                indices: [indexResult.output],
+                indices: [indexValue],
             });
             const memberType = sourceType.to.kind === 'opaque'
                 ? elementType
@@ -164,7 +170,9 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
                 type: i32Type,
                 ptr: lengthField,
             });
-            return context.pass({ kind: 'ssa', name: length, type: i32Type });
+            const lengthValue: LLVMIRValue = { kind: 'ssa', name: length, type: i32Type };
+            // `length` is typed `number`, which lowers to double
+            return context.pass(context.getType(expression)?.kind === 'double' ? coerceNumeric(lengthValue, f64Type, context) ?? lengthValue : lengthValue);
         }
 
         const structType = sourceType.to;

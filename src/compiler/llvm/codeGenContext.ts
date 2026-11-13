@@ -98,6 +98,8 @@ export class LLVMCodeGenContext extends CodeGenContextImpl<LLVMIRBasicBlock, LLV
         this.module.functions.push(func);
         return func;
     }
+    /** Return type of the function whose body is being emitted (return statements convert to it). */
+    currentReturnType: LLVMIRType | undefined;
     pluginTypes = ['codegen', 'emit'] as any;
     private labelCounter = 0;
     private readonly importMappings: Map<string, string> = new Map();  // local name -> mangled name

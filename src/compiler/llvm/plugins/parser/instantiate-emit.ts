@@ -4,8 +4,11 @@ import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 import type { InstantiateExpression } from '../../../../parser/expressions/instantiate-expression.js';
 import type { TypeExpression } from '../../../../parser/types.js';
 import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
-import { isValue, type LLVMIRType, type LLVMIRValue, voidType } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { f64Type, i32Type, i8Type, isValue, type LLVMIRType, type LLVMIRValue, voidType } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { coerceNumeric } from '../../numeric-coerce.js';
+import { castArrayValue, emitCall, ensureArrayType } from './array-emit.js';
 import type { ASTNode } from '../../../../shared/extensions.js';
+import { getSemanticType } from '../type-inference/inferred-type.js';
 import type { ASTNoPhaseSupport, Located, LocatedASTNode, PipelineContext } from '../../../../index.js';
 import type { TypeInference, TypeInferenceContext } from '../../../semantic/plugins/type-inference.js';
 import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
@@ -133,14 +136,33 @@ export class InstantiateEmitPlugin implements ILLVMEmitPlugin<Located & Instanti
         // } as TypeExpression<LLVMIRType>;
         // context.setType(expression, classType.internalType!);
 
-        const instancePtr = context.nextSSA();
+        // Instances live on the heap (they can outlive the creating function, e.g. when stored in an array):
+        // size = ptrtoint(gep T* null, 1)
+        const sizePointer = context.nextSSA();
         context.currentBlock!.instructions.push({
-            kind: 'alloca',
-            result: instancePtr,
-            type: structType
+            kind: 'gep',
+            result: sizePointer,
+            type: structType,
+            ptr: { kind: 'const-null', type: structPtrType },
+            indices: [{ kind: 'const-int', value: 1, type: i32Type }],
         });
+        const sizeValue = context.nextSSA();
+        context.currentBlock!.instructions.push({
+            kind: 'cast',
+            op: 'ptrtoint',
+            result: sizeValue,
+            value: { kind: 'ssa', name: sizePointer, type: structPtrType },
+            toType: i32Type,
+        });
+        const rawInstance = emitCall(context, 'calloc', { kind: 'ptr', to: i8Type }, [
+            { kind: 'const-int', value: 1, type: i32Type },
+            { kind: 'ssa', name: sizeValue, type: i32Type },
+        ]);
+        const instanceValue = castArrayValue(context, rawInstance, structPtrType);
+        const instancePtr = (instanceValue as { name: string }).name;
 
-        const argValues: LLVMIRValue[] = [{ kind: 'ssa', name: instancePtr, type: structPtrType }];
+        const declaredConstructor = context.module.functions.find(func => func.name === `${className}.constructor`);
+        const argValues: LLVMIRValue[] = [instanceValue];
 
         for (const arg of callExpr.arguments)
         {
@@ -152,10 +174,41 @@ export class InstantiateEmitPlugin implements ILLVMEmitPlugin<Located & Instanti
             if (!argValue.output || !isValue(argValue.output))
                 return context.reportRecoverableError('Constructor arguments must produce a value');
 
-            argValues.push(argValue.output);
+            // convert to the constructor's declared parameter type (e.g. an `i32` literal to a `number`)
+            const declaredParameter = declaredConstructor?.parameters[argValues.length]?.type;
+            argValues.push(declaredParameter && declaredParameter.kind !== argValue.output.type.kind
+                ? coerceNumeric(argValue.output, declaredParameter, context) ?? argValue.output
+                : argValue.output);
         }
 
         const constructorName = `${className}.constructor`;
+        if (className === 'Map' || className === 'Set')
+        {
+            ensureArrayType(context);
+            // The collections runtime takes a hidden `kind` argument: 1 = string keys (compared by content).
+            const typeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext | undefined;
+            const semantic = typeContext ? getSemanticType(typeContext, expression as unknown as LocatedASTNode) : undefined;
+            let keyType: Type<LLVMIRType> | undefined = semantic?.kind === 'typeRef' ? semantic.typeArgs?.[0] : undefined;
+            while (keyType?.kind === 'typeRef' && keyType.base)
+                keyType = keyType.base;
+            const stringKeys = keyType?.kind === 'class' && keyType.name === 'String'
+                || keyType?.kind === 'primitive' && keyType.name === 'string'
+                || keyType?.kind === 'typeRef' && keyType.name === 'string';
+            argValues.push({ kind: 'const-float', value: stringKeys ? 1 : 0, type: f64Type });
+            const existing = context.module.functions.find(func => func.name === constructorName);
+            const parameters = [{ name: 'this', type: structPtrType as LLVMIRType }, { name: 'kind', type: f64Type as LLVMIRType }];
+            if (existing)
+                existing.parameters = parameters;
+            else
+                context.module.functions.unshift({ kind: 'function', name: constructorName, returnType: voidType, parameters, blocks: [], linkage: 'external' });
+            context.currentBlock!.instructions.push({
+                kind: 'call',
+                func: { kind: 'var', name: constructorName, type: { kind: 'function', returnType: voidType, parameters } },
+                args: argValues,
+                type: voidType,
+            });
+            return context.pass(instanceValue);
+        }
         // A class defined in another module: declare its constructor so this module links against it.
         if (!context.module.functions.some(func => func.name === constructorName))
         {

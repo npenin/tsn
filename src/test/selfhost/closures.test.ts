@@ -1,0 +1,62 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { runProgram } from './run-program.js';
+
+const program = (body: string, extra = ''): string => `import { puts } from 'std:libc';\n${extra}\nexport function main(): i32\n{\n${body}\n    return 0 as i32;\n}\n`;
+
+describe('closures (runtime)', () =>
+{
+    it('an arrow function captures variables of its function by value', () =>
+    {
+        const out = runProgram(program(`
+    const k = 3;
+    const add = (x: number): number => x + k;
+    puts(add(4).toString());`));
+        assert.equal(out, '7\n');
+    });
+
+    it('callbacks: a lambda passed to a function-typed parameter', () =>
+    {
+        const out = runProgram(program(`
+    const factor = 10;
+    puts(apply((x: number): number => x * factor, 4).toString());
+    puts(apply((x: number): number => x + 1, 4).toString());`, `
+function apply(f: (x: number) => number, v: number): number { return f(v); }`));
+        assert.equal(out, '40\n5\n');
+    });
+
+    it('a function can return a closure that outlives its frame', () =>
+    {
+        const out = runProgram(program(`
+    const plusTwo = adder(2);
+    const plusFive = adder(5);
+    puts(plusTwo(1).toString());
+    puts(plusFive(1).toString());`, `
+function adder(n: number): (x: number) => number { return (x: number): number => x + n; }`));
+        assert.equal(out, '3\n6\n');
+    });
+
+    it('block bodies, locals and several parameters', () =>
+    {
+        const out = runProgram(program(`
+    const scale = 2;
+    const f = (a: number, b: number): number =>
+    {
+        const sum = a + b;
+        return sum * scale;
+    };
+    puts(f(3, 4).toString());`));
+        assert.equal(out, '14\n');
+    });
+
+    it('a closure captures strings and objects', () =>
+    {
+        const out = runProgram(program(`
+    const greeting = "hi";
+    const o = new Box(5);
+    const show = (): number => { puts(greeting); return o.v; };
+    puts(show().toString());`, `
+class Box { v: number; constructor(v: number) { this.v = v; } }`));
+        assert.equal(out, 'hi\n5\n');
+    });
+});

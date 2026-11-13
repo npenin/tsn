@@ -105,16 +105,13 @@ export class LambdaTypePlugin<TNative> extends CachedParserPlugin<Located & { is
         const returnType = returnTypeResult.output;
         source.skipWhitespaceAndComments(context.tokens);
 
-        const statement: Located & FunctionSignature<TNative> = {
-            type: 'function-declaration',
-            name: 'anonymous<' + crypto.randomUUID() + '>',
-            parameters,
-            isAsync,
-            returnType: returnType,
-            exported: false,
-            generic: undefined,
+        // `(x: number) => number` in a type position is a function type
+        const statement = {
+            kind: 'function',
+            parameters: parameters.map(parameter => ({ name: parameter.name, type: parameter.declaredType, optional: !!parameter.optional, rest: !!parameter.rest })),
+            returnType,
             loc: { start, end: source.getPosition() }
-        };
+        } as unknown as Located & FunctionSignature<TNative>;
 
         return context.pass(statement);
     }

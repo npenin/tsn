@@ -61,8 +61,11 @@ export class TypeInferenceFunctionDeclarationWalkerPlugin
 
                 if (!statement.returnType)
                 {
-                    statement.returnType = voidType;
-                    // context.functionReturnTypes.set(statement.name, voidType);
+                    // no annotation (arrow / function expression): the type of what the body returns, `void` if nothing
+                    const returned = (functionStack.at(-1)?.returnTypes ?? []).filter((type): type is Type<any> => !!type && !(type.kind === 'primitive' && type.name === 'void'));
+                    const widened = returned.map(type => type.kind === 'literal' ? type.parent as Type<any> : type);
+                    const distinct = widened.filter((type, index) => widened.findIndex(other => JSON.stringify(other) === JSON.stringify(type)) === index);
+                    statement.returnType = distinct.length === 0 ? voidType : distinct.length === 1 ? distinct[0]! : { kind: 'union', members: distinct };
                 }
             }
             finally

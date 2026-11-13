@@ -1,3 +1,4 @@
+import { closurePointer } from '../statements/closure.js';
 import { classStructName } from '../../../semantic/plugins/type-inference/_inheritance.js';
 import { isTypeParamName } from '../../../semantic/plugins/type-inference/_inheritance.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
@@ -158,23 +159,9 @@ export function lowerSemanticType(
     if (resolvedType.kind === 'primitive' && resolvedType.name === 'string')
         return { kind: 'native', native: { kind: 'ptr', to: { kind: 'struct', name: 'class.ECMAScriptString', fields: new Map() } } };
 
-    // parameters / return of a function type are lowered with the same rules (unions, strings, classes)
+    // a function value (lambda, callback, function-typed parameter) is a closure object
     if (resolvedType.kind === 'function')
-    {
-        const lowerMember = (member: Type<LLVMIRType>): LLVMIRType =>
-        {
-            const lowered = lowerSemanticType(member, context);
-            return lowered?.kind === 'native' ? lowered.native : typeToLLVM(member);
-        };
-        return {
-            kind: 'native',
-            native: {
-                kind: 'function',
-                parameters: resolvedType.parameters.map(parameter => ({ name: parameter.name as string, type: lowerMember(parameter.type) })),
-                returnType: lowerMember(resolvedType.returnType),
-            },
-        };
-    }
+        return { kind: 'native', native: closurePointer };
 
     return { kind: 'native', native: typeToLLVM(resolvedType) };
 }

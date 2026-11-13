@@ -140,11 +140,18 @@ export class LambdaPlugin<TNative> extends CachedParserPlugin<Located & { isAsyn
             body = bodyResult.output as Located & BlockStatement;
 
             if (body.statementKind !== 'block')
+            {
+                // `x => x + 1`: an expression body is the returned value
+                const single = body as unknown as { statementKind: string; expression?: ExpressionLite; loc: any };
+                const bodyStatement = single.statementKind === 'expression' && single.expression
+                    ? { statementKind: 'return', value: single.expression, loc: single.loc }
+                    : body;
                 body = {
                     statementKind: 'block',
-                    statements: [body],
+                    statements: [bodyStatement],
                     loc: { start: body.loc.start, end: body.loc.end }
-                } as Located & BlockStatement;
+                } as unknown as Located & BlockStatement;
+            }
 
             const defaultParamInit = parameters.filter(p => p.initializer);
             for (const param of defaultParamInit)

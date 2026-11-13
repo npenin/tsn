@@ -88,4 +88,44 @@ function counter(): () => number
 }`));
         assert.equal(out, '3\n1\n');
     });
+
+    it('named functions are values', () =>
+    {
+        const out = runProgram(program(`
+    const f = twice;
+    puts(f(4).toString());
+    puts(apply(twice, 5).toString());`, `
+function twice(x: number): number { return x * 2; }
+function apply(f: (x: number) => number, v: number): number { return f(v); }`));
+        assert.equal(out, '8\n10\n');
+    });
+
+    it('function expressions', () =>
+    {
+        const out = runProgram(program(`
+    const f = function (x: number): number { return x + 1; };
+    puts(f(4).toString());`));
+        assert.equal(out, '5\n');
+    });
+
+    it('default and rest parameters', () =>
+    {
+        const out = runProgram(program(`
+    puts(g(1).toString());
+    puts(g(1, 2).toString());
+    puts(sum(1, 2, 3).toString());`, `
+function g(a: number, b: number = 5): number { return a + b; }
+function sum(...xs: number[]): number { let t = 0; for (const x of xs) t += x; return t; }`));
+        assert.equal(out, '6\n3\n6\n');
+    });
+
+    it('default parameters of methods', () =>
+    {
+        const out = runProgram(program(`
+    const c = new Calc();
+    puts(c.add(1).toString());
+    puts(c.add(1, 10).toString());`, `
+class Calc { add(a: number, b: number = 2): number { return a + b; } }`));
+        assert.equal(out, '3\n11\n');
+    });
 });

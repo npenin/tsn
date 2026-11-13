@@ -7,6 +7,7 @@ import type { PipelineContext } from '../../../../pipeline/types.js';
 import type { NativeType } from '../../../semantic/plugins/type-inference/_types.js';
 import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
 import { coerceNumeric } from '../../numeric-coerce.js';
+import { assignedNames, declareParameter } from './parameters.js';
 import { emitPlainClassSupport, ensureJSObjectRuntime, jsObjectStruct } from './plain-class.js';
 import { ensureArrayType } from '../parser/array-emit.js';
 import { emitVtableInit, semanticClass } from './vtable.js';
@@ -240,20 +241,14 @@ export class ClassDeclarationEmitPlugin
                 isParameter: true,
                 ssa: 'this',
             });
+            const assignedInConstructor = assignedNames(classDecl.constructor.body);
             for (const param of classDecl.constructor.parameters)
             {
                 const name = String(param.name);
                 const type = getParameterNativeType(context, classDecl.constructor, name);
                 if (!type)
                     return context.reportRecoverableError(`Unable to determine LLVM type for constructor parameter '${name}'`, param.loc);
-                context.registerVariable({
-                    ...param,
-                    name,
-                    type,
-                    isParameter: true,
-                    ssa: name,
-                    exported: false,
-                });
+                declareParameter(context, name, type.native, assignedInConstructor.has(name), { ...param });
             }
 
             const outerReturnType = context.currentReturnType;
@@ -324,20 +319,14 @@ export class ClassDeclarationEmitPlugin
                     ssa: 'this',
                 });
             }
+            const assignedInMethod = assignedNames(method.body);
             for (const param of method.parameters)
             {
                 const name = String(param.name);
                 const type = getParameterNativeType(context, method, name);
                 if (!type)
                     return context.reportRecoverableError(`Unable to determine LLVM type for method parameter '${name}'`, param.loc);
-                context.registerVariable({
-                    ...param,
-                    name,
-                    type,
-                    isParameter: true,
-                    ssa: name,
-                    exported: false,
-                });
+                declareParameter(context, name, type.native, assignedInMethod.has(name), { ...param });
             }
 
             const outerReturnType = context.currentReturnType;

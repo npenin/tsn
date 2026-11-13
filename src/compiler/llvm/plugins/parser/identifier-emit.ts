@@ -8,6 +8,8 @@ import { type LLVMVariable } from '../../codeGenerator.js';
 import { i1Type, i32Type, type LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { Located, LocatedASTNode, MaybeLocated, PhaseSupport, PipelineContext } from '../../../../index.js';
 import type { TypeInference, TypeInferenceContext } from '../../../semantic/plugins/type-inference.js';
+import { emitFunctionValue } from '../statements/closure.js';
+import { getActiveSemanticVariableType, getSemanticType, lowerSemanticType, resolveTypeReference } from '../type-inference/inferred-type.js';
 import type { NativeType, Type } from '../../../semantic/plugins/type-inference/_types.js';
 
 export class IdentifierEmitPlugin implements ILLVMEmitPlugin<Located & ParameterExpression<any>>,
@@ -91,6 +93,22 @@ export class IdentifierEmitPlugin implements ILLVMEmitPlugin<Located & Parameter
             }
 
             return context.pass({ kind: 'ssa', name: variable.ssa, type });
+        }
+        // a function name used as a value: a closure around the function
+        const typeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext | undefined;
+        const semantic = typeContext ? getSemanticType(typeContext, expression) ?? getActiveSemanticVariableType(typeContext, expression.name.toString()) : undefined;
+        const resolved = semantic && typeContext ? resolveTypeReference(typeContext, semantic) : undefined;
+        if (resolved?.kind === 'function' && typeContext)
+        {
+            const lowerPart = (type: Type<any>): LLVMIRType | undefined =>
+            {
+                const lowered = lowerSemanticType(type, typeContext);
+                return lowered?.kind === 'native' ? lowered.native : undefined;
+            };
+            const returnType = lowerPart(resolved.returnType);
+            const parameters = resolved.parameters.map(parameter => ({ name: String(parameter.name), type: lowerPart(parameter.type) }));
+            if (returnType && parameters.every(parameter => parameter.type))
+                return context.pass(emitFunctionValue(context, expression.name.toString(), returnType, parameters as { name: string; type: LLVMIRType }[]));
         }
         return context.pass({ kind: 'var', name: expression.name.toString(), type: i32Type });
     }

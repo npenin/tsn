@@ -53,3 +53,17 @@ export function convertResult(context: LLVMCodeGenContext, value: LLVMIRValue, e
         return value;
     return fromSlot(context, value, expected) ?? value;
 }
+
+/** the value standing for `undefined` for a parameter of this type (what the callee's default-parameter test looks for) */
+export function undefinedFor(type: LLVMIRType): LLVMIRValue
+{
+    return type.kind === 'double' || type.kind === 'float' ? { kind: 'const-float', value: NaN, type }
+        : type.kind === 'ptr' || type.kind === 'cstring' ? { kind: 'const-null', type }
+            : { kind: 'const-int', value: -1, type };
+}
+
+/** pads `args` with `undefined` up to the number of parameters */
+export function padArguments(args: LLVMIRValue[], parameters: { type: LLVMIRType }[]): LLVMIRValue[]
+{
+    return [...args, ...parameters.slice(args.length).map(parameter => undefinedFor(parameter.type))];
+}

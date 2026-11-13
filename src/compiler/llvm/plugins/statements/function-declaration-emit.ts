@@ -7,6 +7,7 @@ import type { BlockStatement, FunctionDeclaration, Statement } from '../../../..
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import type { NativeType, Type } from '../../../semantic/plugins/type-inference/_types.js';
 import { ParameterExpression } from '../../../../parser/expressions/parameter-expression.js';
+import { assignedNames, declareParameter } from './parameters.js';
 import { bytePointer, capturedByLambdas, captureSlot, collectNames, emitClosure, loadCapture } from './closure.js';
 import { lowerSemanticType } from '../type-inference/inferred-type.js';
 
@@ -78,17 +79,11 @@ export class FunctionDeclarationEmitPlugin
         func.blocks.push(context.currentBlock!);
 
 
+        const assigned = assignedNames(statement.body);
         for (let i = 0; i < statement.parameters.length; i++)
         {
             const param = statement.parameters[i]!;
-            context.registerVariable({
-                ...param,
-                name: param.name as string,
-                type: { kind: 'native', native: parameterTypes[i]! } as NativeType<LLVMIRType>,
-                isParameter: true,
-                ssa: String(param.name),
-                exported: statement.exported,
-            });
+            declareParameter(context, param.name as string, parameterTypes[i]!, assigned.has(param.name as string), { ...param, exported: statement.exported });
         }
 
         const outerReturnType = context.currentReturnType;
@@ -192,12 +187,9 @@ export class FunctionDeclarationEmitPlugin
         try
         {
             func.blocks.push(context.currentBlock!);
+            const assigned = assignedNames(statement.body);
             statement.parameters.forEach((param, i) =>
-                context.registerVariable({
-                    ...param, name: String(param.name),
-                    type: { kind: 'native', native: parameterTypes[i]! } as NativeType<LLVMIRType>,
-                    isParameter: true, ssa: String(param.name), exported: false,
-                }));
+                declareParameter(context, String(param.name), parameterTypes[i]!, assigned.has(String(param.name)), { ...param }));
             captures.forEach((capture, i) =>
             {
                 if (capture.cell)

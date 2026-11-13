@@ -6,7 +6,7 @@ import { ParameterExpression } from '../../../../parser/expressions/parameter-ex
 import { callClosure, closureStruct } from '../statements/closure.js';
 import { ensureFunctionDeclared } from '../statements/vtable.js';
 import { asPointer, callPointer, jsObjectPointer, lookupMethod, plainClassOf } from '../statements/plain-class.js';
-import { concreteForSlot, convertArgument, convertResult, isSlotType } from '../erasure.js';
+import { padArguments, concreteForSlot, convertArgument, convertResult, isSlotType } from '../erasure.js';
 import { emitVirtualCall, semanticClass } from '../statements/vtable.js';
 import { definingRegisteredClass, lookupRegisteredClass } from '../../../semantic/plugins/type-inference/_inheritance.js';
 import { CallExpression } from '../../../../parser/expressions/call-expression.js';
@@ -364,6 +364,19 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             argValues.push(actualValue);
         }
 
+        // missing trailing arguments are `undefined` (default parameters test for it in the callee)
+        if (!restParameter)
+        {
+            const missing = funcType.parameters.slice(argValues.length);
+            for (const parameter of missing)
+            {
+                const t = parameter.type;
+                argValues.push(t.kind === 'double' || t.kind === 'float' ? { kind: 'const-float', value: NaN, type: t }
+                    : t.kind === 'ptr' || t.kind === 'cstring' ? { kind: 'const-null', type: t }
+                        : { kind: 'const-int', value: -1, type: t });
+            }
+        }
+
         if (restParameter)
         {
             const arrayType = restParameter.type.kind === 'typeRef'
@@ -451,7 +464,7 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         }
 
         const callee = lookupMethod(context, receiver, methodName, signature.returnType, [{ name: 'this', type: jsObjectPointer }, ...signature.parameters]);
-        const result = callPointer(context, callee, signature.returnType, [asPointer(context, receiver, jsObjectPointer), ...args]);
+        const result = callPointer(context, callee, signature.returnType, [asPointer(context, receiver, jsObjectPointer), ...padArguments(args, signature.parameters)]);
         if (!result)
             return context.pass({ kind: 'const-int', value: 0, type: i32Type });
         return context.pass(convertResult(context, result, (context.getType(expression) ?? signature.returnType) as LLVMIRType));
@@ -517,7 +530,7 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
                 value = this.coerceIntegerArgument(value, parameterType, context) ?? value;
             args.push(value);
         }
-        const result = callClosure(context, closure.output, returnType, parameters as { name: string; type: LLVMIRType }[], args);
+        const result = callClosure(context, closure.output, returnType, parameters as { name: string; type: LLVMIRType }[], padArguments(args, parameters as { type: LLVMIRType }[]));
         if (!result)
             return context.pass({ kind: 'const-int', value: 0, type: i32Type });
         return context.pass(convertResult(context, result, (context.getType(expression) ?? returnType) as LLVMIRType));

@@ -14,7 +14,7 @@ import type { Located } from '../../../shared/extensions.js';
 import type { TypeExpression } from '../../../parser/types.js';
 import { undefinedType, unknownType, type Type } from '../../semantic/plugins/type-inference/_types.js';
 import type { ParserWalkerPlugin } from '../../../shared/parser-plugin.js';
-import { FunctionDeclarationPlugin, type FunctionSignatureParseResult } from './function-declaration.js';
+import { FunctionDeclarationPlugin, prependDefaultParameterInit, type FunctionSignatureParseResult } from './function-declaration.js';
 import { BraceBlockStatementPlugin } from './block-statement.js';
 import { augmentResults } from '../../../pipeline/index.js';
 import type { ConstantExpression } from '../../../parser/expressions/index.js';
@@ -214,6 +214,7 @@ export class ClassMethodPlugin<TNative = string> implements ParserWalkerPlugin<L
                 return asFailure<ClassMethod<TNative>>(bodyResult);
 
             body = bodyResult.output as Located & BlockStatement;
+            prependDefaultParameterInit(signature.output!.parameters, body, start);
         }
         const statement: ClassMethod<TNative> | FunctionSignature<TNative> = {
             type: 'function-declaration',

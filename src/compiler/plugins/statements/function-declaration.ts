@@ -108,30 +108,7 @@ export class FunctionDeclarationPlugin<TNative> implements ParserWalkerPlugin<Lo
                 loc: { start: body.loc.start, end: body.loc.end }
             } as Located & BlockStatement;
 
-        const defaultParamInit = parameters.filter(p => p.initializer);
-        for (const param of defaultParamInit)
-        {
-            body.statements.unshift({
-                statementKind: 'if',
-                condition: {
-                    type: 'binary', operator: '===',
-                    // `undefined === param`: the declared `===` overload has `undefined` on the left
-                    left: Object.assign(new ParameterExpression(BuiltInTypes.undefined.name), { loc: param.loc }),
-                    right: Object.assign(new ParameterExpression(param.name as string), { loc: param.loc }),
-                    loc: (param.initializer)?.loc,
-                } as Located & BinaryExpression<ExpressionLite>,
-                thenBranch: {
-                    statementKind: 'expression', expression: {
-                        type: ExpressionType.AssignmentExpression,
-                        left: Object.assign(new ParameterExpression(param.name as string), { loc: param.loc }),
-                        right: param.initializer,
-                        loc: { start: (param.initializer)?.loc?.start ?? param.loc?.start ?? start, end: (param.initializer)?.loc?.end ?? param.loc?.end ?? source.getPosition() }
-                    } as Located & AssignmentExpression<Located & ExpressionLite>,
-                    loc: (param.initializer)?.loc
-                } as Located & ExpressionStatement,
-                loc: (param.initializer)?.loc
-            } as Located & IfStatement)
-        }
+        prependDefaultParameterInit(parameters, body, start);
 
         const statement: Located & FunctionDeclaration<TNative> = {
             type: 'function-declaration',
@@ -320,5 +297,35 @@ export class FunctionDeclarationPlugin<TNative> implements ParserWalkerPlugin<Lo
         if (statement.body)
             return composer.walk(statement.body, context, composer);
         return context;
+    }
+}
+
+
+/** `function f(a, b = 5)`: the body starts with `if (undefined === b) b = 5;` for each default value */
+export function prependDefaultParameterInit(parameters: ParameterDeclaration<any>[], body: Located & BlockStatement, start: any): void
+{
+    const defaultParamInit = parameters.filter(p => p.initializer);
+    for (const param of defaultParamInit)
+    {
+        body.statements.unshift({
+            statementKind: 'if',
+            condition: {
+                type: 'binary', operator: '===',
+                // `undefined === param`: the declared `===` overload has `undefined` on the left
+                left: Object.assign(new ParameterExpression(BuiltInTypes.undefined.name), { loc: param.loc }),
+                right: Object.assign(new ParameterExpression(param.name as string), { loc: param.loc }),
+                loc: (param.initializer)?.loc,
+            } as Located & BinaryExpression<ExpressionLite>,
+            thenBranch: {
+                statementKind: 'expression', expression: {
+                    type: ExpressionType.AssignmentExpression,
+                    left: Object.assign(new ParameterExpression(param.name as string), { loc: param.loc }),
+                    right: param.initializer,
+                    loc: { start: (param.initializer)?.loc?.start ?? param.loc?.start ?? start, end: (param.initializer)?.loc?.end ?? param.loc?.end ?? start }
+                } as Located & AssignmentExpression<Located & ExpressionLite>,
+                loc: (param.initializer)?.loc
+            } as Located & ExpressionStatement,
+            loc: (param.initializer)?.loc
+        } as Located & IfStatement)
     }
 }

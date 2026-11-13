@@ -145,3 +145,40 @@ export function capturedByLambdas(node: unknown, seen = new Set<object>()): Set<
     visit(node);
     return result;
 }
+
+/**
+ * A named function used as a value (`const f = twice`, `apply(twice, 3)`): a closure around a thunk
+ * `name.__thunk(env, params...)` that forwards to the function.
+ */
+export function emitFunctionValue(context: LLVMCodeGenContext, name: string, returnType: LLVMIRType, parameters: { name: string; type: LLVMIRType }[]): LLVMIRValue
+{
+    const thunkName = `${name}.__thunk`;
+    const thunkParameters = parameters.map((parameter, i) => ({ name: `a${i}`, type: parameter.type }));
+    if (!context.module.functions.some(func => func.name === thunkName))
+    {
+        const entry = { kind: 'block' as const, label: `${thunkName}_entry`, instructions: [] as import('../../../../llvm-adapter/llvm-ir-ast.js').LLVMIRInstruction[] };
+        context.module.functions.push({
+            kind: 'function', name: thunkName, returnType,
+            parameters: [{ name: '__env', type: bytePointer }, ...thunkParameters],
+            blocks: [entry],
+        });
+        const outer = context.currentBlock;
+        context.currentBlock = entry;
+        try
+        {
+            const args = thunkParameters.map(parameter => ({ kind: 'ssa' as const, name: parameter.name, type: parameter.type }));
+            const result = returnType.kind === 'void' ? undefined : context.nextSSA();
+            entry.instructions.push({
+                kind: 'call', ...(result ? { result } : {}),
+                func: { kind: 'var', name, type: { kind: 'function', returnType, parameters } },
+                args, type: returnType,
+            });
+            entry.instructions.push(result ? { kind: 'ret', value: { kind: 'ssa', name: result, type: returnType } } : { kind: 'ret' });
+        }
+        finally
+        {
+            context.currentBlock = outer;
+        }
+    }
+    return emitClosure(context, { name: thunkName, returnType, parameters: [{ name: '__env', type: bytePointer }, ...thunkParameters] }, []);
+}

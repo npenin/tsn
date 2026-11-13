@@ -98,6 +98,19 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
         const leftValue = pointerComparison && leftIsUndefined
             ? { kind: 'const-null' as const, type: operandType }
             : leftResult.output;
+        // `undefined` for a number is NaN (what a caller passes for a missing numeric argument)
+        if ((leftIsUndefined || rightIsUndefined) && (operandType.kind === 'double' || operandType.kind === 'float')
+            && ['===', '==', '!==', '!='].includes(expression.operator))
+        {
+            const other = leftIsUndefined ? rightResult.output : leftResult.output;
+            const tested = this.coerceValue(other, operandType, context) ?? other;
+            const unordered = context.nextSSA();
+            context.currentBlock!.instructions.push({
+                kind: 'fcmp', result: unordered, type: operandType,
+                cond: expression.operator.startsWith('!') ? 'ord' : 'uno', left: tested, right: tested,
+            });
+            return context.pass({ kind: 'ssa', name: unordered, type: i1Type });
+        }
         const rightValue = pointerComparison && rightIsUndefined
             ? { kind: 'const-null' as const, type: operandType }
             : this.coerceValue(rightResult.output, operandType, context);

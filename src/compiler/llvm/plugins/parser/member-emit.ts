@@ -24,8 +24,7 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
     can_walk(expression: LocatedASTNode): expression is Located & (MemberExpression<any, any, any>)
     {
         return 'type' in expression
-            && expression.type === 'member'
-            && (expression as Located & MemberExpression<any, any, any>).optional === false;
+            && expression.type === 'member';
     }
 
     walk(expression: Located & (MemberExpression<any, any, any>), context: PipelineContext<any>, walker: ASTNoPhaseSupport): CompilerResult<LocatedASTNode>

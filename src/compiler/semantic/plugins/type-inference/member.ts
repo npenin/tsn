@@ -45,6 +45,14 @@ export class TypeInferenceMemberExpressionWalkerPlugin
             switch (expression.member.type)
             {
                 case ExpressionType.ConstantExpression: {
+                    // `s[0]` on a string
+                    if (typeof (expression.member as ConstantExpression<unknown>).value === 'number'
+                        && ((sourceType.kind === 'primitive' && sourceType.name === 'string') || (sourceType.kind === 'class' && sourceType.name === 'String')
+                            || (sourceType.kind === 'literal' && sourceType.parent.kind === 'primitive' && sourceType.parent.name === 'string')))
+                    {
+                        context.setType(expression, stringType);
+                        break;
+                    }
                     const sourceName = 'name' in expression.source && typeof expression.source.name === 'string'
                         ? expression.source.name
                         : undefined;
@@ -67,6 +75,13 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                 }
                     break;
                 default:
+                    // `s[i]` on a string is the one-character string
+                    if ((sourceType.kind === 'primitive' && sourceType.name === 'string') || (sourceType.kind === 'class' && sourceType.name === 'String')
+                        || (sourceType.kind === 'literal' && sourceType.parent.kind === 'primitive' && sourceType.parent.name === 'string'))
+                    {
+                        context.setType(expression, stringType);
+                        break;
+                    }
                     if (sourceType.kind == 'typeRef')
                         sourceType = context.resolveGeneric!(sourceType.base!, ...(sourceType.typeArgs ?? []));
 

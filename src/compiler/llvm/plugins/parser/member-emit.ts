@@ -13,7 +13,7 @@ import type { ExpressionLite } from '../../../../parser/expressions/index.js';
 import { classOf, callAccessor, emitSingletonAccessor, plainClassOf, readProperty } from '../statements/plain-class.js';
 import { undefinedFor, convertResult, isTypeParameter } from '../erasure.js';
 import { erasedSlotType } from '../type-inference/inferred-type.js';
-import { emitMethodCallOn } from '../statements/vtable.js';
+import { ensureFunctionDeclared, emitMethodCallOn } from '../statements/vtable.js';
 import { lookupRegisteredClass } from '../../../semantic/plugins/type-inference/_inheritance.js';
 import { emitTruthiness } from '../../truthiness.js';
 import { coerceNumeric } from '../../numeric-coerce.js';
@@ -140,6 +140,22 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
         }
 
         const sourceType = context.getType(expression.source);
+        // `s[i]` on a string: `s.charAt(i)`
+        if (isIndexAccess && sourceType?.kind === 'ptr' && sourceType.to.kind === 'struct' && sourceType.to.name === 'class.ECMAScriptString' && isValue(sourceResult.output))
+        {
+            const charAt = ensureFunctionDeclared(context, 'ECMAScriptString.charAt');
+            const indexResult = walker.emit(expression.member as ASTNode as LocatedASTNode, context, walker);
+            if (!charAt || !indexResult?.success || !indexResult.output || !isValue(indexResult.output))
+                return indexResult ?? context.reportRecoverableError('Unable to index a string', expression.loc);
+            const index = coerceNumeric(indexResult.output, charAt.parameters[1]!.type, context) ?? indexResult.output;
+            const result = context.nextSSA();
+            context.currentBlock!.instructions.push({
+                kind: 'call', result,
+                func: { kind: 'var', name: 'ECMAScriptString.charAt', type: { kind: 'function', returnType: charAt.returnType, parameters: charAt.parameters } },
+                args: [sourceResult.output, index], type: charAt.returnType,
+            });
+            return context.pass({ kind: 'ssa', name: result, type: charAt.returnType });
+        }
         if (isIndexAccess)
         {
             if (!sourceType || sourceType.kind !== 'ptr' || !isValue(sourceResult.output))

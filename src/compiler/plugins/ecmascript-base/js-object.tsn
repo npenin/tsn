@@ -1,0 +1,110 @@
+///<reference path="../../../llvm.d.ts" />
+
+// uint8array first: modules are emitted in import order and string.ts needs its struct layout.
+'use native';
+
+import { Uint8Array } from './uint8array.js';
+import { ECMAScriptString } from './string.js';
+
+// Runtime behind instances of plain (non-native) classes: ECMAScript objects.
+//
+// An object has an own property table (parallel `keys` / `slots` arrays, linear lookup, nothing is ever
+// freed) and a `proto` link. Reads walk the prototype chain, writes always go to the object itself.
+// Values are stored as pointer-sized slots; the compiler converts to and from the static type at each
+// access (the same slot representation the collections and generics use).
+//
+// A class `Foo` owns two lazily created objects: `Foo.prototype` (methods, accessors; `proto` = the base
+// class prototype) and the constructor object (static members). Instances have `Foo.prototype` as `proto`.
+
+export class JSObject
+{
+    proto: JSObject;
+    keys: ptr[];
+    slots: ptr[];
+    count: number;
+
+    constructor(proto: JSObject)
+    {
+        this.proto = proto;
+        this.keys = [];
+        this.slots = [];
+        this.count = 0;
+    }
+
+    static create(proto: JSObject): JSObject
+    {
+        return new JSObject(proto);
+    }
+
+    private findOwn(key: ECMAScriptString): number
+    {
+        for (let i = 0; i < this.count; i++)
+        {
+            const candidate = this.keys[i] as ECMAScriptString;
+            if (candidate === key)
+                return i;
+            if (ECMAScriptString.equals(candidate, key))
+                return i;
+        }
+        return 0 - 1;
+    }
+
+    /** the object of the prototype chain (starting at this one) that owns `key`, or null */
+    owner(key: ECMAScriptString): JSObject
+    {
+        let current = this;
+        while (current)
+        {
+            if (current.findOwn(key) >= 0)
+                return current;
+            current = current.proto;
+        }
+        return undefined;
+    }
+
+    has(key: ECMAScriptString): boolean
+    {
+        return this.owner(key) ? true : false;
+    }
+
+    hasOwn(key: ECMAScriptString): boolean
+    {
+        return this.findOwn(key) >= 0;
+    }
+
+    /** reads through the prototype chain; a missing property reads as the null slot */
+    get(key: ECMAScriptString): ptr
+    {
+        const holder = this.owner(key);
+        if (!holder)
+            return undefined;
+        return holder.slots[holder.findOwn(key)];
+    }
+
+    /** always defines / overwrites an own property */
+    set(key: ECMAScriptString, value: ptr): void
+    {
+        const index = this.findOwn(key);
+        if (index < 0)
+        {
+            this.keys.push(key);
+            this.slots.push(value);
+            this.count = this.count + 1;
+        }
+        else
+            this.slots[index] = value;
+    }
+
+    /** `value instanceof C` where `prototype` is `C.prototype` */
+    inherits(prototype: JSObject): boolean
+    {
+        let current = this.proto;
+        while (current)
+        {
+            if (current === prototype)
+                return true;
+            current = current.proto;
+        }
+        return false;
+    }
+}

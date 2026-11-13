@@ -4,6 +4,7 @@
  * Emits LLVM select instruction
  */
 
+import { emitTruthiness } from '../../truthiness.js';
 import { type CompilerResult, LLVMEmitPlugin } from '../../emit-plugin.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 import { TernaryExpression } from '../../../../parser/expressions/ternary-expression.js';
@@ -55,8 +56,11 @@ export class TernaryEmitPlugin extends LLVMEmitPlugin<Located & TernaryExpressio
             conditionValue = { kind: 'ssa', name: present, type: i1Type };
         } else
         {
-            if (condition.output.type.kind !== i1Type.kind)
+            // any value is a condition (JS truthiness)
+            const truthy = emitTruthiness(condition.output, context);
+            if (!truthy)
                 return context.reportRecoverableError('Ternary condition must have boolean type', expression.first.loc);
+            conditionValue = truthy;
 
             const emittedTrueValue = walker.emit(expression.second, context, walker);
             if (!emittedTrueValue.success)

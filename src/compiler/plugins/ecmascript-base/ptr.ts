@@ -26,3 +26,27 @@ export const operators = ['===', '==', '!==', '!='].map(operator => ({
     associativity: 'left',
     parsingModes: ['expressions'],
 })) as Operator<LLVMIRType, ExpressionLite>[];
+
+/**
+ * Object identity (`a === b` on two values of the same class type). Declared generic so that the exact
+ * overloads (number, string, ...) keep winning over it.
+ */
+export const identityOperators = ['===', '==', '!==', '!='].map(operator => ({
+    kind: 'function',
+    operator,
+    parameters: [
+        { name: 'left', rest: false, optional: false, type: { kind: 'typeRef', name: 'T' } },
+        { name: 'right', rest: false, optional: false, type: { kind: 'typeRef', name: 'T' } },
+    ],
+    typeParams: [{ kind: 'typeParam', name: 'T' }],
+    returnType: i1,
+    tokenType: 'operator',
+    type: 'infix',
+    associative: false,
+    commutative: false, // already symmetric
+    distributive: false,
+    transitive: false,
+    precedence: 45,
+    associativity: 'left',
+    parsingModes: ['expressions'],
+})) as unknown as Operator<LLVMIRType, ExpressionLite>[];

@@ -1,3 +1,4 @@
+import { ensureArrayType } from '../parser/array-emit.js';
 import type { LLVMIRModule } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import { LLVMEmitPlugin, type CompilerResult } from '../../emit-plugin.js';
 
@@ -62,6 +63,17 @@ export class ImportDeclarationEmitPlugin
             if (!context.module.globals.some(global => global.name === structName))
                 context.module.globals.push(struct);
             context.registerClassFields(name, [...struct.type.fields].map(([fieldName, type]) => ({ name: fieldName, type })));
+            // a struct is only usable with the structs its fields point to (`ptr[]` fields need the array struct)
+            for (const fieldType of struct.type.fields.values())
+            {
+                const target = fieldType.kind === 'ptr' ? fieldType.to : undefined;
+                if (target?.kind !== 'struct' || target.name === structName)
+                    continue;
+                if (target.name === 'class.Array')
+                    ensureArrayType(context);
+                else if (!context.module.globals.some(global => global.name === target.name))
+                    this.importClassLayout(target.name.replace(/^class\./, ''), context);
+            }
             return;
         }
     }

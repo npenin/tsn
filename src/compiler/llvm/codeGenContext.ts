@@ -100,6 +100,8 @@ export class LLVMCodeGenContext extends CodeGenContextImpl<LLVMIRBasicBlock, LLV
     }
     /** names of the variables of the function being emitted that closures capture (they get heap storage) */
     heapVariables: Set<string> | undefined;
+    /** the `try` blocks being emitted (innermost last): `hasHandler` ones must pop their handler on `return` */
+    tryStack: { hasHandler: boolean }[] = [];
     /** Return type of the function whose body is being emitted (return statements convert to it). */
     currentReturnType: LLVMIRType | undefined;
     pluginTypes = ['codegen', 'emit'] as any;

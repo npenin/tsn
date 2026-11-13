@@ -1,4 +1,5 @@
 
+import { LLVMTypeInferenceTryStatementPlugin } from './type-inference/try.js';
 import { LLVMTypeInferenceVariableDeclarationWalkerPlugin } from './type-inference/variable-declaration.js';
 import { TypeInferenceFunctionDeclarationWalkerPlugin } from './type-inference/function-declaration.js';
 import { TypeInferenceBlockStatementWalkerPlugin } from './type-inference/block.js';
@@ -84,6 +85,7 @@ export class TypeInferenceAnalyzer
         this.pluginOverrideRegistry.registerPlugin(new TypeInferenceNewExpressionWalkerPlugin());
         this.pluginOverrideRegistry.registerPlugin(new TypeInferenceInstantiateExpressionWalkerPlugin());
         this.pluginOverrideRegistry.registerPlugin(new TypeInferenceForStatementWalkerPlugin());
+        this.pluginOverrideRegistry.registerPlugin(new LLVMTypeInferenceTryStatementPlugin());
         this.pluginOverrideRegistry.registerPlugin(new TypeInferenceImportStatementPlugin());
     }
 

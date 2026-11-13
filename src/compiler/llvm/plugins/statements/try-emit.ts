@@ -1,0 +1,154 @@
+import { LLVMEmitPlugin, type CompilerResult } from '../../emit-plugin.js';
+import type { LLVMCodeGenContext } from '../../codeGenContext.js';
+import type { BlockStatement, TryStatement } from '../../../../parser/statements/index.js';
+import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
+import { i1Type, i32Type, voidType, type LLVMIRBasicBlock, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { emitCall } from '../parser/array-emit.js';
+import { fromSlot } from '../parser/collection-emit.js';
+import { ensureFunctionDeclared } from './vtable.js';
+import { bytePointer } from './closure.js';
+import type { NativeType } from '../../../semantic/plugins/type-inference/_types.js';
+
+/** `ExceptionRuntime.<name>(args)` (the runtime lives in ecmascript-base/exceptions.tsn) */
+export function callExceptionRuntime(context: LLVMCodeGenContext, name: 'push' | 'pop' | 'raise' | 'current', args: LLVMIRValue[]): LLVMIRValue | undefined
+{
+    const fn = ensureFunctionDeclared(context, `ExceptionRuntime.${name}`);
+    const type = fn?.returnType ?? (name === 'current' ? bytePointer : voidType);
+    const result = type.kind === 'void' ? undefined : context.nextSSA();
+    context.currentBlock!.instructions.push({
+        kind: 'call', ...(result ? { result } : {}),
+        func: { kind: 'var', name: `ExceptionRuntime.${name}`, type: { kind: 'function', returnType: type, parameters: fn?.parameters ?? args.map((arg, i) => ({ name: `arg${i}`, type: arg.type })) } },
+        args, type,
+    });
+    return result ? { kind: 'ssa', name: result, type } : undefined;
+}
+
+/** `throw value`: store it as the current exception and jump to the innermost handler */
+export function emitThrow(context: LLVMCodeGenContext, value: LLVMIRValue): void
+{
+    const slot = value.type.kind === 'ptr' && value.type.to.kind === 'i8' ? value : (() =>
+    {
+        const result = context.nextSSA();
+        context.currentBlock!.instructions.push({ kind: 'cast', op: 'bitcast', result, value, toType: bytePointer });
+        return { kind: 'ssa' as const, name: result, type: bytePointer };
+    })();
+    callExceptionRuntime(context, 'raise', [slot]);
+}
+
+export class TryStatementEmitPlugin extends LLVMEmitPlugin<Located & TryStatement>
+{
+    can_emit(node: LocatedASTNode): node is Located & TryStatement
+    {
+        return 'statementKind' in node && node.statementKind === 'try';
+    }
+
+    emit(statement: Located & TryStatement, context: LLVMCodeGenContext, walker: LLVMEmitPlugin): CompilerResult
+    {
+        const parent = context.currentBlock!;
+        const push = (...instructions: LLVMIRBasicBlock['instructions']): void => { parent.instructions.push(...instructions); };
+        const ssa = (type: LLVMIRType): { name: string; value: LLVMIRValue } => { const name = context.nextSSA(); return { name, value: { kind: 'ssa', name, type } }; };
+        const emitBlock = (node: BlockStatement | undefined, hasHandler: boolean): CompilerResult =>
+        {
+            if (!node)
+                return context;
+            context.tryStack.push({ hasHandler });
+            const result = walker.emit(node as Located & BlockStatement, context, walker);
+            context.tryStack.pop();
+            const scopeBlock = context.getScopeBlock(node as unknown as LocatedASTNode);
+            if (scopeBlock && scopeBlock !== parent)
+                parent.instructions.push(...scopeBlock.instructions);
+            return result;
+        };
+        const terminated = (): boolean => ['ret', 'br', 'unreachable'].includes(parent.instructions.at(-1)?.kind ?? '');
+
+        const hasCatch = !!statement.catchBody;
+        const tryLabel = context.nextLabel('try_body'), catchLabel = context.nextLabel('try_catch'), afterLabel = context.nextLabel('try_after');
+
+        // handler registration + setjmp (inline: the jump must land in this very frame)
+        let pending: LLVMIRValue | undefined;
+        if (!hasCatch)
+        {
+            const slot = ssa({ kind: 'ptr', to: i1Type });
+            push({ kind: 'alloca', result: slot.name, type: i1Type }, { kind: 'store', value: { kind: 'const-bool', value: false, type: i1Type }, ptr: slot.value });
+            pending = slot.value;
+        }
+        const buffer = emitCall(context, 'calloc', bytePointer, [{ kind: 'const-int', value: 1, type: i32Type }, { kind: 'const-int', value: 512, type: i32Type }]);
+        callExceptionRuntime(context, 'push', [buffer]);
+        if (!context.module.functions.some(func => func.name === 'setjmp'))
+            context.module.functions.unshift({ kind: 'function', name: 'setjmp', returnType: i32Type, parameters: [{ name: 'env', type: bytePointer }], blocks: [], linkage: 'external', attributes: ['returns_twice'] });
+        const jumped = ssa(i32Type);
+        push({ kind: 'call', result: jumped.name, func: { kind: 'var', name: 'setjmp', type: { kind: 'function', returnType: i32Type, parameters: [{ name: 'env', type: bytePointer }] } }, args: [buffer], type: i32Type });
+        const direct = ssa(i1Type);
+        push({ kind: 'icmp', result: direct.name, type: i32Type, cond: 'eq', left: jumped.value, right: { kind: 'const-int', value: 0, type: i32Type } });
+        push({ kind: 'condbr', condition: direct.value, thenLabel: tryLabel, elseLabel: catchLabel }, { kind: 'label', text: tryLabel });
+
+        // the protected code
+        let result = emitBlock(statement.body, true);
+        if (!result.success)
+            return result;
+        if (!terminated())
+        {
+            callExceptionRuntime(context, 'pop', []);
+            push({ kind: 'br', label: afterLabel });
+        }
+
+        // the exception path (the raiser already removed the handler)
+        push({ kind: 'label', text: catchLabel });
+        if (hasCatch)
+        {
+            context.enterScope(statement);
+            const scopeBlock = context.currentBlock!;
+            try
+            {
+                if (statement.catchVariable)
+                {
+                    const thrown = callExceptionRuntime(context, 'current', [])!;
+                    const variableType = (context.lookupVariable(statement.catchVariable)?.type as NativeType<LLVMIRType> | undefined)?.native ?? bytePointer;
+                    const value = variableType.kind === 'ptr' && variableType.to.kind === 'i8' ? thrown : fromSlot(context, thrown, variableType) ?? thrown;
+                    context.registerVariable({
+                        name: statement.catchVariable, type: { kind: 'native', native: variableType } as NativeType<LLVMIRType>,
+                        mutable: true, isParameter: true, ssa: (value as { name: string }).name, exported: false,
+                    } as never);
+                }
+                context.tryStack.push({ hasHandler: false });
+                result = walker.emit(statement.catchBody as Located & BlockStatement, context, walker);
+                context.tryStack.pop();
+                const bodyBlock = context.getScopeBlock(statement.catchBody as unknown as LocatedASTNode);
+                if (bodyBlock && bodyBlock !== scopeBlock)
+                    scopeBlock.instructions.push(...bodyBlock.instructions);
+            }
+            finally
+            {
+                context.exitScope(statement);
+            }
+            parent.instructions.push(...scopeBlock.instructions);
+            if (!result.success)
+                return result;
+            if (!terminated())
+                push({ kind: 'br', label: afterLabel });
+        }
+        else
+        {
+            push({ kind: 'store', value: { kind: 'const-bool', value: true, type: i1Type }, ptr: pending! }, { kind: 'br', label: afterLabel });
+        }
+
+        push({ kind: 'label', text: afterLabel });
+        if (statement.finallyBody)
+        {
+            result = emitBlock(statement.finallyBody, false);
+            if (!result.success)
+                return result;
+        }
+        if (pending)
+        {
+            // try / finally without catch: the exception goes on after the cleanup
+            const wasThrown = ssa(i1Type);
+            const rethrow = context.nextLabel('try_rethrow'), done = context.nextLabel('try_done');
+            push({ kind: 'load', result: wasThrown.name, type: i1Type, ptr: pending }, { kind: 'condbr', condition: wasThrown.value, thenLabel: rethrow, elseLabel: done }, { kind: 'label', text: rethrow });
+            const thrown = callExceptionRuntime(context, 'current', [])!;
+            callExceptionRuntime(context, 'raise', [thrown]);
+            push({ kind: 'br', label: done }, { kind: 'label', text: done });
+        }
+        return context;
+    }
+}

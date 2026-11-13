@@ -5,6 +5,7 @@ import type { Parser } from '../../../../parser/parser.js';
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 import type { ReturnStatement, Statement } from '../../../../parser/statements/index.js';
 import { coerceNumeric } from '../../numeric-coerce.js';
+import { callExceptionRuntime } from './try-emit.js';
 import { isValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
@@ -37,6 +38,10 @@ export class ReturnStatementEmitPlugin
             const returned = returnType && returnType.kind !== 'void' && returnType.kind !== value.output.type.kind
                 ? coerceNumeric(value.output, returnType, context) ?? value.output
                 : value.output;
+            // leaving a `try` by returning removes its exception handlers
+            for (const entry of [...context.tryStack].reverse())
+                if (entry.hasHandler)
+                    callExceptionRuntime(context, 'pop', []);
             block.instructions.push({
                 kind: 'ret',
                 value: returned
@@ -44,6 +49,9 @@ export class ReturnStatementEmitPlugin
         }
         else
         {
+            for (const entry of [...context.tryStack].reverse())
+                if (entry.hasHandler)
+                    callExceptionRuntime(context, 'pop', []);
             block.instructions.push({ kind: 'ret' });
         }
         return context;

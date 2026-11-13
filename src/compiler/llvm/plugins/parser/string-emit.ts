@@ -138,6 +138,7 @@ function emitECMAScriptStringLiteral(expression: ConstantExpression<string>, con
         type: arrayType,
         value: { kind: 'const-string', value: bytes.length === 0 ? '\0' : expression.value, type: arrayType },
         isConst: true,
+        linkage: 'internal',
     });
 
     const globalData = context.nextSSA();
@@ -224,7 +225,8 @@ export class StringLiteralEmitPlugin extends LLVMEmitPlugin<Located & ConstantEx
                 name: globalName,
                 type: arrayType,
                 value: { kind: 'const-string', value: cStringValue, type: arrayType },
-                isConst: true
+                isConst: true,
+                linkage: 'internal',
             });
 
             const dataPtr = context.nextSSA();

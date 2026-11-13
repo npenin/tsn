@@ -111,6 +111,7 @@ export class LLVMStringUsageAnalyzer
         {
             this.injectCollectionsIfNeeded(node as Located & Program<Located & Statement>, context as StringAnalysisContext);
             this.injectJSObjectIfNeeded(node as Located & Program<Located & Statement>, context as StringAnalysisContext);
+            this.injectExceptionsIfNeeded(node as Located & Program<Located & Statement>, context as StringAnalysisContext);
             this.injectHelpersIfNeeded(node as Located & Program<Located & Statement>, context as StringAnalysisContext, context.stringUsage);
         }
 
@@ -213,6 +214,48 @@ export class LLVMStringUsageAnalyzer
                 from: jsObjectPath,
                 imports: [{ alias: '#JSObject', name: 'JSObject' }],
             } as Located & ImportDeclaration);
+    }
+
+    /** `try` / `throw` / `Error` pull in the exception runtime and the standard `Error` class */
+    private injectExceptionsIfNeeded(node: Located & Program<Located & Statement>, context: StringAnalysisContext): void
+    {
+        const runtimeDirectory = fileURLToPath(import.meta.resolve('../../../../src/compiler/plugins/ecmascript-base/'));
+        const sourceFileName = (context.executedPhases.parse as { sourceFileName?: string } | undefined)?.sourceFileName;
+        const currentModulePath = sourceFileName?.startsWith('file://') ? fileURLToPath(sourceFileName) : sourceFileName;
+        if (currentModulePath?.startsWith(runtimeDirectory))
+            return;
+
+        let usesExceptions = false, usesError = false;
+        const seen = new Set<object>();
+        const scan = (value: unknown): void =>
+        {
+            if (typeof value !== 'object' || value === null || seen.has(value))
+                return;
+            seen.add(value);
+            const candidate = value as { type?: string; statementKind?: string; operator?: string; name?: unknown; callExpression?: { method?: { name?: unknown; value?: unknown } } };
+            if (candidate.statementKind === 'try' || candidate.type === 'unary' && candidate.operator === 'throw')
+                usesExceptions = true;
+            if (candidate.type === 'param' && candidate.name === 'Error')
+                usesError = true;
+            if (candidate.type === ExpressionType.Instantiate && (candidate.callExpression?.method?.name === 'Error' || candidate.callExpression?.method?.value === 'Error'))
+                usesError = true;
+            for (const child of Array.isArray(value) ? value : Object.values(value))
+                scan(child);
+        };
+        for (const statement of node.statements)
+            if ((statement as { statementKind?: string }).statementKind !== 'import-declaration')
+                scan(statement);
+        if (!usesExceptions && !usesError)
+            return;
+
+        const exceptionsPath = import.meta.resolve('../../../../src/compiler/plugins/ecmascript-base/exceptions.tsn');
+        const errorPath = import.meta.resolve('../../../../src/compiler/plugins/ecmascript-base/error.tsn');
+        const imports = (from: string): boolean => node.statements.some(st => st.statementKind === 'import-declaration' && (st as Located & ImportDeclaration).from === from);
+        context.stringUsage.usesStringType = true;
+        if (!imports(errorPath))
+            node.statements.unshift({ statementKind: 'import-declaration', from: errorPath, imports: [{ alias: 'Error', name: 'Error' }] } as Located & ImportDeclaration);
+        if (usesExceptions && !imports(exceptionsPath))
+            node.statements.unshift({ statementKind: 'import-declaration', from: exceptionsPath, imports: [{ alias: '#ExceptionRuntime', name: 'ExceptionRuntime' }] } as Located & ImportDeclaration);
     }
 
     private injectHelpersIfNeeded(node: Located & Program<Located & Statement>, context: StringAnalysisContext, summary: LLVMStringUsageSummary): void

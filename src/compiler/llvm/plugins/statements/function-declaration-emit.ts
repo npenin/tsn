@@ -7,6 +7,7 @@ import type { BlockStatement, FunctionDeclaration, Statement } from '../../../..
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import type { NativeType, Type } from '../../../semantic/plugins/type-inference/_types.js';
 import { ParameterExpression } from '../../../../parser/expressions/parameter-expression.js';
+import { zeroValue } from '../erasure.js';
 import { assignedNames, declareParameter } from './parameters.js';
 import { bytePointer, capturedByLambdas, captureSlot, collectNames, emitClosure, loadCapture } from './closure.js';
 import { lowerSemanticType } from '../type-inference/inferred-type.js';
@@ -102,7 +103,7 @@ export class FunctionDeclarationEmitPlugin
             }
             else
             {
-                context.currentBlock!.instructions.push({ kind: 'ret', value: { kind: 'const-int', value: 0, type: returnNative } });
+                context.currentBlock!.instructions.push({ kind: 'ret', value: zeroValue(returnNative) });
             }
         }
 
@@ -216,7 +217,7 @@ export class FunctionDeclarationEmitPlugin
             if (context.currentBlock!.instructions.at(-1)?.kind !== 'ret')
                 context.currentBlock!.instructions.push(returnNative.kind === 'void'
                     ? { kind: 'ret' }
-                    : { kind: 'ret', value: { kind: 'const-int', value: 0, type: returnNative } });
+                    : { kind: 'ret', value: zeroValue(returnNative) });
         }
         finally
         {

@@ -50,6 +50,10 @@ import { DeleteOperatorPlugin } from '../compiler/plugins/ecmascript/delete-oper
 // import { MandatoryPlugin, MandatoryChainingPlugin } from '../compiler/plugins/ecmascript/mandatory-chaining.js';
 // import { InstanceofOperatorPlugin } from '../compiler/plugins/operators/instanceof.js';
 
+import { emitThrow } from '../compiler/llvm/plugins/statements/try-emit.js';
+import type { LLVMCodeGenContext } from '../compiler/llvm/codeGenContext.js';
+import type { LLVMIRValue } from '../llvm-adapter/llvm-ir-ast.js';
+
 // Statement plugins
 import { ClassDeclarationPlugin } from '../compiler/plugins/statements/class-declaration.js';
 import { ClassPropertyPlugin } from '../compiler/plugins/statements/class-property.js';
@@ -668,6 +672,12 @@ export const TypeScriptExtension: Extension<any> = {
                 precedence: 100,
                 parameters: [{ name: 'error', type: anyType, parsingMode: 'expressions' }],
                 returnType: voidType,
+                // `throw value`: store it and jump to the innermost `try` (see llvm/plugins/statements/try-emit.ts)
+                emit(context: unknown, value: unknown)
+                {
+                    emitThrow(context as LLVMCodeGenContext, value as LLVMIRValue);
+                    return { kind: 'const-int', value: 0, type: { kind: 'i32' } } as LLVMIRValue;
+                },
             },
             {
                 kind: 'function',

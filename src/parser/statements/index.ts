@@ -86,6 +86,16 @@ export interface WhileStatement extends Statement
     readonly condition: (ExpressionLite);
     readonly body: (Statement);
 }
+export interface TryStatement extends Statement
+{
+    readonly statementKind: 'try';
+    readonly body: BlockStatement;
+    /** `catch (e)`: the name bound to the thrown value (absent for `catch { }`) */
+    readonly catchVariable?: string | undefined;
+    readonly catchBody?: BlockStatement | undefined;
+    readonly finallyBody?: BlockStatement | undefined;
+}
+
 export interface DoWhileStatement extends Statement
 {
     readonly statementKind: 'do-while';

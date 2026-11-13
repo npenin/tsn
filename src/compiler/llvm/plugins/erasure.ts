@@ -67,3 +67,11 @@ export function padArguments(args: LLVMIRValue[], parameters: { type: LLVMIRType
 {
     return [...args, ...parameters.slice(args.length).map(parameter => undefinedFor(parameter.type))];
 }
+
+/** the zero value of a type (the placeholder return of a function whose body falls off the end) */
+export function zeroValue(type: LLVMIRType): LLVMIRValue
+{
+    return type.kind === 'double' || type.kind === 'float' ? { kind: 'const-float', value: 0, type }
+        : type.kind === 'ptr' || type.kind === 'cstring' ? { kind: 'const-null', type }
+            : { kind: 'const-int', value: 0, type };
+}

@@ -55,6 +55,7 @@ import { ExpressionStatementEmitPlugin } from '../compiler/llvm/plugins/statemen
 import { BraceBlockStatementEmitPlugin } from '../compiler/llvm/plugins/statements/block-emit.js';
 
 import { IfStatementEmitPlugin } from '../compiler/llvm/plugins/statements/if-emit.js';
+import { TryStatementEmitPlugin } from '../compiler/llvm/plugins/statements/try-emit.js';
 import { WhileStatementEmitPlugin } from '../compiler/llvm/plugins/statements/while-emit.js';
 import { ForStatementEmitPlugin } from '../compiler/llvm/plugins/statements/for-emit.js';
 import { SwitchStatementEmitPlugin } from '../compiler/llvm/plugins/statements/switch-emit.js';
@@ -179,6 +180,7 @@ function createEmitPlugins(preset: ExtensionPreset)
 
         withPresets(new IfStatementEmitPlugin(), PRESET_FULL),
         withPresets(new WhileStatementEmitPlugin(), PRESET_FULL),
+        withPresets(new TryStatementEmitPlugin(), PRESET_FULL),
         withPresets(new ForStatementEmitPlugin(), PRESET_FULL),
         withPresets(new SwitchStatementEmitPlugin(), PRESET_FULL),
         withPresets(new BreakStatementEmitPlugin(), PRESET_FULL),

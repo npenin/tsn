@@ -49,6 +49,7 @@ import { booleanType, BuiltInTypes, neverType, undefinedType, unknownType, voidT
 // import { operators as u32Operators } from "../../plugins/ecmascript-base/u32.js";
 // import { operators as i1Operators } from "../../plugins/ecmascript-base/i1.js";
 // import { operators as u8Operators } from "../../plugins/ecmascript-base/u8.js";
+import { TypeInferenceTryStatementPlugin } from './type-inference/try.js';
 import { TypeInferenceInterfaceDeclarationPlugin, activateNamedTypes } from './type-inference/interface.js';
 import { findOverload, setLookupCastOperators, specializeClass, specializeFunction, specializeTypeRef, substituteTypeParams } from "./type-inference/_type-match.js";
 import type { CompiledModuleInfo, ImportResolverContext } from "./resolve-import/root.js";
@@ -361,6 +362,7 @@ export class TypeInferenceAnalyzer<TNative>
         this.pluginOverrideRegistry.registerPlugin(new TypeInferenceClassDeclarationPlugin());
         this.pluginOverrideRegistry.registerPlugin(new TypeInferenceEnumDeclarationPlugin());
         this.pluginOverrideRegistry.registerPlugin(new TypeInferenceInterfaceDeclarationPlugin());
+        this.pluginOverrideRegistry.registerPlugin(new TypeInferenceTryStatementPlugin());
         this.pluginOverrideRegistry.registerPlugin(new TypeInferenceParameterExpressionWalkerPlugin());
         this.pluginOverrideRegistry.registerPlugin(new TypeInferenceLambdaExpressionWalkerPlugin());
         this.pluginOverrideRegistry.registerPlugin(new TypeInferenceNewExpressionWalkerPlugin());

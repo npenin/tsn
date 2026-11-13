@@ -25,6 +25,7 @@
 
 // Control flow statements
 import { IfStatementPlugin } from '../compiler/plugins/statements/if-statement.js';
+import { TryStatementPlugin } from '../compiler/plugins/statements/try-statement.js';
 import { WhileStatementPlugin } from '../compiler/plugins/statements/while-statement.js';
 import { ForStatementPlugin } from '../compiler/plugins/statements/for-statement.js';
 import { SwitchStatementPlugin } from '../compiler/plugins/statements/switch-statement.js';
@@ -63,6 +64,7 @@ export const LogicExtension: Extension<any> = {
         // Control flow statements
         new IfStatementPlugin(),
         new WhileStatementPlugin(),
+        new TryStatementPlugin(),
         new DoWhileStatementPlugin(),
         new ForStatementPlugin(),
         new SwitchStatementPlugin(),

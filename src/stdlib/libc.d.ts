@@ -50,6 +50,7 @@ declare module 'std:libc' {
     // Process control
     export function exit(status: u32): void;
     export function abort(): void;
+    export function longjmp(env: ptr, value: u32): void;
 
     // Math
     export function sqrt(x: f64): f64;

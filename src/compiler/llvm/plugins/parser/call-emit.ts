@@ -636,7 +636,7 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             return thisResult ?? context.reportRecoverableError("'super' used outside of a constructor", expression.loc);
 
         const constructorName = `${baseName}.constructor`;
-        const constructor = context.module.functions.find(func => func.name === constructorName);
+        const constructor = ensureFunctionDeclared(context, constructorName);
         if (!constructor)
             return context.reportRecoverableError(`Base class '${baseName}' has no constructor to call`, expression.loc);
 

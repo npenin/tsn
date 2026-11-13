@@ -7,6 +7,7 @@ import type { PipelineContext } from '../../../../pipeline/types.js';
 import type { NativeType } from '../../../semantic/plugins/type-inference/_types.js';
 import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
 import { coerceNumeric } from '../../numeric-coerce.js';
+import { zeroValue } from '../erasure.js';
 import { assignedNames, declareParameter } from './parameters.js';
 import { emitPlainClassSupport, ensureJSObjectRuntime, jsObjectStruct } from './plain-class.js';
 import { ensureArrayType } from '../parser/array-emit.js';
@@ -347,7 +348,7 @@ export class ClassDeclarationEmitPlugin
                 {
                     context.currentBlock!.instructions.push({
                         kind: 'ret',
-                        value: { kind: 'const-int', value: 0, type: returnType.native },
+                        value: zeroValue(returnType.native),
                     });
                 }
             }

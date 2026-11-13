@@ -100,6 +100,8 @@ export interface LLVMIRFunction
     parameters: LLVMIRParameter[];
     blocks: LLVMIRBasicBlock[];
     linkage?: 'external' | 'internal' | 'private';
+    /** function attributes of a declaration, e.g. `returns_twice` for setjmp */
+    attributes?: string[];
 }
 
 export interface LLVMIRParameter

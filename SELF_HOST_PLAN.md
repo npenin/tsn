@@ -208,3 +208,20 @@ Add failing probe in `src/test/selfhost/`, fix compiler, keep 249 tests green, r
     (`JSObject.assign`; the type merges the spread's properties). Call spread `f(...xs)` is not done.
   * `Array.slice` is emitted inline too.
 - NEXT rung 7: `throw` / `try` / `catch` / `finally` (sjlj-less: result-return or setjmp), then rung 8 host IO.
+- 2026-11-13 rung 7 DONE (`selfhost/exceptions.test.ts`, 6 programs; 343 tests):
+  * `throw` / `try` / `catch` / `finally` with setjmp/longjmp. Runtime `ecmascript-base/exceptions.tsn` (native):
+    a linked stack of handlers, `ExceptionRuntime.push/pop/raise/current`. `try` (`statements/try-emit.ts`) allocates a
+    512-byte jmp_buf, pushes it and calls `setjmp` INLINE (declared `returns_twice`, new `LLVMIRFunction.attributes`),
+    then branches to the body or the catch path; the normal exit pops the handler, `raise` pops it before `longjmp`.
+    `return` inside a try pops the handlers it leaves (`context.tryStack`). try/finally without catch re-raises after
+    the cleanup (pending flag). The `throw` operator got an `emit` hook (`emitThrow`). Uncaught: prints and exit(1).
+  * `Error` is a built-in plain class (`ErrorClassType` in BuiltInTypes, implementation `ecmascript-base/error.tsn`,
+    injected with the exception runtime by `string-usage.ts` when a module uses try/throw/Error); `class X extends Error`
+    works; the catch variable is typed `Error`.
+  * Also: string literal data globals are `internal` now (two modules both had `ecmascript_string_data.3`);
+    a function whose body falls off the end returns the right typed zero (`zeroValue`).
+  Not done: `finally` on `return`/`break`/`continue` (the handler is popped but the finally block is skipped),
+  `break`/`continue` out of a try do not pop handlers, `throw` of non-objects (numbers/strings are fine as slots but
+  `catch (e)` types them as Error), stack traces, `e.name`, `async`.
+- NEXT rung 8: host IO (`node:fs`, `node:path`, `process.argv`) via a small libc shim module, then rung 9 (compile leaf
+  modules of the compiler itself, starting with `src/llvm-adapter/ssa.ts`, `parser/types.ts`, `helpers/token.ts`).

@@ -623,6 +623,26 @@ for (const [name, descriptor] of Object.entries({
 }))
     (MapClassType.instanceType as ObjectType<PrimitiveKind>).properties.set(name, descriptor);
 
+/**
+ * The standard `Error`, a plain (prototype based) class implemented by `ecmascript-base/error.tsn`.
+ * Declared here so programs can use it before the runtime module is pulled in (`throw new Error("x")`).
+ */
+export const ErrorClassType: ClassType<PrimitiveKind> = {
+    kind: 'class',
+    name: 'Error',
+    native: false,
+    ownMethods: new Set(['toString']),
+    typeParams: [],
+    superClass: undefined,
+    interfaces: [],
+    constructors: [],
+    instanceType: { kind: 'object', callSignatures: [], indexSignature: undefined, properties: new Map() },
+    staticType: { kind: 'object', callSignatures: [], indexSignature: undefined, properties: new Map() },
+};
+ErrorClassType.constructors.push({ kind: 'function', parameters: [{ name: 'message', optional: true, rest: false, type: stringType }], returnType: ErrorClassType });
+(ErrorClassType.instanceType as ObjectType<PrimitiveKind>).properties.set('message', { type: stringType, optional: false, readonly: false });
+(ErrorClassType.instanceType as ObjectType<PrimitiveKind>).properties.set('toString', { type: { kind: 'function', parameters: [], returnType: stringType }, optional: false, readonly: false });
+
 export const SetClassType: ClassType<PrimitiveKind> = {
     kind: 'class',
     name: 'Set',
@@ -711,6 +731,7 @@ export const BuiltInTypes = {
     },
     [MandatoryType.name]: MandatoryType,
     Uint8Array: Uint8ArrayClassType,
+    Error: ErrorClassType,
     RegExp: RegExpClassType,
     Map: MapClassType,
     Set: SetClassType,

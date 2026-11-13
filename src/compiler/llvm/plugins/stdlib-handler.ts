@@ -173,6 +173,7 @@ export const StandardLibraries = {
         },
 
         // Process Control
+        longjmp: { returnType: { kind: 'void' }, parameters: [{ name: 'env', type: { kind: 'ptr', to: { kind: 'i8' } } }, { name: 'value', type: { kind: 'i32' } }], name: 'longjmp' },
         exit: { returnType: { kind: 'void' }, parameters: [{ name: 'status', type: { kind: 'i32' } }], name: 'exit' },
         abort: { returnType: { kind: 'void' }, parameters: [], name: 'abort' },
 

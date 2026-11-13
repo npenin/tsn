@@ -1,3 +1,4 @@
+import { declareExport } from '../type-inference/_declare.js';
 /**
  * Import Resolver - Semantic analyzer for multi-file compilation
  * 
@@ -317,25 +318,14 @@ export class ImportResolverAnalyzer
                             };
                             break;
                         case 'class-declaration':
-                            context.options.compiledModules!.get(context.options.source!)!.output!.exports[(declaration as ClassDeclaration<LLVMIRType>).name] = {
-                                kind: 'class',
-                                name: (declaration as ClassDeclaration<LLVMIRType>).name,
-                                constructors: [],
-                                instanceType: {
-                                    kind: 'object',
-                                    callSignatures: [],
-                                    properties: new Map(),
-                                },
-                                staticType: {
-                                    kind: 'object',
-                                    callSignatures: [],
-                                    properties: new Map(),
-                                },
-                                interfaces: [],
-                                typeParams: (declaration as ClassDeclaration<LLVMIRType>).types ?? [],
-                                superClass: undefined
-
-                            };
+                            {
+                                // the signature-only declaration (members from annotations); the full inference replaces it
+                                const currentExports = context.options.compiledModules!.get(context.options.source!)!.output!;
+                                const declared = declareExport(currentExports.program, (declaration as ClassDeclaration<LLVMIRType>).name);
+                                if (declared)
+                                    currentExports.exports[(declaration as ClassDeclaration<LLVMIRType>).name] = declared;
+                            }
+                            break;
                         case 'function-declaration':
                         case 'type-alias-declaration':
                             // context.options.compiledModules!.get(context.options.source!)!.output!.exports[(declaration as FunctionDeclaration<LLVMIRType> | ClassDeclaration<LLVMIRType> | EnumDeclaration | TypeAliasDeclaration<LLVMIRType>).name] = {

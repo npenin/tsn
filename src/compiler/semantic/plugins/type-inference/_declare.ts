@@ -16,15 +16,27 @@ function topLevelDeclarations(program: Program): AnyDeclaration[]
         statement.statementKind === 'export-declaration' && statement.declaration ? statement.declaration as AnyDeclaration : statement);
 }
 
+function declaredName(declaration: AnyDeclaration): string | undefined
+{
+    if (declaration.statementKind === 'type-alias-declaration')
+    {
+        const source = (declaration as unknown as { source?: { name?: string; base?: { name?: string } } }).source;
+        return source?.name ?? source?.base?.name;
+    }
+    return declaration.name;
+}
+
 export function declareExport(program: Program, name: string, depth = 0): Type<any> | undefined
 {
     if (depth > 8)
         return undefined;
     const declaration = topLevelDeclarations(program).find(candidate =>
-        candidate.name === name && (candidate.statementKind === 'class-declaration' || candidate.statementKind === 'interface-declaration' || candidate.type === 'function-declaration'));
+        declaredName(candidate) === name && (candidate.statementKind === 'class-declaration' || candidate.statementKind === 'interface-declaration' || candidate.statementKind === 'type-alias-declaration' || candidate.type === 'function-declaration'));
     if (!declaration)
         return undefined;
 
+    if (declaration.statementKind === 'type-alias-declaration')
+        return (declaration as unknown as { type: Type<any> }).type;
     if (declaration.statementKind === 'class-declaration')
         return declareClass(program, declaration as unknown as ClassDeclaration<any>, depth);
 

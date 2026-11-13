@@ -158,8 +158,10 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                     case 'undefined':
                     case 'void':
                     case 'null':
-                    case 'never':
                     case 'unknown':
+                        // `'kind' in x` narrowing is not modelled: a property of an unknown value is `any`
+                        return anyType;
+                    case 'never':
                         context.reportRecoverableError(`cannot access ${member} on ${sourceType.name}`, loc);
                         break;
                     case 'any':

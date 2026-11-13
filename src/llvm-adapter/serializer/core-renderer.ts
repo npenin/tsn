@@ -64,7 +64,7 @@ export class LLVMNodeRenderEngine extends PhaseHolder<LLVMIRType, 'llvm-serializ
                     ? 'null'
                     : String(value.value);
             case 'const-float':
-                return String(value.value);
+                return Number.isInteger(value.value) ? value.value.toFixed(1) : String(value.value);
             case 'const-bool':
                 return value.value ? 'true' : 'false';
             case 'const-null':

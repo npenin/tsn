@@ -1,4 +1,5 @@
 import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
+import { coerceNumeric } from '../../numeric-coerce.js';
 import type { BinaryExpression } from '../../../../parser/expressions/binary-expression.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 import { MemberExpression } from '../../../../parser/expressions/member-expression.js';
@@ -271,42 +272,7 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
 
     private coerceValue(value: LLVMIRValue, targetType: LLVMIRType, context: LLVMCodeGenContext): LLVMIRValue | undefined
     {
-        if (value.type.kind === targetType.kind)
-            return value;
-        if (value.type.kind === 'opaque' || targetType.kind === 'opaque')
-            return undefined;
-
-        const integerWidth = (type: LLVMIRType): number | undefined =>
-        {
-            switch (type.kind)
-            {
-                case 'i1': return 1;
-                case 'i8':
-                case 'u8': return 8;
-                case 'i16':
-                case 'u16': return 16;
-                case 'i32':
-                case 'u32': return 32;
-                case 'i64':
-                case 'u64': return 64;
-                case 'i128':
-                case 'u128': return 128;
-                default: return undefined;
-            }
-        };
-        const sourceWidth = integerWidth(value.type);
-        const targetWidth = integerWidth(targetType);
-        if (sourceWidth === undefined || targetWidth === undefined)
-            return undefined;
-        if (sourceWidth === targetWidth)
-            return { ...value, type: targetType };
-
-        const result = context.nextSSA();
-        const op = sourceWidth > targetWidth
-            ? 'trunc'
-            : value.type.kind.startsWith('u') || value.type.kind === 'i1' ? 'zext' : 'sext';
-        context.currentBlock!.instructions.push({ kind: 'cast', op, result, value, toType: targetType });
-        return { kind: 'ssa', name: result, type: targetType };
+        return coerceNumeric(value, targetType, context);
     }
 
     private getBinaryOp(operator: string, type: LLVMIRType): LLVMIRBinaryOp['op'] | undefined

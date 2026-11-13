@@ -597,7 +597,7 @@ export function typeToLLVM(type: Type<LLVMIRType>): LLVMIRType
                 case "string":
                     return i64Type;
                 case "number":
-                    return i64Type;
+                    return f64Type;
                 case "bigint":
                     return i64Type;
                 case "boolean":

@@ -34,7 +34,7 @@ export class Uint8Array
         const to = requestedEnd < this.length ? requestedEnd : this.length;
         const resultLength = (to > from ? to - from : 0) as u32;
         const result = new Uint8Array(resultLength);
-        for (let index = 0; index < resultLength; index++)
+        for (let index = 0 as u32; index < resultLength; index++)
         {
             result.set(index as u32, this.get((from + index) as u32));
         }

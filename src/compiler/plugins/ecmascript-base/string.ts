@@ -21,7 +21,7 @@ export class ECMAScriptString
     private computeUnicodeLength(buffer: Uint8Array): u32
     {
         let length = 0 as u32;
-        for (let i = 0; i < buffer.length; i++)
+        for (let i = 0 as u32; i < buffer.length; i++)
         {
             const byte = buffer[i] ?? 0;
             if (byte === 0)
@@ -37,7 +37,7 @@ export class ECMAScriptString
     // Create substring from buffer, compilable to LLVM
     private createSubstring(start: u32, end: u32): ECMAScriptString
     {
-        let byteStart = 0;
+        let byteStart = 0 as u32;
         let charCount = 0 as u32;
 
         while (byteStart < this.buffer.length && charCount < start)
@@ -62,7 +62,7 @@ export class ECMAScriptString
 
     private static copyInto(target: Uint8Array, targetStart: u32, source: Uint8Array): void
     {
-        for (let i = 0; i < source.length; i++)
+        for (let i = 0 as u32; i < source.length; i++)
         {
             target[targetStart + i] = source[i] ?? 0;
         }
@@ -87,7 +87,7 @@ export class ECMAScriptString
         }
 
         let charCount = 0 as u32;
-        for (let i = 0; i < this.buffer.length; i++)
+        for (let i = 0 as u32; i < this.buffer.length; i++)
         {
             if ((this.buffer[i]! & 0xC0) !== 0x80)
             {
@@ -279,9 +279,9 @@ export class ECMAScriptString
         }
 
         const result = new ECMAScriptString(new Uint8Array((this.buffer.length as u32) * count));
-        for (let i = 0; i < count; i++)
+        for (let i = 0 as u32; i < count; i++)
         {
-            for (let j = 0; j < this.strLength; j++)
+            for (let j = 0 as u32; j < this.strLength; j++)
             {
                 result.buffer[i * this.strLength + j] = this.buffer[j] as u8;
             }
@@ -293,7 +293,7 @@ export class ECMAScriptString
     toLowerCase(): ECMAScriptString
     {
         const result = new Uint8Array(this.strLength);
-        for (let i = 0; i < this.strLength; i++)
+        for (let i = 0 as u32; i < this.strLength; i++)
         {
             const code = this.buffer[i];
             const byte = code !== undefined ? code : 0;
@@ -313,7 +313,7 @@ export class ECMAScriptString
     toUpperCase(): ECMAScriptString
     {
         const result = new Uint8Array(this.strLength);
-        for (let i = 0; i < this.strLength; i++)
+        for (let i = 0 as u32; i < this.strLength; i++)
         {
             const byte = this.buffer[i] ?? 0;
             // a-z are 97-122, convert to A-Z (65-90)
@@ -443,7 +443,7 @@ export class ECMAScriptString
         {
             return false;
         }
-        for (let i = 0; i < this.strLength; i++)
+        for (let i = 0 as u32; i < this.strLength; i++)
         {
             const byteA = this.buffer[i] ?? 0;
             const byteB = arg0.buffer[i] ?? 0;
@@ -547,7 +547,7 @@ export class ECMAScriptString
         }
 
         let result = parts[0]!;
-        for (let i = 1; i < parts.length; i++)
+        for (let i = 1 as u32; i < (parts.length as u32); i++)
         {
             result = result.concat(replaceValue, parts[i]!);
         }

@@ -39,11 +39,16 @@ export class FunctionDeclarationEmitPlugin
             );
         }
 
+        const loweredReturn = lowerSemanticType(statement.returnType as Type<LLVMIRType>, typeContext);
+        if (loweredReturn?.kind !== 'native')
+            return context.reportRecoverableError(`Unable to lower return type of '${statement.name}' to an LLVM type`, statement.loc);
+        const returnNative = loweredReturn.native;
+
         // Build LLVMIRFunction node
         const func: LLVMIRFunction = {
             kind: 'function',
             name: statement.name,
-            returnType: (statement.returnType as NativeType<LLVMIRType>).native,
+            returnType: returnNative,
             parameters: statement.parameters.map((param, index) => ({ name: param.name as string, type: parameterTypes[index]! })),
             blocks: [],
         };
@@ -61,7 +66,7 @@ export class FunctionDeclarationEmitPlugin
                 name: param.name as string,
                 type: { kind: 'native', native: parameterTypes[i]! } as NativeType<LLVMIRType>,
                 isParameter: true,
-                ssa: `%${i}`,
+                ssa: String(param.name),
                 exported: statement.exported,
             });
         }
@@ -70,7 +75,7 @@ export class FunctionDeclarationEmitPlugin
 
         // Ensure function ends with a return
         const lastInstr = context.currentBlock!.instructions.at(-1);
-        const isVoid = (statement.returnType as NativeType<LLVMIRType>).native === voidType;
+        const isVoid = returnNative === voidType;
         if (lastInstr?.kind !== 'ret')
         {
             if (isVoid)
@@ -79,7 +84,7 @@ export class FunctionDeclarationEmitPlugin
             }
             else
             {
-                context.currentBlock!.instructions.push({ kind: 'ret', value: { kind: 'const-int', value: 0, type: (statement.returnType as NativeType<LLVMIRType>).native } });
+                context.currentBlock!.instructions.push({ kind: 'ret', value: { kind: 'const-int', value: 0, type: returnNative } });
             }
         }
 

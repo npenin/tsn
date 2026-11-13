@@ -1,4 +1,5 @@
 import type { CompilerResult, ILLVMEmitPlugin, LLVMEmitPlugin } from '../../emit-plugin.js';
+import { coerceNumeric } from '../../numeric-coerce.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 
 import { CallExpression } from '../../../../parser/expressions/call-expression.js';
@@ -332,25 +333,9 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
 
     private coerceIntegerArgument(value: LLVMIRValue, targetType: LLVMIRType, context: LLVMCodeGenContext): LLVMIRValue | undefined
     {
-        const integerWidth = (type: LLVMIRType): number | undefined =>
-        {
-            if (type.kind === 'i1')
-                return 1;
-            const match = /^(?:i|u)(8|16|32|64|128)$/.exec(type.kind);
-            return match ? Number(match[1]) : undefined;
-        };
-        const sourceWidth = integerWidth(value.type);
-        const targetWidth = integerWidth(targetType);
-        if (sourceWidth === undefined || targetWidth === undefined)
-            return undefined;
-        if (sourceWidth === targetWidth || value.kind === 'const-int')
+        const isInt = (t: LLVMIRType): boolean => t.kind === 'i1' || /^(?:i|u)(8|16|32|64|128)$/.test(t.kind);
+        if (value.kind === 'const-int' && isInt(value.type) && isInt(targetType))
             return { ...value, type: targetType };
-
-        const result = context.nextSSA();
-        const op = sourceWidth > targetWidth
-            ? 'trunc'
-            : value.type.kind.startsWith('u') || value.type.kind === 'i1' ? 'zext' : 'sext';
-        context.currentBlock!.instructions.push({ kind: 'cast', op, result, value, toType: targetType });
-        return { kind: 'ssa', name: result, type: targetType };
+        return coerceNumeric(value, targetType, context);
     }
 }

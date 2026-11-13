@@ -302,7 +302,6 @@ export class TypeInferenceAnalyzer<TNative>
                     case "tuple":
                     case "typeParam":
                     case "union":
-                        debugger;
                         break;
                 }
 

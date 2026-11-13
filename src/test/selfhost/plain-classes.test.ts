@@ -155,4 +155,14 @@ class Item
 }`));
         assert.equal(out, '5\n1\n10\n');
     });
+
+    it('super.method() calls the base implementation', () =>
+    {
+        const out = runProgram(program(`
+    puts(new Dog().speak().toString());
+    puts(new Animal().speak().toString());`, `
+class Animal { speak(): number { return 1; } }
+class Dog extends Animal { speak(): number { return super.speak() + 10; } }`));
+        assert.equal(out, '11\n1\n');
+    });
 });

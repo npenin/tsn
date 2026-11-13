@@ -36,7 +36,18 @@ export class TypeInferenceCallExpressionWalkerPlugin
                 return inferSuperCall(expression, context, walker);
 
             let previous = expression.source as ExpressionLite as Located & ExpressionLite | undefined;
-            if (previous && (previous as ExpressionLite & { value?: unknown }).value !== NumberRuntimeMarker)
+            // `super.method(...)`: the receiver is `this`, typed as the base class; dispatch is static
+            const isSuperReceiver = !!previous && (previous as { name?: unknown }).name === 'super' && (previous as { type?: string }).type === ExpressionType.ParameterExpression;
+            if (isSuperReceiver)
+            {
+                const self = resolveClassType(context, context.lookupVariable('this')?.type);
+                const base = resolveClassType(context, self?.superClass);
+                if (!base)
+                    return context.reportRecoverableError("'super' used outside of a derived class", expression.loc);
+                context.setType(previous!, base as Type<any>);
+                (expression as { superTarget?: string }).superTarget = base.name;
+            }
+            if (previous && !isSuperReceiver && (previous as ExpressionLite & { value?: unknown }).value !== NumberRuntimeMarker)
             {
                 const sourceResult = walker.inferType(expression.source as ExpressionLite as LocatedASTNode, context, walker)
                 augmentResults(context, sourceResult);

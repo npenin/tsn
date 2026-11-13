@@ -3,6 +3,7 @@ import { coerceNumeric } from '../../numeric-coerce.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 
 import { ParameterExpression } from '../../../../parser/expressions/parameter-expression.js';
+import { ensureFunctionDeclared } from '../statements/vtable.js';
 import { asPointer, callPointer, jsObjectPointer, lookupMethod, plainClassOf } from '../statements/plain-class.js';
 import { concreteForSlot, convertArgument, convertResult, isSlotType } from '../erasure.js';
 import { emitVirtualCall, semanticClass } from '../statements/vtable.js';
@@ -80,6 +81,8 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         const superTarget = (expression as { superTarget?: string }).superTarget;
         if (methodName === 'super' && superTarget && !expression.source)
             return this.emitSuperCall(expression, superTarget, context, walker);
+        if (superTarget && (expression.source as { name?: unknown } | undefined)?.name === 'super')
+            return this.emitSuperMethodCall(expression, methodName, superTarget, context, walker);
 
         let sourceValue: LLVMIRValue | undefined;
         const staticClassName = sourceSemanticType?.kind === 'class'
@@ -440,6 +443,47 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
     private definingClassName(context: LLVMCodeGenContext, receiver: Type<any> | undefined, methodName: string): string | undefined
     {
         return definingRegisteredClass(receiver?.kind === 'class' ? receiver : undefined, methodName)?.name;
+    }
+
+    /** `super.method(args)`: a direct call of the base class implementation with this object as receiver. */
+    private emitSuperMethodCall(expression: Located & CallExpression<any, any>, methodName: string, baseName: string, context: LLVMCodeGenContext, walker: ILLVMEmitPlugin): CompilerResult
+    {
+        const thisResult = walker.emit(Object.assign(new ParameterExpression('this'), { loc: expression.loc }) as unknown as LocatedASTNode, context, walker);
+        if (!thisResult?.success || !thisResult.output || !isValue(thisResult.output))
+            return thisResult ?? context.reportRecoverableError("'super' used outside of a method", expression.loc);
+        const definer = definingRegisteredClass(lookupRegisteredClass(baseName), methodName);
+        const implementation = definer ? ensureFunctionDeclared(context, `${definer.name}.${methodName}`) : undefined;
+        if (!implementation)
+            return context.reportRecoverableError(`'super.${methodName}' is not defined on ${baseName}`, expression.loc);
+
+        const args: LLVMIRValue[] = [this.upcastPointer(thisResult.output, implementation.parameters[0]!.type, context)];
+        for (let i = 0; i < expression.arguments.length; i++)
+        {
+            const emitted = walker.emit(expression.arguments[i] as ASTNode as LocatedASTNode, context, walker);
+            if (!emitted?.success || !emitted.output || !isValue(emitted.output))
+                return emitted ?? context.reportRecoverableError(`Failed to emit super argument ${i}`, expression.loc);
+            const parameterType = implementation.parameters[i + 1]?.type;
+            if (!parameterType)
+                return context.reportRecoverableError(`'super.${methodName}' does not accept argument ${i}`, expression.loc);
+            let value = emitted.output;
+            if (isSlotType(parameterType) && !isSlotType(value.type))
+                value = convertArgument(context, value, parameterType);
+            else if (value.type.kind === 'ptr' && parameterType.kind === 'ptr')
+                value = this.upcastPointer(value, parameterType, context);
+            else if (value.type.kind !== parameterType.kind)
+                value = this.coerceIntegerArgument(value, parameterType, context) ?? value;
+            args.push(value);
+        }
+        const returnType = implementation.returnType;
+        const result = returnType.kind === 'void' ? undefined : context.nextSSA();
+        context.currentBlock!.instructions.push({
+            kind: 'call', ...(result ? { result } : {}),
+            func: { kind: 'var', name: implementation.name, type: { kind: 'function', returnType, parameters: implementation.parameters } },
+            args, type: returnType,
+        });
+        if (!result)
+            return context.pass({ kind: 'const-int', value: 0, type: i32Type });
+        return context.pass(convertResult(context, { kind: 'ssa', name: result, type: returnType }, (context.getType(expression) ?? returnType) as LLVMIRType));
     }
 
     /** `super(args)`: `Base.constructor(this as Base*, args)`. */

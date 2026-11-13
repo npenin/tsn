@@ -41,18 +41,18 @@ export class TernaryEmitPlugin extends LLVMEmitPlugin<Located & TernaryExpressio
         {
             trueValue = condition.output;
             const present = context.nextSSA();
-            const missingValue: LLVMIRValue = condition.output.type.kind === 'ptr'
-                ? { kind: 'const-null', type: condition.output.type }
-                : { kind: 'const-int', value: -1, type: condition.output.type };
-            const presentCheck: LLVMIRICmp = {
-                kind: 'icmp',
-                result: present,
-                type: condition.output.type,
-                cond: 'ne',
-                left: condition.output,
-                right: missingValue,
-            };
-            context.currentBlock!.instructions.push(presentCheck);
+            const operandType = condition.output.type;
+            if (operandType.kind === 'double' || operandType.kind === 'float')
+                // `undefined` for a number is NaN: present = ordered
+                context.currentBlock!.instructions.push({ kind: 'fcmp', result: present, type: operandType, cond: 'ord', left: condition.output, right: condition.output });
+            else
+            {
+                const missingValue: LLVMIRValue = operandType.kind === 'ptr'
+                    ? { kind: 'const-null', type: operandType }
+                    : { kind: 'const-int', value: -1, type: operandType };
+                const presentCheck: LLVMIRICmp = { kind: 'icmp', result: present, type: operandType, cond: 'ne', left: condition.output, right: missingValue };
+                context.currentBlock!.instructions.push(presentCheck);
+            }
             conditionValue = { kind: 'ssa', name: present, type: i1Type };
         } else
         {

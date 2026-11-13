@@ -5,16 +5,17 @@ import { ParameterExpression } from '../../../../parser/expressions/parameter-ex
 import { ConstantExpression } from '../../../../parser/expressions/constant-expression.js';
 import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
-import { f64Type, i32Type, isValue, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { f64Type, i32Type, isValue, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { ASTNode, Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import type { ASTNoPhaseSupport, PipelineContext } from '../../../../pipeline/types.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
 import type { ExpressionLite } from '../../../../parser/expressions/index.js';
 import { classOf, callAccessor, emitSingletonAccessor, plainClassOf, readProperty } from '../statements/plain-class.js';
-import { convertResult, isTypeParameter } from '../erasure.js';
+import { undefinedFor, convertResult, isTypeParameter } from '../erasure.js';
 import { erasedSlotType } from '../type-inference/inferred-type.js';
 import { emitMethodCallOn } from '../statements/vtable.js';
 import { lookupRegisteredClass } from '../../../semantic/plugins/type-inference/_inheritance.js';
+import { emitTruthiness } from '../../truthiness.js';
 import { coerceNumeric } from '../../numeric-coerce.js';
 import { castArrayValue, emitArrayFieldPointer, isLLVMArrayType } from './array-emit.js';
 
@@ -38,7 +39,49 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
 
     can_emit(node: LocatedASTNode, context: LLVMCodeGenContext, root: IEmitPlugin<LLVMOutput, LocatedASTNode, LLVMCodeGenContext, any>, previous?: (Located & ExpressionLite) | undefined): boolean
     {
-        return this.can_walk(node);
+        return 'type' in node && node.type === 'member';
+    }
+
+    /** `a?.b`: `b` of `a`, or the zero value when `a` is null; `a` is evaluated once */
+    private emitOptional(expression: Located & (MemberExpression<any, any, any>), context: LLVMCodeGenContext, walker: ILLVMEmitPlugin): CompilerResult
+    {
+        const sourceResult = walker.emit(expression.source as ASTNode as LocatedASTNode, context, walker);
+        if (!sourceResult?.success || !sourceResult.output || !isValue(sourceResult.output))
+            return sourceResult ?? context.reportRecoverableError('Failed to emit source expression');
+        const source = sourceResult.output;
+        const resultType = (context.getType(expression) ?? i32Type) as LLVMIRType;
+        // the absent result is `undefined` (NaN for numbers)
+        const zero: LLVMIRValue = undefinedFor(resultType);
+        const instructions = () => context.currentBlock!.instructions;
+        const slot = context.nextSSA();
+        instructions().push({ kind: 'alloca', result: slot, type: resultType });
+        const slotValue: LLVMIRValue = { kind: 'ssa', name: slot, type: { kind: 'ptr', to: resultType } };
+        instructions().push({ kind: 'store', value: zero, ptr: slotValue });
+        const present = source.type.kind === 'ptr' ? emitTruthiness(source, context) : undefined;
+        const bodyLabel = context.nextLabel('opt_body'), endLabel = context.nextLabel('opt_end');
+        if (present)
+            instructions().push({ kind: 'condbr', condition: present, thenLabel: bodyLabel, elseLabel: endLabel }, { kind: 'label', text: bodyLabel });
+        context.precomputed.set(expression.source as object, source);
+        expression.optional = false;
+        let result: CompilerResult;
+        try
+        {
+            result = this.emit(expression, context, walker);
+        }
+        finally
+        {
+            expression.optional = true;
+            context.precomputed.delete(expression.source as object);
+        }
+        if (!result.success || !result.output || !isValue(result.output))
+            return result;
+        const converted = coerceNumeric(result.output, resultType, context) ?? result.output;
+        instructions().push({ kind: 'store', value: converted, ptr: slotValue });
+        if (present)
+            instructions().push({ kind: 'br', label: endLabel }, { kind: 'label', text: endLabel });
+        const loaded = context.nextSSA();
+        instructions().push({ kind: 'load', result: loaded, type: resultType, ptr: slotValue });
+        return context.pass({ kind: 'ssa', name: loaded, type: resultType });
     }
 
     /** `Class.field` where `field` is a static property: a load of the global `Class.field`. */
@@ -67,6 +110,8 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
 
     emit(expression: Located & (MemberExpression<any, any, any>), context: LLVMCodeGenContext, walker: ILLVMEmitPlugin): CompilerResult
     {
+        if (expression.optional)
+            return this.emitOptional(expression, context, walker);
         const isIndexAccess = expression.member.type !== ExpressionType.ConstantExpression
             || typeof (expression.member as ConstantExpression<unknown>).value !== 'string';
         const staticRead = isIndexAccess ? undefined : this.emitStaticRead(expression, context);

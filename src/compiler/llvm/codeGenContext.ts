@@ -221,6 +221,8 @@ export class LLVMCodeGenContext extends CodeGenContextImpl<LLVMIRBasicBlock, LLV
 
     /** top-level variables are globals (a module, or a file that defines its own entry point) rather than locals of a generated `main` */
     moduleMode = false;
+    /** expression nodes whose value is already computed (optional chaining evaluates its source once) */
+    precomputed = new Map<object, import('../../llvm-adapter/llvm-ir-ast.js').LLVMIRValue>();
     /** Scope of the program being emitted; variables declared directly in it are globals in module (non-script) mode. */
     programScope?: Scope<LLVMIRType>;
 

@@ -66,6 +66,9 @@ export class LLVMCodeGenerator extends PhaseHolder<LLVMIRType, 'emit', LLVMCodeG
     // emit(program: ExpressionLite | Statement, context: LLVMCodeGenContext, composer: LLVMEmitPlugin, previous: LLVMIRValue): CompilerResult<LLVMOutput>
     emit(node: LocatedASTNode, context: LLVMCodeGenContext, composer: LLVMCodeGenerator, previous?: Located & ExpressionLite | undefined): CompilerResult<LLVMOutput>
     {
+        const known = context.precomputed.get(node);
+        if (known)
+            return context.pass(known) as unknown as CompilerResult<LLVMOutput>;
         if (!('statementKind' in node) || node.statementKind !== 'program')
             return super.walk(node, context, composer as any, previous) as unknown as CompilerResult<LLVMOutput>;
 

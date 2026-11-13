@@ -76,3 +76,22 @@ function describe(c: Circle): number { return c.x + c.y + c.r; }`));
         assert.equal(out, '8\n');
     });
 });
+
+describe('optional chaining (runtime)', () =>
+{
+    it('a?.b and ?? on a missing object', () =>
+    {
+        const out = runProgram(`import { puts } from 'std:libc';
+class B { n: number = 4; }
+export function main(): i32
+{
+    const a: B | undefined = new B();
+    const none: B | undefined = undefined;
+    puts((a?.n ?? 0).toString());
+    puts((none?.n ?? 7).toString());
+    return 0 as i32;
+}
+`);
+        assert.equal(out, '4\n7\n');
+    });
+});

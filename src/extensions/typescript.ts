@@ -55,6 +55,8 @@ import { emitThrow } from '../compiler/llvm/plugins/statements/try-emit.js';
 import type { LLVMCodeGenContext } from '../compiler/llvm/codeGenContext.js';
 import type { LLVMIRValue } from '../llvm-adapter/llvm-ir-ast.js';
 
+import { ConstantExpression } from '../parser/expressions/constant-expression.js';
+
 // Statement plugins
 import { ClassDeclarationPlugin } from '../compiler/plugins/statements/class-declaration.js';
 import { ClassPropertyPlugin } from '../compiler/plugins/statements/class-property.js';
@@ -639,7 +641,10 @@ export const TypeScriptExtension: Extension<any> = {
                 parsingModes: ['expressions'],
                 parse(_context, left, right)
                 {
-                    return new MemberExpression(left as any, right as any, true) as any;
+                    // `a?.name`: the name is a constant, like after a plain `.`
+                    const name = right as unknown as { type?: string; name?: string };
+                    const member = name.type === 'param' && typeof name.name === 'string' ? Object.assign(new ConstantExpression(name.name), { loc: (right as any).loc }) : right;
+                    return new MemberExpression(left as any, member as any, true) as any;
                 },
                 precedence: 100,
                 associativity: 'left',

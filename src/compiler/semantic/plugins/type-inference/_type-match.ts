@@ -979,9 +979,8 @@ export function specializeClass<Kind>(
     // const env = new Map<string, Type<Kind>>();
     for (let i = 0; i < typeParams.length; i++)
     {
-        const arg = typeArgs[i] ?? typeParams[i]!.default;
-        if (!arg)
-            throw new Error(`Missing type argument for ${typeParams[i]!.name}`);
+        // a generic class used without arguments (`Parser`): the missing ones are `any`, as in TypeScript
+        const arg = typeArgs[i] ?? typeParams[i]!.default ?? typeParams[i]!.constraint ?? ({ kind: 'primitive', name: 'any' } as Type<Kind>);
         env.set(typeParams[i]!.name, arg);
     }
 
@@ -1073,8 +1072,7 @@ export function specializeFunction<Kind>(
     // const env = new Map<string, Type<Kind>>();
     for (let i = 0; i < typeParams.length; i++)
     {
-        const arg = typeArgs[i] ?? typeParams[i]!.constraint;
-        if (!arg) throw new Error(`Missing type argument for ${typeParams[i]!.name}`);
+        const arg = typeArgs[i] ?? typeParams[i]!.constraint ?? ({ kind: 'primitive', name: 'any' } as Type<Kind>);
         env.set(typeParams[i]!.name, arg);
     }
 

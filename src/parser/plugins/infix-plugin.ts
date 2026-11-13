@@ -195,6 +195,10 @@ export class InfixPlugin<TExpression extends ExpressionLite = BinaryExpression, 
             return context.pass(operator.parse(context, ...operands as any));
         }
 
+        // `a?.b` builds an optional member expression
+        if (operator?.parse && operator.operator === '?.')
+            return context.pass(Object.assign(operator.parse(context, ...operands as any) as object, { loc: { start, end: source.getPosition() } }) as unknown as TExpression);
+
         // Infix operators with a `parse` hook and plain operands: type operators (`A | B`, `A & B`) build a type
         const typeOperator = matchingOperator!.operators.find(candidate => candidate.type === 'infix' && candidate.parse
             && candidate.parsingModes.every(mode => mode.startsWith('type')));

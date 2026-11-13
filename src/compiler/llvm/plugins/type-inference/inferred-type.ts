@@ -163,7 +163,12 @@ export function lowerSemanticType(
     }
 
     if (!canConvertToLLVM(resolvedType))
+    {
+        // a reference nothing declared here resolves (an interface of another module, `RegExp`...) is an object
+        if (resolvedType.kind === 'typeRef' && !resolvedType.base && resolvedType.name && !resolvedType.name.includes('.'))
+            return { kind: 'native', native: { kind: 'ptr', to: { kind: 'struct', name: 'class.JSObject', fields: new Map() } } };
         return undefined;
+    }
 
     // The built-in `String` class (what the `string` annotation resolves to) is backed by the ECMAScriptString runtime class.
     if (resolvedType.kind === 'class' && resolvedType.name === 'String')

@@ -182,7 +182,7 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         const methodFunction = context.module.functions.find(func => func.name === emittedMethodName);
         let inferredFuncType = context.getType(expression.method);
         // function values lower to closures; a call by name of a known function still needs its plain signature
-        if (inferredFuncType?.kind === 'ptr' && inferredFuncType.to.kind === 'struct' && inferredFuncType.to.name === closureStruct.name && typeContext)
+        if ((!inferredFuncType || inferredFuncType.kind === 'ptr' && inferredFuncType.to.kind === 'struct' && inferredFuncType.to.name === closureStruct.name) && typeContext)
         {
             let semantic = getSemanticType(typeContext, expression.method);
             if (semantic?.kind !== 'function' && !expression.source)

@@ -442,6 +442,11 @@ export const StringClassType = {
                     repeat: [[numberType, false]],
                     split: [[stringType, false]],
                     replace: [[stringType, false], [stringType, false]],
+                    replaceAll: [[stringType, false], [stringType, false]],
+                    at: [[numberType, false]],
+                    trimStart: [],
+                    trimEnd: [],
+                    concat: [[stringType, false]],
                 } as Record<string, [Type<PrimitiveKind>, boolean][]>).map(([name, params]) => [name, {
                     type: {
                         kind: "function" as const,

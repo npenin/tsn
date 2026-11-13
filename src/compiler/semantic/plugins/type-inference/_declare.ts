@@ -76,6 +76,10 @@ function declareClass(program: Program, declaration: ClassDeclaration<any>, dept
 
     for (const property of declaration.properties)
         (property.static ? staticProperties : properties).set(property.name, { optional: !!property.initializer, readonly: property.readonly, type: property.type });
+    // `constructor(public readonly x: T)` also declares property `x`
+    for (const parameter of (declaration.constructor?.parameters ?? []) as unknown as { name: unknown; declaredType?: Type<any>; propertyModifiers?: { isReadonly?: boolean }; optional?: boolean }[])
+        if (parameter.propertyModifiers && typeof parameter.name === 'string')
+            properties.set(parameter.name, { optional: !!parameter.optional, readonly: !!parameter.propertyModifiers.isReadonly, type: parameter.declaredType ?? { kind: 'primitive', name: 'unknown' } });
     for (const method of declaration.methods)
         (method.static ? staticProperties : properties).set(method.name, { optional: false, readonly: false, type: functionSignature(method as never) });
     for (const accessor of declaration.accessors)

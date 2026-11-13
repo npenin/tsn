@@ -46,13 +46,13 @@ export class Token
     }
 
     /** Consume token on the live cursor. */
-    parse(source: StringCursor, follow?: RegExp): string | false
+    parse(source: StringCursor, follow?: RegExp): string | undefined
     {
         if (this.aliases.length === 0)
         {
             if (source.read(this.value) && (!follow || source.exec(follow)))
                 return this.value;
-            return false;
+            return undefined;
         }
         return consume(source, [this.value, ...this.aliases], follow);
     }
@@ -88,7 +88,7 @@ export class Token
 
 const defaultFollow = /[^\w]/;
 
-function consume(source: StringCursor, tokens: string[], follow?: RegExp): string | false
+function consume(source: StringCursor, tokens: string[], follow?: RegExp): string | undefined
 {
     // source.skipWhitespaceAndComments(context.tokens);
 
@@ -117,5 +117,5 @@ function consume(source: StringCursor, tokens: string[], follow?: RegExp): strin
         }
     }
 
-    return false;
+    return undefined;
 }

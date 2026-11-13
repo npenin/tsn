@@ -122,6 +122,20 @@ export class TypeInferenceCallExpressionWalkerPlugin
                 {
                     returnType = context.findOverload!(expression, member.constructors, ...expression.arguments).returnType;
                 }
+                // A signature declared in another module may name a class by a bare reference
+                // (`ECMAScriptString`); resolve it so implicit casts match the real class.
+                if (returnType?.kind === 'typeRef' && !returnType.base && !returnType.modulePath && !returnType.typeArgs?.length && returnType.name)
+                {
+                    for (const compiled of context.modules.values())
+                    {
+                        const exported = compiled.output?.exports[returnType.name];
+                        if (exported?.kind === 'class')
+                        {
+                            returnType = exported;
+                            break;
+                        }
+                    }
+                }
                 if (!returnType)
                     //     returnType = returnTypeOf()
                     return context.reportRecoverableError(`Unable to infer return type for call expression ${formatType(member)}`, expression.loc);

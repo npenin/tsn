@@ -59,9 +59,15 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
 
         const leftIsUndefined = expression.left instanceof ParameterExpression && expression.left.name === 'undefined';
         const rightIsUndefined = expression.right instanceof ParameterExpression && expression.right.name === 'undefined';
-        const operandType: LLVMIRType | undefined = leftIsUndefined
+        let operandType: LLVMIRType | undefined = leftIsUndefined
             ? rightResult.output.type
             : context.getType(expression.left) ?? leftResult.output.type;
+        // `0 - x` with a floating-point `x`: the whole operation is floating-point.
+        const rightType = rightIsUndefined ? undefined : context.getType(expression.right) ?? rightResult.output.type;
+        if (operandType && rightType && !leftIsUndefined
+            && (rightType.kind === 'float' || rightType.kind === 'double')
+            && operandType.kind !== 'float' && operandType.kind !== 'double' && operandType.kind !== 'ptr')
+            operandType = rightType;
         if (!operandType)
             return context.reportRecoverableError(`Unable to determine operand type for '${expression.operator}'`, expression.loc);
 

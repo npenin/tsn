@@ -85,6 +85,7 @@ import { TypeGenericPlugin } from '../parser/plugins/type/generic-plugin.js';
 // import { TypeIntersectionPlugin } from '../parser/plugins/type/intersection-plugin.js';
 import { TypeNewObjectPlugin } from '../parser/plugins/type/json-plugin.js';
 import { operatorPlugin } from '../shared/operator-registry.js';
+import { AsExpression } from '../parser/plugins/as-operator-plugin.js';
 import { ExpressionType, MemberExpression, TernaryExpression, UnaryExpression, type ExpressionLite, type TypedExpression } from '../parser/expressions/index.js';
 import type { Located, MaybeLocated } from '../shared/extensions.js';
 import { anyType, booleanType, BuiltInTypes, MandatoryType, neverType, nullType, numberType, stringType, undefinedType, unknownType, voidType, type DelimitedOperator, type Operator, type Type, type UnionType } from '../compiler/semantic/plugins/type-inference/_types.js';
@@ -217,8 +218,16 @@ export const TypeScriptExtension: Extension<any> = {
             ],
             replace(context, left, right)
             {
-                context.setType(left, right as unknown as Type<any>);
-                return left;
+                // A literal is simply retyped; a runtime value needs a real conversion at emit time.
+                const numericTarget = (right as any)?.kind === 'native' || ((right as any)?.kind === 'primitive' && (right as any)?.name === 'number');
+                if (!numericTarget || (left as ExpressionLite).type === ExpressionType.ConstantExpression)
+                {
+                    context.setType(left, right as unknown as Type<any>);
+                    return left;
+                }
+                const cast = Object.assign(new AsExpression(left as ExpressionLite, right), { loc: (left as any).loc });
+                context.setType(cast as any, right as unknown as Type<any>);
+                return cast as any;
             },
             parameters: [
                 {

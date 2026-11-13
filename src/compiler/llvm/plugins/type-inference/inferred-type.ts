@@ -49,6 +49,18 @@ export function getInferredLLVMType(
     return semanticType ? lowerSemanticType(semanticType, context) : undefined;
 }
 
+// A bare `typeRef` coming from another module's signature may name a class this module never imported.
+function exportedByName(context: LLVMTypeInferenceContext, name: string): Type<LLVMIRType> | undefined
+{
+    for (const module of context.modules.values())
+    {
+        const exported = module.output?.exports[name];
+        if (exported?.kind === 'class')
+            return exported;
+    }
+    return undefined;
+}
+
 export function lowerSemanticType(
     type: Type<LLVMIRType> | undefined,
     context?: LLVMTypeInferenceContext
@@ -64,8 +76,14 @@ export function lowerSemanticType(
         seen.add(resolvedType);
         if (resolvedType.base)
             resolvedType = resolvedType.base;
+        else if (context && resolvedType.modulePath && resolvedType.name
+            && context.modules.get(resolvedType.modulePath)?.output?.exports[resolvedType.name])
+            resolvedType = context.modules.get(resolvedType.modulePath)!.output!.exports[resolvedType.name]!;
         else if (context && resolvedType.name)
-            resolvedType = getActiveSemanticVariableType(context, resolvedType.name) ?? resolvedType;
+            resolvedType = getActiveSemanticVariableType(context, resolvedType.name)
+                ?? getActiveSemanticVariableType(context, `#${resolvedType.name}`)
+                ?? exportedByName(context, resolvedType.name)
+                ?? resolvedType;
         else
             break;
     }

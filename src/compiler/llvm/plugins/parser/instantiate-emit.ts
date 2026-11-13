@@ -156,6 +156,18 @@ export class InstantiateEmitPlugin implements ILLVMEmitPlugin<Located & Instanti
         }
 
         const constructorName = `${className}.constructor`;
+        // A class defined in another module: declare its constructor so this module links against it.
+        if (!context.module.functions.some(func => func.name === constructorName))
+        {
+            context.module.functions.unshift({
+                kind: 'function',
+                name: constructorName,
+                returnType: voidType,
+                parameters: argValues.map((arg, i) => ({ name: i === 0 ? 'this' : `arg${i}`, type: arg.type })),
+                blocks: [],
+                linkage: 'external',
+            });
+        }
         context.currentBlock!.instructions.push({
             kind: 'call',
             func: { kind: 'var', name: constructorName, type: { kind: 'function', returnType: voidType, parameters: argValues.map((arg, i) => ({ name: `arg${i}`, type: arg.type })) } },

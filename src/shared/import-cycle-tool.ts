@@ -32,7 +32,7 @@ function resolveModulePath(fromFile: string, importSpec: string): string
 {
     const baseDir = path.dirname(fromFile);
     const candidate = path.resolve(baseDir, importSpec);
-    const extensions = ['.ts', '.js', '.lang', '.mts', '.cts'];
+    const extensions = ['.tsn', '.ts', '.js', '.lang', '.mts', '.cts'];
 
     if (fsSync.existsSync(candidate))
     {

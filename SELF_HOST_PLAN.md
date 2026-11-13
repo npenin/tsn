@@ -42,8 +42,19 @@ Add failing probe in `src/test/selfhost/`, fix compiler, keep 249 tests green, r
   (fixed `ret i32 %%0`), function return types lowered through `lowerSemanticType`,
   `const-float` prints `1.0`. Runtime `string.ts`/`uint8array.ts` loop counters now `as u32`.
   Tests: 249/249 + `src/test/selfhost/number-double.test.ts`. hello-world still runs.
-- NEXT rung 1b: primitive member lookup (`member.ts` `case 'primitive'` is an empty stub) so
-  `(n).toString()` works. Needs a `Number.toString(double)` runtime in `.tsn` (double -> digits).
-  Target probe: `src/llvm-adapter/ssa.ts`.
+- 2026-11-13 rung 1b PARTIAL: runtime `NumberRuntime.toString(number)` in
+  `ecmascript-base/number-string.ts` (integers only, fractions truncated) compiles, links and
+  prints `1234` / `-70`. Compiler fixes needed on the way: mixed int/float binop opcode (`0 - x`
+  -> `fsub`), ternary of numeric branches unified, `as <numeric>` now emits a real conversion for
+  non-literals (kept as a binary `as` node; class casts still just retype), constructors of
+  imported classes get a `declare`, bare `typeRef` return types from other modules resolve to the
+  exported class. Tests: 251 incl. 2 new in `number-double.test.ts`.
+- NEXT rung 1b (finish): make `(n).toString()` work: `member.ts` `case 'primitive'` is still an
+  empty stub. Idea: for `number`/`toString` return the `NumberRuntime.toString` static, and have
+  `call.ts` desugar to `NumberRuntime.toString(receiver)` (like string `+` -> `concat`), plus
+  make `llvm-string-usage` import `number-string.ts` when used. Then fractions (needs
+  double->digits). Target probe: `src/llvm-adapter/ssa.ts`.
+- Gotcha: modules are emitted in import order; a module using `ECMAScriptString` must import
+  `uint8array` before `string` (the auto-injected import comes too late for ordering).
 - Known: u32 vs `number` operands give "AmbiguousOverloadError" (e.g. `i < arr.length`); fix by
   cast today, better by a tie-break rule in `findOverload` later.

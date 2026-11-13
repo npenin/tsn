@@ -192,7 +192,7 @@ export function resolveImportPath(importPath: string, baseDir: string): string
         if (resolvedPath.endsWith('.js'))
             resolvedPath = resolvedPath.slice(0, -3);
 
-        const tryExtensions = ['.ts', '.js', '.lang'];
+        const tryExtensions = ['.tsn', '.ts', '.js', '.lang'];
         for (const ext of tryExtensions)
         {
             const pathWithExt = resolvedPath + ext;

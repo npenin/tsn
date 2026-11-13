@@ -9,6 +9,7 @@ import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import type { PhaseSupport, PipelineRunResult } from '../../../../pipeline/types.js';
 import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
 import type { TypeExpression } from '../../../../parser/types.js';
+import { coerceNumeric } from '../../numeric-coerce.js';
 import type { LLVMCodeGenerator } from '../../codeGenerator.js';
 
 export class AsOperatorEmitPlugin
@@ -20,48 +21,12 @@ export class AsOperatorEmitPlugin
         if (!result.success || !result.output || !isValue(result.output))
             return result;
 
-        const targetType = context.getType(node.left);
+        const targetType = context.getType(node) ?? context.getType(node.left);
         if (!targetType || targetType.kind === 'opaque' || result.output.type.kind === targetType.kind)
             return result;
 
-        const integerWidth = (type: LLVMIRType): number | undefined =>
-        {
-            switch (type.kind)
-            {
-                case 'i1': return 1;
-                case 'i8':
-                case 'u8': return 8;
-                case 'i16':
-                case 'u16': return 16;
-                case 'i32':
-                case 'u32': return 32;
-                case 'i64':
-                case 'u64': return 64;
-                case 'i128':
-                case 'u128': return 128;
-                default: return undefined;
-            }
-        };
-        const sourceWidth = integerWidth(result.output.type);
-        const targetWidth = integerWidth(targetType);
-        if (sourceWidth === undefined || targetWidth === undefined)
-            return result;
-        if (sourceWidth === targetWidth)
-            return context.pass({ ...result.output, type: targetType });
-
-        const castResult = context.nextSSA();
-        const op = sourceWidth > targetWidth
-            ? 'trunc'
-            : result.output.type.kind.startsWith('u') || result.output.type.kind === 'i1' ? 'zext' : 'sext';
-        context.currentBlock!.instructions.push({
-            kind: 'cast',
-            op,
-            result: castResult,
-            value: result.output,
-            toType: targetType,
-        });
-        return context.pass({ kind: 'ssa', name: castResult, type: targetType });
-
+        const converted = coerceNumeric(result.output, targetType, context);
+        return converted ? context.pass(converted) : result;
     }
 
     can_walk(expression: LocatedASTNode): expression is Located & (AsExpression<LLVMIRType>)

@@ -11,6 +11,7 @@ import { ExpressionType } from '../../../../parser/expressions/expression-type.j
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 import type { Statement } from '../../../../parser/statements/index.js';
 import { i1Type, isValue, type LLVMIRICmp, type LLVMIRSelect, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { coerceNumeric } from '../../numeric-coerce.js';
 import type { Located } from '../../../../shared/extensions.js';
 import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
 
@@ -71,9 +72,20 @@ export class TernaryEmitPlugin extends LLVMEmitPlugin<Located & TernaryExpressio
         if (!isValue(falseValue.output))
             return context.reportRecoverableError('Ternary false branch did not produce an LLVM value', expression.third.loc);
 
-        const resultType = context.getType(expression);
+        let resultType = context.getType(expression);
         if (!resultType)
             return context.reportRecoverableError('Unable to determine type of ternary expression');
+
+        // Branches of different numeric types (e.g. `0 - x` with a double `x`) share the floating-point one.
+        const isFloat = (t: { kind: string }): boolean => t.kind === 'float' || t.kind === 'double';
+        const floatBranch = [trueValue, falseValue.output].find(v => isFloat(v.type));
+        if (floatBranch && !isFloat(resultType))
+            resultType = floatBranch.type;
+        if (trueValue.type.kind !== resultType.kind)
+            trueValue = coerceNumeric(trueValue, resultType, context) ?? trueValue;
+        const falseOutput = falseValue.output.type.kind !== resultType.kind
+            ? coerceNumeric(falseValue.output, resultType, context) ?? falseValue.output
+            : falseValue.output;
 
         const ssa = context.nextSSA();
         const selectInstruction: LLVMIRSelect = {
@@ -81,7 +93,7 @@ export class TernaryEmitPlugin extends LLVMEmitPlugin<Located & TernaryExpressio
             result: ssa,
             condition: conditionValue,
             trueValue,
-            falseValue: falseValue.output,
+            falseValue: falseOutput,
             type: resultType,
         };
         context.currentBlock!.instructions.push(selectInstruction);

@@ -39,4 +39,21 @@ describe('number is double', () =>
         assert.match(ir, /define double @f\(double %a, double %b\)/);
         assert.match(ir, /fadd double/);
     });
+
+    it('uses fsub for `0 - x` and converts a ternary of doubles with `as u32`', () =>
+    {
+        const ir = compile('export function f(a: number, n: boolean): u32 { return (n ? 0 - a : a) as u32; }');
+        assert.match(ir, /fsub double 0\.0, %a/);
+        assert.match(ir, /select i1 %\w+, double %\w+, double %a/);
+        assert.match(ir, /fptoui double %\w+ to i32/);
+    });
+
+    it('calls the NumberRuntime.toString runtime across modules', () =>
+    {
+        const ir = compile(
+            "import { NumberRuntime } from '../src/compiler/plugins/ecmascript-base/number-string.js';\n"
+            + "import { puts } from 'std:libc';\n"
+            + 'export function main(): i32 { puts("n="); puts(NumberRuntime.toString(1234)); return 0 as i32; }');
+        assert.match(ir, /call %class\.ECMAScriptString\* @NumberRuntime\.toString\(double 1234\.0\)/);
+    });
 });

@@ -1,0 +1,36 @@
+///<reference path="../../../llvm.d.ts" />
+
+// uint8array first: modules are emitted in import order and string.ts needs its struct layout.
+import { Uint8Array } from './uint8array.js';
+import { ECMAScriptString } from './string.js';
+
+// Runtime behind `(n).toString()`. Integers only for now (fractions are truncated).
+export class NumberRuntime
+{
+    static toString(value: number): ECMAScriptString
+    {
+        const negative = value < 0;
+        let remaining = (negative ? 0 - value : value) as u32;
+
+        let digits = 1 as u32;
+        let probe = remaining;
+        while (probe >= 10)
+        {
+            probe = (probe / 10) as u32;
+            digits++;
+        }
+
+        const total = (negative ? digits + 1 : digits) as u32;
+        const buffer = new Uint8Array(total);
+        let index = total;
+        while (index > 0)
+        {
+            index--;
+            buffer.set(index as u32, (48 + remaining % 10) as u8);
+            remaining = (remaining / 10) as u32;
+        }
+        if (negative)
+            buffer.set(0 as u32, 45 as u8);
+        return new ECMAScriptString(buffer, total);
+    }
+}

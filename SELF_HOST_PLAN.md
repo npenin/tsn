@@ -111,8 +111,33 @@ Add failing probe in `src/test/selfhost/`, fix compiler, keep 249 tests green, r
       `lowerSemanticType`;
     - `i32` operators (`+ - * / %`, comparisons) in `ecmascript-base/i32.ts`.
   * Still open: generic user classes (`class Box<T>`) do not work (rung 4).
-- NEXT rung 4: classes: inheritance + `super(...)` (blocks `parameter-expression.ts` -> `token.ts`), getters/setters,
-  static members, generic classes (monomorphize).
+- 2026-11-13 rung 4 DONE (classes; `selfhost/classes.test.ts`, 8 programs built and run natively; 306 tests):
+  * Inheritance: `extends` resolves the base (inferred first, `_inheritance.ts`); base fields become the prefix of the
+    derived struct (so `D*` bitcasts to `B*`); inherited members copied into the derived `ClassType`
+    (`ownMethods` tells who declares what); `super(args)` is inferred in `call.ts` (`superTarget`) and emitted as
+    `Base.constructor(this as Base*, args)`; every class now has a constructor (empty one synthesized; derived
+    forwards to `super`). Calls upcast pointers (`upcastPointer`) when a derived pointer meets a base parameter.
+  * Virtual dispatch: a class in a hierarchy (extends something, or something extends it - scanned over all parsed
+    modules) gets `virtualSlots` and a hidden first field `__vtable` (`i8**`). `new C` calls generated
+    `C.__initvt(this)` (per-instance table, calloc'd, leaked) before the constructor; method calls load the slot and
+    call through a bitcast pointer (`statements/vtable.ts`, `LLVMIRCall.func` may now be an SSA).
+    Classes outside hierarchies keep direct calls. Not done: `super.method()`, abstract methods, interfaces.
+  * Accessors: `get x()` / `set x(v)` are desugared into methods `__get_x` / `__set_x` (parser now keeps setter
+    parameters); member read/write of `x` is turned into a call at emit time (virtual when needed, inherited).
+    Static accessors are not handled.
+  * Static properties: LLVM globals `Class.field` (constant initializers only; `external global` in other modules);
+    read/write via `Class.field`. Static methods already worked.
+  * Generics are ERASED, not monomorphized: `T` lowers to `i8*` (`erasedSlotType`, names recorded by
+    `registerTypeParams`); values convert at generic boundaries (`erasure.ts`: ctor/method/function args to slot,
+    results and field reads from slot, field stores). Generic functions infer `T` from argument types or explicit
+    `f<number>(x)` (`specializeGenericCall`). `Box<number>` and `Box<string>` share one compiled class.
+    Limits: `T extends Class` member access, generic methods returning/accepting `T[]`, constraints.
+  * Found on the way: `new A().m()` parsed as `new (A().m())` (fixed in `new-plugin.ts`); the walker for
+    `instantiate` unwrapped the node in `llvm-lower` (kept now); plain `function f()` statements were not hoisted
+    (they are expression statements); class registry `lookupRegisteredClass` is the emit-time view of classes
+    (inference scopes are gone by then; keyed by name only).
+- NEXT rung 5: functions: closures/lambdas (env struct), rest/spread, default params, callbacks. Parse blocker for
+  `token.ts` is still "left or right are not types" (`union-plugin.ts`) in one of its imports - find the file first.
 - Gotcha: after deleting anything in `dist`, delete `tsconfig.tsbuildinfo` too (or `rm -rf dist tsconfig.tsbuildinfo`);
   `tsc` is incremental and can skip re-emitting. Leftover `console.error` debug lines in `dist` break tests that grep output.
 - Gotcha: modules are emitted in import order; a module using `ECMAScriptString` must import

@@ -98,6 +98,8 @@ export class LLVMCodeGenContext extends CodeGenContextImpl<LLVMIRBasicBlock, LLV
         this.module.functions.push(func);
         return func;
     }
+    /** names of the variables of the function being emitted that closures capture (they get heap storage) */
+    heapVariables: Set<string> | undefined;
     /** Return type of the function whose body is being emitted (return statements convert to it). */
     currentReturnType: LLVMIRType | undefined;
     pluginTypes = ['codegen', 'emit'] as any;
@@ -177,13 +179,34 @@ export class LLVMCodeGenContext extends CodeGenContextImpl<LLVMIRBasicBlock, LLV
             return;
         }
 
+        if ((variable as { isCell?: boolean }).isCell)
+            return; // `ssa` already names a pointer to heap storage shared with a closure
+
         if (!variable.isParameter)
         {
-            this.currentBlock!.instructions.push({
-                kind: 'alloca',
-                result: ssa!,
-                type: variable.type.kind === 'native' ? variable.type.native : { kind: 'opaque' }
-            });
+            const type: LLVMIRType = variable.type.kind === 'native' ? variable.type.native : { kind: 'opaque' };
+            if (this.heapVariables?.has(String(variable.name)))
+            {
+                // captured by a closure: the storage must outlive the frame, so it lives on the heap
+                // named (not numbered) so it can be defined after the already reserved `ssa` number
+                const raw = `cell_${ssa}`;
+                if (!this.module.functions.some(func => func.name === 'calloc'))
+                    this.module.functions.push({ kind: 'function', name: 'calloc', returnType: { kind: 'ptr', to: { kind: 'i8' } }, parameters: [{ name: 'arg0', type: { kind: 'i32' } }, { name: 'arg1', type: { kind: 'i32' } }], blocks: [], linkage: 'external' });
+                this.currentBlock!.instructions.push({
+                    kind: 'call', result: raw,
+                    func: { kind: 'var', name: 'calloc', type: { kind: 'function', returnType: { kind: 'ptr', to: { kind: 'i8' } }, parameters: [{ name: 'arg0', type: { kind: 'i32' } }, { name: 'arg1', type: { kind: 'i32' } }] } },
+                    args: [{ kind: 'const-int', value: 1, type: { kind: 'i32' } }, { kind: 'const-int', value: 16, type: { kind: 'i32' } }],
+                    type: { kind: 'ptr', to: { kind: 'i8' } },
+                });
+                this.currentBlock!.instructions.push({
+                    kind: 'cast', op: 'bitcast', result: ssa!,
+                    value: { kind: 'ssa', name: raw, type: { kind: 'ptr', to: { kind: 'i8' } } },
+                    toType: { kind: 'ptr', to: type },
+                });
+                (this.currentScope.variables.get(variable.name) as { isCell?: boolean } | undefined)!.isCell = true;
+                return;
+            }
+            this.currentBlock!.instructions.push({ kind: 'alloca', result: ssa!, type });
         }
     }
 

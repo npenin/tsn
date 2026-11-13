@@ -1,3 +1,4 @@
+import { capturedByLambdas } from './plugins/statements/closure.js';
 /**
  * LLVM IR Code Generator
  * Extracts LLVM IR generation logic into a dedicated code generator.
@@ -87,6 +88,8 @@ export class LLVMCodeGenerator extends PhaseHolder<LLVMIRType, 'emit', LLVMCodeG
         const shouldCreateScriptMain = isScript && !hasEntryPoint;
         context.enterScope(program);
         context.programScope = context.currentScope;
+        // top-level (script) variables that closures capture live on the heap; functions compute their own set
+        context.heapVariables = capturedByLambdas(program.statements.filter(statement => (statement as { statementKind?: string }).statementKind !== 'import-declaration'));
 
         if (shouldCreateScriptMain)
         {

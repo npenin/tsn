@@ -100,3 +100,48 @@ export function callClosure(context: LLVMCodeGenContext, closure: LLVMIRValue, r
     });
     return result ? { kind: 'ssa', name: result, type: returnType } : undefined;
 }
+
+/** identifiers used in `node` (`referenced`) and names it declares itself (`declared`: locals, nested parameters) */
+export function collectNames(node: unknown, declared: Set<string>, referenced: Set<string>, seen = new Set<object>()): void
+{
+    if (typeof node !== 'object' || node === null || seen.has(node))
+        return;
+    seen.add(node);
+    const candidate = node as { type?: string; statementKind?: string; name?: unknown; parameters?: { name?: unknown }[] };
+    if (candidate.type === 'param' && typeof candidate.name === 'string')
+        referenced.add(candidate.name);
+    if (candidate.statementKind === 'variable-declaration' && typeof candidate.name === 'string')
+        declared.add(candidate.name);
+    if (candidate.type === 'function-declaration')
+        for (const param of candidate.parameters ?? [])
+            if (typeof param.name === 'string')
+                declared.add(param.name);
+    for (const child of Array.isArray(node) ? node : Object.values(node))
+        collectNames(child, declared, referenced, seen);
+}
+
+/** names of variables some lambda inside `node` uses from outside itself: these must live on the heap */
+export function capturedByLambdas(node: unknown, seen = new Set<object>()): Set<string>
+{
+    const result = new Set<string>();
+    const visit = (value: unknown): void =>
+    {
+        if (typeof value !== 'object' || value === null || seen.has(value))
+            return;
+        seen.add(value);
+        const candidate = value as { type?: string; name?: unknown; parameters?: { name?: unknown }[]; body?: unknown };
+        if (candidate.type === 'function-declaration' && typeof candidate.name === 'string' && candidate.name.startsWith('anonymous<'))
+        {
+            const declared = new Set<string>((candidate.parameters ?? []).map(parameter => String(parameter.name)));
+            const referenced = new Set<string>();
+            collectNames(candidate.body, declared, referenced);
+            for (const name of referenced)
+                if (!declared.has(name))
+                    result.add(name);
+        }
+        for (const child of Array.isArray(value) ? value : Object.values(value))
+            visit(child);
+    };
+    visit(node);
+    return result;
+}

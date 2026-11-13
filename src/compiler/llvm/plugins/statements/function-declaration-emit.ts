@@ -7,7 +7,7 @@ import type { BlockStatement, FunctionDeclaration, Statement } from '../../../..
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import type { NativeType, Type } from '../../../semantic/plugins/type-inference/_types.js';
 import { ParameterExpression } from '../../../../parser/expressions/parameter-expression.js';
-import { bytePointer, captureSlot, emitClosure, loadCapture } from './closure.js';
+import { bytePointer, capturedByLambdas, captureSlot, collectNames, emitClosure, loadCapture } from './closure.js';
 import { lowerSemanticType } from '../type-inference/inferred-type.js';
 
 export class FunctionDeclarationEmitPlugin
@@ -20,6 +20,21 @@ export class FunctionDeclarationEmitPlugin
     }
 
     emit(statement: Located & FunctionDeclaration<LLVMIRType>, context: LLVMCodeGenContext, walker: LLVMEmitPlugin): CompilerResult
+    {
+        // variables of this function that closures capture live on the heap
+        const outerHeapVariables = context.heapVariables;
+        context.heapVariables = capturedByLambdas(statement.body);
+        try
+        {
+            return this.emitFunction(statement, context, walker);
+        }
+        finally
+        {
+            context.heapVariables = outerHeapVariables;
+        }
+    }
+
+    private emitFunction(statement: Located & FunctionDeclaration<LLVMIRType>, context: LLVMCodeGenContext, walker: LLVMEmitPlugin): CompilerResult
     {
         // an anonymous function in expression position (arrow / function expression) is a closure value
         if (statement.name.startsWith('anonymous<'))
@@ -133,21 +148,29 @@ export class FunctionDeclarationEmitPlugin
         const declared = new Set<string>(statement.parameters.map(param => String(param.name)));
         const referenced = new Set<string>();
         collectNames(statement.body, declared, referenced);
-        const captures: { name: string; type: LLVMIRType }[] = [];
+        const captures: { name: string; type: LLVMIRType; cell: string | undefined }[] = [];
         for (const name of referenced)
         {
             if (declared.has(name))
                 continue;
-            const variable = context.lookupVariable(name) as ({ isGlobal?: boolean; ssa?: string; type: { kind: string; native?: LLVMIRType } } | undefined);
+            const variable = context.lookupVariable(name) as ({ isGlobal?: boolean; isCell?: boolean; ssa?: string; type: { kind: string; native?: LLVMIRType } } | undefined);
             if (!variable || variable.isGlobal || typeof variable.ssa !== 'string' || variable.type.kind !== 'native' || !variable.type.native)
                 continue;
-            captures.push({ name, type: variable.type.native });
+            captures.push({ name, type: variable.type.native, cell: variable.isCell ? variable.ssa : undefined });
         }
 
         // values to capture, read in the enclosing function
         const slots: LLVMIRValue[] = [];
         for (const capture of captures)
         {
+            if (capture.cell)
+            {
+                // a variable on the heap is shared: the closure gets the pointer to its storage
+                const asBytes = context.nextSSA();
+                context.currentBlock!.instructions.push({ kind: 'cast', op: 'bitcast', result: asBytes, value: { kind: 'ssa', name: capture.cell, type: { kind: 'ptr', to: capture.type } }, toType: bytePointer });
+                slots.push({ kind: 'ssa', name: asBytes, type: bytePointer });
+                continue;
+            }
             const value = walker.emit(Object.assign(new ParameterExpression(capture.name), { loc: statement.loc }) as unknown as LocatedASTNode, context, walker);
             if (!value.success || !isValue(value.output))
                 return value.success ? context.reportRecoverableError(`Cannot capture '${capture.name}'`, statement.loc) : value;
@@ -162,6 +185,8 @@ export class FunctionDeclarationEmitPlugin
 
         const outerBlock = context.currentBlock;
         const outerReturnType = context.currentReturnType;
+        const outerHeapVariables = context.heapVariables;
+        context.heapVariables = capturedByLambdas(statement.body);
         let result: CompilerResult = context;
         context.enterScope(statement.body);
         try
@@ -175,6 +200,18 @@ export class FunctionDeclarationEmitPlugin
                 }));
             captures.forEach((capture, i) =>
             {
+                if (capture.cell)
+                {
+                    // shared storage: read the pointer, then use it like any local variable
+                    const slot = loadCapture(context, { kind: 'ssa', name: '__env', type: bytePointer }, i, bytePointer);
+                    const pointer = context.nextSSA();
+                    context.currentBlock!.instructions.push({ kind: 'cast', op: 'bitcast', result: pointer, value: slot, toType: { kind: 'ptr', to: capture.type } });
+                    context.registerVariable({
+                        name: capture.name, type: { kind: 'native', native: capture.type } as NativeType<LLVMIRType>,
+                        mutable: true, ssa: pointer, exported: false, isCell: true,
+                    } as never);
+                    return;
+                }
                 const value = loadCapture(context, { kind: 'ssa', name: '__env', type: bytePointer }, i, capture.type);
                 context.registerVariable({
                     name: capture.name, type: { kind: 'native', native: capture.type } as NativeType<LLVMIRType>,
@@ -194,28 +231,10 @@ export class FunctionDeclarationEmitPlugin
             context.exitScope(statement.body);
             context.currentBlock = outerBlock;
             context.currentReturnType = outerReturnType;
+            context.heapVariables = outerHeapVariables;
         }
         if (!result.success)
             return result;
         return context.pass(emitClosure(context, lifted, slots));
     }
-}
-
-/** identifiers used in `node` (`referenced`) and names it declares itself (`declared`: locals, nested parameters) */
-function collectNames(node: unknown, declared: Set<string>, referenced: Set<string>, seen = new Set<object>()): void
-{
-    if (typeof node !== 'object' || node === null || seen.has(node))
-        return;
-    seen.add(node);
-    const candidate = node as { type?: string; statementKind?: string; name?: unknown; parameters?: { name?: unknown }[] };
-    if (candidate.type === 'param' && typeof candidate.name === 'string')
-        referenced.add(candidate.name);
-    if (candidate.statementKind === 'variable-declaration' && typeof candidate.name === 'string')
-        declared.add(candidate.name);
-    if (candidate.type === 'function-declaration')
-        for (const param of candidate.parameters ?? [])
-            if (typeof param.name === 'string')
-                declared.add(param.name);
-    for (const child of Array.isArray(node) ? node : Object.values(node))
-        collectNames(child, declared, referenced, seen);
 }

@@ -59,4 +59,33 @@ function adder(n: number): (x: number) => number { return (x: number): number =>
 class Box { v: number; constructor(v: number) { this.v = v; } }`));
         assert.equal(out, 'hi\n5\n');
     });
+
+    it('captured variables are shared: a closure can update them', () =>
+    {
+        const out = runProgram(program(`
+    let count = 0;
+    const inc = (): number => { count = count + 1; return count; };
+    inc();
+    inc();
+    puts(count.toString());
+    puts(inc().toString());`));
+        assert.equal(out, '2\n3\n');
+    });
+
+    it('a counter factory: each call has its own captured variable', () =>
+    {
+        const out = runProgram(program(`
+    const a = counter();
+    const b = counter();
+    a();
+    a();
+    puts(a().toString());
+    puts(b().toString());`, `
+function counter(): () => number
+{
+    let n = 0;
+    return (): number => { n = n + 1; return n; };
+}`));
+        assert.equal(out, '3\n1\n');
+    });
 });

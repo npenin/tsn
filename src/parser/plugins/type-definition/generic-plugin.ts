@@ -20,7 +20,7 @@ import { Token } from "../../helpers/token.js";
 import { asFailure, ParseContext, type Parser, type StringCursor } from "../../parser.js";
 import { type TypeExpression } from "../../types.js";
 import { InfixPlugin } from "../infix-plugin.js";
-import { commaToken } from "../json-plugin.js";
+import { commaToken } from '../../helpers/punctuation.js';
 
 const genericTypeStart = new Token('<');
 const genericTypeEnd = new Token('>');

@@ -26,17 +26,8 @@ import type { TypeExpression } from '../types.js';
 import { SpreadExpression } from '../expressions/index.js';
 import { ReadonlyToken } from '../../compiler/plugins/statements/class-member-utils.js';
 
-export const newArrayStartToken = new Token('[');
-export const newArrayEndToken = new Token(']');
-export const newObjectStartToken = new Token('{');
-export const newObjectEndToken = new Token('}');
-export const colonToken = new Token(':');
-export const commaToken = new Token(',');
-export const desctructuringToken = new Token('...');
-export const functionArgStartToken = new Token('(');
-export const functionArgEndToken = new Token(')');
-export const optionalToken = new Token('?');
-export const semiColonToken = new Token(';');
+export { newArrayStartToken, newArrayEndToken, newObjectStartToken, newObjectEndToken, colonToken, commaToken, desctructuringToken, functionArgStartToken, functionArgEndToken, optionalToken, semiColonToken } from '../helpers/punctuation.js';
+import { newArrayStartToken, newArrayEndToken, newObjectStartToken, newObjectEndToken, colonToken, commaToken, desctructuringToken, functionArgStartToken, functionArgEndToken, optionalToken, semiColonToken } from '../helpers/punctuation.js';
 
 /**
  * Plugin for parsing `new` expressions (constructor calls).
@@ -77,9 +68,7 @@ export class NewArrayPlugin<TNative = string> implements ParserPlugin<Located & 
                 const obj = parser.parseWithPostfix<MaybeLocated & Type<TNative>>(source, context, 0);
                 if (!obj.success)
                     return obj;
-                if (obj.output?.kind !== 'tuple' && (obj.output?.kind !== 'typeRef' || obj.output.base !== ArrayClassType))
-                    return context.reportRecoverableError('readonly can only be used with arrays');
-
+                // `readonly T[]` / `readonly [A, B]`: read-only-ness is not tracked, the type is the array itself
                 return obj;
 
             }

@@ -3,7 +3,7 @@ import { f64Type, type LLVMIRType, type LLVMIRValue } from '../../../llvm-adapte
 import type { Type } from '../../semantic/plugins/type-inference/_types.js';
 import { isTypeParamName } from '../../semantic/plugins/type-inference/_inheritance.js';
 import { coerceNumeric } from '../numeric-coerce.js';
-import { fromSlot, toSlot } from './parser/collection-emit.js';
+import { fromSlot, toSlot } from './slots.js';
 
 /**
  * Generic erasure. A value whose declared type is a type parameter (`T`) is stored and passed as a

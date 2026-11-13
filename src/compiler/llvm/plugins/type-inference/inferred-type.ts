@@ -1,4 +1,4 @@
-import { closurePointer } from '../statements/closure.js';
+import { closurePointer } from '../statements/closure-types.js';
 import { classStructName } from '../../../semantic/plugins/type-inference/_inheritance.js';
 import { isTypeParamName } from '../../../semantic/plugins/type-inference/_inheritance.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';

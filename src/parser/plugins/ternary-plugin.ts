@@ -14,7 +14,7 @@ import type { Located } from '../../shared/extensions.js';
 import { augmentResults } from '../../pipeline/index.js';
 import { anyType, booleanType, unknownType, type Operator, type TernaryOperator as TernaryOperatorDeclaration } from '../../compiler/semantic/plugins/type-inference/_types.js';
 import type { MatchingOperator, OperatorRegistry } from '../../shared/operator-registry.js';
-import { commaToken } from './json-plugin.js';
+import { commaToken } from '../helpers/punctuation.js';
 import { restDelimiters } from './rest-parameters.js';
 
 

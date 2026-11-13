@@ -16,7 +16,7 @@ import { Token } from "../helpers/token.js";
 import { asExpression, ParseContext, type Parser, type StringCursor } from "../parser.js";
 import type { Statement } from "../statements/index.js";
 import type { SourceSpan } from "../types.js";
-import { commaToken } from "./json-plugin.js";
+import { commaToken } from '../helpers/punctuation.js';
 import { restDelimiters } from './rest-parameters.js';
 import type { TokenType } from "../../language-service.js";
 

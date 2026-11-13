@@ -1,6 +1,8 @@
 import type { LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
-import { augmentResults, type Located, type LocatedASTNode, type PipelineRunResult } from '../../../../index.js';
+import { augmentResults } from '../../../../pipeline/runner.js';
+import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
+import type { PipelineRunResult } from '../../../../pipeline/types.js';
 import type { TypeInferenceAnalyzer } from '../type-inference.js';
 import { extendWalker } from '../../../../pipeline/types.js';
 import type { ImportDeclaration } from '../../../plugins/statements/import-declaration.js';

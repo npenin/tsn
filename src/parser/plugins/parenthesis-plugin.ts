@@ -7,7 +7,7 @@ import type { SourcePosition, SourceSpan } from "../types.js";
 import type { ExpressionLite } from "../expressions/expression.js";
 import type { Located } from "../../shared/extensions.js";
 import { lambdaToken } from "../../compiler/plugins/ecmascript/lambda.js";
-import { colonToken } from "./json-plugin.js";
+import { colonToken } from '../helpers/punctuation.js';
 
 /**
  * Parenthesis expression plugin

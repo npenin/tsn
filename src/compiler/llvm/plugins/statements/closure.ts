@@ -1,7 +1,7 @@
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 import { i32Type, i8Type, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import { emitCall, castArrayValue } from '../parser/array-emit.js';
-import { fromSlot, toSlot } from '../parser/collection-emit.js';
+import { fromSlot, toSlot } from '../slots.js';
 import { isSlotType } from '../erasure.js';
 
 /**
@@ -9,9 +9,8 @@ import { isSlotType } from '../erasure.js';
  * `{ i8* fn, i8* env }`. `fn` takes the environment as its hidden first argument; `env` is an array
  * of pointer-sized slots holding the captured variables (captured by value).
  */
-export const bytePointer: LLVMIRType = { kind: 'ptr', to: i8Type };
-export const closureStruct = { kind: 'struct' as const, name: 'class.Closure', fields: new Map<string, LLVMIRType>([['fn', bytePointer], ['env', bytePointer]]) };
-export const closurePointer: LLVMIRType = { kind: 'ptr', to: closureStruct };
+export { bytePointer, closureStruct, closurePointer } from './closure-types.js';
+import { bytePointer, closureStruct, closurePointer } from './closure-types.js';
 
 export function ensureClosureType(context: LLVMCodeGenContext): void
 {

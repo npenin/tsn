@@ -4,7 +4,7 @@ import type { BlockStatement, TryStatement } from '../../../../parser/statements
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { i1Type, i32Type, voidType, type LLVMIRBasicBlock, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import { emitCall } from '../parser/array-emit.js';
-import { fromSlot } from '../parser/collection-emit.js';
+import { fromSlot } from '../slots.js';
 import { ensureFunctionDeclared } from './vtable.js';
 import { bytePointer } from './closure.js';
 import type { NativeType } from '../../../semantic/plugins/type-inference/_types.js';

@@ -4,7 +4,7 @@ import type { Located } from '../../shared/extensions.js';
 import type { MatchingOperator, OperatorRegistry } from '../../shared/operator-registry.js';
 import { CachedParserPlugin, type PostfixPlugin } from '../../shared/parser-plugin.js';
 import type { ExpressionLite } from '../expressions/expression.js';
-import { commaToken } from './json-plugin.js';
+import { commaToken } from '../helpers/punctuation.js';
 import { ParseContext, type Parser, type StringCursor } from '../parser.js';
 import { canParseDelimitedEnd, delimitedOperatorDelimiters, hasDelimitedEndAhead, parseDelimitedEnd } from './rest-parameters.js';
 import { escapeRegex } from '../helpers/_uncategorized.js';

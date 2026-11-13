@@ -1,6 +1,6 @@
 import type { ClassDeclaration, Program } from '../../../../parser/statements/index.js';
 import type { ClassType, ObjectType, Type } from './_types.js';
-import { baseClassName } from './_inheritance.js';
+import { baseClassName, lookupRegisteredClass, registerClassType } from './_inheritance.js';
 
 /**
  * The DECLARATION view of a module: the type of an exported class / interface / enum / function built from its
@@ -54,12 +54,37 @@ export function declareExport(program: Program, name: string, depth = 0): Type<a
     return functionSignature(declaration as never);
 }
 
-function functionSignature(method: { parameters: { name: unknown; declaredType?: Type<any>; optional?: boolean; rest?: boolean }[]; returnType?: Type<any>; generic?: unknown[] }): Type<any>
+/** a method with no return annotation: `return new X(..)`, `return this`, or `return c` where `const c = new X(..)` */
+function guessReturnType(method: { body?: { statements?: unknown[] } }, owner?: string): Type<any> | undefined
+{
+    const statements = method.body?.statements as { statementKind?: string; value?: any; name?: unknown; initializer?: any }[] | undefined;
+    const returned = statements?.find(statement => statement.statementKind === 'return' && statement.value)?.value;
+    if (!returned)
+        return undefined;
+    const className = (node: any): string | undefined =>
+        node?.type === 'instantiate' ? (node.callExpression?.method?.name ?? node.callExpression?.method?.value) : undefined;
+    // literals: `return false`, `return 0`, `return "x"`
+    if (returned.type === 'param' && (returned.name === 'true' || returned.name === 'false'))
+        return { kind: 'primitive', name: 'boolean' } as Type<any>;
+    if (returned.type === 'const' && ['number', 'string', 'boolean'].includes(typeof returned.value))
+        return { kind: 'primitive', name: typeof returned.value } as Type<any>;
+    let name = className(returned);
+    if (!name && returned.type === 'param')
+    {
+        if (returned.name === 'this')
+            name = owner;
+        else
+            name = className(statements?.find(statement => statement.statementKind === 'variable-declaration' && statement.name === returned.name)?.initializer);
+    }
+    return typeof name === 'string' ? { kind: 'typeRef', name } as Type<any> : undefined;
+}
+
+function functionSignature(method: { parameters: { name: unknown; declaredType?: Type<any>; optional?: boolean; rest?: boolean }[]; returnType?: Type<any>; generic?: unknown[]; body?: { statements?: unknown[] } }, owner?: string): Type<any>
 {
     return {
         kind: 'function',
         parameters: method.parameters.map(parameter => ({ name: String(parameter.name), optional: !!parameter.optional, rest: !!parameter.rest, type: parameter.declaredType ?? { kind: 'primitive', name: 'unknown' } })),
-        returnType: method.returnType ?? { kind: 'primitive', name: 'unknown' },
+        returnType: method.returnType ?? guessReturnType(method, owner) ?? { kind: 'primitive', name: 'unknown' },
         typeParams: method.generic ?? [],
     } as Type<any>;
 }
@@ -81,7 +106,7 @@ function declareClass(program: Program, declaration: ClassDeclaration<any>, dept
         if (parameter.propertyModifiers && typeof parameter.name === 'string')
             properties.set(parameter.name, { optional: !!parameter.optional, readonly: !!parameter.propertyModifiers.isReadonly, type: parameter.declaredType ?? { kind: 'primitive', name: 'unknown' } });
     for (const method of declaration.methods)
-        (method.static ? staticProperties : properties).set(method.name, { optional: false, readonly: false, type: functionSignature(method as never) });
+        (method.static ? staticProperties : properties).set(method.name, { optional: false, readonly: false, type: functionSignature(method as never, declaration.name) });
     for (const accessor of declaration.accessors)
         (accessor.static ? staticProperties : properties).set(accessor.name, { optional: false, readonly: accessor.kind === 'get', type: accessor.type });
 
@@ -101,6 +126,9 @@ function declareClass(program: Program, declaration: ClassDeclaration<any>, dept
         ? functionSignature({ ...(declaration.constructor as never as { parameters: never[] }), returnType: self } as never)
         : ({ kind: 'function', parameters: [], returnType: self } as Type<any>);
     self.constructors.push(constructorSignature as never);
+    // emit-time code decides plain vs native from the registry; a declared-only class must be known too
+    if (!lookupRegisteredClass(self.name))
+        registerClassType(self);
     return self;
 }
 

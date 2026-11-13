@@ -657,6 +657,9 @@ export function typeToLLVM(type: Type<LLVMIRType>): LLVMIRType
                     case "null":
                     case "never":
                         return i1Type;
+                    case "regex":
+                        // a regular expression literal is an object (the RegExp runtime is not implemented yet)
+                        return { kind: 'ptr', to: { kind: 'struct', name: 'class.JSObject', fields: new Map() } };
                     case "unknown":
                     case "any":
                     default:

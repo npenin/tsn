@@ -249,3 +249,12 @@ Add failing probe in `src/test/selfhost/`, fix compiler, keep 249 tests green, r
     abstract base classes in other modules need the declaration pass too, `Object.keys/entries` runtime, `JSON`,
     `node:fs` / `node:path` / `process` shims (rung 8), `WeakMap`, `Symbol`, regex literals runtime, string methods
     (`split/slice/indexOf` runtimes), template literals.
+- 2026-11-13 rung 9 (cont.): type-only imports are parsed and declared (lazy `_declare.ts`, also seeds exports at
+  resolveImport) but never compiled; `x?.y`, `s[i]`, short-circuit `&&`/`||` on any operands, `null` = `undefined`,
+  constructor parameter properties, missing generic args = `any`, unannotated method return guesses in declarations.
+  `helpers/token.ts` now gets as far as EMIT: it stops at `source.exec(follow)` because RegExp has no runtime.
+  Next walls, in order: (1) RegExp runtime (a backtracking matcher in `.tsn`, `exec/test/lastIndex`, `string.match/
+  replace/split(regex)`); (2) heterogeneous unions (`number | false`, `A | B`) have no lowering (no tagged values) -
+  either tag them or restrict the dialect (token.ts was already edited to `string | undefined`); (3) `node:fs`,
+  `node:path`, `process` shims; (4) `Object.keys/entries`, `JSON`, `WeakMap`, template literals; (5) `any`/`unknown`
+  values (dynamic property access on slots).

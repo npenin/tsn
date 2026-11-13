@@ -77,6 +77,9 @@ export class TypeInferenceImportStatementPlugin
                     const llvmType = lowerSemanticType(exportType, context);
                     if (!llvmType)
                     {
+                        // type aliases / interfaces / unions are compile-time only: nothing to register
+                        if (x.typeOnly || ['union', 'object', 'intersection', 'tuple', 'typeRef', 'conditional', 'literal', 'primitive'].includes(exportType.kind))
+                            continue;
                         context.reportRecoverableError(`Cannot lower imported type '${x.name}' to LLVM`, expression.loc);
                         continue;
                     }

@@ -416,10 +416,11 @@ export class ImportResolverAnalyzer
 
         const order = ImportResolverAnalyzer.topoOrder(new Map(context.discoveredImports.map(di => [di.resolvedPath, context.options.compiledModules!.get(di.resolvedPath)!.output!])));
 
+        // modules this one imports only for their types are parsed and declared, never compiled for it
+        const runtimePaths = new Set(context.discoveredImports.filter(info => ImportResolverAnalyzer.hasRuntimeImport(info as ImportInfo)).map(info => info.resolvedPath));
         for (const mdule of order)
-            // if (i.resolvedPath === 'std:libc')
-            // {
-            augmentResults(context, ImportResolverAnalyzer.importModule(mdule, postResolveImportOptions));
+            if (runtimePaths.has(mdule))
+                augmentResults(context, ImportResolverAnalyzer.importModule(mdule, postResolveImportOptions));
         // }
 
         return context.pass(node);

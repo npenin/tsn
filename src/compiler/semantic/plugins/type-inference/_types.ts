@@ -713,6 +713,7 @@ export const BuiltInTypes = {
     number: numberType,
     any: anyType,
     undefined: undefinedType,
+    null: undefinedType,
     u32: u32,
     i32: i32,
     u8: u8,

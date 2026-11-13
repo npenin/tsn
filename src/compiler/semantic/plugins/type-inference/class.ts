@@ -41,7 +41,8 @@ export class TypeInferenceClassDeclarationPlugin
             registerTypeParams(classDecl.types);
             for (const method of classDecl.methods)
                 registerTypeParams(method.generic);
-            const base = inheritFromBase(classDecl, context, composer);
+            const isNative = !!classDecl.modifiers?.isNative;
+            const base = inheritFromBase(classDecl, context, composer, isNative);
             if (base === null)
                 return context;
             if (!classDecl.constructor)
@@ -73,6 +74,7 @@ export class TypeInferenceClassDeclarationPlugin
                     properties: new Map()
                 },
                 superClass: base?.type,
+                native: isNative,
                 ownMethods: new Set(classDecl.methods.filter(m => !m.static).map(m => m.name)),
                 typeParams: (classDecl.types ?? []) as any
             }
@@ -82,7 +84,8 @@ export class TypeInferenceClassDeclarationPlugin
                 for (const [name, accessor] of accessors)
                     self.accessors.set(name, accessor);
             }
-            const virtualSlots = computeVirtualSlots(classDecl, base?.type, context);
+            // only native classes dispatch through a vtable; plain classes look methods up on the prototype chain
+            const virtualSlots = isNative ? computeVirtualSlots(classDecl, base?.type, context) : undefined;
             if (virtualSlots)
             {
                 self.virtualSlots = virtualSlots;
@@ -321,7 +324,7 @@ function desugarFieldInitializers(classDecl: Located & ClassDeclaration<Type<any
  * (so a `D*` is also a valid `B*`), and D gets a constructor forwarding to `super(...)` when it has none.
  * Returns `undefined` without a base class, `null` when the base cannot be resolved (error reported).
  */
-function inheritFromBase(classDecl: Located & ClassDeclaration<Type<any>>, context: TypeInferenceContext<any>, composer: TypeInferenceAnalyzer<any>): { type: ClassType<any> } | undefined | null
+function inheritFromBase(classDecl: Located & ClassDeclaration<Type<any>>, context: TypeInferenceContext<any>, composer: TypeInferenceAnalyzer<any>, isNative: boolean): { type: ClassType<any> } | undefined | null
 {
     const baseName = baseClassName(classDecl);
     if (!baseName)
@@ -339,7 +342,7 @@ function inheritFromBase(classDecl: Located & ClassDeclaration<Type<any>>, conte
         return null;
     }
 
-    if (baseDecl)
+    if (baseDecl && isNative)
     {
         const own = new Set(classDecl.properties.map(property => property.name));
         const inherited = baseDecl.properties
@@ -355,26 +358,10 @@ function inheritFromBase(classDecl: Located & ClassDeclaration<Type<any>>, conte
         void own;
 
         if (!classDecl.constructor && baseDecl.constructor)
-        {
-            const parameters = baseDecl.constructor.parameters.map(parameter => ({ ...parameter }));
-            const loc = classDecl.loc;
-            const superCall = Object.assign(new CallExpression(
-                undefined as any,
-                Object.assign(new ParameterExpression('super'), { loc }) as any,
-                parameters.map(parameter => Object.assign(new ParameterExpression(String(parameter.name)), { loc })) as any,
-                false), { loc });
-            (classDecl as { constructor: unknown }).constructor = {
-                type: 'function-declaration',
-                name: 'constructor',
-                isAsync: false,
-                parameters,
-                body: { statementKind: 'block', statements: [{ statementKind: 'expression', expression: superCall, loc }], loc },
-                visibility: 'public',
-                static: false,
-                loc,
-            };
-        }
+            (classDecl as { constructor: unknown }).constructor = forwardingConstructor(classDecl, baseDecl);
     }
+    if (baseDecl && !isNative && !classDecl.constructor && baseDecl.constructor)
+        (classDecl as { constructor: unknown }).constructor = forwardingConstructor(classDecl, baseDecl);
     return { type: baseType };
 }
 
@@ -444,4 +431,26 @@ function desugarAccessors(classDecl: Located & ClassDeclaration<Type<any>>): Map
         });
     }
     return accessors;
+}
+
+/** a constructor taking the base constructor's parameters and forwarding them to `super(...)` */
+function forwardingConstructor(classDecl: Located & ClassDeclaration<Type<any>>, baseDecl: Located & ClassDeclaration<any>): unknown
+{
+    const parameters = baseDecl.constructor!.parameters.map(parameter => ({ ...parameter }));
+    const loc = classDecl.loc;
+    const superCall = Object.assign(new CallExpression(
+        undefined as any,
+        Object.assign(new ParameterExpression('super'), { loc }) as any,
+        parameters.map(parameter => Object.assign(new ParameterExpression(String(parameter.name)), { loc })) as any,
+        false), { loc });
+    return {
+        type: 'function-declaration',
+        name: 'constructor',
+        isAsync: false,
+        parameters,
+        body: { statementKind: 'block', statements: [{ statementKind: 'expression', expression: superCall, loc }], loc },
+        visibility: 'public',
+        static: false,
+        loc,
+    };
 }

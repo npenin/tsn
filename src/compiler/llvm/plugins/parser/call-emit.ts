@@ -3,6 +3,7 @@ import { coerceNumeric } from '../../numeric-coerce.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 
 import { ParameterExpression } from '../../../../parser/expressions/parameter-expression.js';
+import { asPointer, callPointer, jsObjectPointer, lookupMethod, plainClassOf } from '../statements/plain-class.js';
 import { concreteForSlot, convertArgument, convertResult, isSlotType } from '../erasure.js';
 import { emitVirtualCall, semanticClass } from '../statements/vtable.js';
 import { definingRegisteredClass, lookupRegisteredClass } from '../../../semantic/plugins/type-inference/_inheritance.js';
@@ -102,6 +103,11 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
                 return context.reportRecoverableError('Call source did not produce a value', expression.loc);
             sourceValue = sourceResult.output;
         }
+
+        const plainClass = sourceValue && !staticClassName ? plainClassOf(context, expression.source) : undefined;
+        const plainMember = plainClass?.instanceType.kind === 'object' ? plainClass.instanceType.properties.get(methodName) : undefined;
+        if (plainClass && sourceValue && plainMember?.type.kind === 'function')
+            return this.emitPlainMethodCall(expression, methodName, plainMember.type, sourceValue, context, walker);
 
         let emittedMethodName = methodName;
         let virtualSlot = -1;
@@ -367,6 +373,52 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         return resultReg
             ? context.pass(convertResult(context, { kind: 'ssa', name: resultReg, type: returnType }, expectedType))
             : context.pass(callInstruction);
+    }
+
+    /**
+     * `object.method(args)` on a plain class instance: the method is looked up on the object's prototype chain
+     * at run time (`JSObject.get`) and called through the pointer found, `this` first.
+     */
+    private emitPlainMethodCall(expression: Located & CallExpression<any, any>, methodName: string, declaredType: Type<any>, receiver: LLVMIRValue, context: LLVMCodeGenContext, walker: ILLVMEmitPlugin): CompilerResult
+    {
+        const typeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext | undefined;
+        // the signature the method was compiled with (generic parameters are slots), not the specialized one at this call
+        if (declaredType.kind !== 'function' || !typeContext)
+            return context.reportRecoverableError(`Unable to determine the signature of method '${methodName}'`, expression.loc);
+        const lowerPart = (type: Type<any>): LLVMIRType | undefined =>
+        {
+            const lowered = lowerSemanticType(type, typeContext);
+            return lowered?.kind === 'native' ? lowered.native : undefined;
+        };
+        const lowerReturn = lowerPart(declaredType.returnType);
+        const lowerParameters = declaredType.parameters.map(parameter => ({ name: String(parameter.name), type: lowerPart(parameter.type) }));
+        if (!lowerReturn || lowerParameters.some(parameter => !parameter.type))
+            return context.reportRecoverableError(`Unable to determine the signature of method '${methodName}'`, expression.loc);
+        const signature = { returnType: lowerReturn, parameters: lowerParameters as { name: string; type: LLVMIRType }[] };
+
+        const args: LLVMIRValue[] = [];
+        for (let i = 0; i < expression.arguments.length; i++)
+        {
+            const argument = expression.arguments[i] as ASTNode as LocatedASTNode;
+            const emitted = walker.emit(argument, context, walker);
+            if (!emitted?.success || !emitted.output || !isValue(emitted.output))
+                return emitted ?? context.reportRecoverableError(`Failed to emit argument ${i} of '${methodName}'`, expression.loc);
+            const parameterType = signature.parameters[i]?.type;
+            if (!parameterType)
+                return context.reportRecoverableError(`Too many arguments for method '${methodName}'`, expression.loc);
+            let value = emitted.output;
+            if (isSlotType(parameterType) && !isSlotType(value.type))
+                value = convertArgument(context, concreteForSlot(context, value, typeContext ? getSemanticType(typeContext, argument) : undefined), parameterType);
+            else if (value.type.kind !== parameterType.kind)
+                value = this.coerceIntegerArgument(value, parameterType, context) ?? value;
+            args.push(value);
+        }
+
+        const callee = lookupMethod(context, receiver, methodName, signature.returnType, [{ name: 'this', type: jsObjectPointer }, ...signature.parameters]);
+        const result = callPointer(context, callee, signature.returnType, [asPointer(context, receiver, jsObjectPointer), ...args]);
+        if (!result)
+            return context.pass({ kind: 'const-int', value: 0, type: i32Type });
+        return context.pass(convertResult(context, result, (context.getType(expression) ?? signature.returnType) as LLVMIRType));
     }
 
     /** `D*` passed where `B*` is expected (D extends B, B's fields are a prefix of D's): a bitcast. */

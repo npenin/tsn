@@ -7,6 +7,8 @@ import type { PipelineContext } from '../../../../pipeline/types.js';
 import type { NativeType } from '../../../semantic/plugins/type-inference/_types.js';
 import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
 import { coerceNumeric } from '../../numeric-coerce.js';
+import { emitPlainClassSupport, ensureJSObjectRuntime, jsObjectStruct } from './plain-class.js';
+import { ensureArrayType } from '../parser/array-emit.js';
 import { emitVtableInit, semanticClass } from './vtable.js';
 import { lowerSemanticType } from '../type-inference/inferred-type.js';
 
@@ -42,7 +44,11 @@ export class ClassDeclarationEmitPlugin
         contextWithTypeState.__opaqueClassTypes = opaqueClassTypes;
 
         const referencedClassNames = new Set<string>();
-        const instanceProperties = classDecl.properties.filter(prop => !prop.static);
+        // plain class: an ECMAScript object (JSObject + prototype chain), no struct layout of its own
+        const plain = !classDecl.modifiers?.isNative;
+        const instanceProperties = plain ? [] : classDecl.properties.filter(prop => !prop.static);
+        if (plain)
+            ensureJSObjectRuntime(context);
         for (const prop of instanceProperties)
         {
             const propType = prop.type!;
@@ -60,6 +66,11 @@ export class ClassDeclarationEmitPlugin
 
         for (const referencedClass of referencedClassNames)
         {
+            if (referencedClass === 'Array')
+            {
+                ensureArrayType(context);
+                continue;
+            }
             const importedModule = [...(context.options.compiledModules?.values() ?? [])]
                 .find(module => (module.output?.ir as LLVMIRModule | undefined)?.globals.some(global =>
                     global.name === `class.${referencedClass}` && global.type.kind === 'struct'));
@@ -116,7 +127,12 @@ export class ClassDeclarationEmitPlugin
 
         const classStructName = `class.${classDecl.name}`;
         const llvmFieldTypes = instanceProperties.map(prop => ({ name: prop.name, type: prop.type as NativeType<LLVMIRType> })!);
+        const thisStruct = plain
+            ? jsObjectStruct
+            : { kind: 'struct' as const, name: classStructName, fields: new Map(llvmFieldTypes.map(t => [t.name, t.type.native])) };
 
+        if (!plain)
+        {
         context.module?.globals.push({
             kind: 'global',
             name: classStructName,
@@ -154,6 +170,8 @@ export class ClassDeclarationEmitPlugin
             type: (prop.type as NativeType<LLVMIRType>)!.native
         })));
 
+        }
+
         for (const method of classDecl.methods)
         {
             const methodParameterTypes = method.parameters.map(param =>
@@ -177,7 +195,7 @@ export class ClassDeclarationEmitPlugin
                 returnType: returnType.native,
                 parameters: [
                     ...(!method.static
-                        ? [{ name: 'this', type: { kind: 'ptr' as const, to: { kind: 'struct' as const, name: classStructName, fields: new Map(llvmFieldTypes.map(t => [t.name, t.type.native])) } } }]
+                        ? [{ name: 'this', type: { kind: 'ptr' as const, to: thisStruct } }]
                         : []),
                     ...method.parameters.map((param, index) => ({
                         name: String(param.name),
@@ -199,7 +217,7 @@ export class ClassDeclarationEmitPlugin
             if (constructorParameterTypes.some(type => !type))
                 return context.reportRecoverableError('Unable to determine LLVM types for constructor parameters', classDecl.constructor.loc);
 
-            const thisType = { kind: 'ptr', to: { kind: 'struct', name: classStructName, fields: new Map(llvmFieldTypes.map(t => [t.name, t.type.native])) } } as const;
+            const thisType = { kind: 'ptr', to: thisStruct } as const;
             context.enterScope(classDecl.constructor.body!);
             const constructorFn: LLVMIRFunction = {
                 kind: 'function',
@@ -275,7 +293,7 @@ export class ClassDeclarationEmitPlugin
             if (returnType?.kind !== 'native')
                 return context.reportRecoverableError(`Unable to determine LLVM return type for method '${method.name}'`, method.loc);
 
-            const thisType = { kind: 'ptr', to: { kind: 'struct', name: classStructName, fields: new Map(llvmFieldTypes.map(t => [t.name, t.type.native])) } } as const;
+            const thisType = { kind: 'ptr', to: thisStruct } as const;
             if (!method.body)
                 return context.reportRecoverableError(`Method '${method.name}' has no body`, method.loc);
             context.enterScope(method.body);
@@ -355,10 +373,23 @@ export class ClassDeclarationEmitPlugin
         }
 
         const semantic = semanticClass(context, classDecl.name);
-        if (semantic?.virtualSlots)
+        if (plain && semantic)
+        {
+            const staticInitializers = classDecl.properties.filter(prop => prop.static && prop.initializer).map(prop => ({
+                name: prop.name,
+                semantic: semantic.staticType.kind === 'object' ? semantic.staticType.properties.get(prop.name)?.type : undefined,
+                emit: () =>
+                {
+                    const emitted = walker.emit(prop.initializer as unknown as LocatedASTNode, context, walker);
+                    return emitted?.success && emitted.output && isValue(emitted.output) ? emitted.output : undefined;
+                },
+            }));
+            emitPlainClassSupport(context, classDecl.name, semantic, classDecl.methods.filter(method => !method.static).map(method => method.name), staticInitializers);
+        }
+        else if (semantic?.virtualSlots)
             emitVtableInit(context, classDecl.name, semantic, {
                 kind: 'ptr',
-                to: { kind: 'struct', name: classStructName, fields: new Map(llvmFieldTypes.map(t => [t.name, t.type.native])) },
+                to: thisStruct,
             });
         return context;
     }

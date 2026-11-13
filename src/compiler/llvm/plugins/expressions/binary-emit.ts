@@ -6,6 +6,8 @@ import type { ExpressionLite } from '../../../../parser/expressions/expression.j
 import { getSemanticType } from '../type-inference/inferred-type.js';
 import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
 import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
+import type { ClassType } from '../../../semantic/plugins/type-inference/_types.js';
+import { emitInstanceOf, classOf, callAccessor, emitSingletonAccessor, plainClassOf, writeProperty } from '../statements/plain-class.js';
 import { concreteForSlot, convertArgument, isTypeParameter } from '../erasure.js';
 import { erasedSlotType } from '../type-inference/inferred-type.js';
 import { emitMethodCallOn } from '../statements/vtable.js';
@@ -52,6 +54,18 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
     {
         if (expression.operator === '=' || (expression as ExpressionLite).type === ExpressionType.AssignmentExpression)
             return this.emitAssignment(expression, context, walker);
+        if (expression.operator === 'instanceof')
+        {
+            // `x instanceof Foo`: is `Foo.prototype` on x's prototype chain (plain classes)
+            const className = (expression.right as unknown as { name?: unknown }).name;
+            const cls = typeof className === 'string' ? lookupRegisteredClass(className) : undefined;
+            if (cls?.native !== false)
+                return context.reportRecoverableError(`'instanceof' is only supported for plain classes (not '${String(className)}')`, expression.loc);
+            const operand = walker.emit(expression.left, context, walker);
+            if (!operand.success || !isValue(operand.output))
+                return operand.success ? context.reportRecoverableError("Left operand of 'instanceof' did not produce a value", expression.loc) : operand;
+            return context.pass(emitInstanceOf(context, operand.output, cls.name));
+        }
 
         const leftResult = walker.emit(expression.left, context, walker);
         if (!leftResult.success)
@@ -147,6 +161,35 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
         return context.pass({ kind: 'ssa', name: binopResult, type: resultType });
     }
 
+    private plainTarget(left: MemberExpression<any, any, any>, context: LLVMCodeGenContext): ClassType<any> | undefined
+    {
+        const isNamed = left.member.type === ExpressionType.ConstantExpression && typeof (left.member as { value?: unknown }).value === 'string';
+        if (!isNamed)
+            return undefined;
+        const named = plainClassOf(context, left.source);
+        if (named)
+            return named;
+        // a JSObject pointer the inference could not name (`list[i].field = v`) is still a plain object
+        const type = classOf(context, left.source) ? undefined : context.getType(left.source);
+        return type?.kind === 'ptr' && type.to.kind === 'struct' && type.to.name === 'class.JSObject'
+            ? { kind: 'class', name: 'JSObject', native: false } as unknown as ClassType<any>
+            : undefined;
+    }
+
+    /** `Class.field = ...` where `Class` is a plain class: the static property lives on its constructor object */
+    private plainStaticClass(left: MemberExpression<any, any, any>, context: LLVMCodeGenContext): ClassType<any> | undefined
+    {
+        const source = left.source as { type?: string; name?: unknown };
+        if (source.type !== 'param' || typeof source.name !== 'string' || context.lookupVariable(source.name))
+            return undefined;
+        const cls = lookupRegisteredClass(source.name.replace(/^#/, ''));
+        const field = (left.member as { value?: unknown }).value;
+        if (cls?.native !== false || typeof field !== 'string' || cls.staticType.kind !== 'object')
+            return undefined;
+        const descriptor = cls.staticType.properties.get(field);
+        return descriptor && descriptor.type.kind !== 'function' ? cls : undefined;
+    }
+
     /** `Class.field = ...` on a static property: the name of the global holding it. */
     private staticTarget(left: MemberExpression<any, any, any>, context: LLVMCodeGenContext): string | undefined
     {
@@ -198,6 +241,31 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
                 return context.reportRecoverableError(`Cannot assign to unknown variable '${expression.left.name}'`, expression.left.loc);
             targetType = variable.type.kind === 'native' ? variable.type.native : undefined;
             pointer = context.variablePointer(expression.left.name, targetType ?? rightResult.output.type) as typeof pointer;
+        }
+        else if (expression.left instanceof MemberExpression && this.plainStaticClass(expression.left, context))
+        {
+            const cls = this.plainStaticClass(expression.left, context)!;
+            const field = String((expression.left.member as { value?: unknown }).value);
+            writeProperty(context, emitSingletonAccessor(context, cls.name, '__ctor'), field, rightResult.output, this.semanticTypeOf(expression.right, context));
+            return context.pass(previousValue ?? rightResult.output);
+        }
+        else if (expression.left instanceof MemberExpression && this.plainTarget(expression.left, context))
+        {
+            // `object.name = value` on a plain class instance: setter through the prototype chain, else an own property
+            const cls = this.plainTarget(expression.left, context)!;
+            const field = String((expression.left.member as { value?: unknown }).value);
+            const objectResult = walker.emit(expression.left.source, context, walker);
+            if (!objectResult.success || !isValue(objectResult.output))
+                return objectResult.success ? context.reportRecoverableError('Assignment target source did not produce a value', expression.left.loc) : objectResult;
+            const semantic = this.semanticTypeOf(expression.right, context);
+            if (cls.accessors?.get(field)?.set && !cls.accessors.get(field)!.static)
+            {
+                const argument = concreteForSlot(context, rightResult.output, semantic);
+                callAccessor(context, objectResult.output, '__set_', field, { kind: 'void' }, [argument]);
+            }
+            else
+                writeProperty(context, objectResult.output, field, rightResult.output, semantic);
+            return context.pass(previousValue ?? rightResult.output);
         }
         else if (expression.left instanceof MemberExpression && this.staticTarget(expression.left, context))
         {

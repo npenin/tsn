@@ -1,3 +1,4 @@
+import { classStructName } from '../../../semantic/plugins/type-inference/_inheritance.js';
 import type { CompilerResult, ILLVMEmitPlugin, ILLVMTypeInference, LLVMTypeInferenceContext } from '../../emit-plugin.js';
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 
@@ -8,6 +9,7 @@ import { f64Type, i32Type, i8Type, isValue, type LLVMIRType, type LLVMIRValue, v
 import { coerceNumeric } from '../../numeric-coerce.js';
 import { castArrayValue, emitCall, ensureArrayType } from './array-emit.js';
 import type { ASTNode } from '../../../../shared/extensions.js';
+import { emitNewObject, isPlainClass } from '../statements/plain-class.js';
 import { concreteForSlot, convertArgument, isSlotType } from '../erasure.js';
 import { ensureFunctionDeclared, semanticClass } from '../statements/vtable.js';
 import { getSemanticType } from '../type-inference/inferred-type.js';
@@ -79,7 +81,7 @@ export class InstantiateEmitPlugin implements ILLVMEmitPlugin<Located & Instanti
             return context.reportRecoverableError(`Only constant constructor calls can be emitted directly, got ${callExpr.method.type}`)
         }
 
-        const structType = { kind: 'struct', name: `class.${className}`, fields: new Map<string, LLVMIRType>() } as const;
+        const structType = { kind: 'struct', name: classStructName(className), fields: new Map<string, LLVMIRType>() } as const;
         const structPtrType = { kind: 'ptr', to: structType } as const;
 
         const classType = {
@@ -123,7 +125,7 @@ export class InstantiateEmitPlugin implements ILLVMEmitPlugin<Located & Instanti
         const className = callExpr.method.type === ExpressionType.ConstantExpression
             ? String(callExpr.method.value)
             : String(callExpr.method.name);
-        const structType = { kind: 'struct', name: `class.${className}`, fields: new Map<string, LLVMIRType>() } as const;
+        const structType = { kind: 'struct', name: classStructName(className), fields: new Map<string, LLVMIRType>() } as const;
         const structPtrType = { kind: 'ptr', to: structType } as const;
 
         // const classType = {
@@ -138,32 +140,43 @@ export class InstantiateEmitPlugin implements ILLVMEmitPlugin<Located & Instanti
         // } as TypeExpression<LLVMIRType>;
         // context.setType(expression, classType.internalType!);
 
-        // Instances live on the heap (they can outlive the creating function, e.g. when stored in an array):
-        // size = ptrtoint(gep T* null, 1)
-        const sizePointer = context.nextSSA();
-        context.currentBlock!.instructions.push({
-            kind: 'gep',
-            result: sizePointer,
-            type: structType,
-            ptr: { kind: 'const-null', type: structPtrType },
-            indices: [{ kind: 'const-int', value: 1, type: i32Type }],
-        });
-        const sizeValue = context.nextSSA();
-        context.currentBlock!.instructions.push({
-            kind: 'cast',
-            op: 'ptrtoint',
-            result: sizeValue,
-            value: { kind: 'ssa', name: sizePointer, type: structPtrType },
-            toType: i32Type,
-        });
-        const rawInstance = emitCall(context, 'calloc', { kind: 'ptr', to: i8Type }, [
-            { kind: 'const-int', value: 1, type: i32Type },
-            { kind: 'ssa', name: sizeValue, type: i32Type },
-        ]);
-        const instanceValue = castArrayValue(context, rawInstance, structPtrType);
-        const instancePtr = (instanceValue as { name: string }).name;
+        const plainClass = isPlainClass(semanticClass(context, className));
+        let instanceValue: LLVMIRValue;
+        if (plainClass)
+        {
+            // a plain class instance is a JSObject whose prototype is `Class.prototype`
+            instanceValue = emitNewObject(context, className);
+        }
+        else
+        {
+            // Instances live on the heap (they can outlive the creating function, e.g. when stored in an array):
+            // size = ptrtoint(gep T* null, 1)
+            const sizePointer = context.nextSSA();
+            context.currentBlock!.instructions.push({
+                kind: 'gep',
+                result: sizePointer,
+                type: structType,
+                ptr: { kind: 'const-null', type: structPtrType },
+                indices: [{ kind: 'const-int', value: 1, type: i32Type }],
+            });
+            const sizeValue = context.nextSSA();
+            context.currentBlock!.instructions.push({
+                kind: 'cast',
+                op: 'ptrtoint',
+                result: sizeValue,
+                value: { kind: 'ssa', name: sizePointer, type: structPtrType },
+                toType: i32Type,
+            });
+            const rawInstance = emitCall(context, 'calloc', { kind: 'ptr', to: i8Type }, [
+                { kind: 'const-int', value: 1, type: i32Type },
+                { kind: 'ssa', name: sizeValue, type: i32Type },
+            ]);
+            instanceValue = castArrayValue(context, rawInstance, structPtrType);
+    
 
-        if (semanticClass(context, className)?.virtualSlots)
+        }
+
+        if (!plainClass && semanticClass(context, className)?.virtualSlots)
         {
             const initName = `${className}.__initvt`;
             if (!ensureFunctionDeclared(context, initName))
@@ -245,7 +258,7 @@ export class InstantiateEmitPlugin implements ILLVMEmitPlugin<Located & Instanti
             type: voidType
         });
 
-        return context.pass({ kind: 'ssa', name: instancePtr, type: structPtrType });
+        return context.pass(instanceValue);
     }
 
 }

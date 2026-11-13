@@ -38,7 +38,7 @@ describe('truthiness', () =>
     });
 
     it('`!k` on a nullable class compares against null', () =>
-        assert.match(compile('const k: K | undefined = new K(); if (!k) { return 1 as i32; }'), /icmp ne %class\.K\* %\d+, null/));
+        assert.match(compile('const k: K | undefined = new K(); if (!k) { return 1 as i32; }'), /icmp ne %class\.(?:K|JSObject)\* %\d+, null/));
 
     it('`if (n)` converts a number to i1 before branching', () =>
     {

@@ -153,3 +153,21 @@ Add failing probe in `src/test/selfhost/`, fix compiler, keep 249 tests green, r
   rung-4 tests moved to `selfhost/native-classes.test.ts` (use `native class`). 306 tests green.
   Until step 2 lands, plain classes still fall through to the same struct pipeline (the gate `class.ts`
   can_inferType / `class-declaration-emit.ts` can_emit currently accepts both); step 2 must split those gates.
+- 2026-11-13 split step 2 DONE: plain `class` = ECMAScript object. Instance = `JSObject` (`ecmascript-base/js-object.tsn`,
+  a native class: `proto` link + parallel key/slot arrays, linear lookup, C-string keys with pointer-equality fast
+  path then `strcmp`). Per class `Foo` the module emits `Foo.__proto()` (lazy prototype: methods incl. `__get_x` /
+  `__set_x`, `proto` = base prototype) and `Foo.__ctor()` (lazy constructor object: static properties, static
+  initializers may be any expression). All in `llvm/plugins/statements/plain-class.ts`. `new Foo` =
+  `JSObject.create(Foo.__proto())` + `Foo.constructor(this, ...)`; field read/write = `JSObject.get/set` with
+  slot conversion (`erasure.ts`); method call = lookup by name on the chain, call through the pointer found
+  (compiled signature, so generic `T` stays a slot); accessors = lookup of `__get_x`/`__set_x`; `super(...)` =
+  direct `Base.constructor`; `x instanceof Foo` = `JSObject.instanceOf(x, Foo.__proto())`. `ClassType.native`
+  tells the two apart (`false` = plain); `classStructName()` lowers plain classes to `class.JSObject*`.
+  `string-usage.ts` injects the JSObject import into any module that declares/instantiates a plain class or
+  imports a relative module. Generic classes work without erasure of the class itself; `T` values are slots.
+  Fixed on the way: object identity `===` for class values, ternary with any-typed condition, struct dependencies
+  (`class.Array`) copied on import, `internal` linkage for per-module key strings.
+  Not done for plain classes: `super.method()`, dynamic keys (`o[k]`, `in`, `delete`), expando fields on
+  unknown objects (`any`), `Object.keys`, tagged `Value` for `any`/`typeof` (values are still statically typed
+  slots), property enumeration order guarantees, getters on static members, interop typed `Foo` <-> struct.
+  Tests: `selfhost/plain-classes.test.ts` (10), `selfhost/native-classes.test.ts` (8), 317 total.

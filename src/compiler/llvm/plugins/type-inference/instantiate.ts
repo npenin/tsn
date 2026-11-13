@@ -1,3 +1,4 @@
+import { classStructName } from '../../../semantic/plugins/type-inference/_inheritance.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
 
@@ -39,7 +40,7 @@ export class TypeInferenceInstantiateExpressionWalkerPlugin
                     kind: 'ptr',
                     to: {
                         kind: 'struct',
-                        name: `class.${className}`,
+                        name: classStructName(className),
                         fields: new Map<string, LLVMIRType>()
                     }
                 };

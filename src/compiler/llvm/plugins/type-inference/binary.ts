@@ -49,6 +49,14 @@ export class TypeInferenceBinaryExpressionWalkerPlugin
                     return context;
                 }
 
+                if (expression.operator === 'instanceof')
+                {
+                    // the right operand is a class name (a type), only the tested value is inferred
+                    augmentResults(context, walker.llvmInferType(expression.left, context, walker));
+                    context.setType(expression, { kind: 'native', native: i1Type });
+                    return context;
+                }
+
                 const semanticContext = context.executedPhases.inferType as TypeInferenceContext<LLVMIRType> | undefined;
                 const semanticOperators = expression.overloads
                     ?? semanticContext?.operators.getAllForSymbol(expression.operator);

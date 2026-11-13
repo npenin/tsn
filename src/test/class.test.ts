@@ -52,7 +52,7 @@ describe('Class Implementation', () =>
         const source = `
             import {printf } from 'std:libc';
 
-            class Person {
+            native class Person {
                 public name: string
                 public age: i32
 
@@ -91,7 +91,7 @@ describe('Class Implementation', () =>
     it('should compile a class with multiple methods', () =>
     {
         const source = `
-            class Calculator {
+            native class Calculator {
                 public value: u32
 
                 constructor(v: u32) {
@@ -135,7 +135,7 @@ describe('Class Implementation', () =>
     it('should generate correct function signatures for class methods', () =>
     {
         const source = `
-            class Point {
+            native class Point {
                 public x: i32
                 public y: i32
 

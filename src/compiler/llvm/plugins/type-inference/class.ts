@@ -1,3 +1,4 @@
+import { classStructName } from '../../../semantic/plugins/type-inference/_inheritance.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
 import type { ParameterExpression } from '../../../../parser/expressions/parameter-expression.js';
@@ -109,7 +110,7 @@ export function inferClassDeclarationLLVMTypes(
         {
             context.registerVariable({
                 name: 'this',
-                type: { kind: 'native', native: { kind: 'ptr', to: { kind: 'struct', name: `class.${classDecl.name}`, fields: new Map() } } },
+                type: { kind: 'native', native: { kind: 'ptr', to: { kind: 'struct', name: classStructName(classDecl.name), fields: new Map() } } },
                 mutable: false,
                 exported: false,
             });
@@ -135,7 +136,7 @@ export function inferClassDeclarationLLVMTypes(
             context.exitScope(classDecl.constructor);
         }
 
-        context.setType(classDecl.constructor, { kind: 'native', native: { kind: 'ptr', to: { kind: 'struct', name: `class.${classDecl.name}`, fields: new Map() } } });
+        context.setType(classDecl.constructor, { kind: 'native', native: { kind: 'ptr', to: { kind: 'struct', name: classStructName(classDecl.name), fields: new Map() } } });
     }
 
     for (const method of classDecl.methods)
@@ -145,7 +146,7 @@ export function inferClassDeclarationLLVMTypes(
         {
             context.registerVariable({
                 name: 'this',
-                type: { kind: 'native', native: { kind: 'ptr', to: { kind: 'struct', name: `class.${classDecl.name}`, fields: new Map() } } },
+                type: { kind: 'native', native: { kind: 'ptr', to: { kind: 'struct', name: classStructName(classDecl.name), fields: new Map() } } },
                 mutable: false,
                 exported: false,
             });

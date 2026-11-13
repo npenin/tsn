@@ -204,6 +204,11 @@ export interface ClassType<TNative>
     virtualSlots?: string[];
     /** `get x()` / `set x(v)` members: compiled as methods `__get_x` / `__set_x`, member access calls them */
     accessors?: Map<string, { get: boolean; set: boolean; static: boolean }>;
+    /**
+     * `true`: a `native class` (fixed struct layout). `false`: a plain class, i.e. an ECMAScript object
+     * (`JSObject` with a prototype chain). Undefined for built-in classes without a declaration.
+     */
+    native?: boolean;
 }
 
 export const ArrayClassType = {

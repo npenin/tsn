@@ -1,3 +1,4 @@
+import { classStructName } from '../../../semantic/plugins/type-inference/_inheritance.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
 import type { CallExpression } from '../../../../parser/expressions/call-expression.js';
@@ -36,7 +37,7 @@ function classConstructorType(
 
     return {
         kind: 'native',
-        native: { kind: 'ptr', to: { kind: 'struct', name: `class.${className}`, fields: new Map() } },
+        native: { kind: 'ptr', to: { kind: 'struct', name: classStructName(className), fields: new Map() } },
     };
 }
 
@@ -145,7 +146,7 @@ export class TypeInferenceCallExpressionWalkerPlugin
                 if (semanticMethodType?.kind === 'class')
                     returnType ??= {
                         kind: 'native',
-                        native: { kind: 'ptr', to: { kind: 'struct', name: `class.${semanticMethodType.name}`, fields: new Map() } },
+                        native: { kind: 'ptr', to: { kind: 'struct', name: classStructName(semanticMethodType.name), fields: new Map() } },
                     };
 
                 const methodType = getInferredLLVMType(context, expression.method)

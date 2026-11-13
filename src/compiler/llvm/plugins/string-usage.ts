@@ -110,6 +110,7 @@ export class LLVMStringUsageAnalyzer
         if ('statementKind' in node && node.statementKind === 'program')
         {
             this.injectCollectionsIfNeeded(node as Located & Program<Located & Statement>, context as StringAnalysisContext);
+            this.injectJSObjectIfNeeded(node as Located & Program<Located & Statement>, context as StringAnalysisContext);
             this.injectHelpersIfNeeded(node as Located & Program<Located & Statement>, context as StringAnalysisContext, context.stringUsage);
         }
 
@@ -157,6 +158,58 @@ export class LLVMStringUsageAnalyzer
                 statementKind: 'import-declaration',
                 from: collectionsPath,
                 imports: [...used].map(name => ({ alias: `#${name}`, name })),
+            } as Located & ImportDeclaration);
+    }
+
+    /**
+     * Plain classes are ECMAScript objects (`JSObject`, js-object.tsn): any module that declares or instantiates
+     * a plain class, or imports another module (which may hand it instances), pulls the runtime in.
+     */
+    private injectJSObjectIfNeeded(node: Located & Program<Located & Statement>, context: StringAnalysisContext): void
+    {
+        const runtimeDirectory = fileURLToPath(import.meta.resolve('../../../../src/compiler/plugins/ecmascript-base/'));
+        const sourceFileName = (context.executedPhases.parse as { sourceFileName?: string } | undefined)?.sourceFileName;
+        const currentModulePath = sourceFileName?.startsWith('file://') ? fileURLToPath(sourceFileName) : sourceFileName;
+        if (currentModulePath?.startsWith(runtimeDirectory))
+            return;
+
+        const jsObjectPath = import.meta.resolve('../../../../src/compiler/plugins/ecmascript-base/js-object.tsn');
+        let needed = false;
+        const seen = new Set<object>();
+        const scan = (value: unknown): void =>
+        {
+            if (needed || typeof value !== 'object' || value === null || seen.has(value))
+                return;
+            seen.add(value);
+            const candidate = value as { type?: string; statementKind?: string; modifiers?: { isNative?: boolean }; callExpression?: { method?: { name?: string; value?: unknown } } };
+            if (candidate.statementKind === 'class-declaration' && !candidate.modifiers?.isNative)
+                needed = true;
+            else if (candidate.type === ExpressionType.Instantiate)
+            {
+                const method = candidate.callExpression?.method;
+                const name = typeof method?.name === 'string' ? method.name : typeof method?.value === 'string' ? method.value : undefined;
+                if (name !== 'Map' && name !== 'Set' && name !== 'Uint8Array' && name !== 'ECMAScriptString')
+                    needed = true;
+            }
+            for (const child of Array.isArray(value) ? value : Object.values(value))
+                scan(child);
+        };
+        for (const statement of node.statements)
+        {
+            const importDeclaration = statement as Located & ImportDeclaration;
+            if (importDeclaration.statementKind === 'import-declaration' && /^\.{1,2}\//.test(String(importDeclaration.from)))
+                needed = true;
+            else if (importDeclaration.statementKind !== 'import-declaration')
+                scan(statement);
+        }
+        if (!needed)
+            return;
+        const hasIt = node.statements.some(st => st.statementKind === 'import-declaration' && (st as Located & ImportDeclaration).from === jsObjectPath);
+        if (!hasIt)
+            node.statements.unshift({
+                statementKind: 'import-declaration',
+                from: jsObjectPath,
+                imports: [{ alias: '#JSObject', name: 'JSObject' }],
             } as Located & ImportDeclaration);
     }
 

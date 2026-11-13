@@ -88,6 +88,8 @@ export interface LLVMIRGlobal
     internal?: boolean;
     /** declared here, defined by another module */
     external?: boolean;
+    /** `internal`: not visible to the linker (per-module constants such as property-name strings) */
+    linkage?: 'internal';
 }
 
 export interface LLVMIRFunction

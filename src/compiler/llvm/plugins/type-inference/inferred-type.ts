@@ -1,3 +1,4 @@
+import { classStructName } from '../../../semantic/plugins/type-inference/_inheritance.js';
 import { isTypeParamName } from '../../../semantic/plugins/type-inference/_inheritance.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 import type { Statement } from '../../../../parser/statements/index.js';
@@ -147,7 +148,7 @@ export function lowerSemanticType(
         return { kind: 'native', native: { kind: 'ptr', to: { kind: 'struct', name: 'class.ECMAScriptString', fields: new Map() } } };
 
     if (resolvedType.kind === 'class')
-        return { kind: 'native', native: { kind: 'ptr', to: { kind: 'struct', name: `class.${resolvedType.name}`, fields: new Map() } } };
+        return { kind: 'native', native: { kind: 'ptr', to: { kind: 'struct', name: classStructName(resolvedType.name), fields: new Map() } } };
 
     // native types with a fixed member layout (e.g. `native class`) are passed around by pointer to their struct
     if (resolvedType.kind === 'native' && resolvedType.native.kind === 'struct')

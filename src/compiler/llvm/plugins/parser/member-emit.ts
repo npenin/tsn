@@ -10,6 +10,7 @@ import type { ASTNode, Located, LocatedASTNode } from '../../../../shared/extens
 import type { ASTNoPhaseSupport, PipelineContext } from '../../../../pipeline/types.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
 import type { ExpressionLite } from '../../../../parser/expressions/index.js';
+import { classOf, callAccessor, emitSingletonAccessor, plainClassOf, readProperty } from '../statements/plain-class.js';
 import { convertResult, isTypeParameter } from '../erasure.js';
 import { erasedSlotType } from '../type-inference/inferred-type.js';
 import { emitMethodCallOn } from '../statements/vtable.js';
@@ -54,6 +55,8 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
         const type = context.getType(expression);
         if (!type)
             return context.reportRecoverableError(`Unable to determine type of static '${cls.name}.${fieldName}'`, expression.loc);
+        if (cls.native === false)
+            return context.pass(readProperty(context, emitSingletonAccessor(context, cls.name, '__ctor'), fieldName, type));
         const globalName = `${cls.name}.${fieldName}`;
         if (!context.module.globals.some(global => global.name === globalName))
             context.module.globals.push({ kind: 'global', name: globalName, type, external: true });
@@ -78,6 +81,19 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
             return augmentResults<LLVMOutput>(context, sourceResult);
         }
 
+
+        const plainSource = isValue(sourceResult.output) ? sourceResult.output : undefined;
+        const plainClass = isIndexAccess || !plainSource ? undefined : plainClassOf(context, expression.source);
+        // a JSObject pointer whose class the inference could not name (e.g. `list[i].field`) is still a plain object
+        const anonymousObject = !isIndexAccess && !plainClass && !classOf(context, expression.source) && plainSource?.type.kind === 'ptr' && plainSource.type.to.kind === 'struct' && plainSource.type.to.name === 'class.JSObject';
+        if ((plainClass || anonymousObject) && plainSource)
+        {
+            const name = String((expression.member as ConstantExpression<unknown>).value);
+            const expected = context.getType(expression) ?? i32Type;
+            if (plainClass?.accessors?.get(name)?.get && !plainClass.accessors.get(name)!.static)
+                return context.pass(convertResult(context, callAccessor(context, plainSource, '__get_', name, expected, [])!, expected));
+            return context.pass(readProperty(context, plainSource, name, expected));
+        }
 
         const sourceType = context.getType(expression.source);
         if (isIndexAccess)

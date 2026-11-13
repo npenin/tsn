@@ -581,6 +581,18 @@ Add an entry to `BuiltInTypes` (`_types.ts`). For a C function, add it to `Stand
 
 ---
 
+## 13b. Two kinds of class (decided 2026-11-13)
+
+- **`native class Foo`** (or any class in a file starting with the directive `'use native';`): fixed LLVM struct,
+  base fields as prefix, vtable dispatch, accessors compiled as methods, static properties as globals, generics
+  erased to `i8*` slots. Code: `semantic/.../class.ts` (`ClassType.native = true`), `llvm/plugins/statements/class-declaration-emit.ts`,
+  `statements/vtable.ts`, `erasure.ts`. The runtime (`ecmascript-base/*.ts|*.tsn`: string, Uint8Array, Map/Set, JSObject,
+  number) is native.
+- **plain `class Foo`**: ECMAScript semantics. Instance = `JSObject` (js-object.tsn) with a prototype chain; methods live on
+  `Foo.__proto()`, statics on `Foo.__ctor()`; member access is a run-time lookup. Code: `statements/plain-class.ts`
+  and the `plain*` branches in member-emit / call-emit / binary-emit / instantiate-emit. `ClassType.native === false`.
+- Never mix them: a plain class's instances are never read through a struct layout. See SELF_HOST_PLAN.md for details and gaps.
+
 ## 14. Glossary
 
 - **Phase**: one pass of the pipeline, identified by a `PhaseName`.

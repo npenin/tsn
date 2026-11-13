@@ -118,3 +118,9 @@ export function isTypeParamName(name: string | undefined): boolean
 {
     return name !== undefined && typeParamNames.has(name);
 }
+
+/** LLVM struct a class instance points to: native classes have their own layout, plain classes are `JSObject`s. */
+export function classStructName(name: string): string
+{
+    return lookupRegisteredClass(name)?.native === false ? 'class.JSObject' : `class.${name}`;
+}

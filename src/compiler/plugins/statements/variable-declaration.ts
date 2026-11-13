@@ -11,6 +11,7 @@ import type { ParserWalkerPlugin } from '../../../shared/parser-plugin.js';
 import type { BlockStatement, ExpressionStatement, Statement, VariableDeclaration, VariableDeclarationTarget } from '../../../parser/statements/index.js';
 import type { TypeExpression } from '../../../parser/types.js';
 import type { ExpressionLite } from '../../../parser/expressions/expression.js';
+import { expandDestructuring } from '../../../parser/helpers/destructuring.js';
 import { NewExpression } from '../../../parser/expressions/new-expression.js';
 import type { Located } from '../../../shared/extensions.js';
 import type { Type } from '../../semantic/plugins/type-inference/_types.js';
@@ -243,7 +244,7 @@ export class VariableDeclarationPlugin<TNative> implements ParserWalkerPlugin<Lo
                 return context.reportUnrecoverableError('No variable declaration could be parsed');
 
             const declarationEnd = source.getPosition();
-            declarations.push({
+            declarations.push(...expandDestructuring({
                 statementKind: 'variable-declaration',
                 name: decl.output.name,
                 mutable,
@@ -253,7 +254,7 @@ export class VariableDeclarationPlugin<TNative> implements ParserWalkerPlugin<Lo
                 declaredType: decl.output.declaredType,
                 initializer: decl.output.initializer,
                 loc: { start: nextStart, end: declarationEnd }
-            });
+            } as Located & VariableDeclaration<TNative>));
 
             source.skipWhitespaceAndComments(context.tokens);
             if (!source.read(','))

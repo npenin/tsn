@@ -1,0 +1,63 @@
+import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
+import type { InterfaceDeclaration } from '../../../../parser/statements/index.js';
+import type { TypeInferenceContext, TypeInferenceAnalyzer } from '../type-inference.js';
+import { extendWalker } from '../../../../pipeline/types.js';
+import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
+import type { ObjectType, PropertyDescriptor, Type } from './_types.js';
+import { setNamedTypeResolver } from './_type-match.js';
+
+/**
+ * `interface Point { x: number; move(dx: number): void }` is a structural object type. It is registered under
+ * its name (like a class), so `p: Point` resolves to it and `{ x: 1, y: 2 }` is assignable to it.
+ */
+export class TypeInferenceInterfaceDeclarationPlugin
+    extends extendWalker<'inferType', TypeInferenceContext<any>, LocatedASTNode, Located & InterfaceDeclaration<Type<any>>, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, TypeInferenceAnalyzer<any>>('inferType',
+        function (node: LocatedASTNode): node is Located & InterfaceDeclaration<Type<any>>
+        {
+            return 'statementKind' in node && node.statementKind === 'interface-declaration';
+        },
+        function (statement, context)
+        {
+            const properties = new Map<string | number | Symbol, PropertyDescriptor<any>>();
+
+            // inherited members first (`interface B extends A`)
+            for (const base of statement.extends ?? [])
+            {
+                const resolved = resolveNamed(context, base);
+                if (resolved?.kind === 'object')
+                    for (const [name, descriptor] of resolved.properties)
+                        properties.set(name, descriptor);
+            }
+            for (const property of statement.properties)
+                properties.set(property.name, { optional: property.optional, readonly: property.readonly, type: property.type });
+            for (const method of statement.methods as unknown as { name: string; parameters: { name: unknown; declaredType?: Type<any>; optional?: boolean; rest?: boolean }[]; returnType?: Type<any> }[])
+                properties.set(method.name, {
+                    optional: false, readonly: true,
+                    type: {
+                        kind: 'function',
+                        parameters: method.parameters.map(parameter => ({ name: String(parameter.name), optional: !!parameter.optional, rest: !!parameter.rest, type: parameter.declaredType ?? { kind: 'primitive', name: 'unknown' } })),
+                        returnType: method.returnType ?? { kind: 'primitive', name: 'void' },
+                    } as Type<any>,
+                });
+
+            const type: ObjectType<any> = { kind: 'object', properties, callSignatures: [], indexSignature: undefined };
+            context.registerVariable({ name: statement.name, type, mutable: false, exported: false });
+            return context;
+        })
+{
+}
+
+/** the declared type a bare name refers to (class, interface, alias), looked up in the active inference scope */
+export function resolveNamed(context: TypeInferenceContext<any>, reference: Type<any>): Type<any> | undefined
+{
+    if (reference.kind !== 'typeRef' || !reference.name || reference.base)
+        return reference.kind === 'typeRef' ? reference.base : reference;
+    const found = context.lookupVariable(reference.name)?.type;
+    return found && found !== reference ? found : undefined;
+}
+
+/** makes `typeRef('Point')` resolvable in assignability checks while `context` is the active inference context */
+export function activateNamedTypes(context: TypeInferenceContext<any>): void
+{
+    setNamedTypeResolver(reference => resolveNamed(context, reference) as never);
+}

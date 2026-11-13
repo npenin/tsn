@@ -193,3 +193,18 @@ Add failing probe in `src/test/selfhost/`, fix compiler, keep 249 tests green, r
   Not done: `find`/`indexOf`/`includes`/`join`/`sort`/`slice` etc. on arrays, mutated captured *parameters*,
   `this` in lambdas (arrow functions inside methods do not capture `this` yet), `arguments`, async.
 - NEXT rung 6: object literals + interfaces (structural), destructuring, spread; then rung 7 (throw/try).
+- 2026-11-13 rung 6 DONE (`selfhost/objects.test.ts`, 5 programs; 337 tests):
+  * Object literals are plain objects = `JSObject` with no prototype (`object-literal-emit.ts`); object types lower to
+    `class.JSObject*`; property reads/writes reuse the plain-class path (anonymous-object fallback in member-emit /
+    binary-emit); `o.f(x)` with a function-valued property reads the closure and calls it (`emitObjectFunctionCall`).
+    Literal property types widen (`{x: 1}` has `x: number`).
+  * Interfaces: `type-inference/interface.ts` registers a structural object type under the name (with `extends`);
+    `setNamedTypeResolver` lets `isAssignableTo` see through a bare name (`Point`) to what it declares; `getMember`
+    accepts object types. Type aliases are NOT registered yet.
+  * Destructuring is desugared at PARSE time (`parser/helpers/destructuring.ts`, hooked in the variable-declaration
+    group): object (rename, nested), array (index, `...rest` = `slice`). Not done: defaults (`{x = 1}`), destructuring
+    in parameters and `for..of` heads.
+  * Spread: arrays `[...a, 1]` (inline append loop `emitAppendAll`; element types widen) and objects `{...o, y}`
+    (`JSObject.assign`; the type merges the spread's properties). Call spread `f(...xs)` is not done.
+  * `Array.slice` is emitted inline too.
+- NEXT rung 7: `throw` / `try` / `catch` / `finally` (sjlj-less: result-return or setjmp), then rung 8 host IO.

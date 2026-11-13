@@ -431,6 +431,12 @@ export function isAssignableTo<Kind>(
 {
     if (source === target) return true;
 
+    // a bare name (`Point`) on either side stands for what it declares
+    const namedSource = resolveNamedReference(source);
+    if (namedSource) return isAssignableTo(namedSource, target, env, seen);
+    const namedTarget = resolveNamedReference(target);
+    if (namedTarget) return isAssignableTo(source, namedTarget, env, seen);
+
     // A conditional type that reached here hasn't been folded yet — resolve
     // it now (using whatever bindings `env` carries) before anything else.
     if (source.kind === "conditional") return isAssignableTo(subst(source, env), target, env, seen);
@@ -1259,6 +1265,17 @@ export function parametersOf<K>(checkType: Type<K>): ConditionalType<K>
  * substituted type args (no specialization) — same behavior as before.
  */
 export let resolveTypeReference: (<K>(ref: TypeReference<K>) => Type<K> | undefined) | undefined = undefined;
+
+/** Resolves a bare named reference (`Point`) to the interface / class / alias it names (set while inferring). */
+let namedTypeResolver: (<K>(ref: TypeReference<K>) => Type<K> | undefined) | undefined;
+export function setNamedTypeResolver(resolver: typeof namedTypeResolver): void { namedTypeResolver = resolver; }
+function resolveNamedReference<K>(type: Type<K>): Type<K> | undefined
+{
+    if (type.kind !== 'typeRef' || type.base || type.typeArgs?.length || type.modulePath || !namedTypeResolver)
+        return undefined;
+    const resolved = namedTypeResolver(type);
+    return resolved && resolved !== type && resolved.kind !== 'typeRef' ? resolved : undefined;
+}
 
 // ─── Internal recursive worker ─────────────────────────────────────────────
 

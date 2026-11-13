@@ -1,4 +1,5 @@
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
+import { emitAppendAll } from './array-methods-emit.js';
 import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
 import type { NewExpression } from '../../../../parser/expressions/new-expression.js';
 import type { ASTNode, Located, LocatedASTNode } from '../../../../shared/extensions.js';
@@ -230,6 +231,26 @@ export class ArrayEmitPlugin extends LLVMEmitPlugin<Located & NewExpression<any>
             ? elementType.native
             : (firstElement ? context.getType(firstElement) : undefined) ?? i8Type;
         const elementSize = sizeOfElement(loweredElementType);
+
+        // `[...xs, 1, ...ys]`: built by appending
+        if (expression.init.some(entry => (entry.source as { type?: string }).type === 'spread'))
+        {
+            const result = emitArrayValues(context, [], loweredElementType);
+            for (const entry of expression.init)
+            {
+                const source = entry.source as unknown as { type?: string; source?: ASTNode; argument?: ASTNode };
+                const isSpread = source.type === 'spread';
+                const valueNode = (isSpread ? source.source ?? source.argument : entry.source) as unknown as LocatedASTNode;
+                const emitted = walker.emit(valueNode, context, walker);
+                if (!emitted?.success || !emitted.output || !isValue(emitted.output))
+                    return context.reportRecoverableError('Array element did not produce an LLVM value', expression.loc);
+                if (isSpread)
+                    emitAppendAll(context, result, emitted.output, loweredElementType);
+                else
+                    emitArrayPush(context, result, [coerceElement(context, emitted.output, loweredElementType)], loweredElementType);
+            }
+            return context.pass(result);
+        }
 
         ensureRuntimeFunction(context, 'calloc', bytePointer, [i32Type, i32Type]);
 

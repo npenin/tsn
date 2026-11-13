@@ -3,9 +3,9 @@ import { coerceNumeric } from '../../numeric-coerce.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 
 import { ParameterExpression } from '../../../../parser/expressions/parameter-expression.js';
-import { callClosure, closureStruct } from '../statements/closure.js';
+import { callClosure, closurePointer, closureStruct } from '../statements/closure.js';
 import { ensureFunctionDeclared } from '../statements/vtable.js';
-import { asPointer, callPointer, jsObjectPointer, lookupMethod, plainClassOf } from '../statements/plain-class.js';
+import { classOf, readProperty, asPointer, callPointer, jsObjectPointer, lookupMethod, plainClassOf } from '../statements/plain-class.js';
 import { padArguments, concreteForSlot, convertArgument, convertResult, isSlotType } from '../erasure.js';
 import { emitVirtualCall, semanticClass } from '../statements/vtable.js';
 import { definingRegisteredClass, lookupRegisteredClass } from '../../../semantic/plugins/type-inference/_inheritance.js';
@@ -20,7 +20,7 @@ import { Uint8ArrayClassType } from '../../../semantic/plugins/type-inference/_t
 import type { TypeInferenceContext } from '../../../semantic/plugins/type-inference.js';
 import { getActiveSemanticVariableType, getSemanticType, lowerSemanticType, resolveTypeReference } from '../type-inference/inferred-type.js';
 import { emitCollectionCall, isCollectionCall } from './collection-emit.js';
-import { arrayCallbackMethods, emitArrayMethod } from './array-methods-emit.js';
+import { arrayCallbackMethods, emitArrayMethod, emitArraySlice } from './array-methods-emit.js';
 import { arrayElementType, emitArrayPop, emitArrayPush, emitArrayValues, isLLVMArrayType } from './array-emit.js';
 
 export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<any, any>>
@@ -120,6 +120,15 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
 
         const plainClass = sourceValue && !staticClassName ? plainClassOf(context, expression.source) : undefined;
         const plainMember = plainClass?.instanceType.kind === 'object' ? plainClass.instanceType.properties.get(methodName) : undefined;
+        // `object.f(x)` where `f` is a function-valued property of a plain object (literal / interface)
+        if (sourceValue && !staticClassName && !plainClass && !classOf(context, expression.source)
+            && sourceValue.type.kind === 'ptr' && sourceValue.type.to.kind === 'struct' && sourceValue.type.to.name === 'class.JSObject')
+        {
+            const typeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext | undefined;
+            const callee = typeContext ? getSemanticType(typeContext, expression.method) : undefined;
+            if (callee?.kind === 'function' && typeContext)
+                return this.emitObjectFunctionCall(expression, methodName, callee, sourceValue, context, walker);
+        }
         if (plainClass && sourceValue && plainMember?.type.kind === 'function')
             return this.emitPlainMethodCall(expression, methodName, plainMember.type, sourceValue, context, walker);
 
@@ -140,6 +149,8 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
                     return context.reportRecoverableError('Unable to determine array element type for pop()', expression.loc);
                 return context.pass(emitArrayPop(context, sourceValue, popElementType));
             }
+            if (isLLVMArrayType(receiverType) && methodName === 'slice')
+                return emitArraySlice(expression, sourceValue, context, walker);
             if (isLLVMArrayType(receiverType) && arrayCallbackMethods.has(methodName))
                 return emitArrayMethod(expression, methodName, sourceValue, context, walker);
             if (isLLVMArrayType(receiverType) && methodName === 'push')
@@ -492,6 +503,43 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
     private definingClassName(context: LLVMCodeGenContext, receiver: Type<any> | undefined, methodName: string): string | undefined
     {
         return definingRegisteredClass(receiver?.kind === 'class' ? receiver : undefined, methodName)?.name;
+    }
+
+    /** `object.f(args)`: `f` is a closure stored in the object's property */
+    private emitObjectFunctionCall(expression: Located & CallExpression<any, any>, name: string, callee: Type<any> & { kind: 'function' }, object: LLVMIRValue, context: LLVMCodeGenContext, walker: ILLVMEmitPlugin): CompilerResult
+    {
+        const typeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext;
+        const lowerPart = (type: Type<any>): LLVMIRType | undefined =>
+        {
+            const lowered = lowerSemanticType(type, typeContext);
+            return lowered?.kind === 'native' ? lowered.native : undefined;
+        };
+        const returnType = lowerPart(callee.returnType);
+        const parameters = callee.parameters.map(parameter => ({ name: String(parameter.name), type: lowerPart(parameter.type) }));
+        if (!returnType || parameters.some(parameter => !parameter.type))
+            return context.reportRecoverableError(`Unable to lower the signature of '${name}'`, expression.loc);
+        const closure = readProperty(context, object, name, closurePointer);
+        const args: LLVMIRValue[] = [];
+        for (let i = 0; i < expression.arguments.length; i++)
+        {
+            const argument = expression.arguments[i] as ASTNode as LocatedASTNode;
+            const emitted = walker.emit(argument, context, walker);
+            if (!emitted?.success || !emitted.output || !isValue(emitted.output))
+                return emitted ?? context.reportRecoverableError(`Failed to emit argument ${i}`, expression.loc);
+            const parameterType = parameters[i]?.type;
+            if (!parameterType)
+                return context.reportRecoverableError(`Too many arguments for '${name}'`, expression.loc);
+            let value = emitted.output;
+            if (isSlotType(parameterType) && !isSlotType(value.type))
+                value = convertArgument(context, concreteForSlot(context, value, getSemanticType(typeContext, argument)), parameterType);
+            else if (value.type.kind !== parameterType.kind)
+                value = this.coerceIntegerArgument(value, parameterType, context) ?? value;
+            args.push(value);
+        }
+        const result = callClosure(context, closure, returnType, parameters as { name: string; type: LLVMIRType }[], padArguments(args, parameters as { type: LLVMIRType }[]));
+        if (!result)
+            return context.pass({ kind: 'const-int', value: 0, type: i32Type });
+        return context.pass(convertResult(context, result, (context.getType(expression) ?? returnType) as LLVMIRType));
     }
 
     /** `f(args)` where `f` is a local variable holding a closure */

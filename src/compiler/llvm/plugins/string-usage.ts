@@ -182,7 +182,9 @@ export class LLVMStringUsageAnalyzer
                 return;
             seen.add(value);
             const candidate = value as { type?: string; statementKind?: string; modifiers?: { isNative?: boolean }; callExpression?: { method?: { name?: string; value?: unknown } } };
-            if (candidate.statementKind === 'class-declaration' && !candidate.modifiers?.isNative)
+            if (candidate.statementKind === 'class-declaration' && !candidate.modifiers?.isNative || candidate.statementKind === 'interface-declaration')
+                needed = true;
+            else if (candidate.type === ExpressionType.NewExpression && (candidate as { newType?: string }).newType === '{')
                 needed = true;
             else if (candidate.type === ExpressionType.Instantiate)
             {

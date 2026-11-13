@@ -268,7 +268,7 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                     }
                     if (classType?.kind === 'typeRef' && classType.base?.kind === 'class')
                         classType = classType.base;
-                    if (classType?.kind !== 'class' && classType?.kind !== 'enum')
+                    if (classType?.kind !== 'class' && classType?.kind !== 'enum' && classType?.kind !== 'object')
                     {
                         context.reportUnrecoverableError('No typeRef base specified', loc);
                         return unknownType;

@@ -7,6 +7,7 @@ import { StringLiteralEmitPlugin } from '../compiler/llvm/plugins/parser/string-
 import { IdentifierEmitPlugin } from '../compiler/llvm/plugins/parser/identifier-emit.js';
 import { CallEmitPlugin } from '../compiler/llvm/plugins/parser/call-emit.js';
 import { InstantiateEmitPlugin } from '../compiler/llvm/plugins/parser/instantiate-emit.js';
+import { ObjectLiteralEmitPlugin } from '../compiler/llvm/plugins/parser/object-literal-emit.js';
 import { ArrayEmitPlugin } from '../compiler/llvm/plugins/parser/array-emit.js';
 import { MemberEmitPlugin } from '../compiler/llvm/plugins/parser/member-emit.js';
 import { TernaryEmitPlugin } from '../compiler/llvm/plugins/expressions/ternary-emit.js';
@@ -186,6 +187,7 @@ function createEmitPlugins(preset: ExtensionPreset)
         withPresets(new CallEmitPlugin(), PRESET_FULL),
         withPresets(new InstantiateEmitPlugin(), PRESET_FULL),
         withPresets(new ArrayEmitPlugin(), PRESET_FULL),
+        withPresets(new ObjectLiteralEmitPlugin(), PRESET_FULL),
         withPresets(new TernaryEmitPlugin(), PRESET_FULL),
         withPresets(new BinaryExpressionEmitPlugin(), PRESET_MINIMAL),
         withPresets(new UnaryExpressionEmitPlugin(), PRESET_MINIMAL),

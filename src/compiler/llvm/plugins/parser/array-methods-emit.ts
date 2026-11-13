@@ -168,3 +168,106 @@ export function emitArrayMethod(
     }
     return context.pass({ kind: 'const-int', value: 0, type: i32Type });
 }
+
+/** `dest.push(...source)`: appends every element of the array `source` to `dest` (inline loop) */
+export function emitAppendAll(context: LLVMCodeGenContext, destination: LLVMIRValue, source: LLVMIRValue, elementType: LLVMIRType): void
+{
+    const instructions = () => context.currentBlock!.instructions;
+    const ssa = (type: LLVMIRType): { name: string; value: LLVMIRValue } => { const name = context.nextSSA(); return { name, value: { kind: 'ssa', name, type } }; };
+    const lengthField = emitArrayFieldPointer(context, source, 1, i32Type);
+    const length = ssa(i32Type);
+    instructions().push({ kind: 'load', result: length.name, type: i32Type, ptr: lengthField });
+    const dataField = emitArrayFieldPointer(context, source, 0, bytePointer);
+    const dataRaw = ssa(bytePointer);
+    instructions().push({ kind: 'load', result: dataRaw.name, type: bytePointer, ptr: dataField });
+    const data = castArrayValue(context, dataRaw.value, { kind: 'ptr', to: elementType });
+    const indexSlot = ssa({ kind: 'ptr', to: i32Type });
+    instructions().push({ kind: 'alloca', result: indexSlot.name, type: i32Type });
+    instructions().push({ kind: 'store', value: { kind: 'const-int', value: 0, type: i32Type }, ptr: indexSlot.value });
+    const condLabel = context.nextLabel('spread_cond'), bodyLabel = context.nextLabel('spread_body'), endLabel = context.nextLabel('spread_end');
+    instructions().push({ kind: 'br', label: condLabel }, { kind: 'label', text: condLabel });
+    const index = ssa(i32Type);
+    instructions().push({ kind: 'load', result: index.name, type: i32Type, ptr: indexSlot.value });
+    const inRange = ssa(i1Type);
+    instructions().push({ kind: 'icmp', result: inRange.name, type: i32Type, cond: 'slt', left: index.value, right: length.value });
+    instructions().push({ kind: 'condbr', condition: inRange.value, thenLabel: bodyLabel, elseLabel: endLabel }, { kind: 'label', text: bodyLabel });
+    const elementPointer = ssa({ kind: 'ptr', to: elementType });
+    instructions().push({ kind: 'gep', result: elementPointer.name, type: elementType, ptr: data, indices: [index.value] });
+    const element = ssa(elementType);
+    instructions().push({ kind: 'load', result: element.name, type: elementType, ptr: elementPointer.value });
+    emitArrayPush(context, destination, [element.value], elementType);
+    const next = ssa(i32Type);
+    instructions().push({ kind: 'binop', op: 'add', result: next.name, type: i32Type, left: index.value, right: { kind: 'const-int', value: 1, type: i32Type } });
+    instructions().push({ kind: 'store', value: next.value, ptr: indexSlot.value }, { kind: 'br', label: condLabel }, { kind: 'label', text: endLabel });
+}
+
+/** `array.slice(start?, end?)`: a new array with the elements in [start, end) (negative indices are not supported) */
+export function emitArraySlice(
+    expression: Located & CallExpression<any, any>,
+    array: LLVMIRValue,
+    context: LLVMCodeGenContext,
+    walker: ILLVMEmitPlugin,
+): CompilerResult
+{
+    const elementType = arrayElementType(context, expression.source);
+    if (!elementType)
+        return context.reportRecoverableError('Unable to determine the element type for slice()', expression.loc);
+    const instructions = () => context.currentBlock!.instructions;
+    const ssa = (type: LLVMIRType): { name: string; value: LLVMIRValue } => { const name = context.nextSSA(); return { name, value: { kind: 'ssa', name, type } }; };
+
+    const toIndex = (node: unknown): LLVMIRValue | CompilerResult =>
+    {
+        const emitted = walker.emit(node as ASTNode as LocatedASTNode, context, walker);
+        if (!emitted.success || !isValue(emitted.output))
+            return emitted.success ? context.reportRecoverableError('slice() bounds must be numbers', expression.loc) : emitted;
+        return coerceNumeric(emitted.output, i32Type, context) ?? emitted.output;
+    };
+    const lengthField = emitArrayFieldPointer(context, array, 1, i32Type);
+    const length = ssa(i32Type);
+    instructions().push({ kind: 'load', result: length.name, type: i32Type, ptr: lengthField });
+
+    let start: LLVMIRValue = { kind: 'const-int', value: 0, type: i32Type };
+    let end: LLVMIRValue = length.value;
+    if (expression.arguments[0])
+    {
+        const value = toIndex(expression.arguments[0]);
+        if (!isValue(value as LLVMIRValue)) return value as CompilerResult;
+        start = value as LLVMIRValue;
+    }
+    if (expression.arguments[1])
+    {
+        const value = toIndex(expression.arguments[1]);
+        if (!isValue(value as LLVMIRValue)) return value as CompilerResult;
+        end = value as LLVMIRValue;
+    }
+
+    const result = emitArrayValues(context, [], elementType);
+    const dataField = emitArrayFieldPointer(context, array, 0, bytePointer);
+    const dataRaw = ssa(bytePointer);
+    instructions().push({ kind: 'load', result: dataRaw.name, type: bytePointer, ptr: dataField });
+    const data = castArrayValue(context, dataRaw.value, { kind: 'ptr', to: elementType });
+    const indexSlot = ssa({ kind: 'ptr', to: i32Type });
+    instructions().push({ kind: 'alloca', result: indexSlot.name, type: i32Type });
+    instructions().push({ kind: 'store', value: start, ptr: indexSlot.value });
+    const condLabel = context.nextLabel('slice_cond'), bodyLabel = context.nextLabel('slice_body'), endLabel = context.nextLabel('slice_end');
+    instructions().push({ kind: 'br', label: condLabel }, { kind: 'label', text: condLabel });
+    const index = ssa(i32Type);
+    instructions().push({ kind: 'load', result: index.name, type: i32Type, ptr: indexSlot.value });
+    // i < end && i < length
+    const beforeEnd = ssa(i1Type);
+    instructions().push({ kind: 'icmp', result: beforeEnd.name, type: i32Type, cond: 'slt', left: index.value, right: end });
+    const inRange = ssa(i1Type);
+    instructions().push({ kind: 'icmp', result: inRange.name, type: i32Type, cond: 'slt', left: index.value, right: length.value });
+    const both = ssa(i1Type);
+    instructions().push({ kind: 'binop', op: 'and', result: both.name, type: i1Type, left: beforeEnd.value, right: inRange.value });
+    instructions().push({ kind: 'condbr', condition: both.value, thenLabel: bodyLabel, elseLabel: endLabel }, { kind: 'label', text: bodyLabel });
+    const elementPointer = ssa({ kind: 'ptr', to: elementType });
+    instructions().push({ kind: 'gep', result: elementPointer.name, type: elementType, ptr: data, indices: [index.value] });
+    const element = ssa(elementType);
+    instructions().push({ kind: 'load', result: element.name, type: elementType, ptr: elementPointer.value });
+    emitArrayPush(context, result, [element.value], elementType);
+    const next = ssa(i32Type);
+    instructions().push({ kind: 'binop', op: 'add', result: next.name, type: i32Type, left: index.value, right: { kind: 'const-int', value: 1, type: i32Type } });
+    instructions().push({ kind: 'store', value: next.value, ptr: indexSlot.value }, { kind: 'br', label: condLabel }, { kind: 'label', text: endLabel });
+    return context.pass(result);
+}

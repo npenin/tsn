@@ -67,7 +67,7 @@ No plugin handled the input (${source.char}) at phase ${this.phase}`, position);
             else if (typeof expression == 'object' && expression && 'statementKind' in expression)
                 return context.reportUnrecoverableError(`No plugin handled the statement (${expression.statementKind}) at phase ${this.phase}`, expression && typeof expression == 'object' && 'loc' in expression ? (expression as Located).loc : undefined);
             else
-                return context.reportUnrecoverableError(`No plugin handled the input (${typeof expression == 'object' && expression}) at phase ${this.phase}`, expression && typeof expression == 'object' && 'loc' in expression ? (expression as Located).loc : undefined);
+                return context.reportUnrecoverableError(`No plugin handled the input (${describeNode(expression)}) at phase ${this.phase}`, expression && typeof expression == 'object' && 'loc' in expression ? (expression as Located).loc : undefined);
 
         return context.pass(matches[0]!);
     }
@@ -93,4 +93,15 @@ No plugin handled the input (${source.char}) at phase ${this.phase}`, position);
     {
         this.plugins.clear();
     }
+}
+
+
+/** a short description of an AST node / type object for diagnostics (`[object Object]` says nothing) */
+function describeNode(node: unknown): string
+{
+    if (typeof node !== 'object' || node === null)
+        return String(node);
+    const candidate = node as { type?: unknown; statementKind?: unknown; kind?: unknown; name?: unknown; operator?: unknown };
+    const parts = [candidate.statementKind, candidate.type, candidate.kind, candidate.operator, candidate.name].filter(part => typeof part === 'string');
+    return parts.length ? parts.join(':') : `{${Object.keys(node).slice(0, 6).join(',')}}`;
 }

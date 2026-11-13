@@ -222,6 +222,9 @@ export const TypeScriptExtension: Extension<any> = {
             ],
             replace(context, left, right)
             {
+                // `x as const` keeps the (literal) type the value already has
+                if ((right as any)?.kind === 'typeRef' && (right as any)?.name === 'const')
+                    return left;
                 // A literal is simply retyped; a runtime value needs a real conversion at emit time.
                 const numericTarget = (right as any)?.kind === 'native' || ((right as any)?.kind === 'primitive' && (right as any)?.name === 'number');
                 if (!numericTarget || (left as ExpressionLite).type === ExpressionType.ConstantExpression)

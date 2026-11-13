@@ -29,7 +29,11 @@ export class TypeInferenceNewExpressionWalkerPlugin
         {
             for (const initExpr of expression.init)
             {
-                augmentResults(context, walker.inferType(initExpr.source as ExpressionLite as LocatedASTNode, context, walker));
+                const inferred = walker.inferType(initExpr.source as ExpressionLite as LocatedASTNode, context, walker);
+                augmentResults(context, inferred);
+                // operators with a `replace` hook (`as`, `??`, `x++`) hand back a new node
+                if (inferred.output && inferred.output !== (initExpr.source as unknown))
+                    (initExpr as { source: unknown }).source = inferred.output;
                 if (!context.success)
                     return context;
             }

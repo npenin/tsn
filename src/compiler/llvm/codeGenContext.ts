@@ -100,6 +100,8 @@ export class LLVMCodeGenContext extends CodeGenContextImpl<LLVMIRBasicBlock, LLV
     }
     /** names of the variables of the function being emitted that closures capture (they get heap storage) */
     heapVariables: Set<string> | undefined;
+    /** the function running this module's non-constant initializers before `main` (created on first use) */
+    moduleInitBlock: LLVMIRBasicBlock | undefined;
     /** the `try` blocks being emitted (innermost last): `hasHandler` ones must pop their handler on `return` */
     tryStack: { hasHandler: boolean }[] = [];
     /** Return type of the function whose body is being emitted (return statements convert to it). */
@@ -217,12 +219,14 @@ export class LLVMCodeGenContext extends CodeGenContextImpl<LLVMIRBasicBlock, LLV
         return type.internalType;
     }
 
+    /** top-level variables are globals (a module, or a file that defines its own entry point) rather than locals of a generated `main` */
+    moduleMode = false;
     /** Scope of the program being emitted; variables declared directly in it are globals in module (non-script) mode. */
     programScope?: Scope<LLVMIRType>;
 
     get isModuleLevel(): boolean
     {
-        return this.options.isScript === false && this.programScope !== undefined && this.currentScope === this.programScope;
+        return this.moduleMode && this.programScope !== undefined && this.currentScope === this.programScope;
     }
 
     /** Pointer value to a variable's storage (`@name` for globals, `%ssa` for stack slots). */

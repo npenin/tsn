@@ -38,6 +38,8 @@ export const operators = [
         }],
         typeParams: [{ kind: 'typeParam', name: 'T' }],
         kind: 'function',
+        // in a type position `keyof T` is a type: property names (approximated by string | number)
+        parse: () => ({ kind: 'union', members: [stringType, numberType] }) as never,
         // shortCircuit: 'whenTrue',
         returnType: {
             kind: 'union', members: [stringType, numberType, booleanType]

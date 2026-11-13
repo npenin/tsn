@@ -1,0 +1,46 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { runProgram } from './run-program.js';
+
+describe('module-level state (runtime)', () =>
+{
+    it('non-constant module-level initializers run before main, imported modules first', () =>
+    {
+        const out = runProgram(`import { puts } from 'std:libc';
+import { Box } from './lib';
+const shared = new Box(5);
+const table = { n: 3 };
+export function main(): i32
+{
+    puts(shared.v.toString());
+    puts(table.n.toString());
+    puts(Box.make().v.toString());
+    return 0 as i32;
+}
+`, {
+            'lib.tsn': `export class Box
+{
+    v: number;
+    constructor(v: number) { this.v = v; }
+    static make(): Box { return defaultBox; }
+}
+const defaultBox = new Box(9);
+`,
+        });
+        assert.equal(out, '5\n3\n9\n');
+    });
+
+    it('a function can use a module-level variable declared after it', () =>
+    {
+        const out = runProgram(`import { puts } from 'std:libc';
+function read(): number { return table.n; }
+const table = { n: 42 };
+export function main(): i32
+{
+    puts(read().toString());
+    return 0 as i32;
+}
+`);
+        assert.equal(out, '42\n');
+    });
+});

@@ -29,6 +29,12 @@ export class ModuleRenderPlugin extends LLVMRenderPlugin<LLVMIRModule>
                         return inst;
                     result += inst.output;
                 }
+                if (node.constructors?.length)
+                {
+                    const entry = '{ i32, void ()*, i8* }';
+                    const entries = node.constructors.map(constructor => `${entry} { i32 ${constructor.priority}, void ()* @${constructor.name}, i8* null }`).join(', ');
+                    result += `@llvm.global_ctors = appending global [${node.constructors.length} x ${entry}] [${entries}]\n`;
+                }
                 return context.pass(result);
             });
     }

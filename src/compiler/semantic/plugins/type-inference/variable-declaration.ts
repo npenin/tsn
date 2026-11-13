@@ -23,6 +23,9 @@ export const BaseFactory = function <TNative>()
             walker
         )
         {
+            // already inferred on demand by an earlier use (module-level variable referenced before its declaration)
+            if ((statement as { inferenceDone?: boolean }).inferenceDone)
+                return context;
             if (statement.initializer)
             {
                 const initializer = walker.inferType(statement.initializer, context, walker);

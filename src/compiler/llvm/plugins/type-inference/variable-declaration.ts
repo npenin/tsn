@@ -18,6 +18,8 @@ export class LLVMTypeInferenceVariableDeclarationWalkerPlugin
             walker
         )
         {
+            if ((statement as { inferenceDone?: boolean }).inferenceDone)
+                return context.pass(statement);
             if (statement.initializer)
             {
                 augmentResults(context, walker.llvmInferType(statement.initializer, context, walker))

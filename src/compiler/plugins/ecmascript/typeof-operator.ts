@@ -29,6 +29,34 @@ export class TypeofOperatorPlugin<TType> implements ParserPlugin<Located & Unary
         const start = source.getPosition();
         TypeofToken.parse(source, /\s/g);
         source.skipWhitespaceAndComments(context.tokens);
+
+        if (context.currentMode === 'type')
+        {
+            // `typeof x` / `typeof a.b` in a type position: the type of that value, resolved by name when inferred
+            let name = parser.readIdentifier(source);
+            if (!name)
+                return context.reportRecoverableError(`Expected a name after 'typeof'`, source.getPosition());
+            while (source.char === '.')
+            {
+                source.read('.');
+                name += `.${parser.readIdentifier(source) ?? ''}`;
+            }
+            // `typeof xs[number]`: an indexed access on the queried type (approximated: the query itself)
+            while (source.char === '[')
+            {
+                let depth = 0;
+                do
+                {
+                    if (source.char === '[') depth++;
+                    else if (source.char === ']') depth--;
+                    source.offset++;
+                }
+                while (depth > 0 && !source.eof);
+                name += '[]';
+            }
+            return context.pass({ kind: 'typeRef', name, typeQuery: true, loc: { start, end: source.getPosition() } } as unknown as Located & UnaryExpression);
+        }
+
         const operand = asExpression(parser.parseExpression(source, context, 50), context);
         if (!operand.success || !operand.output)
             return asFailure(operand);

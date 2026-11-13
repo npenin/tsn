@@ -84,7 +84,7 @@ export class FunctionDeclarationPlugin<TNative> implements ParserWalkerPlugin<Lo
         {
             source.skipWhitespaceAndComments(context.tokens);
 
-            const returnTypeResult = parser.parseType(source, context, 1, { kind: 'function', returnType: unknownType, parameters: parameters.map(p => ({ name: p.name, type: p.declaredType! })), loc: { start, end: source.getPosition() } });
+            const returnTypeResult = parser.parseType(source, context, 1);
             if (!returnTypeResult.success || !returnTypeResult.output)
                 return asFailure<FunctionDeclaration<TNative>>(returnTypeResult);
             returnType = returnTypeResult.output;

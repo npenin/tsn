@@ -8,6 +8,7 @@ import { type LLVMVariable } from '../../codeGenerator.js';
 import { i1Type, i32Type, type LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { Located, LocatedASTNode, MaybeLocated, PhaseSupport, PipelineContext } from '../../../../index.js';
 import type { TypeInference, TypeInferenceContext } from '../../../semantic/plugins/type-inference.js';
+import { resolvePendingDeclaration } from '../../../semantic/plugins/type-inference/_pending.js';
 import { emitFunctionValue } from '../statements/closure.js';
 import { getActiveSemanticVariableType, getSemanticType, lowerSemanticType, resolveTypeReference } from '../type-inference/inferred-type.js';
 import type { NativeType, Type } from '../../../semantic/plugins/type-inference/_types.js';
@@ -33,7 +34,7 @@ export class IdentifierEmitPlugin implements ILLVMEmitPlugin<Located & Parameter
         return context.pass(exp);
     }
 
-    llvmInferType<T>(expression: ParameterExpression<T>, context: LLVMTypeInferenceContext): CompilerResult<LLVMIRType>
+    llvmInferType<T>(expression: ParameterExpression<T>, context: LLVMTypeInferenceContext, walker?: { llvmInferType(node: LocatedASTNode, context: LLVMTypeInferenceContext, root: unknown): unknown }): CompilerResult<LLVMIRType>
     {
         if (expression.type !== 'param')
         {
@@ -43,6 +44,9 @@ export class IdentifierEmitPlugin implements ILLVMEmitPlugin<Located & Parameter
         if (expression.name === 'true' || expression.name === 'false')
             return context.pass(i1Type);
 
+        // a module-level variable declared further down: infer it now
+        if (!context.lookupVariable(expression.name) && walker)
+            resolvePendingDeclaration(context as never, expression.name, declaration => walker.llvmInferType(declaration as LocatedASTNode, context, walker));
         const variable = context.lookupVariable<LLVMVariable>(expression.name);
         if (variable)
         {

@@ -2,6 +2,8 @@ import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 import { i32Type, i8Type, voidType, type LLVMIRFunction, type LLVMIRModule, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { ClassType } from '../../../semantic/plugins/type-inference/_types.js';
 import { definingRegisteredClass, lookupRegisteredClass } from '../../../semantic/plugins/type-inference/_inheritance.js';
+import { fileURLToPath } from 'node:url';
+import { ImportResolverAnalyzer } from '../../../semantic/plugins/resolve-import/root.js';
 import { castArrayValue, emitCall } from '../parser/array-emit.js';
 import { convertArgument, isSlotType } from '../erasure.js';
 
@@ -15,21 +17,47 @@ export function semanticClass(context: LLVMCodeGenContext, className: string): C
     return lookupRegisteredClass(className);
 }
 
+/** the runtime module (compiled on demand) that defines functions named `Prefix.*` */
+const runtimeModules: Record<string, string> = {
+    JSObject: '../../../../../src/compiler/plugins/ecmascript-base/js-object.tsn',
+    ExceptionRuntime: '../../../../../src/compiler/plugins/ecmascript-base/exceptions.tsn',
+    ExceptionHandler: '../../../../../src/compiler/plugins/ecmascript-base/exceptions.tsn',
+    Error: '../../../../../src/compiler/plugins/ecmascript-base/error.tsn',
+};
+
+function findCompiledFunction(context: LLVMCodeGenContext, name: string): LLVMIRFunction | undefined
+{
+    for (const module of context.options.compiledModules?.values() ?? [])
+    {
+        const imported = (module.output?.ir as LLVMIRModule | undefined)?.functions.find(func => func.name === name);
+        if (imported)
+            return imported;
+    }
+    return undefined;
+}
+
 /** Makes sure `name` is callable from this module: copies the declaration from the module that defines it. */
 export function ensureFunctionDeclared(context: LLVMCodeGenContext, name: string): LLVMIRFunction | undefined
 {
     const existing = context.module.functions.find(func => func.name === name);
     if (existing)
         return existing;
-    for (const module of context.options.compiledModules?.values() ?? [])
+    let imported = findCompiledFunction(context, name);
+    if (!imported)
     {
-        const imported = (module.output?.ir as LLVMIRModule | undefined)?.functions.find(func => func.name === name);
-        if (imported)
+        // a runtime module that was injected too late to have been compiled yet: compile it now
+        const relative = runtimeModules[name.split('.')[0]!];
+        if (relative)
         {
-            const declaration: LLVMIRFunction = { ...imported, blocks: [], linkage: 'external' };
-            context.module.functions.unshift(declaration);
-            return declaration;
+            ImportResolverAnalyzer.importModule(fileURLToPath(import.meta.resolve(relative)), context.options);
+            imported = findCompiledFunction(context, name);
         }
+    }
+    if (imported)
+    {
+        const declaration: LLVMIRFunction = { ...imported, blocks: [], linkage: 'external' };
+        context.module.functions.unshift(declaration);
+        return declaration;
     }
     return undefined;
 }

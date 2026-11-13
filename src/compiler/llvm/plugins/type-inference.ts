@@ -1,4 +1,5 @@
 
+import { collectPendingDeclarations } from '../../semantic/plugins/type-inference/_pending.js';
 import { LLVMTypeInferenceTryStatementPlugin } from './type-inference/try.js';
 import { LLVMTypeInferenceVariableDeclarationWalkerPlugin } from './type-inference/variable-declaration.js';
 import { TypeInferenceFunctionDeclarationWalkerPlugin } from './type-inference/function-declaration.js';
@@ -127,6 +128,7 @@ export class TypeInferenceAnalyzer
             context.enterScope(program);
         }
 
+        (context as { pendingTopLevel?: unknown }).pendingTopLevel = collectPendingDeclarations(program);
         const result = super.walk(program, context, this);
 
         if (enterScope)

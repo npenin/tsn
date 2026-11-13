@@ -1,13 +1,16 @@
 import { LLVMEmitPlugin, type CompilerResult } from '../../emit-plugin.js';
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 import type { VariableDeclaration } from '../../../../parser/statements/index.js';
-import { i32Type, isValue, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { i32Type, isValue, voidType, type LLVMIRBasicBlock, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { coerceNumeric } from '../../numeric-coerce.js';
 import { lowerSemanticType } from '../type-inference/inferred-type.js';
 import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
 import type { NativeType } from '../../../semantic/plugins/type-inference/_types.js';
+
+/** constructor priorities grow in emission (= dependency) order, so imported modules initialise first */
+let nextConstructorPriority = 1000;
 
 export class VariableDeclarationEmitPlugin
     extends LLVMEmitPlugin<Located & VariableDeclaration<LLVMIRType>>
@@ -23,13 +26,7 @@ export class VariableDeclarationEmitPlugin
             return context.reportRecoverableError('Destructuring variable declarations are not supported by the LLVM generator');
 
         const existingVariable = context.lookupVariable(decl.name);
-        const semanticType = decl.declaredType ?? (decl.initializer ? context.executedPhases.inferType && (context.executedPhases.inferType as any).getType?.(decl.initializer) : undefined);
-        const lowered = semanticType ? lowerSemanticType(semanticType, context.executedPhases.llvmInferType as LLVMTypeInferenceContext | undefined) : undefined;
-        const type = decl.declaredType?.kind === 'native' ? decl.declaredType.native
-            : lowered?.kind === 'native' ? lowered.native
-                : existingVariable?.type.kind === 'native' ? existingVariable.type.native
-                    : decl.initializer ? context.getType(decl.initializer) ?? i32Type
-                        : i32Type;
+        const type = variableLLVMType(decl, context, existingVariable?.type.kind === 'native' ? existingVariable.type.native : undefined);
         const block = context.currentBlock!;
         const isGlobal = context.isModuleLevel;
 
@@ -45,28 +42,69 @@ export class VariableDeclarationEmitPlugin
         });
 
         let initial: LLVMIRValue | undefined;
+        // a module-level initializer is emitted into a scratch block: constants become the global's value,
+        // anything else runs in the module's initialisation function (before `main`)
+        const scratch: LLVMIRBasicBlock | undefined = isGlobal ? { kind: 'block', label: context.nextLabel('init'), instructions: [] } : undefined;
         if (decl.initializer)
         {
-            const value = walker.emit(decl.initializer, context, walker);
+            const outer = context.currentBlock;
+            if (scratch)
+                context.currentBlock = scratch;
+            let value: ReturnType<typeof walker.emit>;
+            try
+            {
+                value = walker.emit(decl.initializer, context, walker);
+            }
+            finally
+            {
+                if (scratch)
+                    context.currentBlock = outer;
+            }
             if (!value?.success || !value.output)
                 return augmentResults(context.reportRecoverableError('Failed to emit variable initializer expression'), value);
             if (!isValue(value.output))
                 return augmentResults(context.reportRecoverableError('Variable initializer did not produce a value'), value);
-            initial = coerceNumeric(value.output, type, context) ?? value.output;
+            // (conversion instructions go to the scratch block too when there is one)
+            const outerBlock = context.currentBlock;
+            if (scratch)
+                context.currentBlock = scratch;
+            try
+            {
+                initial = coerceNumeric(value.output, type, context) ?? value.output;
+            }
+            finally
+            {
+                if (scratch)
+                    context.currentBlock = outerBlock;
+            }
         }
 
         if (isGlobal)
         {
             const isConstant = initial === undefined || initial.kind === 'const-int' || initial.kind === 'const-float' || initial.kind === 'const-bool' || initial.kind === 'const-null';
-            if (!isConstant)
-                return context.reportRecoverableError(`Module-level initializer of '${decl.name}' must be a constant`, decl.loc);
+            const zero: LLVMIRValue = type.kind === 'ptr' ? { kind: 'const-null', type } : type.kind === 'double' || type.kind === 'float' ? { kind: 'const-float', value: 0, type } : { kind: 'const-int', value: 0, type };
+            const needsInitialiser = !isConstant || (scratch?.instructions.length ?? 0) > 0;
             context.module.globals.push({
                 kind: 'global',
                 name: decl.name,
                 type,
-                value: initial ?? (type.kind === 'ptr' ? { kind: 'const-null', type } : type.kind === 'double' || type.kind === 'float' ? { kind: 'const-float', value: 0, type } : { kind: 'const-int', value: 0, type }),
+                value: needsInitialiser ? zero : initial ?? zero,
                 internal: !decl.exported,
             } as any);
+            if (needsInitialiser && initial)
+            {
+                // run it (and store the result) in this module's initialisation function
+                if (!context.moduleInitBlock)
+                {
+                    const name = `__module_init.${context.module.functions.length}.${context.module.globals.length}`;
+                    const block: LLVMIRBasicBlock = { kind: 'block', label: `${name}_entry`, instructions: [] };
+                    context.module.functions.push({ kind: 'function', name, returnType: voidType, parameters: [], blocks: [block], linkage: 'internal' });
+                    context.moduleInitBlock = block;
+                    (context.module.constructors ??= []).push({ priority: nextConstructorPriority++, name });
+                }
+                context.moduleInitBlock.instructions.push(...(scratch?.instructions ?? []));
+                context.moduleInitBlock.instructions.push({ kind: 'store', value: initial, ptr: { kind: 'var', name: decl.name, type: { kind: 'ptr', to: type } } });
+            }
             return context;
         }
 
@@ -78,4 +116,15 @@ export class VariableDeclarationEmitPlugin
             });
         return context;
     }
+}
+
+
+/** The LLVM type a variable declaration gets: its annotation, else what its initializer has (after lowering). */
+export function variableLLVMType(decl: VariableDeclaration<LLVMIRType>, context: LLVMCodeGenContext, existing?: LLVMIRType): LLVMIRType
+{
+    const semanticType = decl.declaredType ?? (decl.initializer ? context.executedPhases.inferType && (context.executedPhases.inferType as any).getType?.(decl.initializer) : undefined);
+    const lowered = semanticType ? lowerSemanticType(semanticType, context.executedPhases.llvmInferType as LLVMTypeInferenceContext | undefined) : undefined;
+    return decl.declaredType?.kind === 'native' ? decl.declaredType.native
+        : lowered?.kind === 'native' ? lowered.native
+            : existing ?? (decl.initializer ? context.getType(decl.initializer) ?? i32Type : i32Type);
 }

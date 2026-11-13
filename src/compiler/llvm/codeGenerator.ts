@@ -1,3 +1,5 @@
+import { variableLLVMType } from './plugins/statements/variable-declaration-emit.js';
+import { collectPendingDeclarations } from '../semantic/plugins/type-inference/_pending.js';
 import { capturedByLambdas } from './plugins/statements/closure.js';
 /**
  * LLVM IR Code Generator
@@ -88,6 +90,14 @@ export class LLVMCodeGenerator extends PhaseHolder<LLVMIRType, 'emit', LLVMCodeG
         const shouldCreateScriptMain = isScript && !hasEntryPoint;
         context.enterScope(program);
         context.programScope = context.currentScope;
+        // module-level variables of a module (not script) are visible to functions declared before them
+        context.moduleMode = context.options.isScript === false || hasEntryPoint;
+        if (context.moduleMode)
+            for (const [name, declaration] of collectPendingDeclarations(program))
+            {
+                const type = variableLLVMType(declaration as never, context);
+                context.registerVariable({ name, type: { kind: 'native', native: type }, mutable: !!declaration.mutable, exported: false, isGlobal: true, ssa: name } as never);
+            }
         // top-level (script) variables that closures capture live on the heap; functions compute their own set
         context.heapVariables = capturedByLambdas(program.statements.filter(statement => (statement as { statementKind?: string }).statementKind !== 'import-declaration'));
 
@@ -100,6 +110,7 @@ export class LLVMCodeGenerator extends PhaseHolder<LLVMIRType, 'emit', LLVMCodeG
         }
 
         const result = super.walk(program, context, this) as unknown as CompilerResult<LLVMIRModule>;
+        context.moduleInitBlock?.instructions.push({ kind: 'ret' });
 
         if (shouldCreateScriptMain)
         {

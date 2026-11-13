@@ -189,7 +189,7 @@ export class InstantiateEmitPlugin implements ILLVMEmitPlugin<Located & Instanti
             });
         }
 
-        const declaredConstructor = context.module.functions.find(func => func.name === `${className}.constructor`);
+        const declaredConstructor = ensureFunctionDeclared(context, `${className}.constructor`) ?? context.module.functions.find(func => func.name === `${className}.constructor`);
         const argValues: LLVMIRValue[] = [instanceValue];
 
         for (const arg of callExpr.arguments)

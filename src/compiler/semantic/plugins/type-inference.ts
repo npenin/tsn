@@ -49,6 +49,7 @@ import { booleanType, BuiltInTypes, neverType, undefinedType, unknownType, voidT
 // import { operators as u32Operators } from "../../plugins/ecmascript-base/u32.js";
 // import { operators as i1Operators } from "../../plugins/ecmascript-base/i1.js";
 // import { operators as u8Operators } from "../../plugins/ecmascript-base/u8.js";
+import { collectPendingDeclarations } from './type-inference/_pending.js';
 import { TypeInferenceTryStatementPlugin } from './type-inference/try.js';
 import { TypeInferenceInterfaceDeclarationPlugin, activateNamedTypes } from './type-inference/interface.js';
 import { findOverload, setLookupCastOperators, specializeClass, specializeFunction, specializeTypeRef, substituteTypeParams } from "./type-inference/_type-match.js";
@@ -474,6 +475,7 @@ export class TypeInferenceAnalyzer<TNative>
             });
         }
 
+        (context as { pendingTopLevel?: unknown }).pendingTopLevel = collectPendingDeclarations(program);
         const result = super.walk(program, context, this);
 
         // if (enterScope)

@@ -64,6 +64,8 @@ export interface LLVMIRModule
     name?: string;
     globals: LLVMIRGlobal[];
     functions: LLVMIRFunction[];
+    /** functions run before `main` (`@llvm.global_ctors`), lowest priority first: module-level initializers */
+    constructors?: { priority: number; name: string }[];
 }
 
 export function createBlock(f: LLVMIRFunction, label: string = 'entry'): LLVMIRBasicBlock

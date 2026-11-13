@@ -52,6 +52,10 @@ export class InfixPlugin<TExpression extends ExpressionLite = BinaryExpression, 
     walk(expression: BinaryExpression<ExpressionLite>, context: PipelineContext<any>, composer: NoPhaseSupport<ExpressionLite | Statement>): PipelineRunResult<any>
     {
         augmentResults(context, composer.walk(expression.left, context, composer));
+        // the right operand of `as` / `instanceof` / `satisfies` is a type, not code
+        const right = expression.right as unknown as { kind?: unknown; type?: unknown };
+        if (typeof right.kind === 'string' && !('type' in right))
+            return context;
         return augmentResults(context, composer.walk(expression.right, context, composer));
     }
 
@@ -195,7 +199,15 @@ export class InfixPlugin<TExpression extends ExpressionLite = BinaryExpression, 
         const typeOperator = matchingOperator!.operators.find(candidate => candidate.type === 'infix' && candidate.parse
             && candidate.parsingModes.every(mode => mode.startsWith('type')));
         if (typeOperator?.parse && right.output && context.currentMode.startsWith('type'))
-            return context.pass(Object.assign(typeOperator.parse(context, ...operands as any) as object, { loc: { start, end: source.getPosition() } }) as unknown as TExpression);
+            try
+            {
+                return context.pass(Object.assign(typeOperator.parse(context, ...operands as any) as object, { loc: { start, end: source.getPosition() } }) as unknown as TExpression);
+            }
+            catch (error)
+            {
+                // a malformed type expression is a diagnostic at its position, not a crash
+                return context.reportRecoverableError((error as Error).message, source.getPosition());
+            }
 
         return context.pass(Object.assign(
             new BinaryExpression<ExpressionLite>(previous, matchingOperator!.token.value, right.output) as unknown as TExpression,

@@ -13,7 +13,7 @@ export { fromSlot, toSlot };
  * `Map` and `Set` are backed by a type-erased runtime (collections.tsn) whose keys and values are
  * pointer-sized slots. These helpers convert a typed value to a slot and back.
  */
-const publicMethods = new Set(['get', 'set', 'has', 'delete', 'clear', 'keys', 'values', 'add']);
+const publicMethods = new Set(['get', 'set', 'has', 'delete', 'clear', 'keys', 'values', 'entries', 'add']);
 
 /** Is `type` a Map / Set pointer, and `methodName` one of its public (slot-converting) methods? */
 export function isCollectionCall(type: LLVMIRType | undefined, methodName: string): boolean
@@ -30,7 +30,7 @@ function runtimeReturnType(receiver: LLVMIRType, methodName: string, expected: L
         case 'has': case 'delete': return i1Type;
         case 'clear': return { kind: 'void' };
         case 'set': case 'add': return receiver;
-        case 'keys': case 'values': return expected ?? slotType;
+        case 'keys': case 'values': case 'entries': return expected ?? slotType;
         default: return slotType; // get
     }
 }

@@ -111,6 +111,20 @@ export class Map
             result.push(this.valueSlots[i]);
         return result;
     }
+
+    // each entry is a tuple = an array of two slots
+    entries(): ptr[]
+    {
+        const result: ptr[] = [];
+        for (let i = 0; i < this.size; i++)
+        {
+            const pair: ptr[] = [];
+            pair.push(this.keySlots[i]);
+            pair.push(this.valueSlots[i]);
+            result.push(pair as ptr);
+        }
+        return result;
+    }
 }
 
 export class Set

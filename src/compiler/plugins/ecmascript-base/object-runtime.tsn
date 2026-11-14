@@ -1,0 +1,59 @@
+///<reference path="../../../llvm.d.ts" />
+
+'use native';
+
+// `Object.keys / values / entries` over the property table of a JSObject (own properties, insertion order).
+// Results are arrays of pointer-sized slots, like the collections runtime: keys are ECMAScriptString pointers,
+// values are the stored slots, entries are 2-slot arrays.
+
+import { strlen } from 'std:libc';
+import { Uint8Array } from './uint8array.js';
+import { ECMAScriptString } from './string.js';
+import { JSObject } from './js-object.js';
+
+export class ObjectRuntime
+{
+    static fromKey(key: ptr): ECMAScriptString
+    {
+        const length = strlen(key) as u32;
+        const bytes = new Uint8Array(length);
+        for (let i = 0 as u32; i < length; i++)
+            bytes.set(i, key[i] as u8);
+        return new ECMAScriptString(bytes, 0 as u32);
+    }
+
+    static keys(object: JSObject): ptr[]
+    {
+        const result: ptr[] = [];
+        if (!object)
+            return result;
+        for (let i = 0; i < object.count; i++)
+            result.push(ObjectRuntime.fromKey(object.keys[i]) as ptr);
+        return result;
+    }
+
+    static values(object: JSObject): ptr[]
+    {
+        const result: ptr[] = [];
+        if (!object)
+            return result;
+        for (let i = 0; i < object.count; i++)
+            result.push(object.slots[i]);
+        return result;
+    }
+
+    static entries(object: JSObject): ptr[]
+    {
+        const result: ptr[] = [];
+        if (!object)
+            return result;
+        for (let i = 0; i < object.count; i++)
+        {
+            const pair: ptr[] = [];
+            pair.push(ObjectRuntime.fromKey(object.keys[i]) as ptr);
+            pair.push(object.slots[i]);
+            result.push(pair as ptr);
+        }
+        return result;
+    }
+}

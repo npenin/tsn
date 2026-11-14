@@ -26,3 +26,23 @@ export function main(): i32
         assert.strictEqual(out.trim(), 'a/c.txt\n/x/y\nz.ts\nz\n.ts\na/b\n/a/c\n../../d\nabs');
     });
 });
+
+describe('namespace and default imports', () =>
+{
+    it('import path from, import * as', () =>
+    {
+        const out = runProgram(`
+import { puts } from 'std:libc';
+import path from 'node:path';
+import * as p2 from 'node:path';
+export function main(): i32
+{
+    puts(path.join("a", "b"));
+    puts(p2.basename("/x/y.ts", ".ts"));
+    puts(path.dirname("/x/y.ts"));
+    return 0 as i32;
+}
+`);
+        assert.strictEqual(out.trim(), 'a/b\ny\n/x');
+    });
+});

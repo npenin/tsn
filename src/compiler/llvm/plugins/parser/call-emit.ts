@@ -237,7 +237,8 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         if (plainClass && sourceValue && plainMember?.type.kind === 'function')
             return this.emitPlainMethodCall(expression, methodName, plainMember.type, sourceValue, context, walker);
 
-        let emittedMethodName = methodName;
+        // `import { f as g }`: the symbol keeps its exported name
+        let emittedMethodName = expression.source ? methodName : context.resolveName(methodName);
         let virtualSlot = -1;
         const argValues: LLVMIRValue[] = [];
         if (staticClassName)

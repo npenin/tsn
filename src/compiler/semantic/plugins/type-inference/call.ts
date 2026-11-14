@@ -7,7 +7,7 @@ import { extendWalker, type PipelineRunResult } from '../../../../pipeline/types
 import type { ASTNode, Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
 import type { FunctionType, Type, TypeReference } from './_types.js';
-import { TypeInferenceMemberExpressionWalkerPlugin } from './member.js';
+import { TypeInferenceMemberExpressionWalkerPlugin, namespaceMember } from './member.js';
 import { UnaryExpression, ParameterExpression, ConstantExpression, BinaryExpression, TernaryExpression } from '../../../../parser/expressions/index.js';
 import { TernaryOperator } from '../../../../parser/expressions/ternary-operator.js';
 import { formatType, typesEqual, returnTypeOf, specializeFunction, substituteTypeParams } from './_type-match.js';
@@ -36,6 +36,13 @@ export class TypeInferenceCallExpressionWalkerPlugin
             if (!expression.source && (expression.method as { name?: unknown }).name === 'super')
                 return inferSuperCall(expression, context, walker);
 
+            // `ns.f(...)` on a namespace import: a call of the aliased import `ns.f`
+            const namespaced = namespaceMember(expression.source as ExpressionLite | undefined, expression.method as ExpressionLite, context);
+            if (namespaced)
+            {
+                expression.source = undefined as any;
+                expression.method = Object.assign(new ParameterExpression(namespaced), { loc: expression.loc }) as any;
+            }
             // `String(x)` -> `x.toString()` (typed as the `String` global call signature otherwise)
             if (!expression.source && expression.method.type === ExpressionType.ParameterExpression
                 && (expression.method as { name?: unknown }).name === 'String' && expression.arguments.length === 1)

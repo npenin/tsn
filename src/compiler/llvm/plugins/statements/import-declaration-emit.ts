@@ -41,7 +41,8 @@ export class ImportDeclarationEmitPlugin
         for (const spec of statement.imports)
         {
             const localName = spec.alias || spec.name;
-            const mangledName = isStandardLibrary(statement.from) ? localName : context.mangleName(spec.name, statement.from);
+            // exported symbols are not mangled: an aliased import maps back to the exported name
+            const mangledName = spec.name;
             if (mangledName !== localName)
                 context.registerImportMapping(localName, mangledName);
             this.importClassLayout(spec.name, context);

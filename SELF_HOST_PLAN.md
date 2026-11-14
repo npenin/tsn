@@ -447,3 +447,13 @@ Add failing probe in `src/test/selfhost/`, fix compiler, keep 249 tests green, r
 - 2026-11-14 `Number(x)` / `Boolean(x)` DONE (372 tests; `selfhost/string-globals.test.ts`): `call.ts` rewrites `Boolean(x)` to `!!x`,
   `Number(x)` is identity on numbers and `parseInt(x)` on strings (integers only, no float parse yet). `unary.ts` stores back the
   operand node returned by inference (same bug class as `??` / `as`). NEXT: rung 8 shims (`node:path`, `node:fs`, `process`).
+- 2026-11-14 rung 8 `node:path` DONE (374 tests; `selfhost/node-path.test.ts`): `node:path` resolves to a shim written in the language
+  (`ecmascript-base/node-path.tsn`: join/normalize/dirname/basename/extname/resolve/relative/isAbsolute; posix, no cwd). Needed:
+  * `shimModules` in `resolveImportPath` (`root.ts`) maps a host module name to a source file.
+  * `import ns from m` / `import * as ns from m` expand to aliased named imports `ns.name` (`type-inference.ts`, parser marks
+    default specifiers `default: true`); `ns.f(...)` / `ns.x` are rewritten to those names (`namespaceMember` in `member.ts`, `call.ts`).
+  * aliased function imports (`import { f as g }`) call the real symbol (`resolveName`); imported functions are direct calls, with rest args.
+  * imported (non-entry) modules that only mention `string` in a signature now pull in the string runtime (`string-usage.ts`).
+  KNOWN BUGS found: `String.lastIndexOf` returns a wrong index (shim uses a forward scan); reading an imported `const` (`path.sep`) fails
+  in emit ("ECMAScriptString-to-cstring ... unexpected LLVM value type"); `lambda` in the shim (`filter(x => ...)`) emitted `opaque*`.
+  NEXT: `node:fs` (readFileSync/writeFileSync/existsSync via libc fopen/fread), `process.argv`, then rung 9.

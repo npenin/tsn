@@ -30,6 +30,8 @@ export interface ImportSpecifier
     readonly name: string;
     readonly alias: string | undefined;
     readonly typeOnly: boolean;
+    /** `import x from '...'` (not `{ x }`) */
+    readonly default?: boolean;
 }
 
 export class ImportDeclarationPlugin<TNative> implements StatementParserPlugin<Located & ImportDeclaration, TNative>
@@ -257,7 +259,7 @@ export class ImportDeclarationPlugin<TNative> implements StatementParserPlugin<L
                     return context.reportRecoverableError(`Duplicate default import`, source.getPosition());
                 }
 
-                imports.push({ name, alias: undefined, typeOnly });
+                imports.push({ name, alias: undefined, typeOnly, default: true });
                 source.skipWhitespaceAndComments(context.tokens);
                 hasDefault = true;
             }

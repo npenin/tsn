@@ -42,7 +42,8 @@ import type { Located, LocatedASTNode, MaybeLocated } from '../../../shared/exte
 import { ExpressionType, TernaryExpression, type ExpressionLite, type IdentifierExpression } from '../../../parser/expressions/index.js';
 import type { ExtensionLoader } from '../../../shared/extension-loader.js';
 import type { Program } from '../../../parser/statements/index.js';
-import { booleanType, BuiltInTypes, neverType, undefinedType, unknownType, voidType, type FunctionType, type ImplicitOperator, type Operator, type Type, type TypeParam } from './type-inference/_types.js';
+import type { ImportSpecifier } from '../../plugins/statements/import-declaration.js';
+import { anyType, booleanType, BuiltInTypes, neverType, undefinedType, unknownType, voidType, type FunctionType, type ImplicitOperator, type Operator, type Type, type TypeParam } from './type-inference/_types.js';
 // import { operators as numberOperators } from "../../plugins/ecmascript-base/number.js";
 // import { operators as stringOperators } from "../../plugins/ecmascript-base/string.js";
 // import { operators as booleanOperators } from "../../plugins/ecmascript-base/boolean.js";
@@ -52,12 +53,14 @@ import { booleanType, BuiltInTypes, neverType, undefinedType, unknownType, voidT
 import { collectPendingDeclarations } from './type-inference/_pending.js';
 import { TypeInferenceTryStatementPlugin } from './type-inference/try.js';
 import { TypeInferenceInterfaceDeclarationPlugin, activateNamedTypes } from './type-inference/interface.js';
+import { TypeInferenceTypeAliasDeclarationPlugin } from './type-inference/type-alias.js';
 import { findOverload, setLookupCastOperators, specializeClass, specializeFunction, specializeTypeRef, substituteTypeParams } from "./type-inference/_type-match.js";
 import type { CompiledModuleInfo, ImportResolverContext } from "./resolve-import/root.js";
 import type { CompilationOptions } from "../../index.js";
 import { TypeInferenceOperatorWalkerPlugin, TypeInferenceTypeExpressionWalkerPlugin } from "./type-inference/type-expression.js";
 import type { VariableInfo } from "../../../parser/types.js";
 // import { MandatoryType } from "../../plugins/ecmascript/mandatory-chaining.js";
+import { TypeInferenceSwitchStatementPlugin } from "./type-inference/switch-statement.js";
 import { TypeInferenceIfStatementWalkerPlugin } from "./type-inference/if-statement.js";
 import { OperatorRegistry } from "../../../shared/operator-registry.js";
 import type { NarrowingFact } from "./type-inference/_narrowing.js";
@@ -363,6 +366,7 @@ export class TypeInferenceAnalyzer<TNative>
         this.pluginOverrideRegistry.registerPlugin(new TypeInferenceClassDeclarationPlugin());
         this.pluginOverrideRegistry.registerPlugin(new TypeInferenceEnumDeclarationPlugin());
         this.pluginOverrideRegistry.registerPlugin(new TypeInferenceInterfaceDeclarationPlugin());
+        this.pluginOverrideRegistry.registerPlugin(new TypeInferenceTypeAliasDeclarationPlugin());
         this.pluginOverrideRegistry.registerPlugin(new TypeInferenceTryStatementPlugin());
         this.pluginOverrideRegistry.registerPlugin(new TypeInferenceParameterExpressionWalkerPlugin());
         this.pluginOverrideRegistry.registerPlugin(new TypeInferenceLambdaExpressionWalkerPlugin());
@@ -370,6 +374,7 @@ export class TypeInferenceAnalyzer<TNative>
         this.pluginOverrideRegistry.registerPlugin(new TypeInferenceInstantiateExpressionWalkerPlugin());
         this.pluginOverrideRegistry.registerPlugin(new TypeInferenceForStatementWalkerPlugin());
         this.pluginOverrideRegistry.registerPlugin(new TypeInferenceIfStatementWalkerPlugin());
+        this.pluginOverrideRegistry.registerPlugin(new TypeInferenceSwitchStatementPlugin());
         this.pluginOverrideRegistry.registerPlugin(new TypeInferenceTypeExpressionWalkerPlugin());
         this.pluginOverrideRegistry.registerPlugin(new TypeInferenceOperatorWalkerPlugin())
         this.pluginOverrideRegistry.registerPlugin(new TypeInferenceExpressionStatementWalkerPlugin());
@@ -436,7 +441,43 @@ export class TypeInferenceAnalyzer<TNative>
 
         for (const items of (context.executedPhases.resolveImport as ImportResolverContext<Type<TNative>>).discoveredImports!)
         {
+            // `import * as ns from m` / `import ns from m` (m has no export `ns`): every export becomes an aliased
+            // named import `ns.name`, and `ns.name` uses are rewritten to it (see `namespaceMember`)
+            const moduleExports = context.modules.get(items.resolvedPath)?.output?.exports;
+            if (moduleExports && items.imports.some(item => item.name === '*' || item.default && moduleExports[item.name] === undefined))
+            {
+                const isNamespace = (item: ImportSpecifier): boolean => item.name === '*' || !!item.default && moduleExports[item.name] === undefined;
+                const expandAll = (imports: readonly ImportSpecifier[]): ImportSpecifier[] =>
+                {
+                    const expanded: ImportSpecifier[] = [];
+                    for (const item of imports)
+                    {
+                        if (!isNamespace(item))
+                        {
+                            expanded.push(item);
+                            continue;
+                        }
+                        const local = item.alias ?? item.name;
+                        for (const exportName of Object.keys(moduleExports))
+                            expanded.push({ name: exportName, alias: `${local}.${exportName}`, typeOnly: item.typeOnly });
+                        context.registerVariable({ name: local, exported: false, mutable: false, isExternal: true, isNamespace: true, type: anyType } as any);
+                    }
+                    return expanded;
+                };
+                // one module can be imported by several statements: each is expanded on its own
+                const merged: ImportSpecifier[] = [];
+                for (const statement of program.statements ?? [])
+                {
+                    const declaration = statement as unknown as { statementKind?: string; from?: string; imports: readonly ImportSpecifier[] };
+                    if (declaration.statementKind !== 'import-declaration' || declaration.from !== items.importPath)
+                        continue;
+                    declaration.imports = expandAll(declaration.imports);
+                    merged.push(...declaration.imports);
+                }
+                (items as { imports: ImportSpecifier[] }).imports = merged;
+            }
             for (const item of items.imports)
+            {
                 context.registerVariable({
                     isExternal: true,
                     name: item.alias ?? item.name,
@@ -449,6 +490,7 @@ export class TypeInferenceAnalyzer<TNative>
                         typeArgs: []
                     }
                 });
+            }
         }
 
         // Hoist top-level function declarations so they can be called from anywhere in the module

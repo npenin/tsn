@@ -12,6 +12,7 @@ import { isAssignableTo, isImplicitlyConvertible } from './_type-match.js';
 import type { SourceSpan } from '../../../../parser/types.js';
 import { ArrayClassType, StringClassType, RegExpClassType } from './_types.js'
 import type { ConstantExpression } from '../../../../parser/expressions/index.js';
+import { ParameterExpression } from '../../../../parser/expressions/index.js';
 
 export class TypeInferenceMemberExpressionWalkerPlugin
     extends extendWalker<'inferType', TypeInferenceContext<Type<any>>, LocatedASTNode, Located & MemberExpression<any, any, any>, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, TypeInferenceAnalyzer<any>>('inferType',
@@ -26,14 +27,32 @@ export class TypeInferenceMemberExpressionWalkerPlugin
         ): PipelineRunResult<Located & MemberExpression<any, any, any>>
         {
             let previous = expression.source as ExpressionLite as Located & ExpressionLite | undefined;
+            // `ns.name` on a namespace import: the aliased import `ns.name`
+            const namespaced = namespaceMember(expression.source as ExpressionLite, expression.member as ExpressionLite, context);
+            if (namespaced)
+            {
+                const node = Object.assign(new ParameterExpression(namespaced), { loc: expression.loc });
+                const result = walker.inferType(node as LocatedASTNode, context, walker);
+                augmentResults(context, result);
+                return context.pass((result.output ?? node) as any) as any;
+            }
             if (previous)
             {
                 const sourceResult = walker.inferType(expression.source as ExpressionLite as LocatedASTNode, context, walker)
                 augmentResults(context, sourceResult);
                 if (sourceResult.success)
+                {
                     previous = (sourceResult.output ?? expression.source) as Located & ExpressionLite | undefined;
+                    // an operator with a `replace` (`(x as T)`) hands back a new node: it owns the type
+                    if (previous && previous !== (expression.source as unknown))
+                        (expression as { source: unknown }).source = previous;
+                }
             }
-            augmentResults(context, walker.inferType(expression.member as ExpressionLite as LocatedASTNode, context, walker, previous));
+            const memberResult = walker.inferType(expression.member as ExpressionLite as LocatedASTNode, context, walker, previous);
+            augmentResults(context, memberResult);
+            // an index such as `(i + 1) as u32` may be replaced by a new node: keep it and read its type
+            if (memberResult.success && memberResult.output && memberResult.output !== (expression.member as unknown))
+                (expression as { member: unknown }).member = memberResult.output;
 
             if (!expression.source)
                 return context.reportUnrecoverableError('no source is defined', expression.loc);
@@ -51,6 +70,15 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                             || (sourceType.kind === 'literal' && sourceType.parent.kind === 'primitive' && sourceType.parent.name === 'string')))
                     {
                         context.setType(expression, stringType);
+                        break;
+                    }
+                    // `t[0]` on a tuple: the type of that element
+                    if (typeof (expression.member as ConstantExpression<unknown>).value === 'number' && sourceType.kind === 'tuple')
+                    {
+                        const element = sourceType.elements[(expression.member as ConstantExpression<number>).value];
+                        if (!element)
+                            return context.reportRecoverableError('Tuple index out of range', expression.loc);
+                        context.setType(expression, element.type as Type<any>);
                         break;
                     }
                     const sourceName = 'name' in expression.source && typeof expression.source.name === 'string'
@@ -82,7 +110,25 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                         context.setType(expression, stringType);
                         break;
                     }
-                    if (sourceType.kind == 'typeRef')
+                    // `o[key]` with a runtime key on an object type: the index signature's value, else `any`
+                    if (sourceType.kind === 'object')
+                    {
+                        context.setType(expression, (sourceType.kind === 'object' ? sourceType.indexSignature?.valueType : undefined) ?? anyType);
+                        break;
+                    }
+                    // a named alias / interface (`Mods`) without a base: the type registered under that name
+                    if (sourceType.kind === 'typeRef' && !sourceType.base && sourceType.name)
+                    {
+                        const named = context.lookupVariable(sourceType.name)?.type;
+                        if (named && named.kind !== 'typeRef')
+                            sourceType = named;
+                    }
+                    if (sourceType.kind === 'object')
+                    {
+                        context.setType(expression, sourceType.indexSignature?.valueType ?? anyType);
+                        break;
+                    }
+                    if (sourceType.kind == 'typeRef' && sourceType.base)
                         sourceType = context.resolveGeneric!(sourceType.base!, ...(sourceType.typeArgs ?? []));
 
                     if (sourceType.kind === 'class')
@@ -121,6 +167,10 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                     {
                         context.setType(expression, anyType);
                     }
+                    else if (sourceType.kind === 'primitive' && (sourceType.name === 'any' || sourceType.name === 'unknown')
+                        || sourceType.kind === 'typeParam' || sourceType.kind === 'typeRef' || sourceType.kind === 'intersection' || sourceType.kind === 'union')
+                        // nothing is known statically about an index into this: anything goes
+                        context.setType(expression, anyType);
                     else
                         context.reportUnrecoverableError('Cannot set type', expression.loc);
                     break;
@@ -128,6 +178,43 @@ export class TypeInferenceMemberExpressionWalkerPlugin
             return context;
         })
 {
+    /** the type of `member` in `type` (objects, classes, aliases, intersections, unions of those), or undefined; reports nothing */
+    public static findMemberQuietly(type: Type<any>, member: string | number | symbol | Symbol, context: TypeInferenceContext<any>, depth: number): Type<any> | undefined
+    {
+        if (depth > 8)
+            return undefined;
+        switch (type.kind)
+        {
+            case 'object':
+                return type.properties.get(member as string)?.type ?? type.indexSignature?.valueType;
+            case 'class':
+                for (let current: Type<any> | undefined = type; current?.kind === 'class'; current = current.superClass as Type<any> | undefined)
+                {
+                    const found = current.instanceType.properties.get(member as string);
+                    if (found)
+                        return found.type;
+                }
+                return undefined;
+            case 'typeRef': {
+                const resolved: Type<any> | undefined = type.base ?? (type.modulePath
+                    ? context.modules.get(type.modulePath)?.output?.exports[type.name!]
+                    : type.name ? context.lookupVariable(type.name)?.type : undefined);
+                return resolved && resolved !== type ? TypeInferenceMemberExpressionWalkerPlugin.findMemberQuietly(resolved, member, context, depth + 1) : undefined;
+            }
+            case 'intersection':
+            case 'union':
+                for (const part of type.members)
+                {
+                    const found = TypeInferenceMemberExpressionWalkerPlugin.findMemberQuietly(part, member, context, depth + 1);
+                    if (found)
+                        return found;
+                }
+                return undefined;
+            default:
+                return undefined;
+        }
+    }
+
     public static getMember(
         sourceType: Type<any> | undefined,
         member: string | number | Symbol,
@@ -142,7 +229,7 @@ export class TypeInferenceMemberExpressionWalkerPlugin
         switch (sourceType.kind)
         {
             case 'object':
-                result = sourceType.properties.get(member)?.type;
+                result = sourceType.properties.get(member)?.type ?? sourceType.indexSignature?.valueType;
                 break;
 
             case 'native':
@@ -241,9 +328,15 @@ export class TypeInferenceMemberExpressionWalkerPlugin
             case 'literal':
                 // `'abc'.length`, `/a/.test(x)`: members come from the primitive the literal widens to
                 return TypeInferenceMemberExpressionWalkerPlugin.getMember(sourceType.parent as Type<any>, member, context, loc, isStaticAccess);
+            case 'intersection': {
+                // the first part that declares it (parts are looked up quietly: most of them will not)
+                const found = TypeInferenceMemberExpressionWalkerPlugin.findMemberQuietly(sourceType, member, context, 0);
+                return found ?? anyType;
+            }
             case 'typeParam':
+                // `T`: nothing is known about its members
+                return anyType;
             case 'generic':
-            case 'intersection':
             case 'tuple':
                 throw new Error('Not implemented ' + sourceType.kind);
             case 'enum': {
@@ -285,10 +378,12 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                     }
                     if (classType?.kind === 'typeRef' && classType.base?.kind === 'class')
                         classType = classType.base;
+                    if (classType?.kind === 'intersection' || classType?.kind === 'union')
+                        return TypeInferenceMemberExpressionWalkerPlugin.getMember(classType, member, context, loc, isStaticAccess);
                     if (classType?.kind !== 'class' && classType?.kind !== 'enum' && classType?.kind !== 'object')
                     {
-                        context.reportUnrecoverableError('No typeRef base specified', loc);
-                        return unknownType;
+                        // a type parameter (`T`) or an alias that was not resolved: its members are not known statically
+                        return anyType;
                     }
                 }
 
@@ -302,8 +397,20 @@ export class TypeInferenceMemberExpressionWalkerPlugin
 
         if (result)
             return result;
-        context.reportRecoverableError('could not determine type', loc);
+        context.reportRecoverableError(`could not determine type of ${String(member)} on ${sourceType.kind}`, loc);
 
         return unknownType;
     }
+}
+
+/** `ns.name` where `ns` is a namespace import: the name of the aliased import (`ns.name`), else undefined */
+export function namespaceMember(source: ExpressionLite | undefined, member: ExpressionLite, context: TypeInferenceContext<Type<any>>): string | undefined
+{
+    if (!source || source.type !== ExpressionType.ParameterExpression)
+        return undefined;
+    const name = (source as { name?: unknown }).name;
+    if (typeof name !== 'string' || !(context.lookupVariable(name) as { isNamespace?: boolean } | undefined)?.isNamespace)
+        return undefined;
+    const property = member.type === ExpressionType.ConstantExpression ? (member as ConstantExpression<unknown>).value : undefined;
+    return typeof property === 'string' ? `${name}.${property}` : undefined;
 }

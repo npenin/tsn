@@ -95,6 +95,10 @@ export class LLVMCodeGenContext extends CodeGenContextImpl<LLVMIRBasicBlock, LLV
                 instructions: []
             }]
         };
+        // a call emitted before this definition (same-module function declared later) left a `declare`: replace it
+        const stale = this.module.functions.findIndex(existing => existing.name === entryPoint && existing.blocks.length === 0);
+        if (stale >= 0)
+            this.module.functions.splice(stale, 1);
         this.module.functions.push(func);
         return func;
     }

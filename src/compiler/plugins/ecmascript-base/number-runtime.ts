@@ -1,5 +1,5 @@
 import type { LLVMIRType } from "../../../llvm-adapter/llvm-ir-ast.js";
-import { numberType, type ClassType } from "../../semantic/plugins/type-inference/_types.js";
+import { numberType, stringType, type ClassType } from "../../semantic/plugins/type-inference/_types.js";
 import { ecmascriptStringType } from "./string.operators.js";
 
 /**
@@ -24,6 +24,28 @@ numberRuntimeType.staticType.properties.set('toString', {
     type: {
         kind: 'function',
         parameters: [{ name: 'value', optional: false, rest: false, type: numberType }],
-        returnType: ecmascriptStringType,
+        returnType: stringType,
+    },
+});
+for (const name of ['fromCharCode', 'fromCodePoint'])
+    numberRuntimeType.staticType.properties.set(name, {
+        optional: false,
+        readonly: true,
+        type: {
+            kind: 'function',
+            parameters: [{ name: 'code', optional: false, rest: false, type: numberType }],
+            returnType: stringType,
+        },
+    });
+numberRuntimeType.staticType.properties.set('parseInt', {
+    optional: false,
+    readonly: true,
+    type: {
+        kind: 'function',
+        parameters: [
+            { name: 'text', optional: false, rest: false, type: ecmascriptStringType },
+            { name: 'radix', optional: false, rest: false, type: numberType },
+        ],
+        returnType: numberType,
     },
 });

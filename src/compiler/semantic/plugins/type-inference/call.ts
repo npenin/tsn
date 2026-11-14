@@ -8,13 +8,14 @@ import type { ASTNode, Located, LocatedASTNode } from '../../../../shared/extens
 import { augmentResults } from '../../../../pipeline/runner.js';
 import type { FunctionType, Type, TypeReference } from './_types.js';
 import { TypeInferenceMemberExpressionWalkerPlugin } from './member.js';
-import type { ConstantExpression } from '../../../../parser/expressions/index.js';
-import { formatType, returnTypeOf, specializeFunction, substituteTypeParams } from './_type-match.js';
+import { ParameterExpression, ConstantExpression, BinaryExpression, TernaryExpression } from '../../../../parser/expressions/index.js';
+import { TernaryOperator } from '../../../../parser/expressions/ternary-operator.js';
+import { formatType, typesEqual, returnTypeOf, specializeFunction, substituteTypeParams } from './_type-match.js';
 import { insertImplicitCast } from './_implicit-casts.js';
 import { NumberRuntimeMarker, numberRuntimeType } from '../../../plugins/ecmascript-base/number-runtime.js';
 import { widen } from './_narrowing.js';
 import { findClassDeclaration, resolveClassType } from './_inheritance.js';
-import { unknownType, voidType } from './_types.js';
+import { anyType, stringType, unknownType, voidType } from './_types.js';
 import type { ClassDeclaration } from '../../../../parser/statements/index.js';
 
 
@@ -35,6 +36,23 @@ export class TypeInferenceCallExpressionWalkerPlugin
             if (!expression.source && (expression.method as { name?: unknown }).name === 'super')
                 return inferSuperCall(expression, context, walker);
 
+            // `String(x)` -> `x.toString()` (typed as the `String` global call signature otherwise)
+            if (!expression.source && expression.method.type === ExpressionType.ParameterExpression
+                && (expression.method as { name?: unknown }).name === 'String' && expression.arguments.length === 1)
+            {
+                const argResult = walker.inferType(expression.arguments[0] as ASTNode as LocatedASTNode, context, walker);
+                augmentResults(context, argResult);
+                const arg = (argResult.output ?? expression.arguments[0]) as Located & ExpressionLite;
+                const argType = argResult.success ? context.getType(arg) : undefined;
+                let plain = argType ? widen(argType) : undefined;
+                if (plain?.kind === 'literal') plain = plain.parent;
+                // already a string: identity
+                if (plain && ((plain.kind === 'primitive' && plain.name === 'string') || (plain.kind === 'class' && plain.name === 'String')))
+                    return context.pass(arg as any) as any;
+                expression.source = arg as any;
+                expression.method = Object.assign(new ConstantExpression('toString'), { loc: expression.loc }) as any;
+                (expression.arguments as unknown[]).length = 0;
+            }
             let previous = expression.source as ExpressionLite as Located & ExpressionLite | undefined;
             // `super.method(...)`: the receiver is `this`, typed as the base class; dispatch is static
             const isSuperReceiver = !!previous && (previous as { name?: unknown }).name === 'super' && (previous as { type?: string }).type === ExpressionType.ParameterExpression;
@@ -47,12 +65,18 @@ export class TypeInferenceCallExpressionWalkerPlugin
                 context.setType(previous!, base as Type<any>);
                 (expression as { superTarget?: string }).superTarget = base.name;
             }
-            if (previous && !isSuperReceiver && (previous as ExpressionLite & { value?: unknown }).value !== NumberRuntimeMarker)
+            if (previous && !isSuperReceiver && (previous as ExpressionLite & { value?: unknown }).value !== NumberRuntimeMarker
+                && typeof (previous as ExpressionLite & { value?: unknown }).value !== 'function')
             {
                 const sourceResult = walker.inferType(expression.source as ExpressionLite as LocatedASTNode, context, walker)
                 augmentResults(context, sourceResult);
                 if (sourceResult.success)
+                {
                     previous = (sourceResult.output ?? previous) as Located & ExpressionLite | undefined;
+                    // an operator with a `replace` (`(x as T)`) hands back a new node: it owns the type
+                    if (previous && previous !== (expression.source as unknown))
+                        expression.source = previous as any;
+                }
 
                 // `(n).toString()` on a number -> `NumberRuntime.toString(n)` (runtime written in the language itself)
                 const receiverType = context.getType(previous as ExpressionLite);
@@ -76,6 +100,57 @@ export class TypeInferenceCallExpressionWalkerPlugin
                     (expression as { arguments: unknown[] }).arguments = [previous];
                     expression.source = marker as any;
                     previous = marker;
+                }
+            }
+            // `xs.indexOf(x)` / `xs.includes(x)` -> `xs.findIndex(v => v === x)` / `xs.some(v => v === x)`
+            // `xs.join(sep)` -> `xs.reduce((a, v, i) => (i === 0 ? "" : a + sep) + v, "")`
+            if (previous && expression.method.type === ExpressionType.ConstantExpression && expression.arguments.length <= 1
+                && (expression.method as ConstantExpression<string>).value === 'join')
+            {
+                const arrayish = widen(context.getType(previous as ExpressionLite) ?? unknownType) as Type<any>;
+                const isArray = (arrayish.kind === 'typeRef' && (arrayish.name === 'Array' || !!arrayish.name?.startsWith('Array<') || !!arrayish.name?.endsWith('[]')))
+                    || (arrayish.kind === 'class' && arrayish.name === 'Array');
+                if (isArray)
+                {
+                    const loc = expression.loc;
+                    const at = <T extends object>(node: T): T => Object.assign(node, { loc });
+                    const separator = expression.arguments[0] ?? at(new ConstantExpression(','));
+                    const parameter = (name: string) => ({ name, type: 'parameter-declaration', declaredType: undefined, mutable: true, optional: false, exported: false, rest: false, initializer: undefined, loc });
+                    const concat = (left: unknown, right: unknown) => at(new BinaryExpression(left as ExpressionLite, '+', right as ExpressionLite));
+                    // `(i === 0 ? "" : a + sep) + v` (a bare `v` branch would return the element unconverted)
+                    const pick = concat(at(new TernaryExpression(
+                        at(new BinaryExpression(at(new ParameterExpression('$i')) as ExpressionLite, '===', at(new ConstantExpression(0)) as ExpressionLite)) as ExpressionLite,
+                        TernaryOperator.Question,
+                        at(new ConstantExpression('')) as ExpressionLite,
+                        concat(at(new ParameterExpression('$a')), separator),
+                    )), at(new ParameterExpression('$v')));
+                    const lambda = {
+                        type: 'function-declaration', name: 'anonymous<' + crypto.randomUUID() + '>', isAsync: false, returnType: undefined,
+                        parameters: [parameter('$a'), parameter('$v'), parameter('$i')],
+                        body: { statementKind: 'block', loc, statements: [{ statementKind: 'return', loc, value: pick }] },
+                        exported: false, generic: undefined, loc,
+                    };
+                    (expression as { method: unknown }).method = Object.assign(Object.create(Object.getPrototypeOf(expression.method)), expression.method, { value: 'reduce' });
+                    (expression as { arguments: unknown[] }).arguments = [lambda, at(new ConstantExpression(''))];
+                }
+            }
+            if (previous && expression.method.type === ExpressionType.ConstantExpression && expression.arguments.length === 1)
+            {
+                const name = (expression.method as ConstantExpression<string>).value;
+                const arrayish = widen(context.getType(previous as ExpressionLite) ?? unknownType) as Type<any>;
+                const isArray = (arrayish.kind === 'typeRef' && (arrayish.name === 'Array' || !!arrayish.name?.startsWith('Array<') || !!arrayish.name?.endsWith('[]')))
+                    || (arrayish.kind === 'class' && arrayish.name === 'Array');
+                if (isArray && (name === 'indexOf' || name === 'includes'))
+                {
+                    const loc = expression.loc;
+                    const lambda = {
+                        type: 'function-declaration', name: 'anonymous<' + crypto.randomUUID() + '>', isAsync: false, returnType: undefined,
+                        parameters: [{ name: '$v', type: 'parameter-declaration', declaredType: undefined, mutable: true, optional: false, exported: false, rest: false, initializer: undefined, loc }],
+                        body: { statementKind: 'block', loc, statements: [{ statementKind: 'return', loc, value: { type: 'binary', operator: '===', left: new ParameterExpression('$v'), right: expression.arguments[0], loc } }] },
+                        exported: false, generic: undefined, loc,
+                    };
+                    (expression as { method: unknown }).method = Object.assign(Object.create(Object.getPrototypeOf(expression.method)), expression.method, { value: name === 'indexOf' ? 'findIndex' : 'some' });
+                    (expression as { arguments: unknown[] }).arguments = [lambda];
                 }
             }
             augmentResults(context, walker.inferType(expression.method as ExpressionLite as LocatedASTNode, context, walker, previous));
@@ -163,6 +238,12 @@ export class TypeInferenceCallExpressionWalkerPlugin
                     returnType = type.returnType;
                     callableParameters = type.parameters;
                 }
+                if (type?.kind === 'object' && type.callSignatures?.length)
+                {
+                    const sig = type.callSignatures[0] as FunctionType<any>;
+                    returnType = sig.returnType;
+                    callableParameters = sig.parameters;
+                }
                 if (type?.kind === 'class')
                 {
                     returnType = context.findOverload!(expression, type.constructors, ...expression.arguments).returnType;
@@ -226,9 +307,31 @@ export class TypeInferenceCallExpressionWalkerPlugin
                         }
                     }
                 }
+                // a method of an `any` / `unknown` value (`value?.toString()` with `value: T`): anything goes
+                if (!returnType && member?.kind === 'primitive' && (member.name === 'any' || member.name === 'unknown'))
+                    returnType = anyType;
                 if (!returnType)
                     //     returnType = returnTypeOf()
                     return context.reportRecoverableError(`Unable to infer return type for call expression ${formatType(member)}`, expression.loc);
+
+                // `Object.values(o)` / `Object.entries(o)`: the element type is the common type of the properties
+                const methodName = (expression.method as ConstantExpression<string>).value;
+                if ((expression.source as { name?: unknown } | undefined)?.name === 'Object' && (methodName === 'values' || methodName === 'entries') && expression.arguments.length === 1)
+                {
+                    const objectType = widen(context.getType(expression.arguments[0] as ExpressionLite)) as Type<any> | undefined;
+                    let valueType: Type<any> | undefined;
+                    if (objectType?.kind === 'object')
+                    {
+                        const candidates = [...objectType.properties.values()].map(property => widen(property.type) as Type<any>)
+                            .map(type => type.kind === 'literal' ? type.parent : type);
+                        if (objectType.indexSignature && !candidates.length)
+                            valueType = objectType.indexSignature.valueType;
+                        else if (candidates.length && candidates.every(type => typesEqual(type, candidates[0]!)))
+                            valueType = candidates[0];
+                    }
+                    if (valueType)
+                        returnType = { kind: 'typeRef', name: 'Array', typeArgs: [methodName === 'values' ? valueType : { kind: 'tuple', elements: [{ type: stringType }, { type: valueType }] }] } as Type<any>;
+                }
 
                 context.setType(expression, returnType);
             }

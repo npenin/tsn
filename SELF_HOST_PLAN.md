@@ -258,3 +258,189 @@ Add failing probe in `src/test/selfhost/`, fix compiler, keep 249 tests green, r
   either tag them or restrict the dialect (token.ts was already edited to `string | undefined`); (3) `node:fs`,
   `node:path`, `process` shims; (4) `Object.keys/entries`, `JSON`, `WeakMap`, template literals; (5) `any`/`unknown`
   values (dynamic property access on slots).
+- 2026-11-13 wall (1) RegExp DONE (`selfhost/regexp.test.ts`, 3 tests / 22 patterns; 350 tests green):
+  * `ecmascript-base/regexp.tsn` (native class `RegExp`): backtracking VM over the BYTES of the subject. Supports literals,
+    `.`, classes, `\d\w\s\b\B\n\t\xHH\uHHHH`, `^ $`, groups, `(?: )`, lookahead `(?= ) (?! )`, alternation, `* + ? {n,m}`
+    (greedy and lazy), flags `g y i m`. `exec` returns `string[]` or undefined; `matchIndex` = JS `result.index`;
+    `lastIndex` honoured with `g`/`y`. Not done: back-references, named groups, lookbehind, unicode classes, the
+    `(a*)*` empty-loop guard, `string.match/replace/split(regex)`.
+  * Wiring (like Map): builtin `RegExpClassType` is only the typing surface (`native`, ctor, `test/exec/lastIndex/...`);
+    `string-usage.ts` injects `#RegExp` when a module does `new RegExp`/uses a literal; `vtable.ts runtimeModules`
+    finds it. A regex literal is now parsed as `new RegExp(pattern, flags)` (`regex-plugin.ts`, original on `regexLiteral`).
+  * Bugs found on the way: (a) indexing with a replaced node (`a[(i + 1) as u32]`) crashed `member.ts`;
+    (b) two sequential `for (let i ...)` loops in one scope emitted backwards SSA numbers (second `let i` reused the
+    first one's slot: `declared` flag in `variable-declaration-emit.ts`); (c) string methods (`slice`, `substring`,
+    `charAt`, ...) were called with `double` args because the typed signature says `number` while the runtime takes
+    `u32` (call-emit now declares `ECMAScriptString.*` from the compiled module): `s.slice(1, 4)` returned "" before.
+  * Known gaps seen: `x.toString()` on a `number` inside an IMPORTED module links to a missing `NumberRuntime.toString`
+    (injection only in the main module); `u32.toString()` has no receiver type; `substring()` computes a wrong length
+    (`new ECMAScriptString(buffer.slice(..))` with strLength 0); array-typed public fields of imported classes
+    (`r.caps[0]`) fail with "No typeRef base specified".
+  * `token.ts` now stops at `source.exec(follow)`: `StringCursor.exec` returns the TS lib `RegExpExecArray | null`,
+    which has no lowering. Next: lower `RegExpExecArray` to `string[]` (+ `index`), then walls (2) heterogeneous unions,
+    (3) node:fs/path/process shims, (4) Object.keys/JSON/WeakMap/template literals, (5) any/unknown.
+- 2026-11-13 walls round 2 (353 tests green; new tests `do-while`, `enums`, `optional-params`):
+  * `token.ts` and `parser/types.ts` now compile to IR that `llc` accepts. Wall list broken on the way:
+    `RegExpExecArray` = `string[]` builtin; `StringCursor.exec` annotated; `do { } while` had NO emit plugin
+    (`do-while-emit.ts`); `for..of` as an unbraced `if` body emitted twice (scope block spliced twice); empty `[]` with
+    `void` element type; a call before a same-module `function` left a `declare` next to the `define`; Map/Set runtime is
+    injected into any non-runtime module with relative imports (`#Map`, `#Set`); `ECMAScriptString.*` and `Uint8Array.*`
+    resolve through `runtimeModules`; `s[i]` returned the index when `charAt` could not be declared (now an error).
+  * Language fixes: `Enum.Member` folds to a constant at emit (also imported enums; numeric members auto-increment);
+    `key in obj` with a runtime key no longer throws; `a == b` on `string | undefined` operands compares content
+    (`ECMAScriptString.equals`); `undefined` boolean is false (`undefinedFor(i1)`), which fixed `opts?.flag` on a missing
+    object; type literal members `{ a?: T }` now keep their NAMES and TYPES (`json-plugin.ts` used `toString()` on a node and
+    read `internalType` off a bare `Type`); type aliases are registered (`type-inference/type-alias.ts`); members of
+    intersections / type parameters / `any` (`findMemberQuietly`, unresolved = `any`); intersection types lower to the object
+    representation; `'a' | 'b' | undefined` lowers like its present members; `super()` of a base without code is a no-op;
+    method calls on `any` infer `any`; `for (x of undefinedType)` is a diagnostic. Compiler source edit: removed the unused
+    enum reverse-mapping line in `binary-operator.ts`.
+  * Probe state: `token.ts`, `parser/types.ts` OK. `pipeline/context.ts` stops at `Map.entries()` + tuple destructuring in a
+    `for..of` head (`for (const [name, token] of map?.entries() ?? [])`) and a dynamic key write `result[`is${name}`] = true`.
+    `parser/parser.ts` stops at `this.value?.toString()` on a `T`/`any` value (needs tagged `any`, wall 5).
+    `pipeline/plugin-registry.ts` fails in inferType with "Exiting scope that is not the current scope" (scope pushed in
+    `llvm-adapter/llvm-ir-ast.ts` 58:64, a type-level construct) and `operator-registry.ts` hits a circular JSON error.
+  * Next walls, in order: (a) tuples `[K, V]` + `Map.entries()/forEach` + destructuring in `for..of` heads; (b) dynamic
+    keys `o[k]` / `o[k] = v` on plain objects (`JSObject.get/set` by runtime key); (c) the scope-mismatch crash;
+    (d) tagged `any` for `toString()`/`typeof`; (e) mixed unions; (f) node:fs / path / process shims; (g) JSON, WeakMap.
+- 2026-11-13 walls round 3 (355 tests green; new tests `narrow-scope`, `template-literal`):
+  * Wall (c) scope-mismatch crash FIXED: `binary.ts` called `exitScope(expression.right)` after `expression.right` had been
+    replaced by its inferred node, so enter/exit used different nodes. It now keeps the original node (`scopeNode`).
+    Test: `selfhost/narrow-scope.test.ts` (fails without the fix; only asserts the crash message is gone, the same snippet
+    still hits the later `unknown` emit wall `Operands of '!==' have incompatible types (opaque vs i32)`).
+  * Template literals with numbers: `+` is now declared for a left `string` AND a left `String` class (`string.operators.ts`),
+    and `binary.ts` wraps a `number` right operand of a string `+` in `NumberRuntime.toString(n)` (same marker as `n.toString()`).
+    Test: `selfhost/template-literal.test.ts` (`` `${prefix}_${counter++}` ``, runs natively).
+  * Probe state: `pipeline/plugin-registry.ts` now stops at `llvm-adapter/llvm-ir-ast.ts` 476:51 with "could not determine type
+    of parameters on object" (`member.ts` `getMember`, member access on an object type). NEXT: look there first.
+  * Still open from round 2: (a) tuples + `Map.entries()` + `for..of` destructuring, (b) dynamic keys `o[k]`, (d) tagged `any`,
+    (e) mixed unions, (f) node:fs/path/process shims, (g) JSON, WeakMap; plus `unknown` in emit (`opaque` vs `i32`).
+- 2026-11-13 walls round 4 (356 tests green; new test `selfhost/discriminated-union.test.ts`):
+  * Wall `llvm-ir-ast.ts 476` ("could not determine type of parameters on object") FIXED. It was discriminated-union narrowing:
+    `switch (t.kind) { case 'function': t.parameters }`. Pieces: (a) `discriminantFact` / `discriminantNarrow` in `_narrowing.ts`
+    (`a.k === 'lit'` narrows the union `a`; the operators' `narrow` hook now gets `lookup` + `resolve`, so it stays local to
+    the operator); wired into `===`/`!==` of `_narrowing.ts`, string equality and the identity operators; (b) `NarrowKeyMemberPlugin`
+    was never registered, so `a.b` had no narrow key; (c) new `type-inference/switch-statement.ts` (narrows each case body,
+    skips empty fall-through cases); (d) `{ kind: 'x' as const }` keeps the literal (`asConst` flag, `new.ts`);
+    (e) `findOverload`: a bare `T` param no longer scores `Exact`, so `string === string` beats the generic identity `===`
+    (before, `s.kind === 'a'` on a literal union silently compared POINTERS).
+  * `switch` on a string subject: inference rewrites each case pattern to `subject === pattern` (`conditionCases`), emit
+    tests them in order with `condbr` (`switch-emit.ts`); before it emitted an LLVM `switch` on a pointer.
+  * Probe: `pipeline/plugin-registry.ts` now stops at `llvm-ir-ast.ts 558` with "cannot access entries on Map" = wall (a)
+    (`Map.entries()` + tuples + `for..of` destructuring). Next: (a), (b) dynamic keys, (d) tagged `any`, (e) mixed unions,
+    (f) node:fs/path/process, (g) JSON/WeakMap.
+- 2026-11-13 wall (a) tuples DONE (358 tests green; `selfhost/tuples.test.ts`):
+  * A tuple `[K, V]` lowers to `class.Array*` of pointer-sized SLOTS (`lowerSemanticType`). `t[0]` is typed from the tuple
+    element (`member.ts`) and emit loads the slot then `fromSlot` to the element type (`member-emit.ts`). A tuple-typed
+    array literal stores `toSlot` values after numeric coercion (`array-emit.ts`), so `["x", 5]` keeps `5` as a double.
+  * `Map.entries()` (typed `Array<[K, V]>`, runtime `collections.tsn` returns 2-slot arrays).
+  * `for (const [k, v] of xs) body` is desugared at PARSE time to `for (const $fN of xs) { const [k, v] = $fN; ...body }`
+    (`for-statement.ts`; the body block is flattened because a nested block's scope block is not spliced by for-of emit).
+  * Probe `pipeline/plugin-registry.ts` now stops at: "Destructured parameters are not yet supported" (lambda params
+    like `([name, type]) => ...`), `Cannot set type` at `parser/helpers/_uncategorized.ts:32`, `node:path` exports, and
+    `cannot access join on Array` (`import-cycle-tool.ts:23`: array `join` missing). Also `Object.assign` type (`presets.ts`).
+  * NEXT: (b) dynamic keys `o[k]`; destructured parameters; array `join/find/indexOf/includes/sort`.
+- 2026-11-13 destructured parameters DONE (359 tests green): `([k, v]) => ...` and `function f([a, b]: T)` get a temporary
+  name and the body starts with the destructuring (`prependParameterDestructuring`, shared by functions, methods, lambdas).
+  Also: Map `keys/values/entries` return a base-less `Array<T>` typeRef (the based one lost its type args, so
+  `m.keys().forEach` never compiled); `for..of` over such a typeRef; mixed-type array literals with a `number` member store
+  doubles; return-type dedupe in `function-declaration.ts` used `JSON.stringify` on class types (circular crash) and now uses
+  `typesEqual`; switch case scope exit is in `finally` (it masked the real error with "Exiting scope that is not the current").
+  Probe `pipeline/plugin-registry.ts` now reports (no crash): "Unable to infer type for constant expression" (location
+  unknown, find it), `Cannot set type` at `_uncategorized.ts:32` (`/^[0-9a-fA-F]{2}$/.test(raw.substring(..))`),
+  `node:path` exports, array `join` (`import-cycle-tool.ts:23`), `Object.assign` (`presets.ts:9`).
+  NEXT: array `join/find/indexOf/includes/sort`, `Object.assign` typing, then (b) dynamic keys `o[k]`.
+- 2026-11-14 array `indexOf` / `includes` DONE (360 tests green; `selfhost/array-lookup.test.ts`): desugared in `call.ts`
+  inference to `findIndex(v => v === x)` / `some(v => v === x)` when the receiver is an array (so strings compare by content).
+  NEXT: array `find`, `join` (string[]), `sort`; `Object.assign` typing; then (b) dynamic keys `o[k]`.
+- 2026-11-14 array `find` DONE (361 tests green; `selfhost/array-find.test.ts`): inline loop like `findIndex` in
+  `array-methods-emit.ts`, result slot holds the element, starts as `undefinedFor(elementType)`; typed `T | undefined`.
+  NEXT: `join` (string[]), `sort`; `Object.assign` typing; then (b) dynamic keys `o[k]`.
+- 2026-11-14 array `join` DONE (362 tests green; `selfhost/array-join.test.ts`): desugared in `call.ts` to
+  `xs.reduce((a, v, i) => (i === 0 ? "" : a + sep) + v, "")` (default sep `,`). Found on the way: a ternary whose
+  branch types were neither assignable nor convertible left the ternary UNTYPED (`else debugger;`), now a union.
+  OPEN BUG: a lambda returning a bare string element (`(a, v, i) => i === 0 ? v : a`, or `return v`) in `reduce` with a
+  literal `""` initial returns garbage at runtime (element `String` class vs accumulator primitive `string`: no
+  conversion on return). Worked around in `join`; fix the return/ternary conversion later.
+  NEXT: `sort`; `Object.assign` typing; then (b) dynamic keys `o[k]`.
+- 2026-11-14 array `sort(compare)` DONE (`selfhost/array-sort.test.ts`): inline stable insertion sort in
+  `array-methods-emit.ts` (`emitSort`), in place, returns the array. Comparator is REQUIRED (no default order yet;
+  JS default is by string, add later by desugaring to a comparator). Also `join` on `number[]` works.
+  NEXT: `Object.assign` typing; then (b) dynamic keys `o[k]`.
+- 2026-11-14 `Object.assign(target, source, ...)` DONE (`selfhost/object-assign.test.ts`): typed `<T, U>(T, U, ...any[]) => T & U`
+  (`ObjectGlobalType.assign`), emitted in `call-emit.ts` (`emitObjectAssign`) as `JSObject.assign` per source, value = target.
+  Limit: with 3+ sources the type only merges the first two; the runtime copies them all. Works on plain objects only
+  (not class instances typed as native structs).
+  NEXT: (b) dynamic keys `o[k]` / `o[k] = v` on plain objects; then `Object.keys/values/entries` runtime, JSON, WeakMap,
+  tagged `any`, mixed unions, node:fs/path/process shims.
+- 2026-11-14 wall (b) dynamic keys DONE (365 tests; `selfhost/dynamic-keys.test.ts`): `o[k]` / `o[k] = v` on plain objects with a
+  runtime string key. Inference: `o[expr]` on an object type = index signature value (else `any`); `o["name"]` falls back to the
+  index signature when the name is not declared. Emit: `readPropertyByKey` / `writePropertyByKey` / `emitDynamicKey`
+  (`plain-class.ts`; ECMAScriptString key -> C string) used by `member-emit.ts` and `binary-emit.ts` (`dynamicKeyTarget`).
+  Not done: dynamic keys on class instances, `in` / `delete` with runtime keys, `Object.keys/values/entries` runtime,
+  compound assignment `o[k] += 1`, keys that are numbers on objects.
+  NEXT: `Object.keys/values/entries` runtime (needs `JSObject` enumeration), then the probe `pipeline/context.ts`
+  (`result[`is${name}`] = true` now should pass), JSON, WeakMap, tagged `any`, mixed unions, node:fs/path/process shims.
+- 2026-11-14 `Object.keys/values/entries` DONE (366 tests; `selfhost/object-enumeration.test.ts`): runtime
+  `ecmascript-base/object-runtime.tsn` (`ObjectRuntime.keys/values/entries` over the JSObject table, keys become
+  ECMAScriptString, entries are 2-slot arrays), compiled on demand (`runtimeModules`), emitted by `call-emit.ts`
+  (`emitObjectEnumeration`). Inference: `values`/`entries` take the common property type (or the index signature value) when
+  there is one, else `unknown`. Own properties only, insertion order. Not done: class instances (native structs), number keys.
+  NEXT: probe `pipeline/context.ts`, `plugin-registry.ts`, `parser/parser.ts` again and fix the next wall; then JSON, WeakMap,
+  tagged `any`, mixed unions, node:fs/path/process shims.
+- 2026-11-14 probe round (366 tests green): `findOverload` tie-break added (`_type-match.ts`): after score and genericity, fewer
+  class-typed parameters wins, so `any + "."` picks `string + any` over `String + any` (was AmbiguousOverloadError at
+  `member-expression.ts:32`). Probe walls now:
+  * `pipeline/context.ts`: (1) `for (const [name, token] of options?.customModifiers?.entries() ?? [])`
+    (`class-member-utils.ts:105`): "unable to determine the type of the iterated expression" = `a?.entries() ?? []` (optional
+    call + `??` with an empty array has no type); (2) `codeGenContext.ts:26` `this.executedPhases.llvmInferType`:
+    member access on a mapped/record object type by a name not declared (needs index-signature or `any` fallback).
+  * `parser/parser.ts`: `toString()` on a `T`/`any` value -> "Unable to determine function type for call to toString" (tagged `any`).
+  * `pipeline/plugin-registry.ts`: "Unable to infer type for constant expression" (location unknown) and "cannot infer the type of
+    the receiver".
+  NEXT: fix (1) `??` typing with `[]`, (2) executedPhases member typing, then locate the plugin-registry constant.
+- 2026-11-14 walls 1 (`??` iterable) DONE (367 tests; `selfhost/annotated-generics.test.ts`). Three real bugs behind it:
+  * `for (x of a ?? b)`: `for-statement.ts` inference ignored the node returned by the operator's `replace`, so the iterable
+    had no type; it is stored back now.
+  * annotated generics lost their arguments: `TypeGenericPlugin` (`parser/plugins/type/generic-plugin.ts`) put them in a
+    wrapped `typeParams`, never `typeArgs`, so `m: Map<string, number>` / `opts?: Map<K, V>` had unresolved `K`/`V` (only
+    `new Map<..>()` worked). It sets `typeArgs` now.
+  * `a?.m()` was a plain call: the call plugin dropped the `?.` flag and `call-emit.ts` had no guard. Now `emitOptionalCall`
+    (guard on the receiver, `undefined` result slot, `precomputed` receiver) like the member version.
+  Probe walls now: `context.ts` -> `class-member-utils.ts:109:59` "source type is not defined" (right after the fixed line) and
+  `codeGenContext.ts:26` (member on `executedPhases`); `parser.ts` -> TypeError reading 'type' of undefined (find the stack);
+  `plugin-registry.ts` unchanged. Still missing: `Map.forEach`, `Set` iteration.
+- 2026-11-14 walls round 5 (368 tests; `selfhost/cast-member.test.ts`): `context.ts` probe went from 3 walls to the next ones.
+  * Mapped types `{ [k in K]?: V }` parse (json-plugin) as an index signature over `string` (approximation).
+  * Same bug class as `??`: operators with a `replace` (`(x as T)`) return a NEW node and member / call inference threw it away, so
+    `(x as T).m`, `(x as T)[k]`, `(x as T)?.m()` had "source type is not defined". `member.ts` and `call.ts` store it back.
+  * `o[k]` on a named alias/interface type resolves the alias first; an unresolvable index (`typeParam`, `typeRef`, unions) is `any`
+    instead of "Cannot set type"; `for..of` over elements of unresolved typeRef no longer crashes.
+  * `findOverload`: when several declarations of the same operator tie (`!` on `any`: boolean.ts and i1.ts) the one with an `emit`
+    hook wins instead of AmbiguousOverloadError.
+  Probe now: `context.ts` -> `codeGenContext.ts:42` "could not determine type of name on object" (`typeDecl.name`, an object/union
+  member); `plugin-registry.ts` still "Unable to infer type for constant expression"; and after `context.ts`:
+  `llvm-adapter/serializer/types.ts:37` "cannot access can_llvm-serialize on LLVMRenderPlugin" (member of a type-only imported class
+  from a computed key). `parser.ts` unchanged (TypeError `reading 'type'`, get the stack).
+- 2026-11-14 constant wall DONE (368 tests green): "Unable to infer type for constant expression" was a class-valued constant
+  (`ECMAScriptString` as call source of the string `+`/`===` desugar) walked by inferType. `call.ts` now skips walking a
+  function-valued source (like `NumberRuntimeMarker`); `constant.ts` also types `null`/`undefined`/bigint and prints the value.
+  Probe `codeGenContext.ts` now stops at: `String(x)` global call (`parser/helpers/_uncategorized.ts:35`, receiver `String`
+  unknown), `node:path` exports (rung 8 shim), and one "cannot infer the type of the receiver" with no location (add `loc`).
+  NEXT: `String(...)` / `Number(...)` / `Boolean(...)` globals, then rung 8 shims (`node:path`, `node:fs`, `process`).
+- 2026-11-14 `String.fromCharCode/fromCodePoint(n)` + `parseInt(s, radix)` DONE (369 tests; `selfhost/string-globals.test.ts`):
+  typed NATIVELY in inferType (`StringGlobalType`, `parseIntType` in `_types.ts`: `string` / `number` results), boxed to the
+  `NumberRuntime` statics only later, in `llvm-string-usage` (`string-usage.ts`, like the `toString` marker; `parseInt` gets the
+  default radix 10 there). Runtime in `number-string.tsn`, UTF-8 encoding for code points up to 4 bytes.
+  PARSER BUG FIXED (found on the way, was misattributed to unrelated lines): `fastForwardToClosingPair` (`parser.ts`) matched the
+  regex delimiter pair `/ ... /` as ONE event across lines, so `(a / b) ...` swallowed the closing `)` up to the next `/`; failure
+  depended on how many `/` came later in the file. A `/` right after an operand (`\w $ ) ]`) is a division now.
+  Still missing: `String(x)`, `Number(x)`, `Boolean(x)` conversion calls; `Uint8Array.get/set` are not on the typing surface
+  (use `a[i]`). NEXT: those, then rung 8 shims (`node:path`, `node:fs`, `process`).
+  Also fixed: `llvm-string-usage` never walked the right operand of `||` / `&&` (commutative overloads), so a string `===` there
+  kept the raw `ECMAScriptString` class constant ("Unable to infer type for constant expression"); the error now names the
+  constant. `parser/helpers/_uncategorized.ts` now compiles to IR. NEXT: `String(x)` / `Number(x)` / `Boolean(x)`, rung 8 shims.
+- 2026-11-14 `String(x)` DONE (371 tests; `selfhost/string-globals.test.ts`): `call.ts` rewrites `String(x)` to `x.toString()`
+  (identity when `x` is already a string); `String` global got a call signature and call inference reads object `callSignatures`.
+  `NumberRuntime.toString` now returns `string` (was `ECMAScriptString`: `n.toString() + "!"` had no overload).
+  Still missing: `Number(x)`, `Boolean(x)`. NEXT: those, then rung 8 shims (`node:path`, `node:fs`, `process`).

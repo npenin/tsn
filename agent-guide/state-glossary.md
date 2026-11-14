@@ -1,0 +1,39 @@
+# State of the code and glossary
+
+Part of the `compiler` agent guide. Start from `AGENTS.md` (the rules and commands); section numbers below are the ones used across the guide.
+
+---
+
+## 13. State of the code on 2026-11-12 (branch `move-narrowing-to-types`)
+
+- The working tree has many uncommitted changes, and there is new untracked work: `src/compiler/llvm/plugins/operators/`, `_implicit-casts.ts`, `number.operators.ts`, `uint8array.ts`, `as-operator-emit.ts`.
+- **`pnpm build` is clean** (0 errors), and **`examples/hello-world.tsn` compiles, links and runs** (`node dist/cli.js examples/hello-world.tsn -r` prints `Hello world`). It goes through the real `ECMAScriptString` runtime, without the C-string lowering shortcut.
+- The test run shows **157 passed, 69 failed of 226**. More tests run than before because files that used to crash at import now load. No test that passed before is failing now. The remaining failures were already there:
+  - many suites (`precedence`, `power-operator`, `class`, `for-loop-enhanced`, string integration) build a `Parser`/`Compiler` without an `OperatorRegistry` or without calling `loader.initializeOptions`. This shows up as `Cannot read properties of undefined (reading 'initializeParser')`, or as operators never parsing. Fix the test setup, not the compiler;
+  - the string integration tests still expect the removed `__ecmascript_string_literal` helper (literals are now built inline as `ECMAScriptString` objects);
+  - `ecmascript-string-cstring.test` expects `calloc(i32, i32)`, while the cstring conversion calls `calloc(i64, i64)` (`size_t`). The libc table in `stdlib-handler.ts` still declares the `i32` version. The two must be reconciled;
+  - `Invalid typed array length` in the string ECMA-262 tests; `context.enterMode is not a function` in forced-parser dispatch; delimited look-ahead; tagged templates; two native-class tests; dynamic-import resolution.
+- Known backend limits found while doing this: class getters/setters (`get length()`) are not emitted, so runtime code reads fields directly; object literals with methods are not emitted (`Math` in `number.ts` is a class with static methods); `for…in` emission is still a placeholder.
+- When you get a task, first run `pnpm build`, then the relevant test file. Report the current pass/fail state and don't assume it.
+- Known open design items:
+  - narrowing on member chains, and invalidating narrowing on reassignment;
+  - `.tsn` is not tried by import resolution;
+  - the ownership, lifetime and borrow phases are written but disabled;
+  - the `web` target only serializes the LLVM module and calls `wat2wasm` on it; there is no real WAT generator.
+
+
+---
+
+## 14. Glossary
+
+- **Phase**: one pass of the pipeline, identified by a `PhaseName`.
+- **Plugin**: an object with `can_<phase>` and `<phase>` methods, and/or `can_walk` and `walk`.
+- **Root / composer / walker**: the single plugin with `phaseRoot = <phase>`. It dispatches nodes to the other plugins and is passed to every handler for recursion.
+- **Override registry**: plugins a root registers itself. They are checked before the loader's plugins.
+- **Extension**: a named bundle of plugins, optionally with a phase list.
+- **Operator**: a data declaration (function type plus parse metadata) stored in `OperatorRegistry`. It is not a class.
+- **Mode**: the parser's current context (`expressions`, `statements`, `type`, …). Plugins gate on it.
+- **Located**: a node with `loc: { start, end }` (`SourcePosition` = line, column, offset, source).
+- **`statementKind` / `type`**: the discriminator on statements (`'if'`, `'program'`, …) and on expressions (`ExpressionType`: `'binary'`, `'call'`, `'member'`, `'param'` = identifier, `'const'` = literal, …).
+- **NarrowType**: a type wrapper that carries narrowing facts for `true`/`false` outcomes.
+- **Script mode**: top-level code is wrapped in a generated `main` function.

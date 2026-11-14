@@ -78,6 +78,15 @@ export class ImportDeclarationEmitPlugin
             if (!context.module.globals.some(existing => existing.name === name))
                 context.module.globals.push({ kind: 'global', name, type: global.type, external: true });
             Object.assign(variable, { isGlobal: true, ssa: name });
+            // the struct the global points to must be declared here too (`%class.JSObject` for a plain-class instance)
+            const target = global.type.kind === 'ptr' ? global.type.to : undefined;
+            if (target?.kind === 'struct')
+            {
+                if (target.name === 'class.Array')
+                    ensureArrayType(context);
+                else if (!context.module.globals.some(existing => existing.name === target.name))
+                    this.importClassLayout(target.name.replace(/^class\./, ''), context);
+            }
             return;
         }
     }

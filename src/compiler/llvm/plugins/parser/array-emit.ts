@@ -123,6 +123,8 @@ function emitCast(context: LLVMCodeGenContext, value: LLVMIRValue, toType: LLVMI
 
 function emitFieldPointer(context: LLVMCodeGenContext, instance: LLVMIRValue, index: number, fieldType: LLVMIRType): LLVMIRValue
 {
+    // an array handed over by another module (a getter result, say) may be the first thing this module sees of `%class.Array`
+    ensureArrayType(context);
     const result = context.nextSSA();
     context.currentBlock!.instructions.push({
         kind: 'gep',

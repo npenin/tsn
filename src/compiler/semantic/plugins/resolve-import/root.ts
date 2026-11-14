@@ -172,6 +172,7 @@ export class ImportResolverWalkPlugin implements PhaseSupport<'resolveImport', I
 const shimModules: Record<string, string> = {
     'node:path': '../../../../../src/compiler/plugins/ecmascript-base/node-path.tsn',
     'node:fs': '../../../../../src/compiler/plugins/ecmascript-base/node-fs.tsn',
+    'node:process': '../../../../../src/compiler/plugins/ecmascript-base/node-process.tsn',
     'fs': '../../../../../src/compiler/plugins/ecmascript-base/node-fs.tsn',
 };
 

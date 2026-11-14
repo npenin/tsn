@@ -1,0 +1,29 @@
+///<reference path="../../../llvm.d.ts" />
+
+// `node:process` (subset) written in the language itself. `argv` needs the `main(argc, argv)` prologue
+// (`llvm/process-entry.ts`), so it is read lazily through a getter, never at module initialisation.
+import { Uint8Array } from './uint8array.js';
+import { ECMAScriptString } from './string.js';
+import { __process_argc, __process_argv_at, exit as libcExit } from 'std:libc';
+
+class Process
+{
+    get argv(): string[]
+    {
+        const result: string[] = [];
+        const count = __process_argc() as u32;
+        for (let i = 0 as u32; i < count; i++)
+        {
+            const item: string = __process_argv_at(i as i32);
+            result.push(item);
+        }
+        return result;
+    }
+
+    exit(code: number = 0): void
+    {
+        libcExit(code as i32);
+    }
+}
+
+export const process = new Process();

@@ -185,7 +185,6 @@ export const StandardLibraries = {
     }
 } satisfies Record<string, Record<string, FuncDef>>;
 
-StandardLibraries['fs'] = StandardLibraries['node:fs'];
 
 export type StdLibModule = keyof typeof StandardLibraries;
 export type StdLibFunction<M extends StdLibModule> = keyof typeof StandardLibraries[M];

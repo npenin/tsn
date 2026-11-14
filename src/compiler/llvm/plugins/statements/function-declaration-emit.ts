@@ -176,7 +176,8 @@ export class FunctionDeclarationEmitPlugin
         const name = context.nextLabel('lambda');
         const parameters = statement.parameters.map((param, index) => ({ name: String(param.name), type: parameterTypes[index]! }));
         const lifted = { name, returnType: returnNative, parameters: [{ name: '__env', type: bytePointer }, ...parameters] };
-        const func: LLVMIRFunction = { kind: 'function', ...lifted, blocks: [] };
+        // `lambda.N` counts per module: it must not clash with another module's
+        const func: LLVMIRFunction = { kind: 'function', ...lifted, blocks: [], linkage: 'internal' };
         context.module.functions.push(func);
 
         const outerBlock = context.currentBlock;

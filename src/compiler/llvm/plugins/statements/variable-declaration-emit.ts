@@ -36,10 +36,18 @@ export class VariableDeclarationEmitPlugin
             mutable: !!decl.mutable,
             exported: false,
             ...(isGlobal ? { isGlobal: true, ssa: decl.name } : {}),
-            ...(!isGlobal && existingVariable && 'ssa' in existingVariable && typeof existingVariable.ssa === 'string'
+            // the pre-registered slot is reused by the FIRST declaration only: a second `let i` in the same scope
+            // (two sequential `for (let i ...)` loops) needs a fresh number, or numbering goes backwards
+            ...(!isGlobal && existingVariable && !(existingVariable as { declared?: boolean }).declared && 'ssa' in existingVariable && typeof existingVariable.ssa === 'string'
                 ? { ssa: existingVariable.ssa }
                 : {}),
         });
+        if (!isGlobal)
+        {
+            const registered = context.lookupVariable(decl.name) as { declared?: boolean } | undefined;
+            if (registered)
+                registered.declared = true;
+        }
 
         let initial: LLVMIRValue | undefined;
         // a module-level initializer is emitted into a scratch block: constants become the global's value,

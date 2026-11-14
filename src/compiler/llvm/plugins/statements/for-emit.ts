@@ -314,7 +314,11 @@ export class ForStatementEmitPlugin extends LLVMEmitPlugin<Located & ForStatemen
             context.exitScope(statement);
             // The loop lives in its own scope block: splice it back where the statement appears.
             if (loopBlock && loopBlock !== parentBlock)
+            {
                 parentBlock.instructions.push(...loopBlock.instructions);
+                // spliced once: an unbraced `if (x) for (...)` has this very scope block as its branch body and would merge it again
+                loopBlock.instructions.length = 0;
+            }
         }
     }
 }

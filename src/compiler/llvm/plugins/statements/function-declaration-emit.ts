@@ -74,6 +74,10 @@ export class FunctionDeclarationEmitPlugin
             parameters: statement.parameters.map((param, index) => ({ name: param.name as string, type: parameterTypes[index]! })),
             blocks: [],
         };
+        // a call emitted before this definition (function declared later in the module) left a `declare`: replace it
+        const stale = context.module.functions.findIndex(existing => existing.name === statement.name && existing.blocks.length === 0);
+        if (stale >= 0)
+            context.module.functions.splice(stale, 1);
         context.module.functions.push(func);
 
         context.enterScope(statement.body);

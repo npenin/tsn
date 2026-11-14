@@ -490,3 +490,24 @@ Add failing probe in `src/test/selfhost/`, fix compiler, keep 249 tests green, r
   toString, `o.x` on unknown); (2) box only at `any` boundaries, keep JSObject slots untagged (cheaper, `o.x` on unknown gives a
   Value only when the static type of the slot is known - wrong for truly dynamic data); (3) restrict the dialect: rewrite compiler
   sources to avoid `unknown` (1500 edits, rejected so far).
+- 2026-11-15 wall (d) `any`/`unknown` DONE as tagged boxes (387 tests; `selfhost/any-value.test.ts`, `concat-in-literals.test.ts`):
+  * Runtime `ecmascript-base/value.tsn` (native class `Value {tag, num, ref}`; tags 1 bool, 2 number, 3 string, 4 object, 5 function; null
+    pointer = `undefined`): `fromBoolean/fromNumber/fromPointer`, `strictEquals`, `truthy`, `typeOf`, `toString`, `toNumber`, `toPointer`.
+    Compiled ON DEMAND (`runtimeModules.Value`), not injected.
+  * `any`/`unknown` lower to `%class.Value*` (`inferred-type.ts`). `value-emit.ts`: `boxValue` / `unboxValue` / `callValueFunction`; boxing is
+    OFF while compiling value.tsn itself (`boxingEnabled`). Boundaries: `coerceNumeric` (now a wrapper over `numeric-convert.ts`),
+    `convertArgument`, call-emit `upcastPointer`, `return`, `as`, string->cstring, identifier reads narrowed by `typeof`, `===`/`!==`
+    (-> `Value.strictEquals`), truthiness (`Value.truthy`), `typeof x` (-> `Value.typeOf`), `x.toString()` (-> `Value.toString`, plain object ->
+    "[object Object]"). `undefined` literal is tagged (`undefinedLiteral`) so it boxes to the null Value, not number -1.
+  * Plumbing fixed on the way: `p[i]` on a raw `ptr` is typed as the pointee (was a fallback `any`, which now means Value!); on-demand runtime
+    compile restores the SSA counter and gets the full phase list (`allPhases`); `runtime-declare.ts` leaf breaks a value-import cycle
+    (check cycles with a SCC script over `dist/`); discriminant narrowing flattens `A | undefined` with `A` a union alias; union callee
+    return types; the synthesized string `concat` call is not re-inferred (array literal elements are inferred twice).
+  * NOT done: JSObject slots are still UNTAGGED (a property read through an `unknown` receiver, `o.x` / `o[k]` on `unknown`, `in`, `Object.entries`
+    on unknown data); `puts(x)` right after `typeof x === 'string'` narrowing (implicit cstring cast bypasses the unbox; use a temp);
+    generic `T` values stay untagged slots (`x.toString()` on `T` cannot dispatch); `string + any` overload now boxes the right operand.
+  * Probe state: `pipeline/context.ts` stops at `Array.splice` (codeGenContext.ts:101); `parser/parser.ts` at `toString()` on a `T` value;
+    `plugin-registry.ts` finishes inference slowly (~2 min) and stops at an unlocated receiver error.
+  * Array methods the compiler sources use and the backend lacks: `splice` (7), `unshift` (27 incl. non-array), `shift` (1), `reverse` (2),
+    `concat` (6), `flatMap` (8), `lastIndexOf` (2). Options: IR emitters like `emitArraySlice`, or small helper functions in a shared util
+    written in the dialect (34 call sites to edit).

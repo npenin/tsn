@@ -39,4 +39,33 @@ export function main(): i32
 }`);
         assert.equal(out.trim(), '3\n20\n5');
     });
+
+    it('narrows through an optional alias union (A | undefined after if (x))', () =>
+    {
+        const out = runProgram(`
+import { puts } from 'std:libc';
+type A = { kind: 'a'; name: string } | { kind: 'b' };
+function f(x: A | undefined): string
+{
+    if (x)
+    {
+        switch (x.kind)
+        {
+            case 'a':
+                return x.name;
+            case 'b':
+                return "b";
+        }
+    }
+    return "none";
+}
+export function main(): i32
+{
+    puts(f({ kind: 'a', name: "n" }));
+    puts(f({ kind: 'b' }));
+    puts(f(undefined));
+    return 0 as i32;
+}`);
+        assert.equal(out.trim(), 'n\nb\nnone');
+    });
 });

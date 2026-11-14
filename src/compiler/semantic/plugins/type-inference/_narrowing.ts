@@ -354,9 +354,19 @@ export function discriminantFact<Kind>(
         if (r.kind === 'class') return r.instanceType.properties.get(prop)?.type;
         return undefined;
     };
-    const maybe: Type<Kind>[] = [], notExact: Type<Kind>[] = [];
-    for (const m of base.members)
+    // `A | undefined` where `A` is itself a union alias: the members of the nested unions count as members
+    const flatten = (members: Type<Kind>[], depth: number): Type<Kind>[] => members.flatMap(member =>
     {
+        const resolved = resolve(member) ?? member;
+        return resolved.kind === 'union' && depth < 8 ? flatten(resolved.members, depth + 1) : [member];
+    });
+    const flatMembers = flatten(base.members, 0);
+    const maybe: Type<Kind>[] = [], notExact: Type<Kind>[] = [];
+    for (const m of flatMembers)
+    {
+        // `undefined` / `null` have no `kind`: reading it would throw, so a matching case body cannot be looking at one
+        const resolved = resolve(m) ?? m;
+        if (resolved.kind === 'primitive' && (resolved.name === 'undefined' || resolved.name === 'null' || resolved.name === 'void')) { notExact.push(m); continue; }
         const pt = propOf(m);
         if (!pt) { maybe.push(m); notExact.push(m); continue; }
         const exact = pt.kind === 'literal' && pt.value === literal.value;
@@ -365,7 +375,7 @@ export function discriminantFact<Kind>(
         if (possible) maybe.push(m);
         if (!exact) notExact.push(m);
     }
-    if (maybe.length === base.members.length && notExact.length === base.members.length) return undefined;
+    if (maybe.length === flatMembers.length && notExact.length === flatMembers.length) return undefined;
     const pick = (ms: Type<Kind>[]): Type<Kind> => ms.length === 1 ? ms[0]! : ms.length ? { kind: 'union', members: ms } : { kind: 'primitive', name: 'never' } as Type<Kind>;
     return negated
         ? { key, whenTrue: pick(notExact), whenFalse: pick(maybe) }

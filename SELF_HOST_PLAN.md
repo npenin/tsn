@@ -457,3 +457,10 @@ Add failing probe in `src/test/selfhost/`, fix compiler, keep 249 tests green, r
   KNOWN BUGS found: `String.lastIndexOf` returns a wrong index (shim uses a forward scan); reading an imported `const` (`path.sep`) fails
   in emit ("ECMAScriptString-to-cstring ... unexpected LLVM value type"); `lambda` in the shim (`filter(x => ...)`) emitted `opaque*`.
   NEXT: `node:fs` (readFileSync/writeFileSync/existsSync via libc fopen/fread), `process.argv`, then rung 9.
+- 2026-11-14 the 3 bugs found with `node:path` are FIXED (378 tests):
+  * string `indexOf`/`lastIndexOf`: callers declared the call as `double` while the runtime returns an `i32` (garbage results); the
+    callee's numeric return type now wins (`call-emit.ts`), `-1` is read signed, and `lastIndexOf` no longer underflows its `u32` loop.
+  * imported `const`/`let` (`path.sep`): plain-typed exports keep their type in the importer; reads load the exporting module's global.
+  * lambdas: `lambda.N` clashed between modules (now `internal`, and the serializer renders `linkage`); `Array<T>` results of
+    `filter`/`map` indexed to `any` (-> `opaque*`), now the element type; method calls on string literals (`"a/b".split("/")`) now lower.
+  NEXT: `node:fs` (readFileSync/writeFileSync/existsSync via libc), `process.argv`, then rung 9.

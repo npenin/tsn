@@ -464,3 +464,17 @@ Add failing probe in `src/test/selfhost/`, fix compiler, keep 249 tests green, r
   * lambdas: `lambda.N` clashed between modules (now `internal`, and the serializer renders `linkage`); `Array<T>` results of
     `filter`/`map` indexed to `any` (-> `opaque*`), now the element type; method calls on string literals (`"a/b".split("/")`) now lower.
   NEXT: `node:fs` (readFileSync/writeFileSync/existsSync via libc), `process.argv`, then rung 9.
+- 2026-11-14 rung 8 `node:fs` DONE (379 tests; `selfhost/node-fs.test.ts`): `node:fs` / `fs` resolve to a shim written in the language
+  (`ecmascript-base/node-fs.tsn`: `existsSync`, `readFileSync(path, enc?)`, `writeFileSync`; libc fopen/fread/fputc, chunked read, throws
+  `Error` on a missing file). The old `node:fs` / `fs` stubs in `stdlib-handler.ts` are gone. `string-usage.ts` now treats runtime-dir files
+  named `node-*.tsn` as user code (so they get the Error/exception injection). Limits: UTF-8 only, no `readdirSync`/`statSync`/`mkdirSync`,
+  `encoding` ignored. In a shim use `bytes[i]` (Uint8Array `get/set` are not on the typing surface) and `(s as ECMAScriptString).buffer`.
+  NEXT: `process.argv` / `process.exit` / `process.cwd`, then rung 9 (compile compiler modules).
+- 2026-11-14 rung 8 `node:process` DONE (380 tests; `selfhost/node-process.test.ts`): `import { process } from 'node:process'` gives
+  `process.argv` (string[]) and `process.exit(code)`. A bare `main()` is rewritten to `main(i32 argc, i8** argv)` after codegen
+  (`llvm/process-entry.ts`): it stores both in module globals and defines `__process_argc()` / `__process_argv_at(i)` (declared under
+  `std:libc`). The shim reads them lazily in a getter (global ctors run BEFORE main, so a module-level `argv` const would be empty).
+  Also fixed: `%class.Array` is declared on first array field access (`array-emit.ts`); an imported global pointing to a struct pulls
+  that struct in (`import-declaration-emit.ts`, `%class.JSObject` for `process`); host-shim detection is one helper (`isHostShim`).
+  Not done: global `process` without import (needs an auto-import when the identifier is used), `process.cwd/env/platform`, `process.stdout.write`.
+  NEXT: rung 9: auto-import for the `process` global, then probe `pipeline/context.ts`, `plugin-registry.ts`, `parser/parser.ts` again.

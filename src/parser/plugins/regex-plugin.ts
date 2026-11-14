@@ -1,4 +1,7 @@
 
+import { CallExpression } from '../expressions/call-expression.js';
+import { ParameterExpression } from '../expressions/parameter-expression.js';
+import { InstantiateExpression } from '../expressions/instantiate-expression.js';
 import type { ParserPlugin } from "../../shared/parser-plugin.js";
 import { ConstantExpression } from "../expressions/constant-expression.js";
 import type { ExpressionLite } from "../expressions/expression.js";
@@ -59,6 +62,10 @@ export class RegexPlugin implements ParserPlugin<Located & ConstantExpression<Re
 
         const flags = source.exec(/[gimsuy]*/)?.[0] ?? '';
         const regex = new RegExp(pattern, flags);
-        return context.pass(Object.assign(new ConstantExpression(regex), { loc: { start, end: source.getPosition() } }));
+        const loc = { start, end: source.getPosition() };
+        // a literal is `new RegExp(pattern, flags)`: the matcher is the runtime class in regexp.tsn
+        const text = (value: string) => Object.assign(new ConstantExpression(value), { loc });
+        const call = new CallExpression(undefined as never, Object.assign(new ParameterExpression('RegExp'), { loc }) as never, [text(pattern), text(flags)] as never, false);
+        return context.pass(Object.assign(new InstantiateExpression(call), { loc, regexLiteral: regex }));
     }
 }

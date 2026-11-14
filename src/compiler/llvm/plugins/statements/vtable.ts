@@ -23,6 +23,10 @@ const runtimeModules: Record<string, string> = {
     ExceptionRuntime: '../../../../../src/compiler/plugins/ecmascript-base/exceptions.tsn',
     ExceptionHandler: '../../../../../src/compiler/plugins/ecmascript-base/exceptions.tsn',
     Error: '../../../../../src/compiler/plugins/ecmascript-base/error.tsn',
+    ObjectRuntime: '../../../../../src/compiler/plugins/ecmascript-base/object-runtime.tsn',
+    RegExp: '../../../../../src/compiler/plugins/ecmascript-base/regexp.tsn',
+    ECMAScriptString: '../../../../../src/compiler/plugins/ecmascript-base/string.ts',
+    Uint8Array: '../../../../../src/compiler/plugins/ecmascript-base/uint8array.ts',
 };
 
 function findCompiledFunction(context: LLVMCodeGenContext, name: string): LLVMIRFunction | undefined

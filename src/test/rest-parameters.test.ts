@@ -86,10 +86,11 @@ describe('Delimited operator lookahead', () =>
 
         for (const source of ['/[/]/g', '/[/)]/g', '/[\\/]/g'])
         {
-            const result = parser.parseWith<ConstantExpression<RegExp>>(plugin, new StringCursor(source), context);
+            const result = parser.parseWith<{ regexLiteral: RegExp; loc?: undefined }>(plugin, new StringCursor(source), context);
             assert.equal(result.success, true);
-            assert.equal(result.output?.value.source, source.slice(1, source.lastIndexOf('/')));
-            assert.equal(result.output?.value.flags, 'g');
+            // a literal is now `new RegExp(pattern, flags)`; the parsed regex stays on `regexLiteral`
+            assert.equal(result.output?.regexLiteral.source, source.slice(1, source.lastIndexOf('/')));
+            assert.equal(result.output?.regexLiteral.flags, 'g');
         }
     });
 

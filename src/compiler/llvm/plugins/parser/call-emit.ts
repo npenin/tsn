@@ -245,7 +245,11 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             emittedMethodName = `${staticClassName}.${methodName}`;
         if (sourceValue && expression.source)
         {
-            const receiverType = context.getType(expression.source);
+            // a string literal receiver (`"a/b".split("/")`) is an ECMAScriptString object like any string value
+            const literalReceiver = sourceSemanticType?.kind === 'literal' && sourceSemanticType.parent.kind === 'primitive' && sourceSemanticType.parent.name === 'string';
+            const receiverType = literalReceiver
+                ? { kind: 'ptr', to: { kind: 'struct', name: 'class.ECMAScriptString', fields: new Map() } } as LLVMIRType
+                : context.getType(expression.source);
             if (isCollectionCall(receiverType, methodName))
                 return emitCollectionCall(expression, methodName, sourceValue, context, walker);
             if (isLLVMArrayType(receiverType) && methodName === 'pop')

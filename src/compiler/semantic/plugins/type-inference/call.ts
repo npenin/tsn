@@ -7,6 +7,7 @@ import { extendWalker, type PipelineRunResult } from '../../../../pipeline/types
 import type { ASTNode, Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
 import type { FunctionType, Type, TypeReference } from './_types.js';
+import { unionOf } from './_type-match.js';
 import { TypeInferenceMemberExpressionWalkerPlugin, namespaceMember } from './member.js';
 import { UnaryExpression, ParameterExpression, ConstantExpression, BinaryExpression, TernaryExpression } from '../../../../parser/expressions/index.js';
 import { TernaryOperator } from '../../../../parser/expressions/ternary-operator.js';
@@ -87,6 +88,10 @@ export class TypeInferenceCallExpressionWalkerPlugin
                 }
             }
             let previous = expression.source as ExpressionLite as Located & ExpressionLite | undefined;
+            // an operator's synthesized call (`ECMAScriptString.concat(a, b)` for `a + b`) is typed by the operator; a second
+            // walk over the same node (an array literal element is inferred twice) has nothing new to learn from its class receiver
+            if (previous && typeof (previous as { value?: unknown }).value === 'function' && context.getType(expression))
+                return context;
             // `super.method(...)`: the receiver is `this`, typed as the base class; dispatch is static
             const isSuperReceiver = !!previous && (previous as { name?: unknown }).name === 'super' && (previous as { type?: string }).type === ExpressionType.ParameterExpression;
             if (isSuperReceiver)
@@ -295,7 +300,7 @@ export class TypeInferenceCallExpressionWalkerPlugin
                 const sourceType = context.getType(expression.source);
                 if (!sourceType)
                     return context.reportUnrecoverableError(
-                        `cannot infer the type of the receiver${'name' in expression.source && typeof expression.source.name === 'string' ? ` '${expression.source.name}'` : ''} (unknown global or unsupported expression)`,
+                        `cannot infer the type of the receiver${'name' in expression.source && typeof expression.source.name === 'string' ? ` '${expression.source.name}'` : ''} (unknown global or unsupported expression) calling '${String((expression.method as { value?: unknown }).value)}'`,
                         expression.loc);
                 const sourceName = 'name' in expression.source && typeof expression.source.name === 'string'
                     ? expression.source.name
@@ -343,6 +348,15 @@ export class TypeInferenceCallExpressionWalkerPlugin
                 // a method of an `any` / `unknown` value (`value?.toString()` with `value: T`): anything goes
                 if (!returnType && member?.kind === 'primitive' && (member.name === 'any' || member.name === 'unknown'))
                     returnType = anyType;
+                // a method looked up on a union of objects: `any` if one member is `any`, else what the function members return
+                if (!returnType && member?.kind === 'union')
+                {
+                    const functions = member.members.filter((candidate): candidate is FunctionType<any> => candidate.kind === 'function');
+                    if (member.members.some(candidate => candidate.kind === 'primitive' && (candidate.name === 'any' || candidate.name === 'unknown')))
+                        returnType = anyType;
+                    else if (functions.length && functions.length === member.members.length)
+                        returnType = unionOf(functions.map(candidate => candidate.returnType));
+                }
                 if (!returnType)
                     //     returnType = returnTypeOf()
                     return context.reportRecoverableError(`Unable to infer return type for call expression ${formatType(member)}`, expression.loc);

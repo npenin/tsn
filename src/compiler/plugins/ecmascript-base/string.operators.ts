@@ -131,6 +131,8 @@ export const operators: Operator<any, ExpressionLite>[] = [
                 type: ExpressionType.CallExpression,
                 arguments: [left, right],
                 optional: false,
+                // diagnostics about the synthesized call point at the operand
+                loc: (left as { loc?: unknown }).loc,
                 source: { type: ExpressionType.ConstantExpression, value: ECMAScriptString },
                 method: {
                     type: ExpressionType.ConstantExpression,

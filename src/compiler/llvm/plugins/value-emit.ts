@@ -2,7 +2,7 @@ import { f64Type, i1Type, type LLVMIRType, type LLVMIRValue } from '../../../llv
 import type { LLVMCodeGenContext } from '../codeGenContext.js';
 import { coercePlain } from '../numeric-convert.js';
 import { cast, slotType } from './slots.js';
-import { ensureFunctionDeclared } from './statements/vtable.js';
+import { declareRuntimeFunction } from './runtime-declare.js';
 
 /**
  * `any` / `unknown` at runtime: a pointer to a boxed tagged value (`value.tsn`, class `Value`); the null pointer is `undefined`.
@@ -18,19 +18,22 @@ export const isValuePointer = (type: LLVMIRType | undefined): boolean =>
 export const boxingEnabled = (context: LLVMCodeGenContext): boolean => !context.options.source?.endsWith('/ecmascript-base/value.tsn');
 
 /** tags understood by `Value` (keep in sync with value.tsn) */
-const enum Tag { string = 3, object = 4, function = 5, other = 6 }
+const TAG_STRING = 3;
+const TAG_OBJECT = 4;
+const TAG_FUNCTION = 5;
+const TAG_OTHER = 6;
 
 function pointerTag(type: LLVMIRType): number
 {
     if (type.kind === 'ptr' && type.to.kind === 'struct')
     {
         if (type.to.name === 'class.ECMAScriptString')
-            return Tag.string;
+            return TAG_STRING;
         if (type.to.name === 'class.Closure')
-            return Tag.function;
-        return Tag.object;
+            return TAG_FUNCTION;
+        return TAG_OBJECT;
     }
-    return Tag.other;
+    return TAG_OTHER;
 }
 
 /** declares `%class.Value` in the module (any module that handles boxed values needs the type) */
@@ -48,7 +51,7 @@ export function callValueFunction(context: LLVMCodeGenContext, name: string, arg
 function callValue(context: LLVMCodeGenContext, name: string, args: LLVMIRValue[], returnType: LLVMIRType): LLVMIRValue
 {
     ensureValueType(context);
-    const declaration = ensureFunctionDeclared(context, `Value.${name}`);
+    const declaration = declareRuntimeFunction(context, `Value.${name}`);
     if (!declaration)
         throw new Error(`Value runtime function ${name} is not available`);
     // the compiled function knows the real struct type of its result

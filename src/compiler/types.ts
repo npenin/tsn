@@ -51,6 +51,8 @@ export interface CompilationOptions<TNative>
     /** Entry point function name (default: 'main') */
     entryPoint?: string;
     phases: PhaseName[];
+    /** the full phase list of the compilation when `phases` was cut down (a resumed module runs only the phases it still lacks) */
+    allPhases?: PhaseName[];
     source: string;
     operators?: OperatorRegistry<TNative>
     compiledModules?: Map<string, PipelineRunResult<CompiledModuleInfo<TNative>>>;

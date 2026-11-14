@@ -2,6 +2,7 @@ import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 import { i32Type, i8Type, voidType, type LLVMIRFunction, type LLVMIRModule, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { ClassType } from '../../../semantic/plugins/type-inference/_types.js';
 import { classModulePath, definingRegisteredClass, lookupRegisteredClass } from '../../../semantic/plugins/type-inference/_inheritance.js';
+import { setRuntimeDeclarer } from '../runtime-declare.js';
 import { currentSSA, restoreSSA } from '../../../../llvm-adapter/ssa.js';
 import { fileURLToPath } from 'node:url';
 import { ImportResolverAnalyzer } from '../../../semantic/plugins/resolve-import/root.js';
@@ -61,7 +62,7 @@ export function ensureFunctionDeclared(context: LLVMCodeGenContext, name: string
             const savedSSA = currentSSA();
             try
             {
-                ImportResolverAnalyzer.importModule(modulePath, context.options);
+                ImportResolverAnalyzer.importModule(modulePath, { ...context.options, phases: context.options.allPhases ?? context.options.phases });
             }
             finally
             {
@@ -78,6 +79,8 @@ export function ensureFunctionDeclared(context: LLVMCodeGenContext, name: string
     }
     return undefined;
 }
+
+setRuntimeDeclarer(ensureFunctionDeclared);
 
 /** The function implementing virtual method `slot` for `cls`: `Definer.slot`. */
 export function slotImplementation(context: LLVMCodeGenContext, cls: ClassType<any>, slot: string): LLVMIRFunction | undefined

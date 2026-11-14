@@ -426,6 +426,7 @@ export class ImportResolverAnalyzer
             ...context.options,
             isScript: false,
             phases: context.options.phases.slice(context.options.phases.indexOf(context.currentPhase) + 1),
+            allPhases: context.options.allPhases ?? context.options.phases,
         };
 
         const order = ImportResolverAnalyzer.topoOrder(new Map(context.discoveredImports.map(di => [di.resolvedPath, context.options.compiledModules!.get(di.resolvedPath)!.output!])));

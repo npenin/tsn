@@ -273,7 +273,7 @@ export class StringCursor implements Cursor
      * @param regex - The regular expression to execute.
      * @returns The regex match result or null if no match at current position.
      */
-    public exec(regex: RegExp)
+    public exec(regex: RegExp): RegExpExecArray | null
     {
         if (!regex.global)
             regex = new RegExp(regex, 'g' + regex.flags);
@@ -731,6 +731,15 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
             //     source.offset += value.length;
             //     continue;
             // }
+
+            // `a / b`: a '/' after an operand is a division, not the start of a regex literal (which would swallow
+            // everything up to the next '/', including the closing ')')
+            if (value.length > 1 && value.startsWith('/') && !value.startsWith('//') && !value.startsWith('/*')
+                && /[\w$)\]]\s*$/.test(source.string.slice(Math.max(0, source.offset - 64), source.offset)))
+            {
+                source.offset += 1;
+                continue;
+            }
 
             if (nesting.length === 0 && statementEnd.test(value) && !value.startsWith('//') && !value.startsWith('/*'))
                 return false;

@@ -21,4 +21,17 @@ export function main(): i32
 `);
         assert.strictEqual(out.trim(), 'one arg\nnamed');
     });
+
+    it('global process needs no import', () =>
+    {
+        const out = runProgram(`
+import { puts } from 'std:libc';
+export function main(): i32
+{
+    if (process.argv.length === 1) puts("global");
+    return 0 as i32;
+}
+`);
+        assert.strictEqual(out.trim(), 'global');
+    });
 });

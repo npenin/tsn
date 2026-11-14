@@ -11,6 +11,7 @@ import fs, { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { ClassDeclaration, FunctionDeclaration, Program } from '../../../../parser/statements/index.js';
 import type { ImportDeclaration, ImportSpecifier } from '../../../plugins/statements/import-declaration.js';
+import { injectHostGlobalImports } from './global-imports.js';
 import { isStandardLibrary, StandardLibraries } from '../../../llvm/plugins/stdlib-handler.js';
 import { augmentResults, DefaultPipelineContext, PhaseHolder, PipelineRunner, type PhaseName, type PipelineContext, type PipelineRunResult, type PhaseSupport } from '../../../../pipeline/index.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
@@ -393,6 +394,7 @@ export class ImportResolverAnalyzer
             context.baseDir = context.options.source ? path.dirname(context.options.source) : process.cwd();
         }
 
+        injectHostGlobalImports(node, context.options.source, fileURLToPath(import.meta.resolve('../../../../../src/compiler/plugins/ecmascript-base/')));
         for (const statement of node.statements)
         {
             augmentResults(context, this.walk(statement, context, this));

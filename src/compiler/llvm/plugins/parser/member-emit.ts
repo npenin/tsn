@@ -1,4 +1,4 @@
-import { LLVMEmitPlugin, type CompilerResult, type IEmitPlugin, type ILLVMEmitPlugin, type LLVMOutput } from '../../emit-plugin.js';
+import { LLVMEmitPlugin, type CompilerResult, type IEmitPlugin, type ILLVMEmitPlugin, type LLVMOutput, type LLVMTypeInferenceContext } from '../../emit-plugin.js';
 
 import { MemberExpression } from '../../../../parser/expressions/member-expression.js';
 import { ParameterExpression } from '../../../../parser/expressions/parameter-expression.js';
@@ -10,13 +10,14 @@ import type { ASTNode, Located, LocatedASTNode } from '../../../../shared/extens
 import type { ASTNoPhaseSupport, PipelineContext } from '../../../../pipeline/types.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
 import type { ExpressionLite } from '../../../../parser/expressions/index.js';
-import { classOf, callAccessor, emitSingletonAccessor, plainClassOf, readProperty } from '../statements/plain-class.js';
+import { classOf, callAccessor, emitDynamicKey, emitSingletonAccessor, plainClassOf, readProperty, readPropertyByKey } from '../statements/plain-class.js';
 import { undefinedFor, convertResult, isTypeParameter } from '../erasure.js';
-import { erasedSlotType } from '../type-inference/inferred-type.js';
+import { erasedSlotType, getSemanticType } from '../type-inference/inferred-type.js';
 import { ensureFunctionDeclared, emitMethodCallOn } from '../statements/vtable.js';
 import { lookupRegisteredClass } from '../../../semantic/plugins/type-inference/_inheritance.js';
 import { emitTruthiness } from '../../truthiness.js';
 import { coerceNumeric } from '../../numeric-coerce.js';
+import { fromSlot, slotType } from '../slots.js';
 import { castArrayValue, emitArrayFieldPointer, isLLVMArrayType } from './array-emit.js';
 
 export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<any, any, any>>
@@ -107,6 +108,22 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
         return context.pass({ kind: 'ssa', name: result, type });
     }
 
+    /** the constant of `Enum.Member` when `Enum` is an enum (declared here or exported by another module) */
+    private enumMemberValue(expression: Located & MemberExpression<any, any, any>, context: LLVMCodeGenContext): string | number | undefined
+    {
+        const typeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext | undefined;
+        let sourceType = typeContext ? getSemanticType(typeContext, expression.source as ASTNode as LocatedASTNode) : undefined;
+        if (sourceType?.kind === 'typeRef' && !sourceType.base && sourceType.modulePath && sourceType.name)
+        {
+            const exported = context.options.compiledModules?.get(sourceType.modulePath)?.output?.exports?.[sourceType.name];
+            if (exported)
+                sourceType = exported as typeof sourceType;
+        }
+        if (sourceType?.kind !== 'enum')
+            return undefined;
+        return sourceType.members.get(String((expression.member as ConstantExpression<unknown>).value));
+    }
+
     emit(expression: Located & (MemberExpression<any, any, any>), context: LLVMCodeGenContext, walker: ILLVMEmitPlugin): CompilerResult
     {
         if (expression.optional)
@@ -116,6 +133,14 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
         const staticRead = isIndexAccess ? undefined : this.emitStaticRead(expression, context);
         if (staticRead)
             return staticRead;
+
+        // `Enum.Member`: an enum is compile-time only, emit the member's constant
+        if (!isIndexAccess)
+        {
+            const enumValue = this.enumMemberValue(expression, context);
+            if (enumValue !== undefined)
+                return walker.emit(Object.assign(new ConstantExpression(enumValue), { loc: expression.loc }) as unknown as LocatedASTNode, context, walker);
+        }
 
         const sourceResult = walker.emit(expression.source as ASTNode as LocatedASTNode, context, walker);
         if (!sourceResult?.success || !sourceResult.output)
@@ -139,13 +164,26 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
             return context.pass(readProperty(context, plainSource, name, expected));
         }
 
+        // `o[key]` on a plain object with a runtime (string) key
+        if (isIndexAccess && plainSource && plainSource.type.kind === 'ptr' && plainSource.type.to.kind === 'struct' && plainSource.type.to.name === 'class.JSObject'
+            && !classOf(context, expression.source))
+        {
+            const keyResult = walker.emit(expression.member as ASTNode as LocatedASTNode, context, walker);
+            if (!keyResult.success || !isValue(keyResult.output))
+                return keyResult.success ? context.reportRecoverableError('The property key did not produce a value', expression.loc) : keyResult;
+            const expected = context.getType(expression) ?? i32Type;
+            return context.pass(readPropertyByKey(context, plainSource, emitDynamicKey(context, keyResult.output), expected));
+        }
+
         const sourceType = context.getType(expression.source);
         // `s[i]` on a string: `s.charAt(i)`
         if (isIndexAccess && sourceType?.kind === 'ptr' && sourceType.to.kind === 'struct' && sourceType.to.name === 'class.ECMAScriptString' && isValue(sourceResult.output))
         {
             const charAt = ensureFunctionDeclared(context, 'ECMAScriptString.charAt');
             const indexResult = walker.emit(expression.member as ASTNode as LocatedASTNode, context, walker);
-            if (!charAt || !indexResult?.success || !indexResult.output || !isValue(indexResult.output))
+            if (!charAt)
+                return context.reportRecoverableError('Unable to index a string: ECMAScriptString.charAt is not available', expression.loc);
+            if (!indexResult?.success || !indexResult.output || !isValue(indexResult.output))
                 return indexResult ?? context.reportRecoverableError('Unable to index a string', expression.loc);
             const index = coerceNumeric(indexResult.output, charAt.parameters[1]!.type, context) ?? indexResult.output;
             const result = context.nextSSA();
@@ -172,6 +210,7 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
 
             let dataPointer = sourceResult.output;
             let elementType = sourceType.to;
+            let tupleTarget: LLVMIRType | undefined;
             if (isLLVMArrayType(sourceType))
             {
                 const dataField = emitArrayFieldPointer(context, sourceResult.output, 0, { kind: 'ptr', to: { kind: 'i8' } });
@@ -182,9 +221,17 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
                     type: { kind: 'ptr', to: { kind: 'i8' } },
                     ptr: dataField,
                 });
-                const memberType = context.getType(expression);
+                let memberType = context.getType(expression);
                 if (!memberType)
                     return context.reportRecoverableError('Unable to determine array element type', expression.loc);
+                // a tuple element is stored as a slot and converted to its own type after the load
+                const typeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext | undefined;
+                const semanticSource = typeContext ? getSemanticType(typeContext, expression.source as unknown as LocatedASTNode) : undefined;
+                if (semanticSource?.kind === 'tuple')
+                {
+                    tupleTarget = memberType;
+                    memberType = slotType;
+                }
                 dataPointer = castArrayValue(context, { kind: 'ssa', name: dataValue, type: { kind: 'ptr', to: { kind: 'i8' } } }, { kind: 'ptr', to: memberType });
                 elementType = memberType;
             }
@@ -238,7 +285,8 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
                 ptr: dataPointer,
                 indices: [indexValue],
             });
-            const memberType = sourceType.to.kind === 'opaque'
+            const memberType = tupleTarget ? slotType
+                : sourceType.to.kind === 'opaque'
                 ? elementType
                 : sourceType.to.kind === 'struct' && sourceType.to.name === 'class.Uint8Array'
                 ? elementType
@@ -250,11 +298,18 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
                 type: memberType,
                 ptr: { kind: 'ssa', name: elementPointer, type: { kind: 'ptr', to: memberType } },
             });
+            if (tupleTarget)
+            {
+                const converted = fromSlot(context, { kind: 'ssa', name: loadResult, type: memberType }, tupleTarget);
+                if (!converted)
+                    return context.reportRecoverableError('Cannot convert a tuple element from its slot', expression.loc);
+                return context.pass(converted);
+            }
             return context.pass({ kind: 'ssa', name: loadResult, type: memberType });
         }
 
         if (!sourceType || sourceType.kind !== 'ptr' || sourceType.to.kind !== 'struct')
-            return context.reportRecoverableError(`Cannot access member on non-struct type: ${sourceType}`);
+            return context.reportRecoverableError(`Cannot access member on non-struct type: ${JSON.stringify(sourceType)}`, expression.loc);
 
         const memberName = expression.member instanceof ConstantExpression
             ? String(expression.member.value)

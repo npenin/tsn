@@ -1,14 +1,15 @@
+import { getSemanticType } from '../type-inference/inferred-type.js';
+import { ensureFunctionDeclared } from '../statements/vtable.js';
 import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
 import { arrayElementType, castArrayValue, emitArrayFieldPointer, isLLVMArrayType } from '../parser/array-emit.js';
 import { emitTruthiness } from '../../truthiness.js';
 import { coerceNumeric } from '../../numeric-coerce.js';
 import type { BinaryExpression } from '../../../../parser/expressions/binary-expression.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
-import { getSemanticType } from '../type-inference/inferred-type.js';
 import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
 import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
 import type { ClassType } from '../../../semantic/plugins/type-inference/_types.js';
-import { emitInstanceOf, classOf, callAccessor, emitSingletonAccessor, plainClassOf, writeProperty } from '../statements/plain-class.js';
+import { emitInstanceOf, classOf, callAccessor, emitDynamicKey, emitSingletonAccessor, plainClassOf, writeProperty, writePropertyByKey } from '../statements/plain-class.js';
 import { concreteForSlot, convertArgument, isTypeParameter } from '../erasure.js';
 import { erasedSlotType } from '../type-inference/inferred-type.js';
 import { emitMethodCallOn } from '../statements/vtable.js';
@@ -16,7 +17,7 @@ import { lookupRegisteredClass } from '../../../semantic/plugins/type-inference/
 import { MemberExpression } from '../../../../parser/expressions/member-expression.js';
 import { ParameterExpression } from '../../../../parser/expressions/parameter-expression.js';
 import type { Statement } from '../../../../parser/statements/index.js';
-import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
+import type { ASTNode, Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { i1Type, isValue, type LLVMIRBinaryOp, type LLVMIRFCmp, type LLVMIRICmp, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { PipelineContext } from '../../../../pipeline/types.js';
 import { LLVMEmitPlugin, type CompilerResult } from '../../emit-plugin.js';
@@ -82,6 +83,24 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
         if (!isValue(rightResult.output))
             return context.reportRecoverableError(`Right operand of '${expression.operator}' did not produce a value`, expression.loc);
 
+        // `a == b` on strings the operator table did not catch (`string | undefined` operands): content equality
+        const isStringPointer = (type: LLVMIRType): boolean => type.kind === 'ptr' && type.to.kind === 'struct' && type.to.name === 'class.ECMAScriptString';
+        const equalityMethod = { '==': 'equals', '===': 'equals', '!=': 'notEquals', '!==': 'notEquals' }[expression.operator];
+        if (equalityMethod && isStringPointer(leftResult.output.type) && isStringPointer(rightResult.output.type))
+        {
+            const callee = ensureFunctionDeclared(context, `ECMAScriptString.${equalityMethod}`);
+            if (callee)
+            {
+                const result = context.nextSSA();
+                context.currentBlock!.instructions.push({
+                    kind: 'call', result,
+                    func: { kind: 'var', name: callee.name, type: { kind: 'function', returnType: callee.returnType, parameters: callee.parameters } },
+                    args: [leftResult.output, rightResult.output], type: callee.returnType,
+                });
+                return context.pass({ kind: 'ssa', name: result, type: callee.returnType });
+            }
+        }
+
         const leftIsUndefined = expression.left instanceof ParameterExpression && expression.left.name === 'undefined';
         const rightIsUndefined = expression.right instanceof ParameterExpression && expression.right.name === 'undefined';
         let operandType: LLVMIRType | undefined = leftIsUndefined
@@ -123,7 +142,7 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
                 ? leftValue
                 : this.coerceValue(leftValue, operandType, context);
         if (!rightValue || !coercedLeftValue)
-            return context.reportRecoverableError(`Operands of '${expression.operator}' have incompatible types`, expression.loc);
+            return context.reportRecoverableError(`Operands of '${expression.operator}' have incompatible types (${leftResult.output.type.kind} vs ${rightResult.output.type.kind})`, expression.loc);
 
         const resultType = context.getType(expression);
         if (!resultType)
@@ -190,6 +209,19 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
         return type?.kind === 'ptr' && type.to.kind === 'struct' && type.to.name === 'class.JSObject'
             ? { kind: 'class', name: 'JSObject', native: false } as unknown as ClassType<any>
             : undefined;
+    }
+
+    /** `o[key] = ...` where `o` is a plain object and `key` is not a name/number constant */
+    private dynamicKeyTarget(left: MemberExpression<any, any, any>, context: LLVMCodeGenContext): boolean
+    {
+        const member = left.member as { type?: string; value?: unknown };
+        if (member.type === ExpressionType.ConstantExpression && typeof member.value !== 'undefined')
+            return false;
+        const memberType = context.getType(left.member);
+        if (memberType?.kind === 'i32' || memberType?.kind === 'double' || memberType?.kind === 'i64' || memberType?.kind === 'i8' || memberType?.kind === 'i1')
+            return false;
+        const type = classOf(context, left.source) ? undefined : context.getType(left.source);
+        return type?.kind === 'ptr' && type.to.kind === 'struct' && type.to.name === 'class.JSObject';
     }
 
     /** `Class.field = ...` where `Class` is a plain class: the static property lives on its constructor object */
@@ -311,6 +343,18 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
             }
             else
                 writeProperty(context, objectResult.output, field, rightResult.output, semantic);
+            return context.pass(previousValue ?? rightResult.output);
+        }
+        else if (expression.left instanceof MemberExpression && this.dynamicKeyTarget(expression.left, context))
+        {
+            // `object[key] = value` on a plain object with a runtime key
+            const objectResult = walker.emit(expression.left.source, context, walker);
+            const keyResult = walker.emit(expression.left.member as ASTNode as LocatedASTNode, context, walker);
+            if (!objectResult.success || !isValue(objectResult.output))
+                return objectResult.success ? context.reportRecoverableError('Assignment target source did not produce a value', expression.left.loc) : objectResult;
+            if (!keyResult.success || !isValue(keyResult.output))
+                return keyResult.success ? context.reportRecoverableError('The property key did not produce a value', expression.left.loc) : keyResult;
+            writePropertyByKey(context, objectResult.output, emitDynamicKey(context, keyResult.output), rightResult.output, this.semanticTypeOf(expression.right, context));
             return context.pass(previousValue ?? rightResult.output);
         }
         else if (expression.left instanceof MemberExpression && this.staticTarget(expression.left, context))

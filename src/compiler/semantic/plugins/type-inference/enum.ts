@@ -18,7 +18,18 @@ export class TypeInferenceEnumDeclarationPlugin
             const type: EnumType = {
                 kind: 'enum',
                 name: declaration.name,
-                members: new Map(declaration.members.map(member => [member.name, member.value ?? 0]))
+                members: new Map((() =>
+                {
+                    // members without an initializer count up from the previous numeric one
+                    let next = 0;
+                    return declaration.members.map((member): [string, number | string] =>
+                    {
+                        const value = member.value ?? next;
+                        if (typeof value === 'number')
+                            next = value + 1;
+                        return [member.name, value];
+                    });
+                })())
             };
 
             context.registerVariable({

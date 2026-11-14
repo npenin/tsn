@@ -5,6 +5,7 @@ import { lookupRegisteredClass } from '../../../semantic/plugins/type-inference/
 import { concreteForSlot, convertArgument, convertResult, isSlotType } from '../erasure.js';
 import { ensureArrayType } from '../parser/array-emit.js';
 import { ensureFunctionDeclared } from './vtable.js';
+import { emitECMAScriptStringToCString } from '../operators/ecmascript-string-cstring.js';
 import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
 import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
 import { getActiveSemanticVariableType, getSemanticType, resolveTypeReference } from '../type-inference/inferred-type.js';
@@ -102,6 +103,30 @@ export function readProperty(context: LLVMCodeGenContext, object: LLVMIRValue, n
 {
     const slot = call(context, 'JSObject.get', [asPointer(context, object, jsObjectPointer), emitKey(context, name)])!;
     return convertResult(context, slot, expected);
+}
+
+/** `object[key]` with a runtime key (`key` is a C string pointer) */
+export function readPropertyByKey(context: LLVMCodeGenContext, object: LLVMIRValue, key: LLVMIRValue, expected: LLVMIRType): LLVMIRValue
+{
+    const slot = call(context, 'JSObject.get', [asPointer(context, object, jsObjectPointer), key])!;
+    return convertResult(context, slot, expected);
+}
+
+/** `object[key] = value` with a runtime key (`key` is a C string pointer) */
+export function writePropertyByKey(context: LLVMCodeGenContext, object: LLVMIRValue, key: LLVMIRValue, value: LLVMIRValue, semantic: Type<any> | undefined): void
+{
+    call(context, 'JSObject.set', [asPointer(context, object, jsObjectPointer), key, convertArgument(context, concreteForSlot(context, value, semantic), bytePointer)]);
+}
+
+/** the C string of a runtime string value used as a property key */
+export function emitDynamicKey(context: LLVMCodeGenContext, key: LLVMIRValue): LLVMIRValue
+{
+    if (key.type.kind === 'ptr' && key.type.to.kind === 'i8')
+        return key;
+    const converted = emitECMAScriptStringToCString(key, context, key.kind === 'var');
+    if ('error' in converted)
+        throw new Error(converted.error);
+    return converted;
 }
 
 /** `object.name = value` on a plain class instance: defines / overwrites the own property */

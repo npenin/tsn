@@ -36,7 +36,7 @@ export class TypeGenericPlugin<TNative> implements PostfixPlugin<MaybeLocated & 
 
         const typeDecl = previous as Type<TNative>;
 
-        const types: Type<TNative>[] = [];
+        const types: TypeReference<TNative>[] = [];
         while (true)
         {
             source.skipWhitespaceAndComments(context.tokens);
@@ -74,7 +74,8 @@ export class TypeGenericPlugin<TNative> implements PostfixPlugin<MaybeLocated & 
             loc: { start, end: source.getPosition() },
             kind: 'typeRef' as const,
             base: typeDecl,
-            typeParams: types
+            typeParams: types,
+            typeArgs: types.map(type => type.base!),
         });
     }
 

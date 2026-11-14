@@ -191,7 +191,7 @@ export class TypeNewObjectPlugin<NativeKind> implements ParserPlugin<Located & T
                 break;
 
         }
-        const object = { kind: 'object', callSignatures: [], indexSignature: undefined, properties: new Map(objectMembers.map(member => [member.member.toString(), { type: (member.source as unknown as TypeExpression<Type<NativeKind>>).internalType, optional: member.optional, readonly: false }] as const)) } as ObjectType<NativeKind>;
+        const object = { kind: 'object', callSignatures: [], indexSignature: undefined, properties: new Map(objectMembers.map(member => [propertyKeyName(member.member), { type: (member.source as unknown as TypeExpression<Type<NativeKind>>).internalType, optional: member.optional, readonly: false }] as const)) } as ObjectType<NativeKind>;
         // object.newType = '{';
         return context.pass({
             type: 'type-expression',
@@ -202,3 +202,15 @@ export class TypeNewObjectPlugin<NativeKind> implements ParserPlugin<Located & T
     }
 }
 
+
+
+/** the name of a property key node (`a`, `'a'`, `a?`): its identifier or literal value rather than `[object Object]` */
+function propertyKeyName(key: unknown): string
+{
+    const node = key as { name?: unknown; value?: unknown } | undefined;
+    if (typeof node?.name === 'string')
+        return node.name;
+    if (typeof node?.value === 'string' || typeof node?.value === 'number')
+        return String(node.value);
+    return String(key);
+}

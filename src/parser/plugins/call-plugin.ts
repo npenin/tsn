@@ -50,7 +50,7 @@ export const callOperator: Operator<any> = {
                 (previous as MemberExpression<any, any, any>).source,
                 (previous as MemberExpression<any, any, any>).member,
                 args as unknown as StrictExpressions[],
-                false
+                !!(previous as MemberExpression<any, any, any>).optional
             ), { loc: { start: ((previous as MemberExpression<any, any, any>).member as MaybeLocated).loc?.start, end: (args as any)[(args as any).length - 1]?.loc?.end } }) as any;
         }
 
@@ -149,7 +149,7 @@ export const genericCallOperator: Operator<any> = {
                 (previous as MemberExpression<any, any, any>).source,
                 (previous as MemberExpression<any, any, any>).member,
                 args as unknown as StrictExpressions[],
-                false
+                !!(previous as MemberExpression<any, any, any>).optional
             ), { typeArgs, loc: { start: ((previous as MemberExpression<any, any, any>).member as MaybeLocated).loc?.start, end: (args as any)[(args as any).length - 1]?.loc?.end } }) as any;
         return Object.assign(new CallExpression<any, any>(
             null as any,

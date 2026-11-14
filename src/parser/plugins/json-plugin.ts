@@ -20,7 +20,7 @@ import { FunctionDeclarationPlugin } from '../../compiler/plugins/statements/fun
 import { augmentResults } from '../../pipeline/runner.js';
 import type { BlockStatement, ClassMethod, FunctionDeclaration, FunctionSignature } from '../statements/index.js';
 import type { ParameterExpression } from '../expressions/parameter-expression.js';
-import { ArrayClassType, type GenericDeclarationType, type ObjectType, type Type } from '../../compiler/semantic/plugins/type-inference/_types.js';
+import { ArrayClassType, stringType, type GenericDeclarationType, type ObjectType, type Type } from '../../compiler/semantic/plugins/type-inference/_types.js';
 import { narrowKeyOf } from '../../compiler/plugins/serialize/index.js';
 import type { TypeExpression } from '../types.js';
 import { SpreadExpression } from '../expressions/index.js';
@@ -225,6 +225,33 @@ export class NewObjectPlugin<TNative = string> implements ParserPlugin<Located &
 
                 objectMembers.push(new MemberExpression(new SpreadExpression(member.output) as any, new ConstantExpression('...'), false));
             }
+            else if (readMode === 'type' && /^\[\s*[A-Za-z_$][\w$]*\s+in\s/.test(source.string.slice(source.offset)))
+            {
+                // Mapped type `[key in K]?: V`: approximated by an index signature over `string` (members are looked up by name)
+                newArrayStartToken.parse(source);
+                parser.readIdentifier(source);
+                source.skipWhitespaceAndComments(context.tokens);
+                source.read('in');
+                source.skipWhitespaceAndComments(context.tokens);
+                const keyType = parser.parseType(source, context);
+                augmentResults(context, keyType);
+                if (!keyType.success || !keyType.output)
+                    return context;
+                source.skipWhitespaceAndComments(context.tokens);
+                if (!newArrayEndToken.parse(source))
+                    return context.reportUnrecoverableError(`Expected ']' after mapped type key`, source.getPosition());
+                source.skipWhitespaceAndComments(context.tokens);
+                source.read('+?') || source.read('-?') || source.read('?');
+                source.skipWhitespaceAndComments(context.tokens);
+                if (!colonToken.parse(source))
+                    return context.reportUnrecoverableError(`Expected ':' after mapped type key`, source.getPosition());
+                source.skipWhitespaceAndComments(context.tokens);
+                const valueType = parser.parseType(source, context);
+                augmentResults(context, valueType);
+                if (!valueType.success || !valueType.output)
+                    return context;
+                indexSignature = { keyType: stringType as Type<TNative>, valueType: valueType.output as Type<TNative> };
+            }
             else if (readMode === 'type' && /^\[\s*[A-Za-z_$][\w$]*\s*:/.test(source.string.slice(source.offset)))
             {
                 // Index signature: `[key: K]: V`
@@ -400,7 +427,7 @@ export class NewObjectPlugin<TNative = string> implements ParserPlugin<Located &
                     callSignatures: [],
                     loc: { start, end: source.getPosition() },
                     indexSignature,
-                    properties: new Map(objectMembers.map(member => [member.member.toString(), { type: (member.source as unknown as TypeExpression<Type<TNative>>).internalType, optional: member.optional, readonly: false }] as const))
+                    properties: new Map(objectMembers.map(member => [propertyKeyName(member.member), { type: typeOfMember(member.source), optional: member.optional, readonly: false }] as const))
                 } as Located & ObjectType<TNative>
             )
         const object = new NewExpression(...objectMembers);
@@ -409,3 +436,22 @@ export class NewObjectPlugin<TNative = string> implements ParserPlugin<Located &
     }
 }
 
+
+
+/** the name of a property key node (`a`, `'a'`, `a?`): its identifier or literal value rather than `[object Object]` */
+function propertyKeyName(key: unknown): string
+{
+    const node = key as { name?: unknown; value?: unknown } | undefined;
+    if (typeof node?.name === 'string')
+        return node.name;
+    if (typeof node?.value === 'string' || typeof node?.value === 'number')
+        return String(node.value);
+    return String(key);
+}
+
+/** a member's type: type plugins hand back the `Type` itself, a type-expression wraps it in `internalType` */
+function typeOfMember<TNative>(source: unknown): Type<TNative>
+{
+    const wrapper = source as { internalType?: Type<TNative>; kind?: unknown };
+    return (wrapper.internalType ?? (wrapper.kind !== undefined ? wrapper : undefined)) as Type<TNative>;
+}

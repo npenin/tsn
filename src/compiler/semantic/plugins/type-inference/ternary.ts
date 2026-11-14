@@ -65,6 +65,9 @@ export class TypeInferenceTernaryExpressionWalkerPlugin
             // expression (e.g. `cond ? x instanceof Foo : false`) — the
             // ternary's OWN type should be the real value type (boolean),
             // not a leaked NarrowType from one of its branches.
+            for (const branch of [expression.second, expression.third] as Located[])
+                if (!context.getType(branch as ExpressionLite))
+                    return context.reportRecoverableError('Could not determine the type of a ternary branch', branch.loc) as never;
             const secondType = widen(context.resolveGeneric!(context.getType(expression.second)!))!;
             const thirdType = widen(context.resolveGeneric!(context.getType(expression.third)!))!;
             if (!typesEqual(secondType, thirdType))

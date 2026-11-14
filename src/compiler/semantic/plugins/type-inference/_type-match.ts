@@ -225,8 +225,11 @@ function collectTypeParamBindings<Kind>(
             out.set(name, argType);
         } else if (!typesEqual(existing, argType))
         {
+            // `unknown` / `any` absorb the other side (`x === "a"` with `x: unknown` binds T to `unknown`);
+            // a union `unknown | String` would accept neither argument
+            const top = [existing, argType].find(t => isPrim(t, 'unknown') || isPrim(t, 'any'));
             // Widen to a union or mark as conflicted — your choice
-            out.set(name, makeUnion(existing, argType));
+            out.set(name, top ?? makeUnion(existing, argType));
         }
         return;
     }

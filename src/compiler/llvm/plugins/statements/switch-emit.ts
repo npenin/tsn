@@ -5,6 +5,7 @@ import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 import type { Statement, SwitchStatement } from '../../../../parser/statements/index.js';
 import { i32Type, isValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
+import { emitTruthiness } from '../../truthiness.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
 
 export class SwitchStatementEmitPlugin extends LLVMEmitPlugin<Located & SwitchStatement>
@@ -14,6 +15,27 @@ export class SwitchStatementEmitPlugin extends LLVMEmitPlugin<Located & SwitchSt
     can_emit(expression: LocatedASTNode): expression is Located & SwitchStatement
     {
         return 'statementKind' in expression && expression.statementKind === 'switch';
+    }
+
+    /** non-integer subjects (strings): `if (p0) goto case0; else if (p1) goto case1; ... else goto default` */
+    private emitConditionChain(statement: Located & SwitchStatement, context: LLVMCodeGenContext, walker: LLVMEmitPlugin,
+        caseLabels: string[], defaultLabel: string, endLabel: string): CompilerResult
+    {
+        const block = context.currentBlock!;
+        for (let i = 0; i < statement.cases.length; i++)
+        {
+            const test = walker.emit(statement.cases[i]!.pattern as Located & ExpressionLite, context, walker);
+            if (!test?.success || !isValue(test.output))
+                return augmentResults(context.reportRecoverableError('Failed to emit switch case test'), test);
+            const condition = emitTruthiness(test.output, context);
+            if (!condition)
+                return context.reportRecoverableError('Switch case test cannot be converted to a boolean');
+            const nextLabel = `${caseLabels[i]}.next`;
+            block.instructions.push({ kind: 'condbr', condition, thenLabel: caseLabels[i]!, elseLabel: nextLabel });
+            block.instructions.push({ kind: 'label', text: nextLabel });
+        }
+        block.instructions.push({ kind: 'br', label: defaultLabel });
+        return this.emitBodies(statement, context, walker, caseLabels, defaultLabel, endLabel);
     }
 
     emit(statement: Located & SwitchStatement, context: LLVMCodeGenContext, walker: LLVMEmitPlugin): CompilerResult
@@ -29,6 +51,9 @@ export class SwitchStatementEmitPlugin extends LLVMEmitPlugin<Located & SwitchSt
             `switch.case.${this.labelCounter}.${i}`
         );
         this.labelCounter++;
+
+        if (statement.conditionCases)
+            return this.emitConditionChain(statement, context, walker, caseLabels, defaultLabel, endLabel);
 
         const switchResult = walker.emit(statement.expression as Located & ExpressionLite, context, walker);
         if (!switchResult?.success || !switchResult.output)
@@ -59,6 +84,13 @@ export class SwitchStatementEmitPlugin extends LLVMEmitPlugin<Located & SwitchSt
             cases
         });
 
+        return this.emitBodies(statement, context, walker, caseLabels, defaultLabel, endLabel);
+    }
+
+    private emitBodies(statement: Located & SwitchStatement, context: LLVMCodeGenContext, walker: LLVMEmitPlugin,
+        caseLabels: string[], defaultLabel: string, endLabel: string): CompilerResult
+    {
+        const block = context.currentBlock!;
         for (let i = 0; i < statement.cases.length; i++)
         {
             block.instructions.push({ kind: 'label', text: caseLabels[i]! });
@@ -68,7 +100,8 @@ export class SwitchStatementEmitPlugin extends LLVMEmitPlugin<Located & SwitchSt
                 if (!bodyResult.success)
                     return bodyResult;
             }
-            block.instructions.push({ kind: 'br', label: endLabel });
+            if (!['ret', 'br', 'condbr'].includes(block.instructions.at(-1)?.kind ?? ''))
+                block.instructions.push({ kind: 'br', label: endLabel });
         }
 
         if (statement.defaultCase)
@@ -80,7 +113,8 @@ export class SwitchStatementEmitPlugin extends LLVMEmitPlugin<Located & SwitchSt
                 if (!bodyResult.success)
                     return bodyResult;
             }
-            block.instructions.push({ kind: 'br', label: endLabel });
+            if (!['ret', 'br', 'condbr'].includes(block.instructions.at(-1)?.kind ?? ''))
+                block.instructions.push({ kind: 'br', label: endLabel });
         }
 
         block.instructions.push({ kind: 'label', text: endLabel });

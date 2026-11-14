@@ -151,6 +151,8 @@ export interface SwitchStatement extends Statement
     readonly expression: ExpressionLite;
     readonly cases: SwitchCase[];
     readonly defaultCase: Statement[] | undefined;
+    /** set by type inference: the case patterns are already boolean tests (`subject === pattern`), not constants */
+    readonly conditionCases?: boolean;
 }
 
 export interface SwitchCase

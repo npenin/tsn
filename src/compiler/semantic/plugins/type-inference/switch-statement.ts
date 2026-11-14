@@ -1,0 +1,96 @@
+import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
+import type { Statement, SwitchStatement } from '../../../../parser/statements/index.js';
+import type { TypeInferenceContext } from '../type-inference.js';
+import type { TypeInferenceAnalyzer } from '../type-inference.js';
+import { extendWalker } from '../../../../pipeline/types.js';
+import { augmentResults } from '../../../../pipeline/runner.js';
+import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
+import { narrowKeyOf } from '../../../plugins/serialize/index.js';
+import { BinaryExpression } from '../../../../parser/expressions/binary-expression.js';
+import type { Type } from './_types.js';
+import { applyFacts, discriminantFact, widen } from './_narrowing.js';
+import { resolveNamed } from './interface.js';
+
+/** `switch (x.kind) { case 'a': ... }`: inside a case body `x` is narrowed to the members whose `kind` can be 'a'. */
+export class TypeInferenceSwitchStatementPlugin
+    extends extendWalker<'inferType', TypeInferenceContext<any>, LocatedASTNode, Located & SwitchStatement, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, TypeInferenceAnalyzer<any>>
+        ('inferType', function (node: LocatedASTNode): node is Located & SwitchStatement
+        {
+            return 'statementKind' in node && node.statementKind === 'switch';
+        },
+            function (statement, context, walker)
+            {
+                const subject = walker.inferType(statement.expression, context, walker);
+                augmentResults(context, subject);
+                if (subject.success && subject.output)
+                    (statement as { expression: ExpressionLite }).expression = subject.output as ExpressionLite;
+
+                // a string subject cannot go to an LLVM `switch`: emit tests `subject === pattern` one after the other
+                const conditionCases = isStringy(widen(context.getType(statement.expression)));
+                (statement as { conditionCases?: boolean }).conditionCases = conditionCases;
+                const key = narrowKeyOf(statement.expression);
+                const dot = key?.lastIndexOf('.') ?? -1;
+
+                const inferBody = (body: Statement[]) =>
+                {
+                    for (let i = 0; i < body.length; i++)
+                    {
+                        const r = walker.inferType(body[i]!, context, walker);
+                        augmentResults(context, r);
+                        if (r.success && r.output)
+                            body[i] = r.output as Statement;
+                    }
+                };
+
+                for (const clause of statement.cases)
+                {
+                    const pattern = walker.inferType(clause.pattern, context, walker);
+                    augmentResults(context, pattern);
+                    if (pattern.success && pattern.output)
+                        (clause as { pattern: ExpressionLite }).pattern = pattern.output as ExpressionLite;
+
+                    const lit = widen(context.getType(clause.pattern));
+                    if (conditionCases)
+                    {
+                        const test = walker.inferType(Object.assign(new BinaryExpression(statement.expression as never, '===', clause.pattern as never), { loc: clause.pattern.loc }) as never, context, walker);
+                        augmentResults(context, test);
+                        if (test.success && test.output)
+                            (clause as { pattern: ExpressionLite }).pattern = test.output as ExpressionLite;
+                    }
+                    const baseKey = key?.slice(0, dot) ?? '';
+                    const fact = key && dot > 0 && lit
+                        ? discriminantFact(baseKey, context.lookupVariable(baseKey)?.type, key.slice(dot + 1), lit, t => resolveNamed(context, t), false)
+                        : undefined;
+                    // an empty body falls through to the next case: the narrowing would be wrong there
+                    if (fact && clause.body.length)
+                        applyFacts(context, clause as never, [fact], 'whenTrue');
+                    try
+                    {
+                        inferBody(clause.body);
+                    }
+                    finally
+                    {
+                        if (fact && clause.body.length)
+                            context.exitScope(clause as never);
+                    }
+                }
+                if (statement.defaultCase)
+                    inferBody(statement.defaultCase);
+                return context;
+            }
+        )
+{
+}
+
+function isStringy(type: Type<any> | undefined): boolean
+{
+    switch (type?.kind)
+    {
+        case 'primitive': return type.name === 'string';
+        case 'class': return type.name === 'String';
+        case 'literal': return isStringy(type.parent as Type<any>);
+        case 'union': return type.members.every(m => isStringy(m) || (m.kind === 'primitive' && (m.name === 'undefined' || m.name === 'null')));
+        default: return false;
+    }
+}
+

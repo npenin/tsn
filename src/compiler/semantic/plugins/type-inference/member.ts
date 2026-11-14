@@ -128,6 +128,12 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                         context.setType(expression, sourceType.indexSignature?.valueType ?? anyType);
                         break;
                     }
+                    // `Array<T>` named without a base (result of `filter` / `map`): the element type
+                    if (sourceType.kind === 'typeRef' && !sourceType.base && sourceType.name === 'Array' && sourceType.typeArgs?.length === 1)
+                    {
+                        context.setType(expression, sourceType.typeArgs[0]!);
+                        break;
+                    }
                     if (sourceType.kind == 'typeRef' && sourceType.base)
                         sourceType = context.resolveGeneric!(sourceType.base!, ...(sourceType.typeArgs ?? []));
 

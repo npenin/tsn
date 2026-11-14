@@ -1,0 +1,101 @@
+import { f64Type, i1Type, type LLVMIRType, type LLVMIRValue } from '../../../llvm-adapter/llvm-ir-ast.js';
+import type { LLVMCodeGenContext } from '../codeGenContext.js';
+import { coercePlain } from '../numeric-convert.js';
+import { cast, slotType } from './slots.js';
+import { ensureFunctionDeclared } from './statements/vtable.js';
+
+/**
+ * `any` / `unknown` at runtime: a pointer to a boxed tagged value (`value.tsn`, class `Value`); the null pointer is `undefined`.
+ * Values are boxed where a typed value flows into an `any` / `unknown` slot and unboxed where one flows back.
+ */
+export const valueStruct = { kind: 'struct' as const, name: 'class.Value', fields: new Map<string, LLVMIRType>([['tag', f64Type], ['num', f64Type], ['ref', slotType]]) };
+export const valuePointer: LLVMIRType = { kind: 'ptr', to: valueStruct };
+
+export const isValuePointer = (type: LLVMIRType | undefined): boolean =>
+    type?.kind === 'ptr' && type.to.kind === 'struct' && type.to.name === 'class.Value';
+
+/** inside value.tsn itself `Value*` is the runtime class, not an `any` box: nothing is boxed or unboxed there */
+export const boxingEnabled = (context: LLVMCodeGenContext): boolean => !context.options.source?.endsWith('/ecmascript-base/value.tsn');
+
+/** tags understood by `Value` (keep in sync with value.tsn) */
+const enum Tag { string = 3, object = 4, function = 5, other = 6 }
+
+function pointerTag(type: LLVMIRType): number
+{
+    if (type.kind === 'ptr' && type.to.kind === 'struct')
+    {
+        if (type.to.name === 'class.ECMAScriptString')
+            return Tag.string;
+        if (type.to.name === 'class.Closure')
+            return Tag.function;
+        return Tag.object;
+    }
+    return Tag.other;
+}
+
+/** declares `%class.Value` in the module (any module that handles boxed values needs the type) */
+export function ensureValueType(context: LLVMCodeGenContext): void
+{
+    if (!context.module.globals.some(global => global.name === valueStruct.name))
+        context.module.globals.push({ kind: 'global', name: valueStruct.name, type: valueStruct });
+}
+
+export function callValueFunction(context: LLVMCodeGenContext, name: string, args: LLVMIRValue[], returnType: LLVMIRType): LLVMIRValue
+{
+    return callValue(context, name, args, returnType);
+}
+
+function callValue(context: LLVMCodeGenContext, name: string, args: LLVMIRValue[], returnType: LLVMIRType): LLVMIRValue
+{
+    ensureValueType(context);
+    const declaration = ensureFunctionDeclared(context, `Value.${name}`);
+    if (!declaration)
+        throw new Error(`Value runtime function ${name} is not available`);
+    // the compiled function knows the real struct type of its result
+    const type = declaration.returnType.kind === 'void' ? returnType : declaration.returnType;
+    const result = context.nextSSA();
+    context.currentBlock!.instructions.push({
+        kind: 'call',
+        result,
+        func: { kind: 'var', name: `@Value.${name}`, type: { kind: 'function', returnType: type, parameters: args.map((arg, index) => ({ name: `arg${index}`, type: arg.type })) } },
+        args,
+        type,
+    });
+    return { kind: 'ssa', name: result, type };
+}
+
+/** the typed `value` as a `Value*` (`undefined` is the null pointer) */
+export function boxValue(context: LLVMCodeGenContext, value: LLVMIRValue): LLVMIRValue | undefined
+{
+    if (isValuePointer(value.type))
+        return value;
+    if (value.kind === 'const-null' || value.type.kind === 'void')
+        return { kind: 'const-null', type: valuePointer };
+    if (value.type.kind === 'opaque')
+        return undefined;
+    if (value.type.kind === 'i1')
+        return callValue(context, 'fromBoolean', [value], valuePointer);
+    if (value.type.kind === 'ptr' || value.type.kind === 'cstring')
+    {
+        const raw = value.type.kind === 'ptr' && value.type.to.kind === 'i8' ? value : cast(context, 'bitcast', value, slotType);
+        return callValue(context, 'fromPointer', [{ kind: 'const-float', value: pointerTag(value.type), type: f64Type }, raw], valuePointer);
+    }
+    const number = coercePlain(value, f64Type, context);
+    return number ? callValue(context, 'fromNumber', [number], valuePointer) : undefined;
+}
+
+/** a `Value*` as the typed LLVM value `target` (the static type was narrowed or cast; the tag is trusted) */
+export function unboxValue(context: LLVMCodeGenContext, value: LLVMIRValue, target: LLVMIRType): LLVMIRValue | undefined
+{
+    if (!isValuePointer(value.type) || isValuePointer(target))
+        return value;
+    if (target.kind === 'i1')
+        return callValue(context, 'truthy', [value], i1Type);
+    if (target.kind === 'ptr' || target.kind === 'cstring')
+    {
+        const raw = callValue(context, 'toPointer', [value], slotType);
+        return target.kind === 'ptr' && target.to.kind === 'i8' ? raw : cast(context, 'bitcast', raw, target);
+    }
+    const number = callValue(context, 'toNumber', [value], f64Type);
+    return coercePlain(number, target, context);
+}

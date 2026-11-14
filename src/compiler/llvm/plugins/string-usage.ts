@@ -254,6 +254,39 @@ export class LLVMStringUsageAnalyzer
             } as Located & ImportDeclaration);
     }
 
+    /** a module that mentions `any` / `unknown` pulls in the `Value` runtime (tagged boxes), imported early so the emit order stays valid */
+    private injectValueIfNeeded(node: Located & Program<Located & Statement>, context: StringAnalysisContext): void
+    {
+        const runtimeDirectory = fileURLToPath(import.meta.resolve('../../../../src/compiler/plugins/ecmascript-base/'));
+        const sourceFileName = (context.executedPhases.parse as { sourceFileName?: string } | undefined)?.sourceFileName;
+        const currentModulePath = sourceFileName?.startsWith('file://') ? fileURLToPath(sourceFileName) : sourceFileName;
+        if (currentModulePath?.startsWith(runtimeDirectory) && !isHostShim(currentModulePath))
+            return;
+
+        let needed = false;
+        const seen = new Set<object>();
+        const scan = (value: unknown): void =>
+        {
+            if (needed || typeof value !== 'object' || value === null || seen.has(value))
+                return;
+            seen.add(value);
+            const candidate = value as { kind?: string; name?: unknown };
+            if (candidate.kind === 'primitive' && (candidate.name === 'any' || candidate.name === 'unknown'))
+                needed = true;
+            for (const child of Array.isArray(value) ? value : Object.values(value))
+                scan(child);
+        };
+        for (const statement of node.statements)
+            if ((statement as { statementKind?: string }).statementKind !== 'import-declaration')
+                scan(statement);
+        const valuePath = import.meta.resolve('../../../../src/compiler/plugins/ecmascript-base/value.tsn');
+        if (needed && !node.statements.some(st => st.statementKind === 'import-declaration' && (st as Located & ImportDeclaration).from === valuePath))
+        {
+            context.stringUsage.usesStringType = true;
+            node.statements.unshift({ statementKind: 'import-declaration', from: valuePath, imports: [{ alias: '#Value', name: 'Value' }] } as Located & ImportDeclaration);
+        }
+    }
+
     /** `try` / `throw` / `Error` pull in the exception runtime and the standard `Error` class */
     private injectExceptionsIfNeeded(node: Located & Program<Located & Statement>, context: StringAnalysisContext): void
     {

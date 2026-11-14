@@ -1,3 +1,4 @@
+import { boxingEnabled, boxValue, callValueFunction, isValuePointer, valuePointer } from '../value-emit.js';
 import { getSemanticType } from '../type-inference/inferred-type.js';
 import { ensureFunctionDeclared } from '../statements/vtable.js';
 import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
@@ -82,6 +83,24 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
             return rightResult;
         if (!isValue(rightResult.output))
             return context.reportRecoverableError(`Right operand of '${expression.operator}' did not produce a value`, expression.loc);
+
+        // an `any` / `unknown` operand: both sides are boxed and compared by tag and content (`Value.strictEquals`)
+        const isEquality = ['==', '===', '!=', '!=='].includes(expression.operator);
+        if (isEquality && boxingEnabled(context) && (isValuePointer(leftResult.output.type) || isValuePointer(rightResult.output.type)))
+        {
+            const isUndefinedLiteral = (operand: unknown): boolean => operand instanceof ParameterExpression && operand.name === 'undefined';
+            const nullValue: LLVMIRValue = { kind: 'const-null', type: valuePointer };
+            const left = isUndefinedLiteral(expression.left) ? nullValue : boxValue(context, leftResult.output);
+            const right = isUndefinedLiteral(expression.right) ? nullValue : boxValue(context, rightResult.output);
+            if (!left || !right)
+                return context.reportRecoverableError(`Operands of '${expression.operator}' cannot be boxed (${leftResult.output.type.kind} vs ${rightResult.output.type.kind})`, expression.loc);
+            const equal = callValueFunction(context, 'strictEquals', [left, right], i1Type);
+            if (!expression.operator.startsWith('!'))
+                return context.pass(equal);
+            const negated = context.nextSSA();
+            context.currentBlock!.instructions.push({ kind: 'icmp', result: negated, type: i1Type, cond: 'eq', left: equal, right: { kind: 'const-int', value: 0, type: i1Type } });
+            return context.pass({ kind: 'ssa', name: negated, type: i1Type });
+        }
 
         // `a == b` on strings the operator table did not catch (`string | undefined` operands): content equality
         const isStringPointer = (type: LLVMIRType): boolean => type.kind === 'ptr' && type.to.kind === 'struct' && type.to.name === 'class.ECMAScriptString';

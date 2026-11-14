@@ -148,6 +148,10 @@ export function lowerSemanticType(
         || resolvedType.kind === 'typeRef' && !resolvedType.base && !resolvedType.modulePath && !resolvedType.typeArgs?.length && isTypeParamName(resolvedType.name))
         return erasedSlot;
 
+    // `any` / `unknown`: a boxed tagged value (value-emit.ts)
+    if (resolvedType.kind === 'primitive' && (resolvedType.name === 'any' || resolvedType.name === 'unknown'))
+        return { kind: 'native', native: { kind: 'ptr', to: { kind: 'struct', name: 'class.Value', fields: new Map() } } };
+
     // a tuple is an array of pointer-sized slots (each element converted at read / write)
     if (resolvedType.kind === 'tuple')
         return { kind: 'native', native: { kind: 'ptr', to: { kind: 'struct', name: 'class.Array', fields: new Map() } } };

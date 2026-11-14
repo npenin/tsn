@@ -2,6 +2,7 @@ import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 import { i32Type, i8Type, voidType, type LLVMIRFunction, type LLVMIRModule, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { ClassType } from '../../../semantic/plugins/type-inference/_types.js';
 import { classModulePath, definingRegisteredClass, lookupRegisteredClass } from '../../../semantic/plugins/type-inference/_inheritance.js';
+import { currentSSA, restoreSSA } from '../../../../llvm-adapter/ssa.js';
 import { fileURLToPath } from 'node:url';
 import { ImportResolverAnalyzer } from '../../../semantic/plugins/resolve-import/root.js';
 import { castArrayValue, emitCall } from '../parser/array-emit.js';
@@ -20,6 +21,7 @@ export function semanticClass(context: LLVMCodeGenContext, className: string): C
 /** the runtime module (compiled on demand) that defines functions named `Prefix.*` */
 const runtimeModules: Record<string, string> = {
     JSObject: '../../../../../src/compiler/plugins/ecmascript-base/js-object.tsn',
+    Value: '../../../../../src/compiler/plugins/ecmascript-base/value.tsn',
     ExceptionRuntime: '../../../../../src/compiler/plugins/ecmascript-base/exceptions.tsn',
     ExceptionHandler: '../../../../../src/compiler/plugins/ecmascript-base/exceptions.tsn',
     Error: '../../../../../src/compiler/plugins/ecmascript-base/error.tsn',
@@ -55,7 +57,16 @@ export function ensureFunctionDeclared(context: LLVMCodeGenContext, name: string
         const modulePath = relative ? fileURLToPath(import.meta.resolve(relative)) : classModulePath(prefix);
         if (modulePath && modulePath !== context.options.source)
         {
-            ImportResolverAnalyzer.importModule(modulePath, context.options);
+            // compiling the module resets the (global) SSA counter: this function's numbering must go on where it was
+            const savedSSA = currentSSA();
+            try
+            {
+                ImportResolverAnalyzer.importModule(modulePath, context.options);
+            }
+            finally
+            {
+                restoreSSA(savedSSA);
+            }
             imported = findCompiledFunction(context, name);
         }
     }

@@ -1,0 +1,113 @@
+///<reference path="../../../llvm.d.ts" />
+
+// uint8array first: modules are emitted in import order and string.ts needs its struct layout.
+'use native';
+
+import { Uint8Array } from './uint8array.js';
+import { ECMAScriptString } from './string.js';
+
+// Runtime behind `any` / `unknown`: a boxed, tagged value. The null pointer is `undefined` (and `null`).
+//
+// tag: 1 boolean (num = 0 / 1), 2 number (num), 3 string (ref = ECMAScriptString), 4 object (ref = JSObject, array...),
+//      5 function (ref = closure), 6 other pointer.
+// The compiler boxes at every point where a typed value flows into an `any` / `unknown` slot (value-emit.ts) and
+// unboxes where one flows back into a typed slot (after `typeof` / `instanceof` narrowing or an `as`).
+
+export class Value
+{
+    tag: number;
+    num: number;
+    ref: ptr;
+
+    static fromBoolean(value: boolean): Value
+    {
+        const box = new Value();
+        box.tag = 1;
+        box.num = value ? 1 : 0;
+        return box;
+    }
+
+    static fromNumber(value: number): Value
+    {
+        const box = new Value();
+        box.tag = 2;
+        box.num = value;
+        return box;
+    }
+
+    static fromPointer(tag: number, value: ptr): Value
+    {
+        if (value === undefined)
+            return undefined as Value;
+        const box = new Value();
+        box.tag = tag;
+        box.ref = value;
+        return box;
+    }
+
+    static tagOf(value: Value): number
+    {
+        if (value === undefined)
+            return 0;
+        return value.tag;
+    }
+
+    /** the number inside a boxed number / boolean (0 for anything else) */
+    static toNumber(value: Value): number
+    {
+        const tag = Value.tagOf(value);
+        if (tag === 1 || tag === 2)
+            return value.num;
+        return 0;
+    }
+
+    /** the pointer inside a boxed string / object / function (null for anything else) */
+    static toPointer(value: Value): ptr
+    {
+        if (Value.tagOf(value) < 3)
+            return undefined as ptr;
+        return value.ref;
+    }
+
+    static strictEquals(left: Value, right: Value): boolean
+    {
+        const leftTag = Value.tagOf(left);
+        if (leftTag !== Value.tagOf(right))
+            return false;
+        if (leftTag === 0)
+            return true;
+        if (leftTag === 1 || leftTag === 2)
+            return left.num === right.num;
+        if (leftTag === 3)
+            return ECMAScriptString.equals(left.ref as ECMAScriptString, right.ref as ECMAScriptString);
+        return left.ref === right.ref;
+    }
+
+    static truthy(value: Value): boolean
+    {
+        const tag = Value.tagOf(value);
+        if (tag === 0)
+            return false;
+        if (tag === 1 || tag === 2)
+            return value.num !== 0 && value.num === value.num;
+        if (tag === 3)
+            return (value.ref as ECMAScriptString).length > 0;
+        return true;
+    }
+
+    static typeOf(value: Value): string
+    {
+        const tag = Value.tagOf(value);
+        if (tag === 0)
+            return "undefined";
+        if (tag === 1)
+            return "boolean";
+        if (tag === 2)
+            return "number";
+        if (tag === 3)
+            return "string";
+        if (tag === 5)
+            return "function";
+        return "object";
+    }
+}

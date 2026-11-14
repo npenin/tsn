@@ -1,4 +1,5 @@
 import type { CompilerResult, ILLVMEmitPlugin, LLVMEmitPlugin } from '../../emit-plugin.js';
+import { boxingEnabled, isValuePointer } from '../value-emit.js';
 import { coerceNumeric } from '../../numeric-coerce.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 
@@ -608,6 +609,9 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
     /** `D*` passed where `B*` is expected (D extends B, B's fields are a prefix of D's): a bitcast. */
     private upcastPointer(value: LLVMIRValue, target: LLVMIRType, context: LLVMCodeGenContext): LLVMIRValue
     {
+        // `any` / `unknown` boundary: box / unbox instead of a plain bitcast
+        if (boxingEnabled(context) && isValuePointer(target) !== isValuePointer(value.type))
+            return coerceNumeric(value, target, context) ?? value;
         if (value.type.kind !== 'ptr' || target.kind !== 'ptr')
             return value;
         const from = value.type.to, to = target.to;

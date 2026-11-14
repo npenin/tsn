@@ -3,6 +3,7 @@ import { f64Type, type LLVMIRType, type LLVMIRValue } from '../../../llvm-adapte
 import type { Type } from '../../semantic/plugins/type-inference/_types.js';
 import { isTypeParamName } from '../../semantic/plugins/type-inference/_inheritance.js';
 import { coerceNumeric } from '../numeric-coerce.js';
+import { boxingEnabled, isValuePointer } from './value-emit.js';
 import { fromSlot, toSlot } from './slots.js';
 
 /**
@@ -25,6 +26,9 @@ export function isTypeParameter(type: Type<any> | undefined): boolean
 /** converts `value` for passing as a parameter of type `parameter` (concrete -> slot, or numeric coercion) */
 export function convertArgument(context: LLVMCodeGenContext, value: LLVMIRValue, parameter: LLVMIRType): LLVMIRValue
 {
+    // `any` / `unknown` boundary: box going in, unbox coming out (both are pointers, so the kind check below would pass them through)
+    if (boxingEnabled(context) && isValuePointer(parameter) !== isValuePointer(value.type))
+        return coerceNumeric(value, parameter, context) ?? value;
     if (isSlotType(parameter))
     {
         if (isSlotType(value.type))

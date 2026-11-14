@@ -171,7 +171,9 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                         && sourceType.native !== null
                         && 'to' in sourceType.native)
                     {
-                        context.setType(expression, anyType);
+                        // `p[i]` on a raw pointer reads the pointee (`ptr` is `i8*`: a byte)
+                        const pointee = (sourceType.native as { to: { kind: string } }).to;
+                        context.setType(expression, pointee.kind === 'struct' || pointee.kind === 'ptr' ? anyType : { kind: 'native', native: pointee } as Type<any>);
                     }
                     else if (sourceType.kind === 'primitive' && (sourceType.name === 'any' || sourceType.name === 'unknown')
                         || sourceType.kind === 'typeParam' || sourceType.kind === 'typeRef' || sourceType.kind === 'intersection' || sourceType.kind === 'union')

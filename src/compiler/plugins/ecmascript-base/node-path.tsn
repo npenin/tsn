@@ -2,18 +2,6 @@
 
 export const sep: string = "/";
 
-/** index of the last `ch` in `s`, or -1 (a forward scan: the runtime `lastIndexOf` is not reliable yet) */
-function lastIndex(s: string, ch: string): number
-{
-    let found = -1;
-    for (let i = 0; i < s.length; i++)
-    {
-        if (s[i] === ch)
-            found = i;
-    }
-    return found;
-}
-
 export function isAbsolute(p: string): boolean
 {
     return p.length > 0 && p[0] === "/";
@@ -73,7 +61,7 @@ export function dirname(p: string): string
     let end = p.length;
     while (end > 1 && p[end - 1] === "/")
         end--;
-    const slash = lastIndex(p.slice(0, end), "/");
+    const slash = p.slice(0, end).lastIndexOf("/");
     if (slash < 0)
         return ".";
     if (slash === 0)
@@ -87,7 +75,7 @@ export function basename(p: string, ext?: string): string
     while (end > 1 && p[end - 1] === "/")
         end--;
     const trimmed = p.slice(0, end);
-    const slash = lastIndex(trimmed, "/");
+    const slash = trimmed.lastIndexOf("/");
     let name = slash < 0 ? trimmed : trimmed.slice(slash + 1);
     if (ext !== undefined && ext.length > 0 && name.length > ext.length && name.endsWith(ext))
         name = name.slice(0, name.length - ext.length);
@@ -97,7 +85,7 @@ export function basename(p: string, ext?: string): string
 export function extname(p: string): string
 {
     const name = basename(p);
-    const dot = lastIndex(name, ".");
+    const dot = name.lastIndexOf(".");
     if (dot <= 0)
         return "";
     return name.slice(dot);
@@ -124,22 +112,10 @@ export function resolve(...parts: string[]): string
     return result;
 }
 
-function segments(p: string): string[]
-{
-    const out: string[] = [];
-    const parts = p.split("/");
-    for (let i = 0; i < parts.length; i++)
-    {
-        if (parts[i].length > 0)
-            out.push(parts[i]);
-    }
-    return out;
-}
-
 export function relative(from: string, to: string): string
 {
-    const a = segments(resolve(from));
-    const b = segments(resolve(to));
+    const a = resolve(from).split("/").filter(x => x.length > 0);
+    const b = resolve(to).split("/").filter(x => x.length > 0);
     let common = 0;
     while (common < a.length && common < b.length && a[common] === b[common])
         common++;

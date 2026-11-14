@@ -231,8 +231,11 @@ export class ECMAScriptString
 
         if (searchLen === 0) return Math.min(fromIndex, this.strLength) as u32;
 
-        for (let i = startPos; i >= 0; i--)
+        if (searchLen > this.strLength) return -1 as u32;
+        // `i` is unsigned: count `k = i + 1` down to 1 instead of testing `i >= 0`
+        for (let k = (startPos + 1) as u32; k > 0; k--)
         {
+            const i = (k - 1) as u32;
             let match = true;
             for (let j = 0 as u32; j < searchLen; j++)
             {

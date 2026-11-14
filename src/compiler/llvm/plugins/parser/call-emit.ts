@@ -519,7 +519,13 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         const expectedType = (context.getType(expression) ?? i32Type) as LLVMIRType;
         // a generic callee returns a slot (`T`); the caller sees the concrete type
         const slotReturn = methodFunction !== undefined && isSlotType(methodFunction.returnType) && !isSlotType(expectedType);
-        const returnType = slotReturn ? methodFunction!.returnType : expectedType;
+        // the callee's real numeric return type wins over the semantic one (`number` is a double, `indexOf` returns an i32)
+        const numericKinds = ['i1', 'i8', 'i16', 'i32', 'i64', 'u8', 'u16', 'u32', 'u64', 'float', 'double'];
+        const calleeNumeric = methodFunction !== undefined && numericKinds.includes(methodFunction.returnType.kind)
+            && numericKinds.includes(expectedType.kind) && methodFunction.returnType.kind !== expectedType.kind;
+        // `indexOf` family: `-1` is a real result, so the u32 is read as signed
+        const signedIndex = calleeNumeric && methodFunction!.returnType.kind === 'u32' && /\.(indexOf|lastIndexOf|search)$/.test(emittedMethodName);
+        const returnType = signedIndex ? { kind: 'i32' as const } : slotReturn || calleeNumeric ? methodFunction!.returnType : expectedType;
         if (virtualSlot >= 0 && hasReceiver && methodHasReceiver)
         {
             const result = emitVirtualCall(context, argValues[0]!, virtualSlot, returnType, funcType.parameters.slice(1), argValues.slice(1));

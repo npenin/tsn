@@ -1,3 +1,4 @@
+import { boxingEnabled, isValuePointer, unboxValue } from '../value-emit.js';
 import { i32Type, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 
@@ -70,6 +71,10 @@ export function emitECMAScriptStringToCString(
 ): LLVMIRValue | { error: string }
 {
     const unexpectedType = { error: 'The ECMAScriptString-to-cstring conversion received an unexpected LLVM value type' };
+
+    // an `any` / `unknown` box reaching a string slot (`puts(x)` after `typeof x === 'string'`): unbox it first
+    if (isLLVMIRValue(value) && boxingEnabled(context) && isValuePointer(value.type) && value.kind === 'ssa')
+        value = unboxValue(context, value, { kind: 'ptr', to: { kind: 'struct', name: 'class.ECMAScriptString', fields: new Map() } }) ?? value;
 
     if (!isLLVMIRValue(value) || (value.kind !== 'ssa' && value.kind !== 'var'))
         return unexpectedType;

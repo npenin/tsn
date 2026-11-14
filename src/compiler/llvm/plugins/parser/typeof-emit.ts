@@ -1,6 +1,7 @@
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 import { ConstantExpression } from '../../../../parser/expressions/constant-expression.js';
 import type { LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { boxingEnabled, callValueFunction, isValuePointer } from '../value-emit.js';
 import { closureStruct } from '../statements/closure-types.js';
 import { emitECMAScriptStringLiteral } from './string-emit.js';
 
@@ -11,6 +12,9 @@ import { emitECMAScriptStringLiteral } from './string-emit.js';
 export function emitTypeofName(context: LLVMCodeGenContext, value: LLVMIRValue, _operand: unknown): LLVMIRValue
 {
     const type = value.type;
+    // an `any` / `unknown` box knows its own type at run time
+    if (boxingEnabled(context) && isValuePointer(type))
+        return callValueFunction(context, 'typeOf', [value], { kind: 'ptr', to: { kind: 'struct', name: 'class.ECMAScriptString', fields: new Map() } });
     let name = 'object';
     if (type.kind === 'i1')
         name = 'boolean';

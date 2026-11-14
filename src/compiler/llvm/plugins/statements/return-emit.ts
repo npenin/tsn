@@ -4,6 +4,7 @@ import type { Parser } from '../../../../parser/parser.js';
 
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 import type { ReturnStatement, Statement } from '../../../../parser/statements/index.js';
+import { boxingEnabled, isValuePointer } from '../value-emit.js';
 import { coerceNumeric } from '../../numeric-coerce.js';
 import { callExceptionRuntime } from './try-emit.js';
 import { isValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
@@ -35,7 +36,8 @@ export class ReturnStatementEmitPlugin
             // The function being emitted is the last one pushed; convert the value (e.g. an `i32` literal
             // returned from a `u8` / `double` function) to its declared return type.
             const returnType = context.currentReturnType;
-            const returned = returnType && returnType.kind !== 'void' && returnType.kind !== value.output.type.kind
+            const crossesAnyBoundary = !!returnType && boxingEnabled(context) && isValuePointer(returnType) !== isValuePointer(value.output.type);
+            const returned = returnType && returnType.kind !== 'void' && (crossesAnyBoundary || returnType.kind !== value.output.type.kind)
                 ? coerceNumeric(value.output, returnType, context) ?? value.output
                 : value.output;
             // leaving a `try` by returning removes its exception handlers

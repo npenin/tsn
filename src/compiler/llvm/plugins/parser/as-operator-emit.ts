@@ -9,6 +9,7 @@ import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import type { PhaseSupport, PipelineRunResult } from '../../../../pipeline/types.js';
 import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
 import type { TypeExpression } from '../../../../parser/types.js';
+import { boxingEnabled, isValuePointer } from '../value-emit.js';
 import { coerceNumeric } from '../../numeric-coerce.js';
 import type { LLVMCodeGenerator } from '../../codeGenerator.js';
 
@@ -22,7 +23,15 @@ export class AsOperatorEmitPlugin
             return result;
 
         const targetType = context.getType(node) ?? context.getType(node.left);
-        if (!targetType || targetType.kind === 'opaque' || result.output.type.kind === targetType.kind)
+        if (!targetType || targetType.kind === 'opaque')
+            return result;
+        // `x as string` on an `any` / `unknown`: unbox (both are pointers, so the kind check below would keep the box)
+        if (boxingEnabled(context) && isValuePointer(targetType) !== isValuePointer(result.output.type))
+        {
+            const boxed = coerceNumeric(result.output, targetType, context);
+            return boxed ? context.pass(boxed) : result;
+        }
+        if (result.output.type.kind === targetType.kind)
             return result;
 
         const converted = coerceNumeric(result.output, targetType, context);

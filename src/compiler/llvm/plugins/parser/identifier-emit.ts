@@ -5,7 +5,8 @@ import { ParameterExpression } from '../../../../parser/expressions/parameter-ex
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 import type { Statement } from '../../../../parser/statements/index.js';
 import { type LLVMVariable } from '../../codeGenerator.js';
-import { i1Type, i32Type, type LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { boxingEnabled, isValuePointer, unboxValue } from '../value-emit.js';
+import { isValue, i1Type, i32Type, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { Located, LocatedASTNode, MaybeLocated, PhaseSupport, PipelineContext } from '../../../../index.js';
 import type { TypeInference, TypeInferenceContext } from '../../../semantic/plugins/type-inference.js';
 import { resolvePendingDeclaration } from '../../../semantic/plugins/type-inference/_pending.js';
@@ -59,6 +60,21 @@ export class IdentifierEmitPlugin implements ILLVMEmitPlugin<Located & Parameter
     }
     emit<T>(expression: ParameterExpression<T>, context: LLVMCodeGenContext): CompilerResult
     {
+        const result = this.emitIdentifier(expression, context);
+        const value = result.success ? result.output : undefined;
+        if (!value || !isValue(value) || !boxingEnabled(context) || !isValuePointer(value.type))
+            return result;
+        // a variable declared `any` / `unknown` that narrowing gave a concrete type (`typeof x === 'string'`) is read unboxed
+        const typeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext | undefined;
+        const narrowed = typeContext ? lowerSemanticType(getSemanticType(typeContext, expression), typeContext) : undefined;
+        if (narrowed?.kind !== 'native' || isValuePointer(narrowed.native) || narrowed.native.kind === 'opaque' || narrowed.native.kind === 'void')
+            return result;
+        const unboxed = unboxValue(context, value, narrowed.native);
+        return unboxed ? context.pass(unboxed) : result;
+    }
+
+    private emitIdentifier<T>(expression: ParameterExpression<T>, context: LLVMCodeGenContext): CompilerResult
+    {
         if (expression.type !== 'param')
         {
             return context.reportRecoverableError('Expression is not a parameter expression');
@@ -69,7 +85,8 @@ export class IdentifierEmitPlugin implements ILLVMEmitPlugin<Located & Parameter
             return context.pass({ kind: 'const-bool', value: expression.name === 'true', type: i1Type });
         }
         if (expression.name === 'undefined')
-            return context.pass({ kind: 'const-int', value: -1, type: i32Type });
+            // `undefinedLiteral` lets the `any` boxing tell this sentinel from a real -1
+            return context.pass({ kind: 'const-int', value: -1, type: i32Type, undefinedLiteral: true } as LLVMIRValue);
 
         const variable = context.lookupVariable<LLVMVariable>(expression.name);
         if (variable)

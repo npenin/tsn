@@ -1,5 +1,6 @@
 import type { LLVMIRValue } from '../../llvm-adapter/llvm-ir-ast.js';
 import { i1Type } from '../../llvm-adapter/llvm-ir-ast.js';
+import { boxingEnabled, callValueFunction, isValuePointer } from './plugins/value-emit.js';
 import type { LLVMCodeGenContext } from './codeGenContext.js';
 
 /** Lowers any value to an `i1` using JS-like truthiness: non-zero numbers and non-null pointers are true. */
@@ -8,6 +9,9 @@ export function emitTruthiness(value: LLVMIRValue, context: LLVMCodeGenContext):
     const type = value.type;
     if (type.kind === 'i1')
         return value;
+    // an `any` / `unknown` box: truthiness depends on its tag (`0`, `""`, `undefined` are falsy)
+    if (boxingEnabled(context) && isValuePointer(type))
+        return callValueFunction(context, 'truthy', [value], i1Type);
 
     const block = context.currentBlock!;
     const result = context.nextSSA();

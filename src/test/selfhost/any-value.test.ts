@@ -22,4 +22,58 @@ export function main(): i32
 `);
         assert.strictEqual(out.trim(), 'string eq\nstring ne\ntag differs\nnumber eq\nbool vs number');
     });
+
+    it('initializers, assignment, return, `as`, truthiness and undefined', () =>
+    {
+        const out = runProgram(`
+import { puts } from 'std:libc';
+function make(n: number): unknown { if (n > 0) return "str"; return n; }
+export function main(): i32
+{
+    let v: unknown = "hi";
+    const s = v as string;
+    puts(s);
+    v = 5;
+    if (v === 5) puts("five");
+    const r = make(1);
+    const r2 = r as string;
+    puts(r2);
+    if (v) puts("truthy");
+    const u: unknown = undefined;
+    if (!u) puts("undefined is falsy");
+    if (u === undefined) puts("undef");
+    const z: unknown = 0;
+    if (!z) puts("zero is falsy");
+    return 0 as i32;
+}
+`);
+        assert.strictEqual(out.trim(), 'hi\nfive\nstr\ntruthy\nundefined is falsy\nundef\nzero is falsy');
+    });
+
+    it('typeof reads the tag and narrows', () =>
+    {
+        const out = runProgram(`
+import { puts } from 'std:libc';
+function show(x: unknown): void
+{
+    if (typeof x === 'string')
+    {
+        const t: string = x;
+        puts(t);
+    }
+    else if (typeof x === 'number')
+        puts("number");
+    else
+        puts("other");
+}
+export function main(): i32
+{
+    show("text");
+    show(3);
+    show(true);
+    return 0 as i32;
+}
+`);
+        assert.strictEqual(out.trim(), 'text\nnumber\nother');
+    });
 });

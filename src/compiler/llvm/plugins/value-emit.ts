@@ -69,7 +69,7 @@ export function boxValue(context: LLVMCodeGenContext, value: LLVMIRValue): LLVMI
 {
     if (isValuePointer(value.type))
         return value;
-    if (value.kind === 'const-null' || value.type.kind === 'void')
+    if (value.kind === 'const-null' || value.type.kind === 'void' || (value as { undefinedLiteral?: boolean }).undefinedLiteral)
         return { kind: 'const-null', type: valuePointer };
     if (value.type.kind === 'opaque')
         return undefined;

@@ -17,6 +17,10 @@ import type { SourcePosition } from '../../../parser/types.js';
 import { augmentResults } from '../../../pipeline/runner.js';
 import type { ParserWalkerPlugin } from '../../../shared/parser-plugin.js';
 
+import { expandDestructuring } from '../../../parser/helpers/destructuring.js';
+import { ParameterExpression } from '../../../parser/expressions/parameter-expression.js';
+
+let forOfCounter = 0;
 const forToken = new Token('for');
 const openParen = new Token('(');
 const closeParen = new Token(')');
@@ -199,12 +203,32 @@ export class ForStatementPlugin<TNative> implements ParserWalkerPlugin<Located &
         }
         else
         {
+            let loopVariable: typeof varName | string = varName;
+            let loopBody: Located & Statement = body.output as Located & Statement;
+            if (typeof varName !== 'string')
+            {
+                // `for (const [k, v] of xs) body` -> `for (const $f of xs) { const [k, v] = $f; body }`
+                const temporary = `$f${forOfCounter++}`;
+                const declarations = expandDestructuring({
+                    statementKind: 'variable-declaration',
+                    name: varName,
+                    mutable: varDecl.mutable,
+                    isConst: varDecl.isConst,
+                    optional: false,
+                    exported: false,
+                    declaredType: undefined,
+                    initializer: Object.assign(new ParameterExpression(temporary), { loc: varDecl.loc }),
+                    loc: varDecl.loc,
+                } as unknown as Located & VariableDeclaration<TNative>);
+                loopVariable = temporary;
+                loopBody = { statementKind: 'block', statements: [...declarations, ...(loopBody.statementKind === 'block' ? (loopBody as unknown as { statements: Statement[] }).statements : [loopBody])], loc: loopBody.loc } as unknown as Located & Statement;
+            }
             return context.pass({
                 statementKind: 'for',
                 loopType: 'for-of',
-                variable: varName,
+                variable: loopVariable,
                 iterable: expression.output,
-                body: body.output,
+                body: loopBody,
                 loc: { start, end: source.getPosition() }
             });
         }

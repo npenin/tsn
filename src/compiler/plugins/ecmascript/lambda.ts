@@ -14,7 +14,7 @@ import type { BinaryExpression } from '../../../parser/expressions/binary-expres
 import { ExpressionType, ParameterExpression } from '../../../parser/expressions/index.js';
 import { BuiltInTypes, type Type } from '../../semantic/plugins/type-inference/_types.js';
 import type { AssignmentExpression } from '../../../parser/expressions/assignment-expression.js';
-import { FunctionDeclarationPlugin } from '../statements/function-declaration.js';
+import { FunctionDeclarationPlugin, prependParameterDestructuring } from '../statements/function-declaration.js';
 import { augmentResults } from '../../../pipeline/index.js';
 import { CachedParserPlugin } from '../../../shared/parser-plugin.js';
 
@@ -168,6 +168,7 @@ export class LambdaPlugin<TNative> extends CachedParserPlugin<Located & { isAsyn
                 } as unknown as Located & BlockStatement;
             }
 
+            prependParameterDestructuring(parameters, body);
             const defaultParamInit = parameters.filter(p => p.initializer);
             for (const param of defaultParamInit)
             {

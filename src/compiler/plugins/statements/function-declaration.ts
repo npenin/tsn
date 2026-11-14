@@ -8,7 +8,8 @@ import { asExpression, asFailure, ParseContext, type Parser, type StringCursor }
 import type { NoPhaseSupport, PipelineContext, PipelineRunResult } from '../../../pipeline/types.js';
 import { Token } from '../../../parser/helpers/token.js';
 import type { ExpressionLite } from '../../../parser/expressions/expression.js';
-import type { BlockStatement, ClassDeclaration, ExpressionStatement, FunctionDeclaration, IfStatement, ParameterDeclaration, Statement, VariableDeclarationTarget } from '../../../parser/statements/index.js';
+import type { BlockStatement, ClassDeclaration, ExpressionStatement, FunctionDeclaration, IfStatement, ParameterDeclaration, VariableDeclaration, Statement, VariableDeclarationTarget } from '../../../parser/statements/index.js';
+import { expandDestructuring } from '../../../parser/helpers/destructuring.js';
 import type { Located, MaybeLocated } from '../../../shared/extensions.js';
 import type { BinaryExpression } from '../../../parser/expressions/binary-expression.js';
 import { ExpressionType, ParameterExpression } from '../../../parser/expressions/index.js';
@@ -303,9 +304,36 @@ export class FunctionDeclarationPlugin<TNative> implements ParserWalkerPlugin<Lo
 }
 
 
+/** `([a, b]) => ...` / `({ x }) => ...`: the parameter gets a temporary name and the body starts with the destructuring of it */
+let destructuredParameterCounter = 0;
+
+export function prependParameterDestructuring(parameters: ParameterDeclaration<any>[], body: Located & BlockStatement): void
+{
+    for (const param of parameters)
+    {
+        if (typeof param.name === 'string' || !param.name)
+            continue;
+        const temporary = `$p${destructuredParameterCounter++}`;
+        const pattern = param.name;
+        (param as { name: unknown }).name = temporary;
+        body.statements.unshift(...expandDestructuring({
+            statementKind: 'variable-declaration',
+            name: pattern,
+            mutable: true,
+            isConst: false,
+            optional: false,
+            exported: false,
+            declaredType: undefined,
+            initializer: Object.assign(new ParameterExpression(temporary), { loc: param.loc }),
+            loc: param.loc,
+        } as unknown as Located & VariableDeclaration<any>));
+    }
+}
+
 /** `function f(a, b = 5)`: the body starts with `if (undefined === b) b = 5;` for each default value */
 export function prependDefaultParameterInit(parameters: ParameterDeclaration<any>[], body: Located & BlockStatement, start: any): void
 {
+    prependParameterDestructuring(parameters, body);
     const defaultParamInit = parameters.filter(p => p.initializer);
     for (const param of defaultParamInit)
     {

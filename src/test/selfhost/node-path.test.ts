@@ -40,9 +40,10 @@ export function main(): i32
     puts(path.join("a", "b"));
     puts(p2.basename("/x/y.ts", ".ts"));
     puts(path.dirname("/x/y.ts"));
+    puts(path.sep);
     return 0 as i32;
 }
 `);
-        assert.strictEqual(out.trim(), 'a/b\ny\n/x');
+        assert.strictEqual(out.trim(), 'a/b\ny\n/x\n/');
     });
 });

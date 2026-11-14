@@ -46,6 +46,7 @@ export class ImportDeclarationEmitPlugin
             if (mangledName !== localName)
                 context.registerImportMapping(localName, mangledName);
             this.importClassLayout(spec.name, context);
+            this.importGlobal(spec.name, localName, statement.from, context);
             const variable = context.lookupVariable(localName);
             if (variable?.type.kind === 'function')
             {
@@ -59,6 +60,26 @@ export class ImportDeclarationEmitPlugin
             }
         }
         return context;
+    }
+
+    /** `import { k }` where `k` is an exported module-level `const` / `let`: reads load the other module's global */
+    private importGlobal(name: string, localName: string, from: string, context: LLVMCodeGenContext): void
+    {
+        if (isStandardLibrary(from))
+            return;
+        const variable = context.lookupVariable(localName) as { isGlobal?: boolean; isExternal?: boolean; ssa?: string } | undefined;
+        if (!variable?.isExternal)
+            return;
+        for (const mdule of context.options.compiledModules?.values() ?? [])
+        {
+            const global = (mdule.output?.ir as LLVMIRModule | undefined)?.globals?.find(candidate => candidate.name === name && candidate.type.kind !== 'struct' && !candidate.external);
+            if (!global)
+                continue;
+            if (!context.module.globals.some(existing => existing.name === name))
+                context.module.globals.push({ kind: 'global', name, type: global.type, external: true });
+            Object.assign(variable, { isGlobal: true, ssa: name });
+            return;
+        }
     }
 
     /**

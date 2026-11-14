@@ -241,7 +241,7 @@ export class LLVMCodeGenContext extends CodeGenContextImpl<LLVMIRBasicBlock, LLV
         const variable = this.lookupVariable(name) as (VariableInfo<LLVMIRType> & { ssa?: string }) | undefined;
         const ptrType: LLVMIRType = { kind: 'ptr', to: type };
         if (variable?.isGlobal)
-            return { kind: 'var', name, type: ptrType };
+            return { kind: 'var', name: variable.ssa ?? name, type: ptrType };
         return { kind: 'ssa', name: variable?.ssa ?? name, type: ptrType };
     }
 

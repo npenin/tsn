@@ -483,12 +483,15 @@ export class TypeInferenceAnalyzer<TNative>
                     name: item.alias ?? item.name,
                     mutable: false,
                     exported: false,
-                    type: {
-                        kind: 'typeRef',
-                        modulePath: items.resolvedPath,
-                        name: item.name,
-                        typeArgs: []
-                    }
+                    // an exported value of a plain type (`export const n: number`) is usable as is; everything else stays a lazy reference
+                    type: (['primitive', 'union'] as string[]).includes(moduleExports?.[item.name]?.kind ?? '')
+                        ? moduleExports![item.name]! as Type<TNative>
+                        : {
+                            kind: 'typeRef',
+                            modulePath: items.resolvedPath,
+                            name: item.name,
+                            typeArgs: []
+                        }
                 });
             }
         }

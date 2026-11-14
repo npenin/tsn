@@ -43,4 +43,18 @@ export function main(): i32
 `);
         assert.equal(out, '42\n');
     });
+
+    it('imported constants are read from the exporting module', () =>
+    {
+        const out = runProgram(`import { puts } from 'std:libc';
+import { k, s } from './lib';
+export function main(): i32
+{
+    puts((k + 1).toString());
+    puts(s);
+    return 0 as i32;
+}
+`, { 'lib.tsn': 'export const k: number = 5;\nexport const s: string = "hi";\n' });
+        assert.strictEqual(out.trim(), '6\nhi');
+    });
 });

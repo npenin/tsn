@@ -6,6 +6,7 @@ import type { TypeInferenceContext } from '../type-inference.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { extendWalker } from '../../../../pipeline/types.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
+import { typesEqual } from './_type-match.js';
 import { registerTypeParams } from './_inheritance.js';
 import { undefinedType, unknownType, voidType, type Type } from './_types.js';
 
@@ -64,7 +65,7 @@ export class TypeInferenceFunctionDeclarationWalkerPlugin
                     // no annotation (arrow / function expression): the type of what the body returns, `void` if nothing
                     const returned = (functionStack.at(-1)?.returnTypes ?? []).filter((type): type is Type<any> => !!type && !(type.kind === 'primitive' && type.name === 'void'));
                     const widened = returned.map(type => type.kind === 'literal' ? type.parent as Type<any> : type);
-                    const distinct = widened.filter((type, index) => widened.findIndex(other => JSON.stringify(other) === JSON.stringify(type)) === index);
+                    const distinct = widened.filter((type, index) => widened.findIndex(other => other === type || typesEqual(other, type)) === index);
                     statement.returnType = distinct.length === 0 ? voidType : distinct.length === 1 ? distinct[0]! : { kind: 'union', members: distinct };
                 }
             }

@@ -70,13 +70,20 @@ export class TypeInferenceForStatementWalkerPlugin
                         }
                     case 'for-of':
                         {
-                            augmentResults(context, walker.inferType(statement.iterable, context, walker));
-                            const iterableType = context.resolveGeneric!(context.getType(statement.iterable)!);
+                            const iterableResult = walker.inferType(statement.iterable, context, walker);
+                            augmentResults(context, iterableResult);
+                            // operators with a `replace` (`a ?? b`) hand back a new node: it owns the type
+                            if (iterableResult.output && iterableResult.output !== (statement.iterable as unknown))
+                                (statement as { iterable: unknown }).iterable = iterableResult.output;
+                            const rawIterableType = context.getType(statement.iterable);
+                            if (!rawIterableType)
+                                return context.reportRecoverableError('unable to determine the type of the iterated expression', (statement.iterable as unknown as Located).loc);
+                            const iterableType = context.resolveGeneric!(rawIterableType);
 
-                            let elementType = iterableType.kind === 'class' ? iterableType.instanceType.indexSignature ? excludeFromUnion(iterableType.instanceType.indexSignature.valueType, undefinedType) : { kind: 'union', members: Array.from(iterableType.instanceType.properties.values().map(s => s.type)) } as UnionType<any> : unknownType;
+                            let elementType = iterableType.kind === 'typeRef' && !iterableType.base && iterableType.name === 'Array' && iterableType.typeArgs?.[0] ? iterableType.typeArgs[0] as Type<any> : iterableType.kind === 'class' ? iterableType.instanceType.indexSignature ? excludeFromUnion(iterableType.instanceType.indexSignature.valueType, undefinedType) : { kind: 'union', members: Array.from(iterableType.instanceType.properties.values().map(s => s.type)) } as UnionType<any> : unknownType;
 
                             if (elementType.kind === 'typeRef')
-                                elementType = context.lookupVariable(elementType.name!)!.type;
+                                elementType = context.lookupVariable(elementType.name!)?.type ?? elementType;
 
                             context.enterScope(statement);
                             try

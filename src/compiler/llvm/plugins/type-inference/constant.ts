@@ -47,7 +47,7 @@ export class TypeInferenceConstantExpressionWalkerPlugin
                     break;
             }
             if (!inferredType)
-                return context.reportRecoverableError(`Unable to infer type for constant expression`);
+                return context.reportRecoverableError(`Unable to infer type for constant expression: ${typeof expression.value === 'function' ? `[class ${expression.value.name}]` : String(expression.value)} (${typeof expression.value})`, expression.loc);
 
             context.setType(expression, { kind: 'native', native: inferredType });
             return context;

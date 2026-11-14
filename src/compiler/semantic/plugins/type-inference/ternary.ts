@@ -79,7 +79,7 @@ export class TypeInferenceTernaryExpressionWalkerPlugin
                 else if (isImplicitlyConvertible(secondType, thirdType))
                     inferredType = thirdType;
                 else
-                    debugger;
+                    inferredType = unionOf([secondType, thirdType]);
             }
             else
                 // if (secondType && thirdType && JSON.stringify(secondType) === JSON.stringify(thirdType))

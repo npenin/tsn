@@ -8,8 +8,11 @@ import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
 import type { Operator, Type } from './_types.js';
 import { narrowKeyOf } from '../../../plugins/serialize/index.js';
+import { resolveNamed } from './interface.js';
 import { applyFacts, factsOf, wrapNarrow, widen, type NarrowingFact } from './_narrowing.js';
 import { insertImplicitCast } from './_implicit-casts.js';
+import { NumberRuntimeMarker, numberRuntimeType } from '../../../plugins/ecmascript-base/number-runtime.js';
+import { ecmascriptStringType } from '../../../plugins/ecmascript-base/string.operators.js';
 
 export class TypeInferenceBinaryExpressionWalkerPlugin
     extends extendWalker<'inferType', TypeInferenceContext<any>, LocatedASTNode, Located & BinaryExpression<Located & ExpressionLite>, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, TypeInferenceAnalyzer<any>>
@@ -50,8 +53,9 @@ export class TypeInferenceBinaryExpressionWalkerPlugin
                     context.setType(expression.right, expression.right as unknown as Type<any>);
                 else
                 {
+                    const scopeNode = expression.right;
                     if (shortCircuit && leftFacts.length)
-                        applyFacts(context, expression.right, leftFacts, shortCircuit);
+                        applyFacts(context, scopeNode, leftFacts, shortCircuit);
                     try
                     {
                         let right = walker.inferType(expression.right, context, walker);
@@ -64,7 +68,7 @@ export class TypeInferenceBinaryExpressionWalkerPlugin
                     finally
                     {
                         if (shortCircuit && leftFacts.length)
-                            context.exitScope(expression.right);
+                            context.exitScope(scopeNode);
                     }
                 }
 
@@ -78,6 +82,22 @@ export class TypeInferenceBinaryExpressionWalkerPlugin
                 let inferredType = context.findOverload!(expression, operators, expression.left, expression.right) as Operator<any, ExpressionLite>;
 
                 inferredType = context.resolveGeneric!(inferredType, expression.left, expression.right);
+                // `'a' + n` with a number operand: stringify it first (`NumberRuntime.toString(n)`)
+                const leftParam = inferredType.parameters[0]?.type;
+                const rightPlain = widen(context.getType(expression.right));
+                if (expression.operator === '+' && rightPlain?.kind === 'primitive' && rightPlain.name === 'number'
+                    && ((leftParam?.kind === 'primitive' && leftParam.name === 'string') || (leftParam?.kind === 'class' && leftParam.name === 'String')))
+                {
+                    const marker = { type: ExpressionType.ConstantExpression, value: NumberRuntimeMarker, loc: expression.right.loc } as unknown as Located & ExpressionLite;
+                    context.setType(marker, numberRuntimeType as Type<any>);
+                    const call = {
+                        type: ExpressionType.CallExpression, source: marker, optional: false, loc: expression.right.loc,
+                        method: { type: ExpressionType.ConstantExpression, value: 'toString', loc: expression.right.loc },
+                        arguments: [expression.right],
+                    } as unknown as Located & ExpressionLite;
+                    context.setType(call, ecmascriptStringType as Type<any>);
+                    expression.right = call as typeof expression.right;
+                }
                 expression.left = insertImplicitCast(
                     expression.left,
                     context.getType(expression.left),
@@ -100,6 +120,8 @@ export class TypeInferenceBinaryExpressionWalkerPlugin
                         widen(leftType)!,
                         widen(context.getType(expression.right)),
                         leftKey, rightKey,
+                        key => context.lookupVariable(key)?.type,
+                        t => resolveNamed(context, t),
                     );
                     ownFacts = factsOf(ownNarrowType);
                 }

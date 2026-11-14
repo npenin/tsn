@@ -164,8 +164,12 @@ function tryMatchCandidate<Kind, TFunc extends FunctionType<Kind>>(fn: TFunc, ar
         // just dragged totalScore down by 1 and the candidate stayed in the
         // running. That let findOverload accept/rank calls that don't actually
         // type-check, and made OverloadNotFoundError effectively unreachable.
-        const score = scoreArgAgainstParam(element, resolvedType);
+        let score = scoreArgAgainstParam(element, resolvedType);
         if (score === MatchScore.Incompatible) return null;  // this arg fails → candidate eliminated
+        // a bare own type parameter (`T`) is bound to whatever the argument is, so it always "matches exactly":
+        // that must not beat a concrete overload (`string === string`), so it counts as a subtype match only
+        if (fn.typeParams?.length && score === MatchScore.Exact && isBareTypeParam(rawParamType, fn.typeParams))
+            score = MatchScore.Subtype;
 
         totalScore += score;
 
@@ -173,6 +177,11 @@ function tryMatchCandidate<Kind, TFunc extends FunctionType<Kind>>(fn: TFunc, ar
     }
 
     return { fn, totalScore, genericity: fn.typeParams?.length ?? 0 };
+}
+
+function isBareTypeParam<Kind>(t: Type<Kind>, typeParams: { name: string }[]): boolean
+{
+    return (t.kind === 'typeParam' || (t.kind === 'typeRef' && !t.typeArgs?.length)) && typeParams.some(tp => tp.name === t.name);
 }
 
 function inferTypeParams<Kind>(fn: FunctionType<Kind>, args: Type<Kind>[]): Map<string, Type<Kind>>
@@ -1897,12 +1906,21 @@ export function findOverload<Kind, TFunc extends FunctionType<Kind>>(
     // worse than a perfect match. Preferring lower genericity on ties is
     // what breaks that: it's the same rule TS uses (non-generic overload
     // wins over a generic one that also applies).
-    matches.sort((a, b) => b.totalScore - a.totalScore || a.genericity - b.genericity);
+    // Still tied: a primitive parameter (`string`) beats the class wrapper of it (`String`).
+    const classParameters = (f: TFunc): number => f.parameters.filter(p => p.type.kind === 'class').length;
+    matches.sort((a, b) => b.totalScore - a.totalScore || a.genericity - b.genericity || classParameters(a.fn) - classParameters(b.fn));
 
     if (matches.length > 1
         && matches[0]!.totalScore === matches[1]!.totalScore
-        && matches[0]!.genericity === matches[1]!.genericity)
+        && matches[0]!.genericity === matches[1]!.genericity
+        && classParameters(matches[0]!.fn) === classParameters(matches[1]!.fn))
     {
+        // the same operator declared for several operand types that all accept the arguments (`!` on `any`):
+        // the one with an `emit` hook (the general JS-truthiness one) wins, else the first
+        const tied = matches.filter(m => m.totalScore === matches[0]!.totalScore && m.genericity === matches[0]!.genericity);
+        const operatorOf = (m: { fn: TFunc }) => (m.fn as TFunc & Partial<Operator<Kind, ExpressionLite>>).operator;
+        if (operatorOf(tied[0]!) && tied.every(m => operatorOf(m) === operatorOf(tied[0]!)))
+            return (tied.find(m => (m.fn as { emit?: unknown }).emit) ?? tied[0]!).fn;
         throw new Error(`AmbiguousOverloadError: ${JSON.stringify(matches.map(m => formatType(m.fn)))}
     ${args.map(formatType)}`);
     }

@@ -22,6 +22,26 @@ import { i1 } from "../../../plugins/ecmascript-base/i1.js";
 import { excludeFromUnion, isAssignableTo, pickFromUnion, typesEqual, unionOf } from "./_type-match.js";
 import { booleanType, BuiltInTypes, numberType, stringType, undefinedType, unknownType, type Operator, type Type } from "./_types.js";
 
+/** `a.k === 'lit'` / `'lit' === a.k` -> discriminant fact on `a` (see discriminantFact) */
+export function discriminantNarrow(
+    negated: boolean, leftType: Type<any> | undefined, rightType: Type<any> | undefined,
+    leftKey: PropertyKey | undefined, rightKey: PropertyKey | undefined,
+    lookup?: (key: string) => Type<any> | undefined, resolve?: (t: Type<any>) => Type<any> | undefined,
+): Type<any> | undefined
+{
+    if (!lookup || !resolve) return undefined;
+    const attempt = (key: PropertyKey | undefined, lit: Type<any> | undefined) =>
+    {
+        if (typeof key !== 'string' || lit?.kind !== 'literal') return undefined;
+        const dot = key.lastIndexOf('.');
+        if (dot <= 0) return undefined;
+        const baseKey = key.slice(0, dot);
+        return discriminantFact(baseKey, lookup(baseKey), key.slice(dot + 1), lit, resolve, negated);
+    };
+    const fact = attempt(leftKey, rightType) ?? attempt(rightKey, leftType);
+    return fact ? { kind: 'narrow', of: booleanType, facts: [fact] } : undefined;
+}
+
 export const operators = [
     {
         operator: 'keyof',
@@ -108,7 +128,7 @@ export const operators = [
         returnType: {
             kind: 'intersection', members: [i1, booleanType]
         },// { kind: 'conditional', checkType: { kind: 'typeRef', name: 'T' }, extendsType: undefinedType, trueType: undefinedType, falseType: { kind: 'typeRef', name: 'T' } },
-        narrow: (_leftType, rightType, _leftKey, rightKey) => rightKey && rightType ? { kind: 'narrow', of: rightType, facts: [absenceFact(rightKey, rightType, false)] } : undefined,
+        narrow: (leftType, rightType, leftKey, rightKey, lookup, resolve) => discriminantNarrow(false, leftType, rightType, leftKey, rightKey, lookup, resolve) ?? (rightKey && rightType ? { kind: 'narrow', of: rightType, facts: [absenceFact(rightKey, rightType, false)] } : undefined),
         // replace(context, left, right)
         // {
         //     const newBinary = { type: 'binary', left, right, operator: '===' };
@@ -145,7 +165,7 @@ export const operators = [
         returnType: {
             kind: 'intersection', members: [i1, booleanType]
         },
-        narrow: (_leftType, rightType, _leftKey, rightKey) => rightKey && rightType ? { kind: 'narrow', of: rightType, facts: [absenceFact(rightKey, rightType, true)] } : undefined,
+        narrow: (leftType, rightType, leftKey, rightKey, lookup, resolve) => discriminantNarrow(true, leftType, rightType, leftKey, rightKey, lookup, resolve) ?? (rightKey && rightType ? { kind: 'narrow', of: rightType, facts: [absenceFact(rightKey, rightType, true)] } : undefined),
     },
     {
         operator: '>',
@@ -314,6 +334,42 @@ export function instanceOfFact<Kind>(key: string, currentType: Type<Kind>, class
         whenTrue: narrowToAssignable(currentType, classType),
         whenFalse: excludeExactMatch(currentType, classType),
     };
+}
+
+/** For `x.k === 'lit'` where `x` is a union of object types: keeps the members whose `k` can be `lit`
+ *  (whenTrue) and drops the members whose `k` is exactly `lit` (whenFalse). `resolve` expands named
+ *  references (aliases, interfaces). Returns undefined when `x` is not such a union. */
+export function discriminantFact<Kind>(
+    key: string, baseType: Type<Kind> | undefined, prop: string, literal: Type<Kind>,
+    resolve: (t: Type<Kind>) => Type<Kind> | undefined, negated: boolean,
+): NarrowingFact<Kind> | undefined
+{
+    if (!baseType || literal.kind !== 'literal') return undefined;
+    const base = resolve(baseType) ?? baseType;
+    if (base.kind !== 'union') return undefined;
+    const propOf = (m: Type<Kind>): Type<Kind> | undefined =>
+    {
+        const r = resolve(m) ?? m;
+        if (r.kind === 'object') return r.properties.get(prop)?.type;
+        if (r.kind === 'class') return r.instanceType.properties.get(prop)?.type;
+        return undefined;
+    };
+    const maybe: Type<Kind>[] = [], notExact: Type<Kind>[] = [];
+    for (const m of base.members)
+    {
+        const pt = propOf(m);
+        if (!pt) { maybe.push(m); notExact.push(m); continue; }
+        const exact = pt.kind === 'literal' && pt.value === literal.value;
+        const possible = exact || (pt.kind === 'union' && pt.members.some(x => x.kind === 'literal' && x.value === literal.value))
+            || (pt.kind !== 'literal' && pt.kind !== 'union');
+        if (possible) maybe.push(m);
+        if (!exact) notExact.push(m);
+    }
+    if (maybe.length === base.members.length && notExact.length === base.members.length) return undefined;
+    const pick = (ms: Type<Kind>[]): Type<Kind> => ms.length === 1 ? ms[0]! : ms.length ? { kind: 'union', members: ms } : { kind: 'primitive', name: 'never' } as Type<Kind>;
+    return negated
+        ? { key, whenTrue: pick(notExact), whenFalse: pick(maybe) }
+        : { key, whenTrue: pick(maybe), whenFalse: pick(notExact) };
 }
 
 /** For a call to a function whose returnType is a PredicateType (`x is T`).

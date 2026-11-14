@@ -1,6 +1,7 @@
 import type { LLVMIRType } from "../../../llvm-adapter/llvm-ir-ast.js";
 import type { ExpressionLite } from "../../../parser/expressions/expression.js";
 import { ptr, type FunctionType, type Operator } from "../../semantic/plugins/type-inference/_types.js";
+import { discriminantNarrow } from "../../semantic/plugins/type-inference/_narrowing.js";
 import { i1 } from "./i1.js";
 
 const comparisonFunction = {
@@ -40,6 +41,8 @@ export const identityOperators = ['===', '==', '!==', '!='].map(operator => ({
     ],
     typeParams: [{ kind: 'typeParam', name: 'T' }],
     returnType: i1,
+    // `x.kind === 'lit'` narrows a discriminated union `x`
+    narrow: (l: any, r: any, lk: any, rk: any, lookup: any, resolve: any) => discriminantNarrow(operator.startsWith('!'), l, r, lk, rk, lookup, resolve),
     tokenType: 'operator',
     type: 'infix',
     associative: false,

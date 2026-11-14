@@ -5,6 +5,7 @@ import type { Located, LocatedASTNode } from "../../../shared/extensions.js";
 import type { SerializePlugin } from "./_shared.js";
 import { NarrowKeyConstantPlugin } from "./constant.js";
 import { NarrowKeyIdentifierPlugin } from "./identifier.js";
+import { NarrowKeyMemberPlugin } from "./member.js";
 
 
 export class ProgramSerializePlugin<TNative> extends PhaseHolder<
@@ -26,6 +27,7 @@ export class ProgramSerializePlugin<TNative> extends PhaseHolder<
         super('serialize');
         this.pluginOverrideRegistry.registerPlugin(new NarrowKeyConstantPlugin());
         this.pluginOverrideRegistry.registerPlugin(new NarrowKeyIdentifierPlugin());
+        this.pluginOverrideRegistry.registerPlugin(new NarrowKeyMemberPlugin() as never);
     }
 
     readonly phaseRoot = 'serialize';

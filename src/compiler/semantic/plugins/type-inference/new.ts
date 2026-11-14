@@ -67,7 +67,7 @@ export class TypeInferenceNewExpressionWalkerPlugin
                             properties.set((m.member as ParameterExpression<any>).name, {
                                 optional: !!sourceType && isAssignableTo(sourceType, undefinedType),
                                 // `{ x: 1 }` has `x: number`, not the literal type 1
-                                type: sourceType?.kind === 'literal' ? sourceType.parent as Type<any> : sourceType ?? unknownType,
+                                type: sourceType?.kind === 'literal' && !(m.source as { asConst?: boolean }).asConst ? sourceType.parent as Type<any> : sourceType ?? unknownType,
                                 readonly: false
                             });
                         }

@@ -230,7 +230,11 @@ export const TypeScriptExtension: Extension<any> = {
             {
                 // `x as const` keeps the (literal) type the value already has
                 if ((right as any)?.kind === 'typeRef' && (right as any)?.name === 'const')
+                {
+                    // const context: an object literal member keeps this literal type (`{ kind: 'a' as const }`)
+                    (left as { asConst?: boolean }).asConst = true;
                     return left;
+                }
                 // A literal is simply retyped; a runtime value needs a real conversion at emit time.
                 const numericTarget = (right as any)?.kind === 'native' || ((right as any)?.kind === 'primitive' && (right as any)?.name === 'number');
                 if (!numericTarget || (left as ExpressionLite).type === ExpressionType.ConstantExpression)
@@ -576,7 +580,8 @@ export const TypeScriptExtension: Extension<any> = {
                                 }]
                         } satisfies Type<any>
                     }
-                    throw new Error('not supported');
+                    // `key in obj` with a key only known at run time says nothing about the type
+                    return undefined;
                 },
                 parameters: [
                     {

@@ -1,4 +1,5 @@
 import type { LLVMIRType } from "../../../llvm-adapter/llvm-ir-ast.js";
+import { discriminantNarrow } from '../../semantic/plugins/type-inference/_narrowing.js';
 import type { ExpressionLite } from "../../../parser/expressions/expression.js";
 import { CallExpression, ExpressionType } from "../../../parser/expressions/index.js";
 import { ArrayClassType, StringClassType, type Type, type ClassType, type FunctionType, type Operator } from "../../semantic/plugins/type-inference/_types.js";
@@ -84,6 +85,8 @@ const stringEquality = (operator: string, runtimeMethod: 'equals' | 'notEquals',
         { name: 'right', rest: false, optional: false, type: rightType },
     ],
     returnType: { kind: 'primitive', name: 'boolean' },
+    // `x.kind === 'lit'` narrows a discriminated union `x`
+    narrow: (l, r, lk, rk, lookup, resolve) => discriminantNarrow(operator.startsWith('!'), l, r, lk, rk, lookup, resolve),
     replace(_context, left: ExpressionLite, right: ExpressionLite)
     {
         return {
@@ -105,8 +108,12 @@ export const operators: Operator<any, ExpressionLite>[] = [
             stringEquality('!==', 'notEquals', leftType, rightType),
             stringEquality('!=', 'notEquals', leftType, rightType),
         ])),
-    {
+    ...[{ kind: 'primitive', name: 'string' } as Type<any>, StringClassType as Type<any>].map((leftType): Operator<any, ExpressionLite> => ({
         ...binaryStringFunction,
+        parameters: [
+            { name: 'left', rest: false, optional: false, type: leftType },
+            binaryStringFunction.parameters[1]!,
+        ],
         tokenType: 'operator',
         operator: '+',
         follow: /(?!\+)/,
@@ -131,7 +138,7 @@ export const operators: Operator<any, ExpressionLite>[] = [
                 }
             } as CallExpression<any, any>;
         }
-    },
+    })),
     {
         // ECMAScriptString instance -> cstring (same runtime representation as `string`)
         kind: 'function',

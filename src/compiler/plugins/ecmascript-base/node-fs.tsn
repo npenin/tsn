@@ -1,0 +1,61 @@
+///<reference path="../../../llvm.d.ts" />
+
+// `node:fs` (sync subset) written in the language itself; `node:fs` imports resolve to this file.
+import { fopen, fclose, fread, fputc, calloc } from 'std:libc';
+import { Uint8Array } from './uint8array.js';
+import { ECMAScriptString } from './string.js';
+
+export function existsSync(path: string): boolean
+{
+    const file = fopen(path, "rb");
+    if (file === null)
+        return false;
+    fclose(file);
+    return true;
+}
+
+export function readFileSync(path: string, encoding?: string): string
+{
+    const file = fopen(path, "rb");
+    if (file === null)
+        throw new Error("ENOENT: no such file or directory, open '" + path + "'");
+    const chunk = calloc(4096 as u32, 1 as u32);
+    let capacity = 4096 as u32;
+    let bytes = new Uint8Array(capacity);
+    let size = 0 as u32;
+    while (true)
+    {
+        const got = fread(chunk, 1 as u32, 4096 as u32, file) as u32;
+        if (got === 0)
+            break;
+        if (size + got > capacity)
+        {
+            const grown = new Uint8Array((capacity * 2 + got) as u32);
+            for (let i = 0 as u32; i < size; i++)
+                grown[i] = bytes[i] ?? 0;
+            bytes = grown;
+            capacity = (capacity * 2 + got) as u32;
+        }
+        for (let i = 0 as u32; i < got; i++)
+            bytes[(size + i) as u32] = chunk[i] as u8;
+        size = (size + got) as u32;
+    }
+    fclose(file);
+    return new ECMAScriptString(bytes.subarray(0 as u32, size), 0 as u32);
+}
+
+export function writeFileSync(path: string, data: string): void
+{
+    const file = fopen(path, "wb");
+    if (file === null)
+        throw new Error("EACCES: cannot open '" + path + "' for writing");
+    const bytes = (data as ECMAScriptString).buffer;
+    for (let i = 0 as u32; i < bytes.length; i++)
+    {
+        const byte = bytes[i] ?? 0;
+        if (byte === 0)
+            break;
+        fputc(byte as i32, file);
+    }
+    fclose(file);
+}

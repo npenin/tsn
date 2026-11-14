@@ -46,6 +46,12 @@ type StringAnalysisContext = ISemanticContext<LLVMIRType, 'llvm-string-usage'> &
 
 
 
+/** host shims (`node:fs`, `node:process`, ...) live in the runtime directory but are written like user code */
+function isHostShim(modulePath: string): boolean
+{
+    return /\/node-[a-z]+\.tsn$/.test(modulePath);
+}
+
 export class LLVMStringUsageAnalyzer
     extends PhaseHolder<LLVMIRType, 'llvm-string-usage', StringAnalysisContext, LocatedASTNode, LocatedASTNode, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, LLVMStringUsageAnalyzer>
     implements
@@ -203,7 +209,7 @@ export class LLVMStringUsageAnalyzer
         const runtimeDirectory = fileURLToPath(import.meta.resolve('../../../../src/compiler/plugins/ecmascript-base/'));
         const sourceFileName = (context.executedPhases.parse as { sourceFileName?: string } | undefined)?.sourceFileName;
         const currentModulePath = sourceFileName?.startsWith('file://') ? fileURLToPath(sourceFileName) : sourceFileName;
-        if (currentModulePath?.startsWith(runtimeDirectory))
+        if (currentModulePath?.startsWith(runtimeDirectory) && !isHostShim(currentModulePath))
             return;
 
         const jsObjectPath = import.meta.resolve('../../../../src/compiler/plugins/ecmascript-base/js-object.tsn');
@@ -254,7 +260,8 @@ export class LLVMStringUsageAnalyzer
         const runtimeDirectory = fileURLToPath(import.meta.resolve('../../../../src/compiler/plugins/ecmascript-base/'));
         const sourceFileName = (context.executedPhases.parse as { sourceFileName?: string } | undefined)?.sourceFileName;
         const currentModulePath = sourceFileName?.startsWith('file://') ? fileURLToPath(sourceFileName) : sourceFileName;
-        if (currentModulePath?.startsWith(runtimeDirectory))
+        // host shims (`node:fs`, ...) live in the runtime directory but are written like user code: they may throw
+        if (currentModulePath?.startsWith(runtimeDirectory) && !isHostShim(currentModulePath))
             return;
 
         let usesExceptions = false, usesError = false;

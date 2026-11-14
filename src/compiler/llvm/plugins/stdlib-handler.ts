@@ -14,13 +14,9 @@ import type { LLVMCodeGenContext } from '../codeGenContext.js';
 type FuncDef = Omit<LLVMIRFunction, 'kind' | 'blocks'> & { isGlobal?: boolean };
 
 export const StandardLibraries = {
-    'fs': {},
     'node:url': {
         fileURLToPath: { returnType: { kind: 'cstring' }, parameters: [{ name: 'url', type: { kind: 'cstring' } }], name: 'fileURLToPath' },
         pathTofileURL: { returnType: { kind: 'cstring' }, parameters: [{ name: 'path', type: { kind: 'cstring' } }], name: 'pathTofileURL' },
-    },
-    'node:fs': {
-        readFileSync: { returnType: { kind: 'cstring' }, parameters: [{ name: 'path', type: { kind: 'cstring' } }], name: 'readFileSync' },
     },
     'node:fs/promises': {
     },
@@ -170,6 +166,10 @@ export const StandardLibraries = {
             { name: 'rhs', type: { kind: 'cstring' } }],       // ← was ptr to i8
             name: 'strcmp'
         },
+
+        // `process.argv` helpers: defined in the module that has `main` (see `process-entry.ts`)
+        __process_argc: { returnType: { kind: 'i32' }, parameters: [], name: '__process_argc' },
+        __process_argv_at: { returnType: { kind: 'cstring' }, parameters: [{ name: 'index', type: { kind: 'i32' } }], name: '__process_argv_at' },
 
         // Process Control
         longjmp: { returnType: { kind: 'void' }, parameters: [{ name: 'env', type: { kind: 'ptr', to: { kind: 'i8' } } }, { name: 'value', type: { kind: 'i32' } }], name: 'longjmp' },

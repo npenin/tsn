@@ -1,5 +1,5 @@
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
-import { i1Type } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { f64Type, i1Type } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
 import type { NewExpression } from '../../../../parser/expressions/new-expression.js';
 import type { ASTNode, Located, LocatedASTNode } from '../../../../shared/extensions.js';
@@ -8,6 +8,7 @@ import { lowerSemanticType, getSemanticType } from '../type-inference/inferred-t
 import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
 import { LLVMEmitPlugin, type CompilerResult, type ILLVMEmitPlugin } from '../../emit-plugin.js';
 import { coerceNumeric } from '../../numeric-coerce.js';
+import { toSlot } from '../slots.js';
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 
 const arrayStruct = {
@@ -227,9 +228,13 @@ export class ArrayEmitPlugin extends LLVMEmitPlugin<Located & NewExpression<any>
             ? lowerSemanticType(semanticType.typeArgs[0], typeContext!)
             : undefined;
         const firstElement = expression.init[0]?.source as ExpressionLite | undefined;
-        const loweredElementType = elementType?.kind === 'native'
+        const inferredElementType = elementType?.kind === 'native'
             ? elementType.native
             : (firstElement ? context.getType(firstElement) : undefined) ?? i8Type;
+        // an empty literal whose element type was never inferred (`void`): no elements yet, keep a pointer-sized slot
+        // `["x", 5]`: elements of different types (an unlowerable union) are stored as slots, the layout of a tuple
+        const mixedElements = semanticType?.kind === 'tuple' || semanticType?.kind === 'typeRef' && semanticType.typeArgs?.[0]?.kind === 'union' && !elementType;
+        const loweredElementType = mixedElements || inferredElementType.kind === 'void' ? bytePointer : inferredElementType;
         const elementSize = sizeOfElement(loweredElementType);
 
         // `[...xs, 1, ...ys]`: built by appending
@@ -290,7 +295,20 @@ export class ArrayEmitPlugin extends LLVMEmitPlugin<Located & NewExpression<any>
             if (!itemResult?.success || !itemResult.output || !isValue(itemResult.output))
                 return context.reportRecoverableError(`Array element ${index} did not produce an LLVM value`, expression.loc);
 
-            const item = coerceElement(context, itemResult.output, loweredElementType);
+            let tupleElement = itemResult.output;
+            if (semanticType?.kind === 'tuple' && typeContext)
+            {
+                // a literal `5` in a `[string, number]` slot must hold a double
+                const declared = semanticType.elements[index]?.type;
+                const lowered = declared ? lowerSemanticType(declared, typeContext) : undefined;
+                if (lowered?.kind === 'native')
+                    tupleElement = coerceNumeric(tupleElement, lowered.native, context) ?? tupleElement;
+            }
+            // `["z", 4]` without a tuple annotation: a `number` member of the union means numeric values are doubles
+            if (mixedElements && semanticType?.kind === 'typeRef' && semanticType.typeArgs?.[0]?.kind === 'union'
+                && semanticType.typeArgs[0].members.some(member => member.kind === 'primitive' && member.name === 'number'))
+                tupleElement = coerceNumeric(tupleElement, f64Type, context) ?? tupleElement;
+            const item = mixedElements ? toSlot(context, tupleElement) ?? tupleElement : coerceElement(context, itemResult.output, loweredElementType);
             const itemPointer = context.nextSSA();
             context.currentBlock!.instructions.push({
                 kind: 'gep',

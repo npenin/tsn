@@ -59,7 +59,8 @@ export function undefinedFor(type: LLVMIRType): LLVMIRValue
 {
     return type.kind === 'double' || type.kind === 'float' ? { kind: 'const-float', value: NaN, type }
         : type.kind === 'ptr' || type.kind === 'cstring' ? { kind: 'const-null', type }
-            : { kind: 'const-int', value: -1, type };
+            // a missing boolean is falsy (-1 would read as true)
+            : { kind: 'const-int', value: type.kind === 'i1' ? 0 : -1, type };
 }
 
 /** pads `args` with `undefined` up to the number of parameters */

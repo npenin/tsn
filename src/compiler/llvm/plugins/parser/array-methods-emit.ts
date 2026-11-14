@@ -8,11 +8,11 @@ import { coerceNumeric } from '../../numeric-coerce.js';
 import { emitTruthiness } from '../../truthiness.js';
 import { getSemanticType, lowerSemanticType } from '../type-inference/inferred-type.js';
 import { callClosure } from '../statements/closure.js';
-import { convertResult } from '../erasure.js';
+import { convertResult, undefinedFor } from '../erasure.js';
 import { arrayElementType, castArrayValue, emitArrayFieldPointer, emitArrayPush, emitArrayValues } from './array-emit.js';
 
 /** callback based `Array` methods: compiled to an inline loop calling the closure for each element */
-export const arrayCallbackMethods = new Set(['forEach', 'map', 'filter', 'some', 'every', 'findIndex', 'reduce']);
+export const arrayCallbackMethods = new Set(['forEach', 'map', 'filter', 'some', 'every', 'findIndex', 'find', 'reduce', 'sort']);
 
 const bytePointer: LLVMIRType = { kind: 'ptr', to: { kind: 'i8' } };
 
@@ -61,15 +61,18 @@ export function emitArrayMethod(
     const ssa = (type: LLVMIRType): { name: string; value: LLVMIRValue } => { const name = context.nextSSA(); return { name, value: { kind: 'ssa', name, type } }; };
     const label = (name: string): string => context.nextLabel(name);
 
+    if (methodName === 'sort')
+        return emitSort(context, array, closure, elementType, callbackReturn, callbackParameters as { name: string; type: LLVMIRType }[], expression);
+
     // result holders
     const resultType: LLVMIRType = methodName === 'reduce' ? callbackReturn
         : methodName === 'some' || methodName === 'every' ? i1Type
-            : methodName === 'findIndex' ? f64Type : i32Type;
+            : methodName === 'findIndex' ? f64Type : methodName === 'find' ? elementType : i32Type;
     let accumulator: LLVMIRValue | undefined;   // pointer to the slot holding the running result
     let output: LLVMIRValue | undefined;        // `map` / `filter`: the new array
     if (methodName === 'map' || methodName === 'filter')
         output = emitArrayValues(context, [], methodName === 'map' ? callbackReturn : elementType);
-    if (methodName === 'reduce' || methodName === 'some' || methodName === 'every' || methodName === 'findIndex')
+    if (methodName === 'reduce' || methodName === 'some' || methodName === 'every' || methodName === 'findIndex' || methodName === 'find')
     {
         const slot = ssa({ kind: 'ptr', to: resultType });
         instructions().push({ kind: 'alloca', result: slot.name, type: resultType });
@@ -77,6 +80,7 @@ export function emitArrayMethod(
             ? (coerceNumeric(initial!, resultType, context) ?? initial!)
             : methodName === 'some' ? { kind: 'const-bool', value: false, type: i1Type }
                 : methodName === 'every' ? { kind: 'const-bool', value: true, type: i1Type }
+                    : methodName === 'find' ? undefinedFor(elementType)
                     : { kind: 'const-float', value: -1, type: f64Type };
         instructions().push({ kind: 'store', value: start, ptr: slot.value });
         accumulator = slot.value;
@@ -130,6 +134,7 @@ export function emitArrayMethod(
         case 'some':
         case 'every':
         case 'findIndex':
+        case 'find':
         {
             const truthy = returned ? emitTruthiness(returned, context) : undefined;
             if (!truthy)
@@ -144,6 +149,8 @@ export function emitArrayMethod(
                 instructions().push({ kind: 'store', value: { kind: 'const-bool', value: true, type: i1Type }, ptr: accumulator! });
             else if (methodName === 'every')
                 instructions().push({ kind: 'store', value: { kind: 'const-bool', value: false, type: i1Type }, ptr: accumulator! });
+            else if (methodName === 'find')
+                instructions().push({ kind: 'store', value: element.value, ptr: accumulator! });
             else
                 instructions().push({ kind: 'store', value: indexAsNumber, ptr: accumulator! });
             // some / every / findIndex leave the loop; filter goes on
@@ -238,4 +245,59 @@ export function emitArraySlice(
     instructions().push({ kind: 'binop', op: 'add', result: next.name, type: i32Type, left: index.value, right: { kind: 'const-int', value: 1, type: i32Type } });
     instructions().push({ kind: 'store', value: next.value, ptr: indexSlot.value }, { kind: 'br', label: condLabel }, { kind: 'label', text: endLabel });
     return context.pass(result);
+}
+
+/** `array.sort(compare)`: in place insertion sort (stable); `compare(a, b) > 0` moves `a` after `b`. Returns the array. */
+function emitSort(
+    context: LLVMCodeGenContext,
+    array: LLVMIRValue,
+    closure: LLVMIRValue,
+    elementType: LLVMIRType,
+    compareReturn: LLVMIRType,
+    compareParameters: { name: string; type: LLVMIRType }[],
+    expression: Located,
+): CompilerResult
+{
+    const instructions = () => context.currentBlock!.instructions;
+    const ssa = (type: LLVMIRType): { name: string; value: LLVMIRValue } => { const name = context.nextSSA(); return { name, value: { kind: 'ssa', name, type } }; };
+    const label = (name: string): string => context.nextLabel(name);
+    const int = (value: number): LLVMIRValue => ({ kind: 'const-int', value, type: i32Type });
+    const load = (type: LLVMIRType, ptr: LLVMIRValue): LLVMIRValue => { const r = ssa(type); instructions().push({ kind: 'load', result: r.name, type, ptr }); return r.value; };
+    const binop = (op: 'add' | 'sub', left: LLVMIRValue, right: LLVMIRValue): LLVMIRValue => { const r = ssa(i32Type); instructions().push({ kind: 'binop', op, result: r.name, type: i32Type, left, right }); return r.value; };
+    const slot = (type: LLVMIRType, initial: LLVMIRValue): LLVMIRValue => { const r = ssa({ kind: 'ptr', to: type }); instructions().push({ kind: 'alloca', result: r.name, type }, { kind: 'store', value: initial, ptr: r.value }); return r.value; };
+    const icmp = (cond: 'slt' | 'sge', left: LLVMIRValue, right: LLVMIRValue): LLVMIRValue => { const r = ssa(i1Type); instructions().push({ kind: 'icmp', result: r.name, type: i32Type, cond, left, right }); return r.value; };
+    const at = (data: LLVMIRValue, index: LLVMIRValue): LLVMIRValue => { const r = ssa({ kind: 'ptr', to: elementType }); instructions().push({ kind: 'gep', result: r.name, type: elementType, ptr: data, indices: [index] }); return r.value; };
+
+    const length = load(i32Type, emitArrayFieldPointer(context, array, 1, i32Type));
+    const data = castArrayValue(context, load(bytePointer, emitArrayFieldPointer(context, array, 0, bytePointer)), { kind: 'ptr', to: elementType });
+    const iSlot = slot(i32Type, int(1));
+    const jSlot = slot(i32Type, int(0));
+    const keySlot = slot(elementType, undefinedFor(elementType));
+
+    const outerCond = label('sort_outer'), outerBody = label('sort_body'), innerCond = label('sort_inner'), innerCmp = label('sort_cmp'),
+        innerShift = label('sort_shift'), innerDone = label('sort_place'), end = label('sort_end');
+    instructions().push({ kind: 'br', label: outerCond }, { kind: 'label', text: outerCond });
+    const i = load(i32Type, iSlot);
+    instructions().push({ kind: 'condbr', condition: icmp('slt', i, length), thenLabel: outerBody, elseLabel: end }, { kind: 'label', text: outerBody });
+    instructions().push({ kind: 'store', value: load(elementType, at(data, i)), ptr: keySlot });
+    instructions().push({ kind: 'store', value: binop('sub', i, int(1)), ptr: jSlot }, { kind: 'br', label: innerCond }, { kind: 'label', text: innerCond });
+    const j = load(i32Type, jSlot);
+    instructions().push({ kind: 'condbr', condition: icmp('sge', j, int(0)), thenLabel: innerCmp, elseLabel: innerDone }, { kind: 'label', text: innerCmp });
+    const current = load(elementType, at(data, j));
+    const key = load(elementType, keySlot);
+    const result = callClosure(context, closure, compareReturn, compareParameters, [current, key]);
+    if (!result)
+        return context.reportRecoverableError('The comparator of Array.sort must return a number', expression.loc);
+    const asNumber = coerceNumeric(result, f64Type, context) ?? result;
+    const greater = ssa(i1Type);
+    instructions().push({ kind: 'fcmp', result: greater.name, type: f64Type, cond: 'ogt', left: asNumber, right: { kind: 'const-float', value: 0, type: f64Type } });
+    instructions().push({ kind: 'condbr', condition: greater.value, thenLabel: innerShift, elseLabel: innerDone }, { kind: 'label', text: innerShift });
+    const jShift = load(i32Type, jSlot);
+    instructions().push({ kind: 'store', value: load(elementType, at(data, jShift)), ptr: at(data, binop('add', jShift, int(1))) });
+    instructions().push({ kind: 'store', value: binop('sub', jShift, int(1)), ptr: jSlot }, { kind: 'br', label: innerCond }, { kind: 'label', text: innerDone });
+    const jFinal = load(i32Type, jSlot);
+    instructions().push({ kind: 'store', value: load(elementType, keySlot), ptr: at(data, binop('add', jFinal, int(1))) });
+    const iNext = binop('add', load(i32Type, iSlot), int(1));
+    instructions().push({ kind: 'store', value: iNext, ptr: iSlot }, { kind: 'br', label: outerCond }, { kind: 'label', text: end });
+    return context.pass(array);
 }

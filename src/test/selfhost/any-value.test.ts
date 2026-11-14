@@ -76,4 +76,23 @@ export function main(): i32
 `);
         assert.strictEqual(out.trim(), 'text\nnumber\nother');
     });
+
+    it('toString on an unknown value and on a plain object', () =>
+    {
+        const out = runProgram(`
+import { puts } from 'std:libc';
+function name(x: unknown): string { return x.toString(); }
+export function main(): i32
+{
+    puts(name("s"));
+    puts(name(42));
+    puts(name(true));
+    const o = { k: 1 };
+    const d = o.toString();
+    puts(d);
+    return 0 as i32;
+}
+`);
+        assert.strictEqual(out.trim(), 's\n42\ntrue\n[object Object]');
+    });
 });

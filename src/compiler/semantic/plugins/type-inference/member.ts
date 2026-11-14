@@ -405,6 +405,9 @@ export class TypeInferenceMemberExpressionWalkerPlugin
 
         if (result)
             return result;
+        // every object has the members of `Object.prototype`
+        if (member === 'toString' && sourceType.kind === 'object')
+            return { kind: 'function', parameters: [], returnType: { kind: 'primitive', name: 'string' } } as Type<any>;
         context.reportRecoverableError(`could not determine type of ${String(member)} on ${sourceType.kind}`, loc);
 
         return unknownType;

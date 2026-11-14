@@ -1,5 +1,7 @@
 import type { CompilerResult, ILLVMEmitPlugin, LLVMEmitPlugin } from '../../emit-plugin.js';
-import { boxingEnabled, isValuePointer } from '../value-emit.js';
+import { ConstantExpression } from '../../../../parser/expressions/constant-expression.js';
+import { emitECMAScriptStringLiteral } from './string-emit.js';
+import { boxingEnabled, callValueFunction, isValuePointer } from '../value-emit.js';
 import { coerceNumeric } from '../../numeric-coerce.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 
@@ -226,6 +228,14 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
 
         const plainClass = sourceValue && !staticClassName ? plainClassOf(context, expression.source) : undefined;
         const plainMember = plainClass?.instanceType.kind === 'object' ? plainClass.instanceType.properties.get(methodName) : undefined;
+        // `x.toString()` on a value nothing declares `toString` for: an `any` box asks its tag, a plain object is `[object Object]`
+        if (sourceValue && expression.source && !staticClassName && methodName === 'toString' && !expression.arguments?.length && !plainMember)
+        {
+            if (boxingEnabled(context) && isValuePointer(sourceValue.type))
+                return context.pass(callValueFunction(context, 'toString', [sourceValue], { kind: 'ptr', to: { kind: 'struct', name: 'class.ECMAScriptString', fields: new Map() } }));
+            if (sourceValue.type.kind === 'ptr' && sourceValue.type.to.kind === 'struct' && sourceValue.type.to.name === 'class.JSObject')
+                return context.pass(emitECMAScriptStringLiteral(new ConstantExpression('[object Object]'), context));
+        }
         // `object.f(x)` where `f` is a function-valued property of a plain object (literal / interface)
         if (sourceValue && !staticClassName && !plainClass && !classOf(context, expression.source)
             && sourceValue.type.kind === 'ptr' && sourceValue.type.to.kind === 'struct' && sourceValue.type.to.name === 'class.JSObject')
@@ -237,6 +247,7 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         }
         if (plainClass && sourceValue && plainMember?.type.kind === 'function')
             return this.emitPlainMethodCall(expression, methodName, plainMember.type, sourceValue, context, walker);
+
 
         // `import { f as g }`: the symbol keeps its exported name
         let emittedMethodName = expression.source ? methodName : context.resolveName(methodName);

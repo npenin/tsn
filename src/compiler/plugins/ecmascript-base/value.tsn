@@ -5,6 +5,7 @@
 
 import { Uint8Array } from './uint8array.js';
 import { ECMAScriptString } from './string.js';
+import { NumberRuntime } from './number-string.js';
 
 // Runtime behind `any` / `unknown`: a boxed, tagged value. The null pointer is `undefined` (and `null`).
 //
@@ -93,6 +94,23 @@ export class Value
         if (tag === 3)
             return (value.ref as ECMAScriptString).length > 0;
         return true;
+    }
+
+    /** `String(x)` / `x.toString()` of a boxed value */
+    static toString(value: Value): string
+    {
+        const tag = Value.tagOf(value);
+        if (tag === 1)
+            return value.num !== 0 ? "true" : "false";
+        if (tag === 2)
+            return NumberRuntime.toString(value.num);
+        if (tag === 3)
+            return value.ref as string;
+        if (tag === 5)
+            return "function";
+        if (tag === 4)
+            return "[object Object]";
+        return "undefined";
     }
 
     static typeOf(value: Value): string

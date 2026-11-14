@@ -478,3 +478,15 @@ Add failing probe in `src/test/selfhost/`, fix compiler, keep 249 tests green, r
   that struct in (`import-declaration-emit.ts`, `%class.JSObject` for `process`); host-shim detection is one helper (`isHostShim`).
   Not done: global `process` without import (needs an auto-import when the identifier is used), `process.cwd/env/platform`, `process.stdout.write`.
   NEXT: rung 9: auto-import for the `process` global, then probe `pipeline/context.ts`, `plugin-registry.ts`, `parser/parser.ts` again.
+- 2026-11-14 global `process` DONE (381 tests): a program that mentions `process` without declaring it gets `import { process } from
+  'node:process'` prepended in the resolveImport phase (`resolve-import/global-imports.ts`, table `hostGlobals`; add `Buffer`, ... there).
+  Inference fixes: a ternary branch without a type is a located diagnostic (was a TypeError in `resolveGeneric`); `unknown`/`any`
+  absorb in generic binding (`x === "a"` with `x: unknown` infers now).
+  PROBES NOW: `context.ts`, `parser.ts`, `plugin-registry.ts` all reach EMIT of `resolve-import/global-imports.ts` (compiler source
+  compiling itself) and stop at `Operands of '===' have incompatible types (opaque vs ptr)`: `unknown` lowers to `opaque`.
+  Census: ~1500 uses of `unknown` / `any` in 99 of 367 source files. THE next wall is wall (d): a runtime representation for
+  `any` / `unknown`. Decision needed (see below) before more probing; every probe hits it.
+  Options: (1) tagged `Value` box `{tag, slot}` at every `any` boundary + tagged JSObject slots (full dynamic semantics: typeof, ===,
+  toString, `o.x` on unknown); (2) box only at `any` boundaries, keep JSObject slots untagged (cheaper, `o.x` on unknown gives a
+  Value only when the static type of the slot is known - wrong for truly dynamic data); (3) restrict the dialect: rewrite compiler
+  sources to avoid `unknown` (1500 edits, rejected so far).

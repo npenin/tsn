@@ -14,7 +14,6 @@ import type { LLVMCodeGenContext } from '../codeGenContext.js';
 type FuncDef = Omit<LLVMIRFunction, 'kind' | 'blocks'> & { isGlobal?: boolean };
 
 export const StandardLibraries = {
-    'node:path': {},
     'fs': {},
     'node:url': {
         fileURLToPath: { returnType: { kind: 'cstring' }, parameters: [{ name: 'url', type: { kind: 'cstring' } }], name: 'fileURLToPath' },

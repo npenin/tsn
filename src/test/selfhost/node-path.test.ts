@@ -1,0 +1,28 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert';
+import { runProgram } from './run-program.js';
+
+describe('node:path shim', () =>
+{
+    it('named imports', () =>
+    {
+        const out = runProgram(`
+import { puts } from 'std:libc';
+import { join, dirname, basename, extname, normalize, resolve, relative, isAbsolute } from 'node:path';
+export function main(): i32
+{
+    puts(join("a", "b", "../c.txt"));
+    puts(dirname("/x/y/z.ts"));
+    puts(basename("/x/y/z.ts"));
+    puts(basename("/x/y/z.ts", ".ts"));
+    puts(extname("/x/y/z.ts"));
+    puts(normalize("./a//b/./c/.."));
+    puts(resolve("/a/b", "../c"));
+    puts(relative("/a/b/c", "/a/d"));
+    if (isAbsolute("/q") && !isAbsolute("q")) puts("abs");
+    return 0 as i32;
+}
+`);
+        assert.strictEqual(out.trim(), 'a/c.txt\n/x/y\nz.ts\nz\n.ts\na/b\n/a/c\n../../d\nabs');
+    });
+});

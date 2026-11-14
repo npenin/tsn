@@ -5,8 +5,9 @@ import type { ExpressionLite } from '../../../../parser/expressions/expression.j
 import { ParameterExpression } from '../../../../parser/expressions/parameter-expression.js';
 import { callClosure, closurePointer, closureStruct } from '../statements/closure.js';
 import { ensureFunctionDeclared } from '../statements/vtable.js';
-import { classOf, readProperty, asPointer, callPointer, jsObjectPointer, lookupMethod, plainClassOf } from '../statements/plain-class.js';
-import { padArguments, concreteForSlot, convertArgument, convertResult, isSlotType } from '../erasure.js';
+import { ensureJSObjectRuntime, classOf, readProperty, asPointer, callPointer, jsObjectPointer, lookupMethod, plainClassOf } from '../statements/plain-class.js';
+import { padArguments, concreteForSlot, convertArgument, convertResult, isSlotType, undefinedFor } from '../erasure.js';
+import { emitTruthiness } from '../../truthiness.js';
 import { emitVirtualCall, semanticClass } from '../statements/vtable.js';
 import { definingRegisteredClass, lookupRegisteredClass } from '../../../semantic/plugins/type-inference/_inheritance.js';
 import { CallExpression } from '../../../../parser/expressions/call-expression.js';
@@ -58,8 +59,105 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         return 'type' in expression && expression.type === 'call';
     }
 
+    /** `Object.keys/values/entries(o)`: the arrays are built by the `ObjectRuntime` runtime from the property table */
+    private emitObjectEnumeration(expression: Located & (CallExpression<any, any>), methodName: string, context: LLVMCodeGenContext, walker: ILLVMEmitPlugin): CompilerResult
+    {
+        ensureJSObjectRuntime(context);
+        const name = `ObjectRuntime.${methodName}`;
+        const runtime = ensureFunctionDeclared(context, name);
+        if (!runtime)
+            return context.reportRecoverableError(`${name} is not available`, expression.loc);
+        const emitted = walker.emit(expression.arguments[0] as ASTNode as LocatedASTNode, context, walker);
+        if (!emitted.success || !isValue(emitted.output))
+            return emitted.success ? context.reportRecoverableError(`Object.${methodName} argument did not produce a value`, expression.loc) : emitted;
+        const result = context.nextSSA();
+        context.currentBlock!.instructions.push({
+            kind: 'call', result,
+            func: { kind: 'var', name, type: { kind: 'function', returnType: runtime.returnType, parameters: runtime.parameters } },
+            args: [asPointer(context, emitted.output, runtime.parameters[0]!.type)],
+            type: runtime.returnType,
+        });
+        return context.pass({ kind: 'ssa', name: result, type: runtime.returnType });
+    }
+
+    /** `Object.assign(target, ...sources)`: `JSObject.assign(target, source)` for each source; the value is `target` */
+    private emitObjectAssign(expression: Located & (CallExpression<any, any>), context: LLVMCodeGenContext, walker: ILLVMEmitPlugin): CompilerResult
+    {
+        ensureJSObjectRuntime(context);
+        const assign = ensureFunctionDeclared(context, 'JSObject.assign');
+        if (!assign)
+            return context.reportRecoverableError('JSObject.assign is not available', expression.loc);
+        const values: LLVMIRValue[] = [];
+        for (const argument of expression.arguments)
+        {
+            const emitted = walker.emit(argument as ASTNode as LocatedASTNode, context, walker);
+            if (!emitted.success || !isValue(emitted.output))
+                return emitted.success ? context.reportRecoverableError('Object.assign argument did not produce a value', expression.loc) : emitted;
+            values.push(emitted.output);
+        }
+        const targetType = assign.parameters[0]!.type;
+        const target = values[0]!;
+        for (const source of values.slice(1))
+            context.currentBlock!.instructions.push({
+                kind: 'call',
+                func: { kind: 'var', name: 'JSObject.assign', type: { kind: 'function', returnType: assign.returnType, parameters: assign.parameters } },
+                args: [asPointer(context, target, targetType), asPointer(context, source, assign.parameters[1]!.type)],
+                type: assign.returnType,
+            });
+        return context.pass(target);
+    }
+
+    /** `a?.m(args)`: the call runs only when `a` is present, else the result is `undefined` */
+    private emitOptionalCall(expression: Located & (CallExpression<any, any>), context: LLVMCodeGenContext, walker: ILLVMEmitPlugin): CompilerResult
+    {
+        const sourceResult = walker.emit(expression.source as ASTNode as LocatedASTNode, context, walker);
+        if (!sourceResult?.success || !sourceResult.output || !isValue(sourceResult.output))
+            return sourceResult ?? context.reportRecoverableError('Failed to emit source expression');
+        const source = sourceResult.output;
+        const resultType = (context.getType(expression) ?? i32Type) as LLVMIRType;
+        const instructions = () => context.currentBlock!.instructions;
+        const present = source.type.kind === 'ptr' ? emitTruthiness(source, context) : undefined;
+        const bodyLabel = context.nextLabel('optcall_body'), endLabel = context.nextLabel('optcall_end');
+        const hasValue = resultType.kind !== 'void';
+        let slotValue: LLVMIRValue | undefined;
+        if (hasValue)
+        {
+            const slot = context.nextSSA();
+            instructions().push({ kind: 'alloca', result: slot, type: resultType });
+            slotValue = { kind: 'ssa', name: slot, type: { kind: 'ptr', to: resultType } };
+            instructions().push({ kind: 'store', value: undefinedFor(resultType), ptr: slotValue });
+        }
+        if (present)
+            instructions().push({ kind: 'condbr', condition: present, thenLabel: bodyLabel, elseLabel: endLabel }, { kind: 'label', text: bodyLabel });
+        context.precomputed.set(expression.source as object, source);
+        expression.optional = false;
+        let result: CompilerResult;
+        try
+        {
+            result = this.emit(expression, context, walker);
+        }
+        finally
+        {
+            expression.optional = true;
+            context.precomputed.delete(expression.source as object);
+        }
+        if (!result.success)
+            return result;
+        if (hasValue && result.output && isValue(result.output))
+            instructions().push({ kind: 'store', value: coerceNumeric(result.output, resultType, context) ?? result.output, ptr: slotValue! });
+        if (present)
+            instructions().push({ kind: 'br', label: endLabel }, { kind: 'label', text: endLabel });
+        if (!hasValue)
+            return result;
+        const loaded = context.nextSSA();
+        instructions().push({ kind: 'load', result: loaded, type: resultType, ptr: slotValue! });
+        return context.pass({ kind: 'ssa', name: loaded, type: resultType });
+    }
+
     emit(expression: Located & (CallExpression<any, any>), context: LLVMCodeGenContext, walker: ILLVMEmitPlugin): CompilerResult
     {
+        if (expression.optional && expression.source)
+            return this.emitOptionalCall(expression, context, walker);
         const typeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext | undefined;
         const sourceName = expression.source && 'name' in expression.source
             && typeof expression.source.name === 'string'
@@ -86,6 +184,12 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         if (superTarget && (expression.source as { name?: unknown } | undefined)?.name === 'super')
             return this.emitSuperMethodCall(expression, methodName, superTarget, context, walker);
 
+        if (sourceName === 'Object' && methodName === 'assign' && expression.arguments.length >= 1)
+            return this.emitObjectAssign(expression, context, walker);
+
+        if (sourceName === 'Object' && (methodName === 'keys' || methodName === 'values' || methodName === 'entries') && expression.arguments.length === 1)
+            return this.emitObjectEnumeration(expression, methodName, context, walker);
+
         let sourceValue: LLVMIRValue | undefined;
         const staticClassName = sourceSemanticType?.kind === 'class'
             && (sourceName === sourceSemanticType.name
@@ -111,8 +215,9 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
 
         if (!expression.source)
         {
-            const closureVariable = context.lookupVariable(methodName) as ({ isGlobal?: boolean; ssa?: string; type: { kind: string; native?: LLVMIRType } } | undefined);
-            const isClosure = closureVariable?.type.kind === 'native' && closureVariable.type.native?.kind === 'ptr'
+            const closureVariable = context.lookupVariable(methodName) as ({ isGlobal?: boolean; isExternal?: boolean; ssa?: string; type: { kind: string; native?: LLVMIRType } } | undefined);
+            // an imported function is a direct call of its symbol, not a closure value
+            const isClosure = !closureVariable?.isExternal && closureVariable?.type.kind === 'native' && closureVariable.type.native?.kind === 'ptr'
                 && closureVariable.type.native.to.kind === 'struct' && closureVariable.type.native.to.name === closureStruct.name;
             if (isClosure)
                 return this.emitClosureCall(expression, methodName, context, walker);
@@ -179,7 +284,9 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             }
         }
 
-        const methodFunction = context.module.functions.find(func => func.name === emittedMethodName);
+        // string methods are typed with `number` parameters but implemented with `u32`: use the compiled signature
+        const methodFunction = context.module.functions.find(func => func.name === emittedMethodName)
+            ?? (emittedMethodName.startsWith('ECMAScriptString.') ? ensureFunctionDeclared(context, emittedMethodName) : undefined);
         let inferredFuncType = context.getType(expression.method);
         // function values lower to closures; a call by name of a known function still needs its plain signature
         if ((!inferredFuncType || inferredFuncType.kind === 'ptr' && inferredFuncType.to.kind === 'struct' && inferredFuncType.to.name === closureStruct.name) && typeContext)
@@ -310,7 +417,10 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         }
 
         const firstExplicitParameter = methodHasReceiver ? 1 : 0;
-        const semanticMethodType = typeContext ? getSemanticType(typeContext, expression.method) : undefined;
+        let semanticMethodType = typeContext ? getSemanticType(typeContext, expression.method) : undefined;
+        // an imported function: its declared signature (rest parameters)
+        if (semanticMethodType?.kind !== 'function' && typeContext && !expression.source)
+            semanticMethodType = getActiveSemanticVariableType(typeContext, methodName) ?? semanticMethodType;
         const callableSemanticType = semanticMethodType?.kind === 'function'
             ? semanticMethodType
             : staticClassName && sourceSemanticType?.kind === 'class'
@@ -565,12 +675,20 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             return closure.success ? context.reportRecoverableError(`Cannot read function value '${name}'`, expression.loc) : closure;
 
         const args: LLVMIRValue[] = [];
+        // `...rest` parameter: the trailing arguments are collected into one array
+        const restIndex = calleeSemantic.parameters.findIndex(parameter => parameter.rest);
+        const restValues: LLVMIRValue[] = [];
         for (let i = 0; i < expression.arguments.length; i++)
         {
             const argument = expression.arguments[i] as ASTNode as LocatedASTNode;
             const emitted = walker.emit(argument, context, walker);
             if (!emitted?.success || !emitted.output || !isValue(emitted.output))
                 return emitted ?? context.reportRecoverableError(`Failed to emit argument ${i}`, expression.loc);
+            if (restIndex >= 0 && i >= restIndex)
+            {
+                restValues.push(emitted.output);
+                continue;
+            }
             const parameterType = parameters[i]?.type;
             if (!parameterType)
                 return context.reportRecoverableError(`Too many arguments for function value '${name}'`, expression.loc);
@@ -580,6 +698,13 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             else if (value.type.kind !== parameterType.kind)
                 value = this.coerceIntegerArgument(value, parameterType, context) ?? value;
             args.push(value);
+        }
+        if (restIndex >= 0)
+        {
+            const restType = calleeSemantic.parameters[restIndex]!.type;
+            const elementSemantic = restType.kind === 'typeRef' ? restType.typeArgs?.[0] : undefined;
+            const loweredElement = elementSemantic ? lowerSemanticType(elementSemantic, typeContext) : undefined;
+            args.push(emitArrayValues(context, restValues, loweredElement?.kind === 'native' ? loweredElement.native : restValues[0]?.type));
         }
         const result = callClosure(context, closure.output, returnType, parameters as { name: string; type: LLVMIRType }[], padArguments(args, parameters as { type: LLVMIRType }[]));
         if (!result)
@@ -638,7 +763,12 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         const constructorName = `${baseName}.constructor`;
         const constructor = ensureFunctionDeclared(context, constructorName);
         if (!constructor)
+        {
+            // an abstract / field-only base (`abstract class Expression { loc?: ... }`) has no code to run
+            if (lookupRegisteredClass(baseName))
+                return context.pass({ kind: 'const-int', value: 0, type: i32Type });
             return context.reportRecoverableError(`Base class '${baseName}' has no constructor to call`, expression.loc);
+        }
 
         const args: LLVMIRValue[] = [this.upcastPointer(thisResult.output, constructor.parameters[0]!.type, context)];
         for (let i = 0; i < expression.arguments.length; i++)

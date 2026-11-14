@@ -44,6 +44,9 @@ function canConvertToLLVM(type: Type<LLVMIRType>, seen = new Set<object>()): boo
         case 'enum':
         case 'predicate':
             return true;
+        // `string[]` (rest parameters, results): an array class instance
+        case 'typeRef':
+            return !!type.base && type.base.kind === 'class';
         case 'function':
             return type.parameters.every(parameter => canConvertToLLVM(parameter.type, seen))
                 && canConvertToLLVM(type.returnType, seen);
@@ -52,6 +55,9 @@ function canConvertToLLVM(type: Type<LLVMIRType>, seen = new Set<object>()): boo
             const member = nullableMember(type);
             return member !== undefined && canConvertToLLVM(member, seen);
         }
+        case 'intersection':
+            // `A & { x: T }` is one object (all objects share a representation)
+            return type.members.some(member => member.kind === 'object' || member.kind === 'class' || member.kind === 'typeRef');
         default:
             return false;
     }
@@ -98,6 +104,13 @@ export function lowerSemanticType(
     if (type.kind === 'typeParam')
         return erasedSlot;
 
+    // `A & { x: T }`: one object, represented like the object member (or the first member that is not a bare reference)
+    if (type.kind === 'intersection')
+    {
+        const representative = type.members.find(member => member.kind === 'object') ?? type.members.find(member => member.kind === 'class') ?? type.members[0];
+        return lowerSemanticType(representative, context);
+    }
+
     // `Enum.Member` used as a type: the member's value type (a string or number literal)
     if (type.kind === 'typeRef' && !type.base && type.name?.includes('.') && context)
     {
@@ -135,6 +148,10 @@ export function lowerSemanticType(
         || resolvedType.kind === 'typeRef' && !resolvedType.base && !resolvedType.modulePath && !resolvedType.typeArgs?.length && isTypeParamName(resolvedType.name))
         return erasedSlot;
 
+    // a tuple is an array of pointer-sized slots (each element converted at read / write)
+    if (resolvedType.kind === 'tuple')
+        return { kind: 'native', native: { kind: 'ptr', to: { kind: 'struct', name: 'class.Array', fields: new Map() } } };
+
     // an object type (interface, object literal, type alias of one) is a plain object: a JSObject
     if (resolvedType.kind === 'object' && !resolvedType.callSignatures?.length)
         return { kind: 'native', native: { kind: 'ptr', to: { kind: 'struct', name: 'class.JSObject', fields: new Map() } } };
@@ -154,7 +171,11 @@ export function lowerSemanticType(
     // `c ? "a" : "b"`: a union whose members all lower to the same LLVM type is that type
     if (resolvedType.kind === 'union')
     {
-        const lowered = resolvedType.members.map(member => lowerSemanticType(member, context));
+        // `'a' | 'b' | undefined`: an absent member is the null value of the others (a pointer) and does not change the representation
+        const isAbsentMember = (member: Type<LLVMIRType>): boolean =>
+            member.kind === 'primitive' && (member.name === 'undefined' || member.name === 'null' || member.name === 'void');
+        const presentMembers = resolvedType.members.filter(member => !isAbsentMember(member));
+        const lowered = (presentMembers.length ? presentMembers : resolvedType.members).map(member => lowerSemanticType(member, context));
         const first = lowered[0];
         if (first?.kind === 'native' && lowered.every(member => member?.kind === 'native'
             && JSON.stringify(member.native, (_key, value) => value instanceof Map ? [...value] : value) === JSON.stringify(first.native, (_key, value) => value instanceof Map ? [...value] : value)))
@@ -189,6 +210,12 @@ export function lowerSemanticType(
     if (resolvedType.kind === 'function')
         return { kind: 'native', native: closurePointer };
 
+    // an alias resolved to `A & { x: T }`: one object, like its object member
+    if (resolvedType.kind === 'intersection')
+    {
+        const representative = resolvedType.members.find(member => member.kind === 'object') ?? resolvedType.members.find(member => member.kind === 'class') ?? resolvedType.members[0];
+        return lowerSemanticType(representative, context);
+    }
     return { kind: 'native', native: typeToLLVM(resolvedType) };
 }
 

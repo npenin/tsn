@@ -21,7 +21,7 @@ import type { LLVMIRType } from '../../../llvm-adapter/llvm-ir-ast.js';
 import { augmentResults, extendWalker, PhaseHolder, type NoPhaseSupport, type PhaseSupport, type PipelineContext } from '../../../pipeline/index.js';
 import { SemanticContext } from '../../../shared/SemanticContext.js';
 import type { TypeInferenceContext } from '../../semantic/plugins/type-inference.js';
-import { type Operator, type Type } from '../../semantic/plugins/type-inference/_types.js';
+import { numberType, type Operator, type Type } from '../../semantic/plugins/type-inference/_types.js';
 import { NumberRuntimeMarker, numberRuntimeType } from '../../plugins/ecmascript-base/number-runtime.js';
 import { ECMAScriptString } from '../../plugins/ecmascript-base/string.js';
 import { ecmascriptStringType } from '../../plugins/ecmascript-base/string.operators.js';
@@ -109,6 +109,17 @@ export class LLVMStringUsageAnalyzer
 
         if ('statementKind' in node && node.statementKind === 'program')
         {
+            // exported functions: `string` in the signature is enough to need the string runtime
+            for (const statement of (node as Located & Program<Located & Statement>).statements)
+            {
+                const declaration = (statement.statementKind === 'export-declaration' && 'declaration' in statement ? statement.declaration : statement) as Partial<FunctionDeclaration<any>> & { type?: string };
+                if (declaration?.type !== 'function-declaration')
+                    continue;
+                const isString = (type: Type<LLVMIRType> | undefined): boolean => this.isStringInternalType(type) || type?.kind === 'class' && type.name === 'String';
+                if (isString(declaration.returnType as Type<LLVMIRType> | undefined)
+                    || declaration.parameters?.some(parameter => isString(parameter.declaredType as Type<LLVMIRType> | undefined)))
+                    this.markStringType(context.stringUsage);
+            }
             this.injectCollectionsIfNeeded(node as Located & Program<Located & Statement>, context as StringAnalysisContext);
             this.injectJSObjectIfNeeded(node as Located & Program<Located & Statement>, context as StringAnalysisContext);
             this.injectExceptionsIfNeeded(node as Located & Program<Located & Statement>, context as StringAnalysisContext);
@@ -128,6 +139,7 @@ export class LLVMStringUsageAnalyzer
             return;
 
         const used = new Set<string>();
+        let usedRegExp = false;
         const seen = new Set<object>();
         const scan = (value: unknown): void =>
         {
@@ -141,6 +153,8 @@ export class LLVMStringUsageAnalyzer
                 const name = typeof method?.name === 'string' ? method.name : typeof method?.value === 'string' ? method.value : undefined;
                 if (name === 'Map' || name === 'Set')
                     used.add(name);
+                else if (name === 'RegExp')
+                    usedRegExp = true;
             }
             for (const child of Array.isArray(value) ? value : Object.values(value))
                 scan(child);
@@ -148,6 +162,24 @@ export class LLVMStringUsageAnalyzer
         for (const statement of node.statements)
             if ((statement as { statementKind?: string }).statementKind !== 'import-declaration')
                 scan(statement);
+            else if (!currentModulePath?.startsWith(fileURLToPath(import.meta.resolve('../../../../src/compiler/plugins/ecmascript-base/')))
+                && /^\.{1,2}\//.test(String((statement as Located & ImportDeclaration).from)))
+            {
+                // another module may hand us Maps / Sets (fields of its classes): their runtime must be known here
+                used.add('Map');
+                used.add('Set');
+            }
+        if (usedRegExp && currentModulePath !== fileURLToPath(import.meta.resolve('../../../../src/compiler/plugins/ecmascript-base/regexp.tsn')))
+        {
+            const regexpPath = import.meta.resolve('../../../../src/compiler/plugins/ecmascript-base/regexp.tsn');
+            context.stringUsage.usesStringType = true;
+            if (!node.statements.some(st => st.statementKind === 'import-declaration' && (st as Located & ImportDeclaration).from === regexpPath))
+                node.statements.unshift({
+                    statementKind: 'import-declaration',
+                    from: regexpPath,
+                    imports: [{ alias: '#RegExp', name: 'RegExp' }],
+                } as Located & ImportDeclaration);
+        }
         if (!used.size)
             return;
 
@@ -191,7 +223,7 @@ export class LLVMStringUsageAnalyzer
             {
                 const method = candidate.callExpression?.method;
                 const name = typeof method?.name === 'string' ? method.name : typeof method?.value === 'string' ? method.value : undefined;
-                if (name !== 'Map' && name !== 'Set' && name !== 'Uint8Array' && name !== 'ECMAScriptString')
+                if (name !== 'Map' && name !== 'Set' && name !== 'Uint8Array' && name !== 'ECMAScriptString' && name !== 'RegExp')
                     needed = true;
             }
             for (const child of Array.isArray(value) ? value : Object.values(value))
@@ -576,6 +608,30 @@ class StringUsageExpressionWalkerPlugin<TType>
                 case ExpressionType.CallExpression:
                     {
                         let callExpr = expression as Located & CallExpression<any, any>;
+                        // JS globals typed natively in inferType (`String.fromCharCode`, `parseInt`): box them to `NumberRuntime` here
+                        {
+                            const src = callExpr.source as { type?: string; name?: unknown } | undefined;
+                            const meth = callExpr.method as { type?: string; name?: unknown; value?: unknown };
+                            const isFromCharCode = src?.type === ExpressionType.ParameterExpression && src.name === 'String'
+                                && meth.type === ExpressionType.ConstantExpression && (meth.value === 'fromCharCode' || meth.value === 'fromCodePoint');
+                            const isParseInt = !src && meth.type === ExpressionType.ParameterExpression && meth.name === 'parseInt';
+                            if (isFromCharCode || isParseInt)
+                            {
+                                const inferred = context.executedPhases.inferType as TypeInferenceContext<LLVMIRType>;
+                                context.stringUsage.usesNumberRuntime = true;
+                                composer.markStringType(context.stringUsage);
+                                const runtime = { type: ExpressionType.ParameterExpression, name: '#NumberRuntime', loc: callExpr.loc } as unknown as ParameterExpression<any> & Located;
+                                inferred.setType(runtime, numberRuntimeType);
+                                callExpr.source = runtime as any;
+                                callExpr.method = Object.assign(new ConstantExpression(isParseInt ? 'parseInt' : 'fromCharCode'), { loc: callExpr.loc }) as any;
+                                if (isParseInt && callExpr.arguments.length === 1)
+                                {
+                                    const radix = Object.assign(new ConstantExpression(10), { loc: callExpr.loc });
+                                    inferred.setType(radix as any, numberType as any);
+                                    (callExpr.arguments as unknown[]).push(radix);
+                                }
+                            }
+                        }
                         if (callExpr.source)
                         {
                             const newSource = composer.walk(callExpr.source as ExpressionLite as Located & ExpressionLite, context, composer);
@@ -644,7 +700,7 @@ class StringUsageExpressionWalkerPlugin<TType>
                     {
                         const binaryExpr = expression as Located & BinaryExpression<Located & ExpressionLite> & { overloads?: Operator<any, ExpressionLite>[] };
                         augmentResults(context, composer.walk(binaryExpr.left, context, composer));
-                        if (binaryExpr.overloads?.every(op => op.type === 'infix' && !op.commutative && op.parameters[1]?.parsingMode !== 'type'))
+                        if (binaryExpr.overloads?.some(op => op.type === 'infix' && op.parameters[1]?.parsingMode !== 'type'))
                             augmentResults(context, composer.walk(binaryExpr.right, context, composer));
                         break;
                     }

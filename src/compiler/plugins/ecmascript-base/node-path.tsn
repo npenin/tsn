@@ -1,0 +1,152 @@
+// `node:path` (posix) written in the language itself; `node:path` imports resolve to this file.
+
+export const sep: string = "/";
+
+/** index of the last `ch` in `s`, or -1 (a forward scan: the runtime `lastIndexOf` is not reliable yet) */
+function lastIndex(s: string, ch: string): number
+{
+    let found = -1;
+    for (let i = 0; i < s.length; i++)
+    {
+        if (s[i] === ch)
+            found = i;
+    }
+    return found;
+}
+
+export function isAbsolute(p: string): boolean
+{
+    return p.length > 0 && p[0] === "/";
+}
+
+/** collapses `.`, `..` and repeated separators; keeps a leading `/` */
+export function normalize(p: string): string
+{
+    if (p.length === 0)
+        return ".";
+    const absolute = p[0] === "/";
+    const trailing = p[p.length - 1] === "/";
+    const out: string[] = [];
+    const parts = p.split("/");
+    for (let i = 0; i < parts.length; i++)
+    {
+        const part = parts[i];
+        if (part === "" || part === ".")
+            continue;
+        if (part === "..")
+        {
+            if (out.length > 0 && out[out.length - 1] !== "..")
+                out.pop();
+            else if (!absolute)
+                out.push("..");
+            continue;
+        }
+        out.push(part);
+    }
+    let result = out.join("/");
+    if (result.length === 0)
+        return absolute ? "/" : ".";
+    if (absolute)
+        result = "/" + result;
+    if (trailing)
+        result = result + "/";
+    return result;
+}
+
+export function join(...parts: string[]): string
+{
+    let joined = "";
+    for (let i = 0; i < parts.length; i++)
+    {
+        const part = parts[i];
+        if (part.length === 0)
+            continue;
+        joined = joined.length === 0 ? part : joined + "/" + part;
+    }
+    return normalize(joined);
+}
+
+export function dirname(p: string): string
+{
+    if (p.length === 0)
+        return ".";
+    let end = p.length;
+    while (end > 1 && p[end - 1] === "/")
+        end--;
+    const slash = lastIndex(p.slice(0, end), "/");
+    if (slash < 0)
+        return ".";
+    if (slash === 0)
+        return "/";
+    return p.slice(0, slash);
+}
+
+export function basename(p: string, ext?: string): string
+{
+    let end = p.length;
+    while (end > 1 && p[end - 1] === "/")
+        end--;
+    const trimmed = p.slice(0, end);
+    const slash = lastIndex(trimmed, "/");
+    let name = slash < 0 ? trimmed : trimmed.slice(slash + 1);
+    if (ext !== undefined && ext.length > 0 && name.length > ext.length && name.endsWith(ext))
+        name = name.slice(0, name.length - ext.length);
+    return name;
+}
+
+export function extname(p: string): string
+{
+    const name = basename(p);
+    const dot = lastIndex(name, ".");
+    if (dot <= 0)
+        return "";
+    return name.slice(dot);
+}
+
+export function resolve(...parts: string[]): string
+{
+    let resolved = "";
+    for (let i = parts.length - 1; i >= 0; i--)
+    {
+        const part = parts[i];
+        if (part.length === 0)
+            continue;
+        resolved = resolved.length === 0 ? part : part + "/" + resolved;
+        if (part[0] === "/")
+            break;
+    }
+    // no cwd at runtime: a relative result stays relative to "/"
+    if (resolved.length === 0 || resolved[0] !== "/")
+        resolved = "/" + resolved;
+    const result = normalize(resolved);
+    if (result.length > 1 && result[result.length - 1] === "/")
+        return result.slice(0, result.length - 1);
+    return result;
+}
+
+function segments(p: string): string[]
+{
+    const out: string[] = [];
+    const parts = p.split("/");
+    for (let i = 0; i < parts.length; i++)
+    {
+        if (parts[i].length > 0)
+            out.push(parts[i]);
+    }
+    return out;
+}
+
+export function relative(from: string, to: string): string
+{
+    const a = segments(resolve(from));
+    const b = segments(resolve(to));
+    let common = 0;
+    while (common < a.length && common < b.length && a[common] === b[common])
+        common++;
+    const out: string[] = [];
+    for (let i = common; i < a.length; i++)
+        out.push("..");
+    for (let i = common; i < b.length; i++)
+        out.push(b[i]);
+    return out.join("/");
+}

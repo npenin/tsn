@@ -4,6 +4,8 @@ import { LLVMEmitPlugin, type CompilerResult } from '../../emit-plugin.js';
 
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 import { isStandardLibrary } from '../stdlib-handler.js';
+import path from 'node:path';
+import { ImportResolverAnalyzer, resolveImportPath } from '../../../semantic/plugins/resolve-import/root.js';
 import type { ImportDeclaration } from '../../../plugins/statements/import-declaration.js';
 
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
@@ -22,6 +24,19 @@ export class ImportDeclarationEmitPlugin
         // {
         //     return context;
         // }
+
+        // the imported module must be fully compiled (struct layouts, symbols) before this module is emitted
+        if (!isStandardLibrary(statement.from) && context.options.compiledModules)
+        {
+            try
+            {
+                ImportResolverAnalyzer.importModule(resolveImportPath(statement.from, path.dirname(context.options.source ?? process.cwd())), context.options);
+            }
+            catch
+            {
+                // reported when the module itself is compiled
+            }
+        }
 
         for (const spec of statement.imports)
         {

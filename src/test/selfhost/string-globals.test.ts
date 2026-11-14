@@ -52,3 +52,21 @@ export function main(): i32
         assert.strictEqual(out.trim(), '42!\nab');
     });
 });
+
+describe('Number(x) / Boolean(x)', () =>
+{
+    it('converts', () =>
+    {
+        const out = runProgram(`
+import { puts } from 'std:libc';
+export function main(): i32
+{
+    const n = Number("41") + Number(1);
+    puts(String(n));
+    if (Boolean("x") && !Boolean(0)) puts("ok");
+    return 0 as i32;
+}
+`);
+        assert.strictEqual(out.trim(), '42\nok');
+    });
+});

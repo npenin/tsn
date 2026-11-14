@@ -444,3 +444,6 @@ Add failing probe in `src/test/selfhost/`, fix compiler, keep 249 tests green, r
   (identity when `x` is already a string); `String` global got a call signature and call inference reads object `callSignatures`.
   `NumberRuntime.toString` now returns `string` (was `ECMAScriptString`: `n.toString() + "!"` had no overload).
   Still missing: `Number(x)`, `Boolean(x)`. NEXT: those, then rung 8 shims (`node:path`, `node:fs`, `process`).
+- 2026-11-14 `Number(x)` / `Boolean(x)` DONE (372 tests; `selfhost/string-globals.test.ts`): `call.ts` rewrites `Boolean(x)` to `!!x`,
+  `Number(x)` is identity on numbers and `parseInt(x)` on strings (integers only, no float parse yet). `unary.ts` stores back the
+  operand node returned by inference (same bug class as `??` / `as`). NEXT: rung 8 shims (`node:path`, `node:fs`, `process`).

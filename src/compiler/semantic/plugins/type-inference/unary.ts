@@ -29,7 +29,13 @@ export class TypeInferenceUnaryExpressionWalkerPlugin
                 && expression.overloads?.length === 1
                 && context.getType(expression.operand) !== undefined;
             if (!isResolvedImplicitCast)
-                augmentResults(context, walker.inferType(expression.operand as LocatedASTNode, context, walker));
+            {
+                const operandResult = walker.inferType(expression.operand as LocatedASTNode, context, walker);
+                augmentResults(context, operandResult);
+                // the operand may have been replaced (`Boolean(x)`, `(x as T)`)
+                if (operandResult.success && operandResult.output && operandResult.output !== expression.operand as unknown)
+                    (expression as { operand: unknown }).operand = operandResult.output;
+            }
 
             if (!context.success)
                 return context;

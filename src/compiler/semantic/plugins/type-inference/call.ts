@@ -8,7 +8,7 @@ import type { ASTNode, Located, LocatedASTNode } from '../../../../shared/extens
 import { augmentResults } from '../../../../pipeline/runner.js';
 import type { FunctionType, Type, TypeReference } from './_types.js';
 import { TypeInferenceMemberExpressionWalkerPlugin } from './member.js';
-import { ParameterExpression, ConstantExpression, BinaryExpression, TernaryExpression } from '../../../../parser/expressions/index.js';
+import { UnaryExpression, ParameterExpression, ConstantExpression, BinaryExpression, TernaryExpression } from '../../../../parser/expressions/index.js';
 import { TernaryOperator } from '../../../../parser/expressions/ternary-operator.js';
 import { formatType, typesEqual, returnTypeOf, specializeFunction, substituteTypeParams } from './_type-match.js';
 import { insertImplicitCast } from './_implicit-casts.js';
@@ -52,6 +52,32 @@ export class TypeInferenceCallExpressionWalkerPlugin
                 expression.source = arg as any;
                 expression.method = Object.assign(new ConstantExpression('toString'), { loc: expression.loc }) as any;
                 (expression.arguments as unknown[]).length = 0;
+            }
+            // `Boolean(x)` -> `!!x`; `Number(x)`: identity on numbers, `parseInt(x)` on strings
+            if (!expression.source && expression.method.type === ExpressionType.ParameterExpression
+                && ((expression.method as { name?: unknown }).name === 'Boolean' || (expression.method as { name?: unknown }).name === 'Number')
+                && expression.arguments.length === 1)
+            {
+                const isBoolean = (expression.method as { name?: unknown }).name === 'Boolean';
+                const argResult = walker.inferType(expression.arguments[0] as ASTNode as LocatedASTNode, context, walker);
+                augmentResults(context, argResult);
+                const arg = (argResult.output ?? expression.arguments[0]) as Located & ExpressionLite;
+                const at = <T extends object>(node: T): T => Object.assign(node, { loc: expression.loc });
+                if (isBoolean)
+                {
+                    const negated = at(new UnaryExpression(at(new UnaryExpression(arg, '!' as any)) as ExpressionLite, '!' as any)) as ASTNode as LocatedASTNode;
+                    const negatedResult = walker.inferType(negated, context, walker);
+                    augmentResults(context, negatedResult);
+                    return context.pass((negatedResult.output ?? negated) as any) as any;
+                }
+                let plain = argResult.success ? widen(context.getType(arg) ?? unknownType) : undefined;
+                if (plain?.kind === 'literal') plain = plain.parent;
+                if (plain?.kind === 'primitive' && plain.name === 'number')
+                    return context.pass(arg as any) as any;
+                if (plain && ((plain.kind === 'primitive' && plain.name === 'string') || (plain.kind === 'class' && plain.name === 'String')))
+                {
+                    expression.method = at(new ParameterExpression('parseInt')) as any;
+                }
             }
             let previous = expression.source as ExpressionLite as Located & ExpressionLite | undefined;
             // `super.method(...)`: the receiver is `this`, typed as the base class; dispatch is static

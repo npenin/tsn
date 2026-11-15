@@ -517,3 +517,10 @@ Add failing probe in `src/test/selfhost/`, fix compiler, keep 249 tests green, r
   (2) an extension config entry maps the array type to that class (typing from its declaration, calls as ordinary method calls);
   (3) migrate `array-emit.ts`, `array-methods-emit.ts` (push/pop/slice/callbacks) and `collection-emit.ts` (Map/Set) to the same
   mechanism and delete the hardcoded emitters. Open point: element size (uniform 8-byte slot is simplest).
+  * DONE 2026-11-15: `ecmascript-array.tsn` (`ECMAScriptArray<T>`, over a native `ptr[]` of slots); every array element is now stored as ONE
+    SLOT (`slotSize` = 8 in `slots.ts`, `loadElement` / `storeElement` in `array-emit.ts`), whatever its type; typed storage is `Uint8Array`.
+    Wider than a slot (i128/u128): to be boxed with a warning diagnostic (not done). A generic class named inside itself (`Box<T>` in
+    `Box`) now binds to the use's type args (`resolveGeneric`).
+  * NEXT: lower `T[]` to `ECMAScriptArray` (native `ptr[]` stays only for dialect internals: literal, index, length, push, pop), so literals,
+    index, `for..of`, spread and rest become calls on the class; then move `forEach/map/filter/some/every/find/findIndex/reduce/sort/slice`
+    into the class and delete `array-methods-emit.ts` / `collection-emit.ts` hardcoding. Needs a config entry (extension) naming the class.

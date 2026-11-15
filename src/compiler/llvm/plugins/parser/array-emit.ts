@@ -13,15 +13,15 @@ import { arrayStructName } from '../../../runtime-classes.js';
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 
 // the layout of the array class (`ecmascript-array.tsn`); only its name is configuration
-const arrayStruct = {
+const arrayLayout = {
     kind: 'struct',
-    get name(): string { return arrayStructName(); },
     fields: new Map<string, LLVMIRType>([
         ['data', { kind: 'ptr', to: i8Type }],
         ['length', i32Type],
     ]),
 } as const;
-const arrayPointer: LLVMIRType = { kind: 'ptr', to: arrayStruct };
+const arrayStructType = () => ({ ...arrayLayout, name: arrayStructName() });
+const arrayPointerType = (): LLVMIRType => ({ kind: 'ptr', to: arrayStructType() });
 const bytePointer: LLVMIRType = { kind: 'ptr', to: i8Type };
 
 function ensureRuntimeFunction(context: LLVMCodeGenContext, name: string, returnType: LLVMIRType, parameters: LLVMIRType[]): void
@@ -151,7 +151,7 @@ function emitFieldPointer(context: LLVMCodeGenContext, instance: LLVMIRValue, in
     context.currentBlock!.instructions.push({
         kind: 'gep',
         result,
-        type: arrayStruct,
+        type: arrayStructType(),
         ptr: instance,
         indices: [
             { kind: 'const-int', value: 0, type: i32Type },
@@ -164,13 +164,13 @@ function emitFieldPointer(context: LLVMCodeGenContext, instance: LLVMIRValue, in
 /** Declares the `%class.Array` type in the module (other struct types, e.g. Map / Set, refer to it). */
 export function ensureArrayType(context: LLVMCodeGenContext): void
 {
-    if (!context.module.globals.some(global => global.name === arrayStruct.name))
-        context.module.globals.push({ kind: 'global', name: arrayStruct.name, type: arrayStruct });
+    if (!context.module.globals.some(global => global.name === arrayStructName()))
+        context.module.globals.push({ kind: 'global', name: arrayStructName(), type: arrayStructType() });
 }
 
 export function isLLVMArrayType(type: LLVMIRType | undefined): boolean
 {
-    return type?.kind === 'ptr' && type.to.kind === 'struct' && type.to.name === arrayStruct.name;
+    return type?.kind === 'ptr' && type.to.kind === 'struct' && type.to.name === arrayStructName();
 }
 
 export function emitArrayValues(
@@ -180,12 +180,12 @@ export function emitArrayValues(
 ): LLVMIRValue
 {
     ensureRuntimeFunction(context, 'calloc', bytePointer, [i32Type, i32Type]);
-    if (!context.module.globals.some(global => global.name === arrayStruct.name))
+    if (!context.module.globals.some(global => global.name === arrayStructName()))
     {
         context.module.globals.push({
             kind: 'global',
-            name: arrayStruct.name,
-            type: arrayStruct,
+            name: arrayStructName(),
+            type: arrayStructType(),
         });
     }
 
@@ -193,7 +193,7 @@ export function emitArrayValues(
     const instance = emitCast(context, emitCall(context, 'calloc', bytePointer, [
         { kind: 'const-int', value: 1, type: i32Type },
         { kind: 'const-int', value: 16, type: i32Type },
-    ]), arrayPointer);
+    ]), arrayPointerType());
     const data = emitCall(context, 'calloc', bytePointer, [
         { kind: 'const-int', value: values.length, type: i32Type },
         { kind: 'const-int', value: elementSize, type: i32Type },
@@ -267,12 +267,12 @@ export class ArrayEmitPlugin extends LLVMEmitPlugin<Located & NewExpression<any>
 
         ensureRuntimeFunction(context, 'calloc', bytePointer, [i32Type, i32Type]);
 
-        if (!context.module.globals.some(global => global.name === arrayStruct.name))
+        if (!context.module.globals.some(global => global.name === arrayStructName()))
         {
             context.module.globals.push({
                 kind: 'global',
-                name: arrayStruct.name,
-                type: arrayStruct,
+                name: arrayStructName(),
+                type: arrayStructType(),
             });
         }
 
@@ -280,7 +280,7 @@ export class ArrayEmitPlugin extends LLVMEmitPlugin<Located & NewExpression<any>
             { kind: 'const-int', value: 1, type: i32Type },
             { kind: 'const-int', value: 16, type: i32Type },
         ]);
-        const typedInstance = emitCast(context, instance, arrayPointer);
+        const typedInstance = emitCast(context, instance, arrayPointerType());
 
         const data = emitCall(context, 'calloc', bytePointer, [
             { kind: 'const-int', value: expression.init.length, type: i32Type },

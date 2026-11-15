@@ -9,7 +9,7 @@ import { emitTruthiness } from '../../truthiness.js';
 import { getSemanticType, lowerSemanticType } from '../type-inference/inferred-type.js';
 import { callClosure } from '../statements/closure.js';
 import { convertResult, undefinedFor } from '../erasure.js';
-import { arrayElementType, castArrayValue, emitArrayFieldPointer, emitArrayPush, emitArrayValues } from './array-emit.js';
+import { arrayElementType, emitArrayFieldPointer, emitArrayPush, emitArrayValues, loadElement, storeElement } from './array-emit.js';
 
 /** callback based `Array` methods: compiled to an inline loop calling the closure for each element */
 export const arrayCallbackMethods = new Set(['forEach', 'map', 'filter', 'some', 'every', 'findIndex', 'find', 'reduce', 'sort']);
@@ -93,7 +93,7 @@ export function emitArrayMethod(
     const dataField = emitArrayFieldPointer(context, array, 0, bytePointer);
     const dataRaw = ssa(bytePointer);
     instructions().push({ kind: 'load', result: dataRaw.name, type: bytePointer, ptr: dataField });
-    const data = castArrayValue(context, dataRaw.value, { kind: 'ptr', to: elementType });
+    const data = dataRaw.value;
     const indexSlot = ssa({ kind: 'ptr', to: i32Type });
     instructions().push({ kind: 'alloca', result: indexSlot.name, type: i32Type });
     instructions().push({ kind: 'store', value: { kind: 'const-int', value: 0, type: i32Type }, ptr: indexSlot.value });
@@ -106,10 +106,7 @@ export function emitArrayMethod(
     instructions().push({ kind: 'icmp', result: inRange.name, type: i32Type, cond: 'slt', left: index.value, right: length.value });
     instructions().push({ kind: 'condbr', condition: inRange.value, thenLabel: bodyLabel, elseLabel: endLabel }, { kind: 'label', text: bodyLabel });
 
-    const elementPointer = ssa({ kind: 'ptr', to: elementType });
-    instructions().push({ kind: 'gep', result: elementPointer.name, type: elementType, ptr: data, indices: [index.value] });
-    const element = ssa(elementType);
-    instructions().push({ kind: 'load', result: element.name, type: elementType, ptr: elementPointer.value });
+    const element = { value: loadElement(context, data, index.value, elementType) };
     const indexAsNumber = coerceNumeric(index.value, f64Type, context) ?? index.value;
 
     const callbackArguments = methodName === 'reduce'
@@ -220,7 +217,7 @@ export function emitArraySlice(
     const dataField = emitArrayFieldPointer(context, array, 0, bytePointer);
     const dataRaw = ssa(bytePointer);
     instructions().push({ kind: 'load', result: dataRaw.name, type: bytePointer, ptr: dataField });
-    const data = castArrayValue(context, dataRaw.value, { kind: 'ptr', to: elementType });
+    const data = dataRaw.value;
     const indexSlot = ssa({ kind: 'ptr', to: i32Type });
     instructions().push({ kind: 'alloca', result: indexSlot.name, type: i32Type });
     instructions().push({ kind: 'store', value: start, ptr: indexSlot.value });
@@ -236,10 +233,7 @@ export function emitArraySlice(
     const both = ssa(i1Type);
     instructions().push({ kind: 'binop', op: 'and', result: both.name, type: i1Type, left: beforeEnd.value, right: inRange.value });
     instructions().push({ kind: 'condbr', condition: both.value, thenLabel: bodyLabel, elseLabel: endLabel }, { kind: 'label', text: bodyLabel });
-    const elementPointer = ssa({ kind: 'ptr', to: elementType });
-    instructions().push({ kind: 'gep', result: elementPointer.name, type: elementType, ptr: data, indices: [index.value] });
-    const element = ssa(elementType);
-    instructions().push({ kind: 'load', result: element.name, type: elementType, ptr: elementPointer.value });
+    const element = { value: loadElement(context, data, index.value, elementType) };
     emitArrayPush(context, result, [element.value], elementType);
     const next = ssa(i32Type);
     instructions().push({ kind: 'binop', op: 'add', result: next.name, type: i32Type, left: index.value, right: { kind: 'const-int', value: 1, type: i32Type } });
@@ -266,10 +260,9 @@ function emitSort(
     const binop = (op: 'add' | 'sub', left: LLVMIRValue, right: LLVMIRValue): LLVMIRValue => { const r = ssa(i32Type); instructions().push({ kind: 'binop', op, result: r.name, type: i32Type, left, right }); return r.value; };
     const slot = (type: LLVMIRType, initial: LLVMIRValue): LLVMIRValue => { const r = ssa({ kind: 'ptr', to: type }); instructions().push({ kind: 'alloca', result: r.name, type }, { kind: 'store', value: initial, ptr: r.value }); return r.value; };
     const icmp = (cond: 'slt' | 'sge', left: LLVMIRValue, right: LLVMIRValue): LLVMIRValue => { const r = ssa(i1Type); instructions().push({ kind: 'icmp', result: r.name, type: i32Type, cond, left, right }); return r.value; };
-    const at = (data: LLVMIRValue, index: LLVMIRValue): LLVMIRValue => { const r = ssa({ kind: 'ptr', to: elementType }); instructions().push({ kind: 'gep', result: r.name, type: elementType, ptr: data, indices: [index] }); return r.value; };
 
     const length = load(i32Type, emitArrayFieldPointer(context, array, 1, i32Type));
-    const data = castArrayValue(context, load(bytePointer, emitArrayFieldPointer(context, array, 0, bytePointer)), { kind: 'ptr', to: elementType });
+    const data = load(bytePointer, emitArrayFieldPointer(context, array, 0, bytePointer));
     const iSlot = slot(i32Type, int(1));
     const jSlot = slot(i32Type, int(0));
     const keySlot = slot(elementType, undefinedFor(elementType));
@@ -279,11 +272,11 @@ function emitSort(
     instructions().push({ kind: 'br', label: outerCond }, { kind: 'label', text: outerCond });
     const i = load(i32Type, iSlot);
     instructions().push({ kind: 'condbr', condition: icmp('slt', i, length), thenLabel: outerBody, elseLabel: end }, { kind: 'label', text: outerBody });
-    instructions().push({ kind: 'store', value: load(elementType, at(data, i)), ptr: keySlot });
+    instructions().push({ kind: 'store', value: loadElement(context, data, i, elementType), ptr: keySlot });
     instructions().push({ kind: 'store', value: binop('sub', i, int(1)), ptr: jSlot }, { kind: 'br', label: innerCond }, { kind: 'label', text: innerCond });
     const j = load(i32Type, jSlot);
     instructions().push({ kind: 'condbr', condition: icmp('sge', j, int(0)), thenLabel: innerCmp, elseLabel: innerDone }, { kind: 'label', text: innerCmp });
-    const current = load(elementType, at(data, j));
+    const current = loadElement(context, data, j, elementType);
     const key = load(elementType, keySlot);
     const result = callClosure(context, closure, compareReturn, compareParameters, [current, key]);
     if (!result)
@@ -293,10 +286,10 @@ function emitSort(
     instructions().push({ kind: 'fcmp', result: greater.name, type: f64Type, cond: 'ogt', left: asNumber, right: { kind: 'const-float', value: 0, type: f64Type } });
     instructions().push({ kind: 'condbr', condition: greater.value, thenLabel: innerShift, elseLabel: innerDone }, { kind: 'label', text: innerShift });
     const jShift = load(i32Type, jSlot);
-    instructions().push({ kind: 'store', value: load(elementType, at(data, jShift)), ptr: at(data, binop('add', jShift, int(1))) });
+    storeElement(context, data, binop('add', jShift, int(1)), loadElement(context, data, jShift, elementType));
     instructions().push({ kind: 'store', value: binop('sub', jShift, int(1)), ptr: jSlot }, { kind: 'br', label: innerCond }, { kind: 'label', text: innerDone });
     const jFinal = load(i32Type, jSlot);
-    instructions().push({ kind: 'store', value: load(elementType, keySlot), ptr: at(data, binop('add', jFinal, int(1))) });
+    storeElement(context, data, binop('add', jFinal, int(1)), load(elementType, keySlot));
     const iNext = binop('add', load(i32Type, iSlot), int(1));
     instructions().push({ kind: 'store', value: iNext, ptr: iSlot }, { kind: 'br', label: outerCond }, { kind: 'label', text: end });
     return context.pass(array);

@@ -1,8 +1,9 @@
+import { toSlot } from '../slots.js';
 import { boxingEnabled, boxValue, callValueFunction, isValuePointer, valuePointer } from '../value-emit.js';
 import { getSemanticType } from '../type-inference/inferred-type.js';
 import { ensureFunctionDeclared } from '../statements/vtable.js';
 import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
-import { arrayElementType, castArrayValue, emitArrayFieldPointer, isLLVMArrayType } from '../parser/array-emit.js';
+import { arrayElementType, emitArrayFieldPointer, isLLVMArrayType, slotAddress } from '../parser/array-emit.js';
 import { emitTruthiness } from '../../truthiness.js';
 import { coerceNumeric } from '../../numeric-coerce.js';
 import type { BinaryExpression } from '../../../../parser/expressions/binary-expression.js';
@@ -329,6 +330,7 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
         let pointer: LLVMIRValue | undefined;
         let targetType: LLVMIRType | undefined;
         let storedValue: LLVMIRValue | undefined;
+        let slotStorage = false;
 
         if (expression.left instanceof ParameterExpression)
         {
@@ -454,8 +456,10 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
                     const dataField = emitArrayFieldPointer(context, sourceResult.output, 0, bytePointer);
                     const dataValue = context.nextSSA();
                     context.currentBlock!.instructions.push({ kind: 'load', result: dataValue, type: bytePointer, ptr: dataField });
-                    dataPointer = castArrayValue(context, { kind: 'ssa', name: dataValue, type: bytePointer }, { kind: 'ptr', to: arrayElement });
+                    // every element is one slot: the store goes through `toSlot`
+                    dataPointer = { kind: 'ssa', name: dataValue, type: bytePointer };
                     elementType = arrayElement;
+                    slotStorage = true;
                 }
                 else if (sourceType.to.kind === 'struct')
                 {
@@ -465,15 +469,20 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
                     ? coerceNumeric(indexResult.output, { kind: 'i32' }, context) ?? indexResult.output
                     : indexResult.output;
                 targetType = elementType;
-                const elementPointer = context.nextSSA();
-                context.currentBlock!.instructions.push({
-                    kind: 'gep',
-                    result: elementPointer,
-                    type: elementType,
-                    ptr: dataPointer,
-                    indices: [assignIndex],
-                });
-                pointer = { kind: 'ssa', name: elementPointer, type: { kind: 'ptr', to: targetType } };
+                if (slotStorage)
+                    pointer = slotAddress(context, dataPointer, assignIndex);
+                else
+                {
+                    const elementPointer = context.nextSSA();
+                    context.currentBlock!.instructions.push({
+                        kind: 'gep',
+                        result: elementPointer,
+                        type: elementType,
+                        ptr: dataPointer,
+                        indices: [assignIndex],
+                    });
+                    pointer = { kind: 'ssa', name: elementPointer, type: { kind: 'ptr', to: targetType } };
+                }
             }
             else if (sourceType?.kind === 'ptr' && sourceType.to.kind === 'struct')
             {
@@ -529,7 +538,7 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
 
         context.currentBlock!.instructions.push({
             kind: 'store',
-            value: assignedValue,
+            value: slotStorage ? toSlot(context, assignedValue) ?? assignedValue : assignedValue,
             ptr: pointer,
         });
         return context.pass(previousValue ?? assignedValue);

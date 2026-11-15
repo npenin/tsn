@@ -8,7 +8,7 @@ import { lowerSemanticType, getSemanticType } from '../type-inference/inferred-t
 import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
 import { LLVMEmitPlugin, type CompilerResult, type ILLVMEmitPlugin } from '../../emit-plugin.js';
 import { coerceNumeric } from '../../numeric-coerce.js';
-import { toSlot } from '../slots.js';
+import { fromSlot, slotSize, toSlot } from '../slots.js';
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 
 const arrayStruct = {
@@ -64,17 +64,37 @@ export function emitCall(
     return { kind: 'ssa', name: result, type: returnType };
 }
 
-/** Byte size of one array slot for an LLVM element type. */
-export function sizeOfElement(type: LLVMIRType): number
+/** Byte size of one array element: every element is stored as one slot, whatever its type (see slots.ts). */
+export function sizeOfElement(_type: LLVMIRType): number
 {
-    switch (type.kind)
-    {
-        case 'i1': case 'i8': case 'u8': return 1;
-        case 'i16': case 'u16': return 2;
-        case 'i32': case 'u32': case 'float': return 4;
-        case 'i128': case 'u128': return 16;
-        default: return 8; // i64, double, pointers
-    }
+    return slotSize;
+}
+
+/** Pointer to the slot holding element `index` of the raw data pointer `data` (an `i8*`). */
+export function slotAddress(context: LLVMCodeGenContext, data: LLVMIRValue, index: LLVMIRValue): LLVMIRValue
+{
+    const slots = emitCast(context, data, { kind: 'ptr', to: bytePointer });
+    const result = context.nextSSA();
+    context.currentBlock!.instructions.push({ kind: 'gep', result, type: bytePointer, ptr: slots, indices: [index] });
+    return { kind: 'ssa', name: result, type: { kind: 'ptr', to: bytePointer } };
+}
+
+/** Reads element `index` (an integer value) of the array data `data` (an `i8*`), converted to `elementType`. */
+export function loadElement(context: LLVMCodeGenContext, data: LLVMIRValue, index: LLVMIRValue, elementType: LLVMIRType): LLVMIRValue
+{
+    const address = slotAddress(context, data, index);
+    const slot = context.nextSSA();
+    context.currentBlock!.instructions.push({ kind: 'load', result: slot, type: bytePointer, ptr: address });
+    const slotValue: LLVMIRValue = { kind: 'ssa', name: slot, type: bytePointer };
+    return fromSlot(context, slotValue, elementType) ?? slotValue;
+}
+
+/** Writes `value` (already of the element type) as element `index` of the array data `data` (an `i8*`). */
+export function storeElement(context: LLVMCodeGenContext, data: LLVMIRValue, index: LLVMIRValue, value: LLVMIRValue): void
+{
+    const address = slotAddress(context, data, index);
+    const slot = toSlot(context, value) ?? value;
+    context.currentBlock!.instructions.push({ kind: 'store', value: slot, ptr: address });
 }
 
 /** Element type of the array expression `node`, from its semantic `T[]` type. */
@@ -188,24 +208,8 @@ export function emitArrayValues(
         ptr: emitFieldPointer(context, instance, 1, i32Type),
     });
 
-    const typedData = emitCast(context, data, { kind: 'ptr', to: elementType });
     values.forEach((value, index) =>
-    {
-        const item = coerceElement(context, value, elementType);
-        const pointer = context.nextSSA();
-        context.currentBlock!.instructions.push({
-            kind: 'gep',
-            result: pointer,
-            type: elementType,
-            ptr: typedData,
-            indices: [{ kind: 'const-int', value: index, type: i32Type }],
-        });
-        context.currentBlock!.instructions.push({
-            kind: 'store',
-            value: item,
-            ptr: { kind: 'ssa', name: pointer, type: { kind: 'ptr', to: elementType } },
-        });
-    });
+        storeElement(context, data, { kind: 'const-int', value: index, type: i32Type }, coerceElement(context, value, elementType)));
     return instance;
 }
 
@@ -290,7 +294,6 @@ export class ArrayEmitPlugin extends LLVMEmitPlugin<Located & NewExpression<any>
             ptr: lengthField,
         });
 
-        const typedData = emitCast(context, data, { kind: 'ptr', to: loweredElementType });
         for (let index = 0; index < expression.init.length; index++)
         {
             const itemResult = walker.emit(expression.init[index]!.source as ASTNode as LocatedASTNode, context, walker);
@@ -311,19 +314,7 @@ export class ArrayEmitPlugin extends LLVMEmitPlugin<Located & NewExpression<any>
                 && semanticType.typeArgs[0].members.some(member => member.kind === 'primitive' && member.name === 'number'))
                 tupleElement = coerceNumeric(tupleElement, f64Type, context) ?? tupleElement;
             const item = mixedElements ? toSlot(context, tupleElement) ?? tupleElement : coerceElement(context, itemResult.output, loweredElementType);
-            const itemPointer = context.nextSSA();
-            context.currentBlock!.instructions.push({
-                kind: 'gep',
-                result: itemPointer,
-                type: loweredElementType,
-                ptr: typedData,
-                indices: [{ kind: 'const-int', value: index, type: i32Type }],
-            });
-            context.currentBlock!.instructions.push({
-                kind: 'store',
-                value: item,
-                ptr: { kind: 'ssa', name: itemPointer, type: { kind: 'ptr', to: loweredElementType } },
-            });
+            storeElement(context, data, { kind: 'const-int', value: index, type: i32Type }, item);
         }
 
         return context.pass(typedInstance);
@@ -403,20 +394,7 @@ export function emitArrayPush(
             data,
             { kind: 'ssa', name: allocationSizeName, type: i32Type },
         ]);
-        const typedData = emitCast(context, resizedData, { kind: 'ptr', to: value.type });
-        const elementPointer = context.nextSSA();
-        context.currentBlock!.instructions.push({
-            kind: 'gep',
-            result: elementPointer,
-            type: value.type,
-            ptr: typedData,
-            indices: [length],
-        });
-        context.currentBlock!.instructions.push({
-            kind: 'store',
-            value,
-            ptr: { kind: 'ssa', name: elementPointer, type: { kind: 'ptr', to: value.type } },
-        });
+        storeElement(context, resizedData, length, value);
         context.currentBlock!.instructions.push({ kind: 'store', value: resizedData, ptr: dataField });
         context.currentBlock!.instructions.push({ kind: 'store', value: nextLength, ptr: lengthField });
         data = resizedData;
@@ -445,19 +423,9 @@ export function emitArrayPop(
         left: { kind: 'ssa', name: length, type: i32Type },
         right: { kind: 'const-int', value: 1, type: i32Type },
     });
-    const typedData = emitCast(context, { kind: 'ssa', name: data, type: bytePointer }, { kind: 'ptr', to: elementType });
-    const elementPointer = context.nextSSA();
-    context.currentBlock!.instructions.push({
-        kind: 'gep', result: elementPointer, type: elementType, ptr: typedData,
-        indices: [{ kind: 'ssa', name: newLength, type: i32Type }],
-    });
-    const element = context.nextSSA();
-    context.currentBlock!.instructions.push({
-        kind: 'load', result: element, type: elementType,
-        ptr: { kind: 'ssa', name: elementPointer, type: { kind: 'ptr', to: elementType } },
-    });
+    const element = loadElement(context, { kind: 'ssa', name: data, type: bytePointer }, { kind: 'ssa', name: newLength, type: i32Type }, elementType);
     context.currentBlock!.instructions.push({ kind: 'store', value: { kind: 'ssa', name: newLength, type: i32Type }, ptr: lengthField });
-    return { kind: 'ssa', name: element, type: elementType };
+    return element;
 }
 
 /** `dest.push(...source)`: appends every element of the array `source` to `dest` (inline loop) */
@@ -471,7 +439,6 @@ export function emitAppendAll(context: LLVMCodeGenContext, destination: LLVMIRVa
     const dataField = emitArrayFieldPointer(context, source, 0, bytePointer);
     const dataRaw = ssa(bytePointer);
     instructions().push({ kind: 'load', result: dataRaw.name, type: bytePointer, ptr: dataField });
-    const data = castArrayValue(context, dataRaw.value, { kind: 'ptr', to: elementType });
     const indexSlot = ssa({ kind: 'ptr', to: i32Type });
     instructions().push({ kind: 'alloca', result: indexSlot.name, type: i32Type });
     instructions().push({ kind: 'store', value: { kind: 'const-int', value: 0, type: i32Type }, ptr: indexSlot.value });
@@ -482,11 +449,8 @@ export function emitAppendAll(context: LLVMCodeGenContext, destination: LLVMIRVa
     const inRange = ssa(i1Type);
     instructions().push({ kind: 'icmp', result: inRange.name, type: i32Type, cond: 'slt', left: index.value, right: length.value });
     instructions().push({ kind: 'condbr', condition: inRange.value, thenLabel: bodyLabel, elseLabel: endLabel }, { kind: 'label', text: bodyLabel });
-    const elementPointer = ssa({ kind: 'ptr', to: elementType });
-    instructions().push({ kind: 'gep', result: elementPointer.name, type: elementType, ptr: data, indices: [index.value] });
-    const element = ssa(elementType);
-    instructions().push({ kind: 'load', result: element.name, type: elementType, ptr: elementPointer.value });
-    emitArrayPush(context, destination, [element.value], elementType);
+    const element = loadElement(context, dataRaw.value, index.value, elementType);
+    emitArrayPush(context, destination, [element], elementType);
     const next = ssa(i32Type);
     instructions().push({ kind: 'binop', op: 'add', result: next.name, type: i32Type, left: index.value, right: { kind: 'const-int', value: 1, type: i32Type } });
     instructions().push({ kind: 'store', value: next.value, ptr: indexSlot.value }, { kind: 'br', label: condLabel }, { kind: 'label', text: endLabel });

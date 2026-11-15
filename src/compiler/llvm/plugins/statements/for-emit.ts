@@ -3,7 +3,7 @@ import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 
 import type { ForStatement, TraditionalForStatement, ForInStatement, ForOfStatement } from '../../../../parser/statements/index.js';
 import { i1Type, i32Type, i8Type, isValue, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
-import { castArrayValue, emitArrayFieldPointer, isLLVMArrayType } from '../parser/array-emit.js';
+import { emitArrayFieldPointer, isLLVMArrayType, loadElement } from '../parser/array-emit.js';
 
 const i8PointerType: LLVMIRType = { kind: 'ptr', to: i8Type };
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
@@ -253,7 +253,7 @@ export class ForStatementEmitPlugin extends LLVMEmitPlugin<Located & ForStatemen
             const dataField = emitArrayFieldPointer(context, iterable, 0, i8PointerType);
             const rawData = context.nextSSA();
             block.instructions.push({ kind: 'load', result: rawData, type: i8PointerType, ptr: dataField });
-            const data = castArrayValue(context, { kind: 'ssa', name: rawData, type: i8PointerType }, { kind: 'ptr', to: elementType });
+            const data: LLVMIRValue = { kind: 'ssa', name: rawData, type: i8PointerType };
             const lengthField = emitArrayFieldPointer(context, iterable, 1, i32Type);
             const length = context.nextSSA();
             block.instructions.push({ kind: 'load', result: length, type: i32Type, ptr: lengthField });
@@ -276,13 +276,8 @@ export class ForStatementEmitPlugin extends LLVMEmitPlugin<Located & ForStatemen
                 { kind: 'label', text: bodyLabel },
             );
 
-            const elementPointer = context.nextSSA();
-            const element = context.nextSSA();
-            block.instructions.push(
-                { kind: 'gep', result: elementPointer, type: elementType, ptr: data, indices: [{ kind: 'ssa', name: index, type: i32Type }] },
-                { kind: 'load', result: element, type: elementType, ptr: { kind: 'ssa', name: elementPointer, type: { kind: 'ptr', to: elementType } } },
-                { kind: 'store', value: { kind: 'ssa', name: element, type: elementType }, ptr: variableSlot },
-            );
+            const element = loadElement(context, data, { kind: 'ssa', name: index, type: i32Type }, elementType);
+            block.instructions.push({ kind: 'store', value: element, ptr: variableSlot });
 
             context.pushLoopLabels(endLabel, incLabel);
             const bodyResult = walker.emit(statement.body, context, walker);

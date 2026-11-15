@@ -18,7 +18,7 @@ import { lookupRegisteredClass } from '../../../semantic/plugins/type-inference/
 import { emitTruthiness } from '../../truthiness.js';
 import { coerceNumeric } from '../../numeric-coerce.js';
 import { fromSlot, slotType } from '../slots.js';
-import { castArrayValue, emitArrayFieldPointer, isLLVMArrayType } from './array-emit.js';
+import { emitArrayFieldPointer, isLLVMArrayType, loadElement } from './array-emit.js';
 
 export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<any, any, any>>
 {
@@ -232,8 +232,16 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
                     tupleTarget = memberType;
                     memberType = slotType;
                 }
-                dataPointer = castArrayValue(context, { kind: 'ssa', name: dataValue, type: { kind: 'ptr', to: { kind: 'i8' } } }, { kind: 'ptr', to: memberType });
-                elementType = memberType;
+                // every element is one slot: read it and convert it to the element type
+                const element = loadElement(context, { kind: 'ssa', name: dataValue, type: { kind: 'ptr', to: { kind: 'i8' } } }, indexValue, memberType);
+                if (tupleTarget)
+                {
+                    const converted = fromSlot(context, element, tupleTarget);
+                    if (!converted)
+                        return context.reportRecoverableError('Cannot convert a tuple element from its slot', expression.loc);
+                    return context.pass(converted);
+                }
+                return context.pass(element);
             }
             else if (sourceType.to.kind === 'opaque')
             {

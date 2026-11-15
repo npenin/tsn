@@ -612,3 +612,10 @@ Add failing probe in `src/test/selfhost/`, fix compiler, keep 249 tests green, r
     alias -> reference-with-base -> interface. `resolveDeclared` (`interface.ts`) follows generic wrappers, imports and names for bases.
   * Probe `pipeline/context.ts` passes the interface wall; it then stops at `super.enterScope` because the probe ROOT is the base-class module itself
     (not a real cycle: choose another root). Probe `compiler/llvm/codeGenContext.ts` stops at `llvm-ir-ast.ts:653:63` ("source type is not defined").
+- 2026-11-15 probe `compiler/llvm/codeGenContext.ts` (402 tests): passes `llvm-ir-ast.ts` 653-658 and now stops at LIBRARY gaps, not type gaps:
+  `Math.round` (no `Math` global: needs a dialect class + typing like `NumberRuntime`) at `llvm-ir-ast.ts:663`, and `String.matchAll` at
+  `shared/import-cycle-tool.ts:59` (regex runtime: `matchAll`, `replace`, `split(regex)`). Fixed on the way: the aliases `type K = A | B<X> | (C | D)` bind
+  nested unions and generic members (`bindUnionMembers`, also when the alias comes before its members), interface members bind references to the defining
+  module (`ParamDescriptor<K>[]`), narrowing resolves generic member references (`resolveDeclared`), keys of narrowing are member PATHS
+  (`lookupKeyType`; a path narrowed by a check gives the narrowed type to that member expression: `a.b.kind === 'x'` then `a.b.name`).
+  NEXT: `Math` (round/floor/ceil/abs/min/max/pow/sqrt), regex `matchAll`/`replace`/`split`, then rerun the probes for the next wall.

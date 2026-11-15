@@ -87,4 +87,26 @@ function read(reader: Reader, n: number): number
     puts(read(literal, 4).toString());`));
         assert.equal(out, '14\n8\n');
     });
+
+    it('a check on a member path (`t.parent.kind`) narrows that path, inside a narrowed switch case', () =>
+    {
+        const out = runProgram(program(`
+interface Prim { kind: 'primitive'; name: string }
+interface Other { kind: 'other' }
+interface Lit { kind: 'literal'; parent: Prim | Other }
+type T = Lit | Prim;
+function f(type: T): string
+{
+    switch (type.kind)
+    {
+        case 'literal':
+            if (type.parent.kind === 'primitive')
+                return type.parent.name;
+            return "no";
+        default:
+            return "d";
+    }
+}`, `    puts(f({ kind: 'literal', parent: { kind: 'primitive', name: "n" } }));`));
+        assert.equal(out, 'n\n');
+    });
 });

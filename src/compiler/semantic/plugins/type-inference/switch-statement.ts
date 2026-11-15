@@ -1,3 +1,4 @@
+import { TypeInferenceMemberExpressionWalkerPlugin } from './member.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 import type { Statement, SwitchStatement } from '../../../../parser/statements/index.js';
 import type { TypeInferenceContext } from '../type-inference.js';
@@ -9,7 +10,7 @@ import { narrowKeyOf } from '../../../plugins/serialize/index.js';
 import { BinaryExpression } from '../../../../parser/expressions/binary-expression.js';
 import type { Type } from './_types.js';
 import { applyFacts, discriminantFact, widen } from './_narrowing.js';
-import { resolveNamed } from './interface.js';
+import { resolveDeclared } from './interface.js';
 
 /** `switch (x.kind) { case 'a': ... }`: inside a case body `x` is narrowed to the members whose `kind` can be 'a'. */
 export class TypeInferenceSwitchStatementPlugin
@@ -59,7 +60,7 @@ export class TypeInferenceSwitchStatementPlugin
                     }
                     const baseKey = key?.slice(0, dot) ?? '';
                     const fact = key && dot > 0 && lit
-                        ? discriminantFact(baseKey, context.lookupVariable(baseKey)?.type, key.slice(dot + 1), lit, t => resolveNamed(context, t), false)
+                        ? discriminantFact(baseKey, TypeInferenceMemberExpressionWalkerPlugin.lookupKeyType(baseKey, context), key.slice(dot + 1), lit, t => resolveDeclared(context, t), false)
                         : undefined;
                     // an empty body falls through to the next case: the narrowing would be wrong there
                     if (fact && clause.body.length)

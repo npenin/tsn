@@ -29,7 +29,28 @@ function declaredName(declaration: AnyDeclaration): string | undefined
 /** the declaration of a name this module imports (a base class of another module), if it can be told */
 export type ImportedDeclaration = (importedName: string) => Type<any> | undefined;
 
+const declaring = new WeakMap<Program, Set<string>>();
+
 export function declareExport(program: Program, name: string, depth = 0, imported?: ImportedDeclaration): Type<any> | undefined
+{
+    // a declaration that (through its members) refers to itself: the inner reference stays a reference
+    let active = declaring.get(program);
+    if (!active)
+        declaring.set(program, active = new Set());
+    if (active.has(name))
+        return undefined;
+    active.add(name);
+    try
+    {
+        return declareExportUnguarded(program, name, depth, imported);
+    }
+    finally
+    {
+        active.delete(name);
+    }
+}
+
+function declareExportUnguarded(program: Program, name: string, depth: number, imported?: ImportedDeclaration): Type<any> | undefined
 {
     if (depth > 8)
         return undefined;
@@ -52,14 +73,7 @@ export function declareExport(program: Program, name: string, depth = 0, importe
                 registerTypeAliasType(name, bound);
             return bound;
         }
-        const members = aliased.members.map((member): Type<any> =>
-        {
-            if (member.kind !== 'typeRef' || member.base || member.modulePath || member.typeArgs?.length || !member.name || member.name === name)
-                return member;
-            const bound = declareExport(program, member.name, depth + 1);
-            return bound && bound.kind !== 'typeRef' ? bound : member;
-        });
-        return members.some((member, index) => member !== aliased.members[index]) ? { ...aliased, members } as Type<any> : aliased;
+        return bindUnionMembers(aliased, name, targetName => declareExport(program, targetName, depth + 1, imported) ?? imported?.(targetName));
     }
     if (declaration.statementKind === 'class-declaration')
         return declareClass(program, declaration as unknown as ClassDeclaration<any>, depth, imported);
@@ -88,10 +102,18 @@ export function declareExport(program: Program, name: string, depth = 0, importe
             else
                 indexSignature ??= { keyType: StringClassType as Type<any>, valueType: { kind: 'primitive', name: 'any' } };
         }
+        // the types of the members refer to declarations of THIS module (`ParamDescriptor<K>[]`): an importer cannot see them, bind them here
+        const bind = (type: Type<any> | undefined): Type<any> | undefined => type && bindReferences(type, name, targetName => declareExport(program, targetName, depth + 1, imported) ?? imported?.(targetName), 0);
         for (const property of interfaceDeclaration.properties)
-            properties.set(property.name, { optional: property.optional, readonly: property.readonly, type: property.type });
+            properties.set(property.name, { optional: property.optional, readonly: property.readonly, type: bind(property.type) });
         for (const method of interfaceDeclaration.methods)
-            properties.set(method.name, { optional: false, readonly: true, type: functionSignature(method) });
+        {
+            const signature = functionSignature(method) as Type<any> & { parameters?: { type: Type<any> }[]; returnType?: Type<any> };
+            properties.set(method.name, {
+                optional: false, readonly: true,
+                type: { ...signature, parameters: signature.parameters?.map(parameter => ({ ...parameter, type: bind(parameter.type) })), returnType: bind(signature.returnType) },
+            });
+        }
         return { kind: 'object', properties, callSignatures: [], indexSignature } as ObjectType<any>;
     }
 
@@ -242,4 +264,61 @@ export function setImportedDeclarationLoader(loader: ImportedDeclarationLoader):
 export function loadImportedDeclaration(options: unknown, importerSource: string, from: string, exportedName: string): Type<any> | undefined
 {
     return importedDeclarationLoader?.(options, importerSource, from, exportedName);
+}
+
+
+/** binds the bare references inside a member type (through type arguments, unions and intersections), a few levels deep */
+function bindReferences(type: Type<any>, selfName: string, resolve: (name: string) => Type<any> | undefined, level: number): Type<any>
+{
+    if (level > 3)
+        return type;
+    switch (type.kind)
+    {
+        case 'typeRef':
+        {
+            let result = bindAliasTarget(type, selfName, resolve);
+            const args = result.kind === 'typeRef' ? result.typeArgs : undefined;
+            if (args?.length)
+            {
+                const bound = args.map(argument => bindReferences(argument, selfName, resolve, level + 1));
+                if (bound.some((argument, index) => argument !== args[index]))
+                    result = { ...result, typeArgs: bound } as Type<any>;
+            }
+            return result;
+        }
+        case 'union':
+        case 'intersection':
+        {
+            const members = type.members.map(member => bindReferences(member, selfName, resolve, level + 1));
+            return members.some((member, index) => member !== type.members[index]) ? { ...type, members } as Type<any> : type;
+        }
+        default:
+            return type;
+    }
+}
+
+
+/**
+ * `type K = A | B<X> | (C | D)`: the members that are references to declarations of the defining module are bound (a plain reference is replaced by its
+ * declaration, a generic one keeps its arguments and gets a `base`). Nested unions (a leading `|` makes one) are walked too.
+ */
+export function bindUnionMembers(type: Type<any>, selfName: string, resolve: (name: string) => Type<any> | undefined, level = 0): Type<any>
+{
+    if (level > 4 || (type.kind !== 'union' && type.kind !== 'intersection'))
+        return type;
+    const members = type.members.map((member): Type<any> =>
+    {
+        if (member.kind === 'union' || member.kind === 'intersection')
+            return bindUnionMembers(member, selfName, resolve, level + 1);
+        if (member.kind !== 'typeRef')
+            return member;
+        // `FunctionType<Kind>`: the reference stays (it carries the arguments), its target is bound
+        if (member.typeArgs?.length || member.base)
+            return bindAliasTarget(member, selfName, resolve);
+        if (member.modulePath || !member.name || member.name === selfName)
+            return member;
+        const bound = resolve(member.name);
+        return bound && bound.kind !== 'typeRef' ? bound : member;
+    });
+    return members.some((member, index) => member !== type.members[index]) ? { ...type, members } as Type<any> : type;
 }

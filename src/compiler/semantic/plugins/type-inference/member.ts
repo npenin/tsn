@@ -1,3 +1,4 @@
+import { narrowKeyOf } from '../../../plugins/serialize/index.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
 import type { MemberExpression } from '../../../../parser/expressions/member-expression.js';
@@ -189,10 +190,38 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                         context.reportUnrecoverableError('Cannot set type', expression.loc);
                     break;
             }
+            // `if (a.b.kind === 'x') a.b.name`: a member path that a check narrowed has the narrowed type (facts are registered under the path)
+            const narrowKey = narrowKeyOf(expression as unknown as ExpressionLite);
+            if (typeof narrowKey === 'string' && narrowKey.includes('.'))
+            {
+                const narrowed = context.lookupVariable(narrowKey)?.type;
+                if (narrowed)
+                    context.setType(expression, narrowed);
+            }
             return context;
         })
 {
     /** the type of `member` in `type` (objects, classes, aliases, intersections, unions of those), or undefined; reports nothing */
+    /**
+     * The type a narrowing key stands for: a variable (`a`) or a member path (`a.b.c`, each segment looked up quietly in the type of the one before).
+     * Facts are keyed by such paths, and `a.b.kind === 'x'` narrows `a.b`.
+     */
+    public static lookupKeyType(key: string, context: TypeInferenceContext<any>): Type<any> | undefined
+    {
+        const direct = context.lookupVariable(key)?.type;
+        if (direct)
+            return direct;
+        const parts = key.split('.');
+        let current: Type<any> | undefined = context.lookupVariable(parts[0]!)?.type;
+        for (const part of parts.slice(1))
+        {
+            if (!current)
+                return undefined;
+            current = TypeInferenceMemberExpressionWalkerPlugin.findMemberQuietly(current, part, context, 0);
+        }
+        return current;
+    }
+
     public static findMemberQuietly(type: Type<any>, member: string | number | symbol | Symbol, context: TypeInferenceContext<any>, depth: number): Type<any> | undefined
     {
         if (depth > 8)

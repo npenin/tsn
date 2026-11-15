@@ -4,8 +4,9 @@ import { extendWalker } from '../../../../pipeline/types.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 import type { Type } from './_types.js';
+import type { Program } from '../../../../parser/statements/index.js';
 import { registerTypeAliasType } from './_inheritance.js';
-import { bindAliasTarget } from './_declare.js';
+import { bindAliasTarget, bindUnionMembers, declareExport } from './_declare.js';
 
 /**
  * `type Modifiers<T> = A & { visibility?: ... }` is registered under its name (like an interface), so
@@ -39,16 +40,17 @@ export class TypeInferenceTypeAliasDeclarationPlugin
  */
 function bindMemberReferences(type: Type<any>, selfName: string, context: TypeInferenceContext<any>): Type<any>
 {
+    // names of this module: in scope when declared above, else declared from the module's own program (the alias may come before them)
+    const options = (context as unknown as ModuleOptions).options;
+    const program = options?.compiledModules?.get(options.source!)?.output?.program;
+    const resolve = (targetName: string): Type<any> | undefined => context.lookupVariable(targetName)?.type ?? (program ? declareExport(program, targetName, 1) : undefined);
     if (type.kind === 'typeRef')
-        return bindAliasTarget(type, selfName, targetName => context.lookupVariable(targetName)?.type);
-    if (type.kind !== 'union' && type.kind !== 'intersection')
-        return type;
-    const members = type.members.map((member): Type<any> =>
-    {
-        if (member.kind !== 'typeRef' || member.base || member.modulePath || member.typeArgs?.length || !member.name || member.name === selfName)
-            return member;
-        const found = context.lookupVariable(member.name)?.type;
-        return found && found.kind !== 'typeRef' ? found : member;
-    });
-    return members.some((member, index) => member !== type.members[index]) ? { ...type, members } as Type<any> : type;
+        return bindAliasTarget(type, selfName, resolve);
+    return bindUnionMembers(type, selfName, resolve);
+}
+
+/** the part of the compilation options this file reads */
+interface ModuleOptions
+{
+    options?: { compiledModules?: Map<string, { output?: { program?: Program } }>; source?: string };
 }

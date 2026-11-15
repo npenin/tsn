@@ -1,3 +1,4 @@
+import { TypeInferenceMemberExpressionWalkerPlugin } from './member.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
 import type { BinaryExpression } from '../../../../parser/expressions/binary-expression.js';
@@ -8,7 +9,7 @@ import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
 import type { Operator, Type } from './_types.js';
 import { narrowKeyOf } from '../../../plugins/serialize/index.js';
-import { resolveNamed } from './interface.js';
+import { resolveDeclared, resolveNamed } from './interface.js';
 import { applyFacts, factsOf, wrapNarrow, widen, type NarrowingFact } from './_narrowing.js';
 import { insertImplicitCast } from './_implicit-casts.js';
 import { NumberRuntimeMarker, numberRuntimeType } from '../../../plugins/ecmascript-base/number-runtime.js';
@@ -120,8 +121,8 @@ export class TypeInferenceBinaryExpressionWalkerPlugin
                         widen(leftType)!,
                         widen(context.getType(expression.right)),
                         leftKey, rightKey,
-                        key => context.lookupVariable(key)?.type,
-                        t => resolveNamed(context, t),
+                        key => TypeInferenceMemberExpressionWalkerPlugin.lookupKeyType(key, context),
+                        t => resolveDeclared(context, t),
                     );
                     ownFacts = factsOf(ownNarrowType);
                 }

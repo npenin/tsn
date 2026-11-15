@@ -529,6 +529,8 @@ export class TypeInferenceAnalyzer<TNative>
         }
 
         (context as { pendingTopLevel?: unknown }).pendingTopLevel = collectPendingDeclarations(program);
+        // the module being inferred: a declaration that comes later in the file (an alias before the interfaces it names) is built from it on demand
+        (context as { moduleProgram?: unknown }).moduleProgram = program;
         const result = super.walk(program, context, this);
 
         // if (enterScope)

@@ -805,38 +805,6 @@ export const BuiltInTypes = {
     true: { kind: 'literal', parent: booleanType, value: true, tokenType: 'constant' },
     false: { kind: 'literal', parent: booleanType, value: false, tokenType: 'constant' },
     isFinite: { kind: 'function', parameters: [{ name: 'input', optional: false, rest: false, type: numberType }], returnType: booleanType },
-    Math: {
-        kind: 'object',
-        callSignatures: [],
-        indexSignature: undefined,
-        properties: new Map([
-            ['max', {
-                optional: false,
-                readonly: false,
-                type: {
-                    kind: 'function',
-                    parameters: [
-                        { name: 'left', rest: false, optional: false, type: { kind: 'primitive', name: 'number' } },
-                        { name: 'right', rest: false, optional: false, type: { kind: 'primitive', name: 'number' } },
-                    ],
-                    returnType: { kind: 'primitive', name: 'number' }
-                }
-            }],
-            ['min', {
-                optional: false,
-                readonly: false,
-                type: {
-                    kind: 'function',
-                    parameters: [
-                        { name: 'left', rest: false, optional: false, type: { kind: 'primitive', name: 'number' } },
-                        { name: 'right', rest: false, optional: false, type: { kind: 'primitive', name: 'number' } },
-                    ],
-                    returnType: { kind: 'primitive', name: 'number' }
-                }
-            }],
-        ])
-    }
-
 } satisfies Record<string, Type<any>>;
 /** the element type of an array type: `Array<T>` as a reference, or a specialized array class (which remembers its type arguments) */
 export function arrayElementOf<Kind>(type: Type<Kind> | undefined): Type<Kind> | undefined

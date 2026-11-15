@@ -1,0 +1,54 @@
+///<reference path="../../../llvm.d.ts" />
+
+'use native';
+
+import { sqrt, pow, sin, cos, tan, atan, atan2, asin, acos, log, exp, floor, ceil, trunc, fabs, fmod } from 'std:libc';
+
+// The `Math` global, written in the language itself (also used by the string runtime). A program that mentions `Math` gets `import { Math } from <this file>` (an implicit import,
+// registered by the llvm extension); `Math.round(x)` is then an ordinary static call.
+export class Math
+{
+    static PI: number = 3.141592653589793;
+    static E: number = 2.718281828459045;
+    static LN2: number = 0.6931471805599453;
+    static SQRT2: number = 1.4142135623730951;
+
+    static floor(x: number): number { return floor(x); }
+    static ceil(x: number): number { return ceil(x); }
+    static trunc(x: number): number { return trunc(x); }
+    // JavaScript rounds halves up (towards +Infinity), C `round` rounds them away from zero
+    static round(x: number): number { return floor(x + 0.5); }
+    static abs(x: number): number { return fabs(x); }
+    static sign(x: number): number { return x > 0 ? 1 : x < 0 ? 0 - 1 : x; }
+    static sqrt(x: number): number { return sqrt(x); }
+    static pow(x: number, y: number): number { return pow(x, y); }
+    static sin(x: number): number { return sin(x); }
+    static cos(x: number): number { return cos(x); }
+    static tan(x: number): number { return tan(x); }
+    static asin(x: number): number { return asin(x); }
+    static acos(x: number): number { return acos(x); }
+    static atan(x: number): number { return atan(x); }
+    static atan2(y: number, x: number): number { return atan2(y, x); }
+    static log(x: number): number { return log(x); }
+    static exp(x: number): number { return exp(x); }
+    static fmod(x: number, y: number): number { return fmod(x, y); }
+
+    // two operands are what the compiler's own sources use; more may follow
+    static min(a: number, b: number, ...rest: number[]): number
+    {
+        let result = a < b ? a : b;
+        for (let i = 0; i < rest.length; i++)
+            if (rest[i] < result)
+                result = rest[i];
+        return result;
+    }
+
+    static max(a: number, b: number, ...rest: number[]): number
+    {
+        let result = a > b ? a : b;
+        for (let i = 0; i < rest.length; i++)
+            if (rest[i] > result)
+                result = rest[i];
+        return result;
+    }
+}

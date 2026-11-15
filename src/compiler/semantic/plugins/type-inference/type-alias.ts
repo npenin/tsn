@@ -41,16 +41,9 @@ export class TypeInferenceTypeAliasDeclarationPlugin
 function bindMemberReferences(type: Type<any>, selfName: string, context: TypeInferenceContext<any>): Type<any>
 {
     // names of this module: in scope when declared above, else declared from the module's own program (the alias may come before them)
-    const options = (context as unknown as ModuleOptions).options;
-    const program = options?.compiledModules?.get(options.source!)?.output?.program;
+    const program = (context as unknown as { moduleProgram?: Program }).moduleProgram;
     const resolve = (targetName: string): Type<any> | undefined => context.lookupVariable(targetName)?.type ?? (program ? declareExport(program, targetName, 1) : undefined);
     if (type.kind === 'typeRef')
         return bindAliasTarget(type, selfName, resolve);
     return bindUnionMembers(type, selfName, resolve);
-}
-
-/** the part of the compilation options this file reads */
-interface ModuleOptions
-{
-    options?: { compiledModules?: Map<string, { output?: { program?: Program } }>; source?: string };
 }

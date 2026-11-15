@@ -182,6 +182,18 @@ export const StandardLibraries = {
         sin: { returnType: { kind: 'double' }, parameters: [{ name: 'x', type: { kind: 'double' } }], name: 'sin' },
         cos: { returnType: { kind: 'double' }, parameters: [{ name: 'x', type: { kind: 'double' } }], name: 'cos' },
         abs: { returnType: { kind: 'i32' }, parameters: [{ name: 'x', type: { kind: 'i32' } }], name: 'abs' },
+        floor: { returnType: { kind: 'double' }, parameters: [{ name: 'x', type: { kind: 'double' } }], name: 'floor' },
+        ceil: { returnType: { kind: 'double' }, parameters: [{ name: 'x', type: { kind: 'double' } }], name: 'ceil' },
+        trunc: { returnType: { kind: 'double' }, parameters: [{ name: 'x', type: { kind: 'double' } }], name: 'trunc' },
+        fabs: { returnType: { kind: 'double' }, parameters: [{ name: 'x', type: { kind: 'double' } }], name: 'fabs' },
+        log: { returnType: { kind: 'double' }, parameters: [{ name: 'x', type: { kind: 'double' } }], name: 'log' },
+        exp: { returnType: { kind: 'double' }, parameters: [{ name: 'x', type: { kind: 'double' } }], name: 'exp' },
+        tan: { returnType: { kind: 'double' }, parameters: [{ name: 'x', type: { kind: 'double' } }], name: 'tan' },
+        atan: { returnType: { kind: 'double' }, parameters: [{ name: 'x', type: { kind: 'double' } }], name: 'atan' },
+        asin: { returnType: { kind: 'double' }, parameters: [{ name: 'x', type: { kind: 'double' } }], name: 'asin' },
+        acos: { returnType: { kind: 'double' }, parameters: [{ name: 'x', type: { kind: 'double' } }], name: 'acos' },
+        atan2: { returnType: { kind: 'double' }, parameters: [{ name: 'y', type: { kind: 'double' } }, { name: 'x', type: { kind: 'double' } }], name: 'atan2' },
+        fmod: { returnType: { kind: 'double' }, parameters: [{ name: 'x', type: { kind: 'double' } }, { name: 'y', type: { kind: 'double' } }], name: 'fmod' },
     }
 } satisfies Record<string, Record<string, FuncDef>>;
 

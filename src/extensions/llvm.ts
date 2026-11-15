@@ -138,6 +138,7 @@ registerRuntimeModule('RegExp', runtimeSource('regexp.tsn'));
 registerRuntimeModule('ECMAScriptString', runtimeSource('string.ts'));
 registerRuntimeModule('Uint8Array', runtimeSource('uint8array.ts'));
 registerRuntimeModule('ECMAScriptArray', runtimeSource('ecmascript-array.tsn'));
+registerRuntimeModule('Math', runtimeSource('number.tsn'));
 configureArrayClass('ECMAScriptArray');
 // `Map` / `Set` (collections.tsn) compare string keys by content: their constructor takes a trailing `kind` (1 = string keys)
 const stringKeyKind = (typeArguments: readonly unknown[]): number[] =>
@@ -152,6 +153,7 @@ const stringKeyKind = (typeArguments: readonly unknown[]): number[] =>
 };
 registerHiddenConstructorArguments('Map', stringKeyKind);
 registerHiddenConstructorArguments('Set', stringKeyKind);
+registerImplicitImport({ name: 'Math', from: runtimeSource('number.tsn'), when: 'used' });
 registerImplicitImport({ name: 'process', from: 'node:process', when: 'used' });
 registerImplicitImport({ name: 'ECMAScriptArray', from: runtimeSource('ecmascript-array.tsn'), when: 'always' });
 

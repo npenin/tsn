@@ -109,4 +109,24 @@ function f(type: T): string
 }`, `    puts(f({ kind: 'literal', parent: { kind: 'primitive', name: "n" } }));`));
         assert.equal(out, 'n\n');
     });
+
+    it('`a?.kind` on a union that contains undefined and several object types', () =>
+    {
+        const out = runProgram(program(`
+interface A { kind: 'a' }
+interface B { kind: 'b' }
+interface C { kind: 'c' }
+function name(value: A | B | undefined | C): string
+{
+    switch (value?.kind)
+    {
+        case 'b':
+            return "b";
+        default:
+            return "other";
+    }
+}`, `    puts(name({ kind: 'b' }));
+    puts(name(undefined));`));
+        assert.equal(out, 'b\nother\n');
+    });
 });

@@ -618,4 +618,16 @@ Add failing probe in `src/test/selfhost/`, fix compiler, keep 249 tests green, r
   nested unions and generic members (`bindUnionMembers`, also when the alias comes before its members), interface members bind references to the defining
   module (`ParamDescriptor<K>[]`), narrowing resolves generic member references (`resolveDeclared`), keys of narrowing are member PATHS
   (`lookupKeyType`; a path narrowed by a check gives the narrowed type to that member expression: `a.b.kind === 'x'` then `a.b.name`).
-  NEXT: `Math` (round/floor/ceil/abs/min/max/pow/sqrt), regex `matchAll`/`replace`/`split`, then rerun the probes for the next wall.
+- 2026-11-15 `Math` + two inference fixes (404 tests; `selfhost/math.test.ts`, `type-gaps.test.ts`):
+  * `Math` is a dialect class (`ecmascript-base/number.tsn`: floor/ceil/trunc/round/abs/sign/sqrt/pow/trig/log/exp/min/max/PI/E, libm through new
+    `std:libc` entries) and an IMPLICIT IMPORT (`registerImplicitImport({ name: 'Math', when: 'used' })`); the stub built-in `Math` object type is gone.
+    `number.ts` stays as a tiny real TypeScript `Math` for `tsc` (string.ts imports it and also runs as JS); the resolver tries `.tsn` first.
+    `round` is `floor(x + 0.5)` (JS rounds halves up).
+  * `a?.kind` on a union with `undefined` and several object types: absent members no longer read as `any`.
+  * an alias that comes BEFORE the interfaces it names (`type LLVMIRValue = LLVMIRConstant | ..` declared above them) binds its members from the module's own
+    program (`context.moduleProgram`, set with `pendingTopLevel`).
+  * TRIED and reverted: lowering a heterogeneous union (`string | number | boolean`) as the tagged `Value` box. It compiles but crashes: JSObject slots are
+    untagged, so a property read typed as the union reads a raw pointer as a box. Needs TAGGED SLOTS (object literals / plain-class fields store `Value`
+    when the declared property type is a union / any) - that is wall (2) from rung 9.
+  Probe `compiler/llvm/codeGenContext.ts` now stops at `llvm-ir-ast.ts:663` (`type.value` is such a union) and `import-cycle-tool.ts:59` (`matchAll`).
+  NEXT: tagged slots for union-typed properties, regex `matchAll` / `replace` / `split(regex)`.

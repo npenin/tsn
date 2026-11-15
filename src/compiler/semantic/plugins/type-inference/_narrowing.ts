@@ -20,7 +20,7 @@ import type { Statement } from "../../../../parser/statements/index.js";
 import type { ISemanticContext } from "../../../../shared/ISemanticContext.js";
 import { i1 } from "../../../plugins/ecmascript-base/i1.js";
 import { excludeFromUnion, isAssignableTo, pickFromUnion, typesEqual, unionOf } from "./_type-match.js";
-import { booleanType, BuiltInTypes, numberType, stringType, undefinedType, unknownType, type Operator, type Type } from "./_types.js";
+import { booleanType, BuiltInTypes, neverType, numberType, stringType, undefinedType, unknownType, type Operator, type Type } from "./_types.js";
 
 /** `a.k === 'lit'` / `'lit' === a.k` -> discriminant fact on `a` (see discriminantFact) */
 export function discriminantNarrow(
@@ -30,6 +30,8 @@ export function discriminantNarrow(
 ): Type<any> | undefined
 {
     if (!lookup || !resolve) return undefined;
+    const typeofFact = typeofNarrowFact(negated, leftKey, rightType, lookup) ?? typeofNarrowFact(negated, rightKey, leftType, lookup);
+    if (typeofFact) return { kind: 'narrow', of: booleanType, facts: [typeofFact] };
     const attempt = (key: PropertyKey | undefined, lit: Type<any> | undefined) =>
     {
         if (typeof key !== 'string' || lit?.kind !== 'literal') return undefined;
@@ -40,6 +42,36 @@ export function discriminantNarrow(
     };
     const fact = attempt(leftKey, rightType) ?? attempt(rightKey, leftType);
     return fact ? { kind: 'narrow', of: booleanType, facts: [fact] } : undefined;
+}
+
+/** the `typeof` tag a member of a union has (undefined when it is not statically known) */
+function typeofTag(member: Type<any>): string | undefined
+{
+    switch (member.kind)
+    {
+        case 'primitive':
+            return ['string', 'number', 'boolean', 'bigint', 'undefined'].includes(member.name) ? member.name : member.name === 'null' ? 'object' : undefined;
+        case 'literal': return typeofTag(member.parent);
+        case 'object': case 'class': case 'tuple': return 'object';
+        case 'function': return 'function';
+        default: return undefined;
+    }
+}
+
+/** `typeof x === 'tag'` (the key of a `typeof x` operand is `typeof:` + the key of `x`) on a union -> the members with that tag */
+function typeofNarrowFact(negated: boolean, key: PropertyKey | undefined, tag: Type<any> | undefined, lookup: (key: string) => Type<any> | undefined): NarrowingFact<any> | undefined
+{
+    if (typeof key !== 'string' || !key.startsWith('typeof:') || tag?.kind !== 'literal' || typeof tag.value !== 'string') return undefined;
+    const operandKey = key.slice('typeof:'.length);
+    const current = lookup(operandKey);
+    if (current?.kind !== 'union') return undefined;
+    const matching = current.members.filter(member => typeofTag(member) === tag.value);
+    const rest = current.members.filter(member => typeofTag(member) !== tag.value);
+    if (!matching.length || current.members.some(member => typeofTag(member) === undefined)) return undefined;
+    const pick = (members: Type<any>[]): Type<any> => members.length === 1 ? members[0]! : { kind: 'union', members };
+    const whenTrue = pick(matching);
+    const whenFalse = rest.length ? pick(rest) : neverType;
+    return negated ? { key: operandKey, whenTrue: whenFalse, whenFalse: whenTrue } : { key: operandKey, whenTrue, whenFalse };
 }
 
 export const operators = [

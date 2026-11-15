@@ -528,6 +528,15 @@ export class TypeInferenceAnalyzer<TNative>
             });
         }
 
+        // an interface can be named by code that comes before it (`function f(x: Later)`): declare interfaces first (they emit nothing)
+        const isInterface = (statement: unknown): boolean =>
+        {
+            const wrapper = statement as { statementKind?: string; declaration?: { statementKind?: string } };
+            return wrapper.statementKind === 'interface-declaration' || wrapper.statementKind === 'export-declaration' && wrapper.declaration?.statementKind === 'interface-declaration';
+        };
+        const statements = program.statements as unknown as unknown[];
+        if (statements?.some(isInterface))
+            statements.splice(0, statements.length, ...statements.filter(isInterface), ...statements.filter(statement => !isInterface(statement)));
         (context as { pendingTopLevel?: unknown }).pendingTopLevel = collectPendingDeclarations(program);
         // the module being inferred: a declaration that comes later in the file (an alias before the interfaces it names) is built from it on demand
         (context as { moduleProgram?: unknown }).moduleProgram = program;

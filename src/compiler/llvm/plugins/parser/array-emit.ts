@@ -9,6 +9,7 @@ import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
 import { LLVMEmitPlugin, type CompilerResult, type ILLVMEmitPlugin } from '../../emit-plugin.js';
 import { coerceNumeric } from '../../numeric-coerce.js';
 import { fromSlot, slotSize, toSlot } from '../slots.js';
+import { isValuePointer } from '../value-emit.js';
 import { arrayStructName } from '../../../runtime-classes.js';
 import { arrayElementOf } from '../../../semantic/plugins/type-inference/_types.js';
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
@@ -233,9 +234,12 @@ export class ArrayEmitPlugin extends LLVMEmitPlugin<Located & NewExpression<any>
 
         const typeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext | undefined;
         const semanticType = getSemanticType(typeContext!, expression);
-        const elementType = semanticType?.kind === 'typeRef' && semanticType.typeArgs?.[0]
+        // elements of a union (`["x", 5]`) are untagged slots, whatever the union lowers to elsewhere
+        const lowerableElementType = semanticType?.kind === 'typeRef' && semanticType.typeArgs?.[0]
             ? lowerSemanticType(semanticType.typeArgs[0], typeContext!)
             : undefined;
+        const elementType = semanticType?.kind === 'typeRef' && semanticType.typeArgs?.[0]?.kind === 'union'
+            && lowerableElementType?.kind === 'native' && isValuePointer(lowerableElementType.native) ? undefined : lowerableElementType;
         const firstElement = expression.init[0]?.source as ExpressionLite | undefined;
         const inferredElementType = elementType?.kind === 'native'
             ? elementType.native

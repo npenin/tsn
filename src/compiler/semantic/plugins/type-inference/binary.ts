@@ -9,6 +9,18 @@ import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
 import type { Operator, Type } from './_types.js';
 import { narrowKeyOf } from '../../../plugins/serialize/index.js';
+
+/** the narrowing key of an operand; `typeof x` is `typeof:` + the key of `x` (compared with a string literal it narrows `x`) */
+function narrowKeyOfOperand(operand: ExpressionLite): string | undefined
+{
+    const unary = operand as ExpressionLite & { operator?: string; operand?: ExpressionLite };
+    if (unary.type === ExpressionType.UnaryExpression && unary.operator === 'typeof' && unary.operand)
+    {
+        const inner = narrowKeyOf(unary.operand);
+        return inner ? `typeof:${inner}` : undefined;
+    }
+    return narrowKeyOf(operand);
+}
 import { resolveDeclared, resolveNamed } from './interface.js';
 import { applyFacts, factsOf, wrapNarrow, widen, type NarrowingFact } from './_narrowing.js';
 import { insertImplicitCast } from './_implicit-casts.js';
@@ -115,8 +127,8 @@ export class TypeInferenceBinaryExpressionWalkerPlugin
                 let ownFacts: NarrowingFact<any>[] = [];
                 if (inferredType.narrow)
                 {
-                    const leftKey = narrowKeyOf(expression.left);
-                    const rightKey = narrowKeyOf(expression.right);
+                    const leftKey = narrowKeyOfOperand(expression.left);
+                    const rightKey = narrowKeyOfOperand(expression.right);
                     const ownNarrowType = inferredType.narrow(
                         widen(leftType)!,
                         widen(context.getType(expression.right)),

@@ -149,6 +149,11 @@ export function lowerSemanticType(
         || resolvedType.kind === 'typeRef' && !resolvedType.base && !resolvedType.modulePath && !resolvedType.typeArgs?.length && isTypeParamName(resolvedType.name))
         return erasedSlot;
 
+    // a type guard (`x is T`) returns a boolean; as a written return type it is still the binary `is` node
+    const guard = resolvedType as unknown as { type?: string; operator?: string };
+    if (resolvedType.kind === 'predicate' || guard.type === 'binary' && guard.operator === 'is')
+        return { kind: 'native', native: { kind: 'i1' } };
+
     // `any` / `unknown`: a boxed tagged value (value-emit.ts)
     if (resolvedType.kind === 'primitive' && (resolvedType.name === 'any' || resolvedType.name === 'unknown'))
         return { kind: 'native', native: { kind: 'ptr', to: { kind: 'struct', name: 'class.Value', fields: new Map() } } };
@@ -185,6 +190,10 @@ export function lowerSemanticType(
         if (first?.kind === 'native' && lowered.every(member => member?.kind === 'native'
             && JSON.stringify(member.native, (_key, value) => value instanceof Map ? [...value] : value) === JSON.stringify(first.native, (_key, value) => value instanceof Map ? [...value] : value)))
             return first;
+        // members of different representations: a tagged box
+        const isNumeric = (member: Type<LLVMIRType> | undefined): boolean => member?.kind === 'native' && ['i8', 'i16', 'i32', 'i64', 'u8', 'u16', 'u32', 'u64', 'float', 'double'].includes(member.native.kind);
+        if (lowered.length > 1 && lowered.every(member => member?.kind === 'native') && !lowered.every(isNumeric))
+            return { kind: 'native', native: { kind: 'ptr', to: { kind: 'struct', name: 'class.Value', fields: new Map() } } };
         return undefined;
     }
 

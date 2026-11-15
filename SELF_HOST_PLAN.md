@@ -631,3 +631,22 @@ Add failing probe in `src/test/selfhost/`, fix compiler, keep 249 tests green, r
     when the declared property type is a union / any) - that is wall (2) from rung 9.
   Probe `compiler/llvm/codeGenContext.ts` now stops at `llvm-ir-ast.ts:663` (`type.value` is such a union) and `import-cycle-tool.ts:59` (`matchAll`).
   NEXT: tagged slots for union-typed properties, regex `matchAll` / `replace` / `split(regex)`.
+- 2026-11-15 tagged slots for union-typed properties (405 tests; `selfhost/union-slots.test.ts`):
+  * A union with a non-numeric member whose members lower to different types now lowers to the `Value*` box (same as `any`;
+    `inferred-type.ts`). Numeric-only unions (`i32 | double` from ternaries) still fall back as before.
+  * `typeof x === 'tag'` / `!==` narrows `x` when it is a union of primitives / objects / functions (`typeofNarrowFact` in
+    `_narrowing.ts`; `binary.ts` gives `typeof x` the narrow key `typeof:<key of x>`). Before, only `unknown` worked (no narrowing).
+  * Object literals know their contextual type: `insertImplicitCast` stamps `contextualType` on a literal flowing into a declared type
+    (call arguments only for now); `object-literal-emit.ts` boxes a property the declared type holds as a union / `any`.
+  * Array literals of unions keep UNTAGGED slots (tuple layout), see `array-emit.ts`.
+  * NOT done: contextual type for literals in `const x: T = {..}`, `return {..}`, assignments to union-typed fields (`o.p = 1`), class field
+    initializers; `puts(v)` right after a narrowing to string still needs a temp; reads of `Array<union>` elements stay untagged.
+  NEXT: re-run probe `compiler/llvm/codeGenContext.ts` (`llvm-ir-ast.ts:663`), then regex `matchAll` / `replace` / `split(regex)`.
+- 2026-11-15 probe `compiler/llvm/codeGenContext.ts` after tagged slots (405 tests): `llvm-ir-ast.ts:663` passes. Two more fixes: a `x is T` return
+  type (parsed as a binary `is` node in type position) lowers to `i1` (`inferred-type.ts`); interface declarations are hoisted to the front of the
+  program in inference (`type-inference.ts`), so `function f(x: Later)` before `interface Later` works (was `Value.push` on `f.blocks`).
+  The probe now reaches many more modules and lists a wider set of gaps (first sight, not triaged): `import-cycle-tool.ts:59` `matchAll`;
+  `WeakMap` (`_type-match.ts:3`); `stdlib-handler.ts:238` and `ecmascript/llvm.ts:80` ("Property 'new' did not produce a value");
+  ternary branch types (`slots.ts:34`, `closure-types.ts:16`: ternary chains returning `boolean` with `||`/`&&` over `type?.kind`);
+  "source type is not defined" in `serializer/*RenderPlugin.ts` (`super((input) => input.kind === ..)` lambdas, `core-renderer.ts:58`);
+  `numeric-convert.ts:22` `Value.push` (an `any`-typed array receiver); `lambda-expression.ts:27` member on a lambda.

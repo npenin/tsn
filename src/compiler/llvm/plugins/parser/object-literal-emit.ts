@@ -4,7 +4,10 @@ import type { NewExpression } from '../../../../parser/expressions/new-expressio
 import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
 import type { ASTNode, Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { isValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
-import { getSemanticType } from '../type-inference/inferred-type.js';
+import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
+import { boxValue, isValuePointer } from '../value-emit.js';
+import { cast, slotType } from '../slots.js';
+import { getSemanticType, lowerSemanticType } from '../type-inference/inferred-type.js';
 import { asPointer, ensureJSObjectRuntime, jsObjectPointer, writeProperty } from '../statements/plain-class.js';
 import { ensureFunctionDeclared } from '../statements/vtable.js';
 
@@ -59,7 +62,12 @@ export class ObjectLiteralEmitPlugin extends LLVMEmitPlugin<Located & NewExpress
             if (!valueResult.success || !isValue(valueResult.output))
                 return valueResult.success ? context.reportRecoverableError(`Property '${key}' did not produce a value`, expression.loc) : valueResult;
             const semantic = typeContext ? getSemanticType(typeContext, entry.source as unknown as LocatedASTNode) : undefined;
-            writeProperty(context, object, key, valueResult.output, semantic);
+            // a property the contextual type declares as a union / `any` holds a tagged box
+            const declared = (expression as { contextualType?: Type<any> }).contextualType;
+            const declaredProperty = declared?.kind === 'object' ? declared.properties.get(key)?.type : undefined;
+            const declaredLowered = declaredProperty ? lowerSemanticType(declaredProperty, typeContext) : undefined;
+            const boxed = declaredLowered?.kind === 'native' && isValuePointer(declaredLowered.native) ? boxValue(context, valueResult.output) : undefined;
+            writeProperty(context, object, key, boxed ? cast(context, 'bitcast', boxed, slotType) : valueResult.output, boxed ? undefined : semantic);
         }
         return context.pass(object);
     }

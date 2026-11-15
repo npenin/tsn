@@ -1,4 +1,4 @@
-import { arrayStructName } from '../../runtime-classes.js';
+import { arrayStructName } from '../../../runtime-classes.js';
 import { closurePointer } from '../statements/closure-types.js';
 import { classStructName } from '../../../semantic/plugins/type-inference/_inheritance.js';
 import { isTypeParamName } from '../../../semantic/plugins/type-inference/_inheritance.js';
@@ -138,7 +138,7 @@ export function lowerSemanticType(
         else if (context && resolvedType.name)
             resolvedType = getActiveSemanticVariableType(context, resolvedType.name)
                 ?? getActiveSemanticVariableType(context, `#${resolvedType.name}`)
-                ?? exportedByName(context, resolvedType.name)
+                ?? (isTypeParamName(resolvedType.name) ? undefined : exportedByName(context, resolvedType.name))
                 ?? resolvedType;
         else
             break;

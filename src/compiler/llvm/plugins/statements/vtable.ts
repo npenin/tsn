@@ -2,7 +2,7 @@ import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 import { i32Type, i8Type, voidType, type LLVMIRFunction, type LLVMIRModule, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { ClassType } from '../../../semantic/plugins/type-inference/_types.js';
 import { classModulePath, definingRegisteredClass, lookupRegisteredClass } from '../../../semantic/plugins/type-inference/_inheritance.js';
-import { runtimeModulePath } from '../../runtime-classes.js';
+import { runtimeModulePath } from '../../../runtime-classes.js';
 import { setRuntimeDeclarer } from '../runtime-declare.js';
 import { currentSSA, restoreSSA } from '../../../../llvm-adapter/ssa.js';
 import { ImportResolverAnalyzer } from '../../../semantic/plugins/resolve-import/root.js';

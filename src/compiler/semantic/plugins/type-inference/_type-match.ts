@@ -1025,6 +1025,12 @@ export function specializeClass<Kind>(
     return shell;
 }
 
+/** Drops the cached instantiations of `classType` (its members changed after some were made). */
+export function forgetSpecializations(classType: ClassType<any>): void
+{
+    _classSpecializationCache.delete(classType);
+}
+
 const _functionSpecializationCache = new Map<FunctionType<any>, Map<string, FunctionType<any>>>();
 
 /**

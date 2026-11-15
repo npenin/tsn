@@ -34,3 +34,24 @@ export function arrayStructName(): string
 {
     return `class.${arrayClass}`;
 }
+
+/** An import that programs get without writing it (a host global such as `process`, or the array class) */
+export interface ImplicitImport
+{
+    name: string;
+    from: string;
+    /** `used`: only a program that mentions `name`. `always`: every program (the compiler needs the class for its own values). */
+    when: 'used' | 'always';
+}
+
+const implicitImports: ImplicitImport[] = [];
+
+export function registerImplicitImport(implicit: ImplicitImport): void
+{
+    implicitImports.push(implicit);
+}
+
+export function implicitImportList(): readonly ImplicitImport[]
+{
+    return implicitImports;
+}

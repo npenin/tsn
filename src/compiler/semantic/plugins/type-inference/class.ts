@@ -1,3 +1,4 @@
+import { adoptRuntimeArrayMembers } from './_runtime-array.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
 import { ParameterExpression } from '../../../../parser/expressions/parameter-expression.js';
@@ -195,6 +196,8 @@ export class TypeInferenceClassDeclarationPlugin
                     else
                         throw new Error('NotImplemented')
             }
+
+            adoptRuntimeArrayMembers(self);
 
             // Same caveat as methods above: this assumes prop.type.internalType
             // for an accessor is resolvable from its annotation alone. If your

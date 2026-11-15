@@ -1,4 +1,4 @@
-import { arrayStructName } from '../../runtime-classes.js';
+import { arrayStructName } from '../../../runtime-classes.js';
 import { ensureArrayType } from '../parser/array-emit.js';
 import type { LLVMIRModule } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import { LLVMEmitPlugin, type CompilerResult } from '../../emit-plugin.js';

@@ -394,7 +394,7 @@ export class ImportResolverAnalyzer
             context.baseDir = context.options.source ? path.dirname(context.options.source) : process.cwd();
         }
 
-        injectHostGlobalImports(node, context.options.source, fileURLToPath(import.meta.resolve('../../../../../src/compiler/plugins/ecmascript-base/')));
+        injectHostGlobalImports(node, context.options.source, fileURLToPath(import.meta.resolve('../../../../../src/compiler/plugins/ecmascript-base/')), !!context.options.compiledModules?.get(context.options.source!)?.output);
         for (const statement of node.statements)
         {
             augmentResults(context, this.walk(statement, context, this));

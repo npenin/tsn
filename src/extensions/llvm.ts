@@ -124,7 +124,7 @@ import { operators as i32Operators } from "../compiler/plugins/ecmascript-base/i
 import { operators as ptrOperators, identityOperators } from "../compiler/plugins/ecmascript-base/ptr.js";
 import { operatorPlugin } from '../shared/operator-registry.js';
 
-import { configureArrayClass, registerRuntimeModule } from '../compiler/llvm/runtime-classes.js';
+import { configureArrayClass, registerImplicitImport, registerRuntimeModule } from '../compiler/runtime-classes.js';
 
 // The language runtime is written in the language itself (`src/`, next to `dist/`): which module defines which class.
 const runtimeSource = (file: string): string => fileURLToPath(new URL(`../../src/compiler/plugins/ecmascript-base/${file}`, import.meta.url));
@@ -139,6 +139,8 @@ registerRuntimeModule('ECMAScriptString', runtimeSource('string.ts'));
 registerRuntimeModule('Uint8Array', runtimeSource('uint8array.ts'));
 registerRuntimeModule('ECMAScriptArray', runtimeSource('ecmascript-array.tsn'));
 configureArrayClass('ECMAScriptArray');
+registerImplicitImport({ name: 'process', from: 'node:process', when: 'used' });
+registerImplicitImport({ name: 'ECMAScriptArray', from: runtimeSource('ecmascript-array.tsn'), when: 'always' });
 
 const PRESET_MINIMAL: ExtensionPreset[] = ['minimal', 'basic', 'full'];
 const PRESET_BASIC: ExtensionPreset[] = ['basic', 'full'];

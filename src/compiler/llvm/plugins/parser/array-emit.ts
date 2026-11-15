@@ -9,7 +9,7 @@ import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
 import { LLVMEmitPlugin, type CompilerResult, type ILLVMEmitPlugin } from '../../emit-plugin.js';
 import { coerceNumeric } from '../../numeric-coerce.js';
 import { fromSlot, slotSize, toSlot } from '../slots.js';
-import { arrayStructName } from '../../runtime-classes.js';
+import { arrayStructName } from '../../../runtime-classes.js';
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 
 // the layout of the array class (`ecmascript-array.tsn`); only its name is configuration

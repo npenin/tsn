@@ -392,7 +392,13 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                     }
                     if (classType?.kind === 'typeRef' && classType.base?.kind === 'class')
                         classType = classType.base;
+                    // an alias bound to an interface / object type (`type A = B<X>`): the reference with a base resolves its members
+                    else if (classType?.kind === 'typeRef' && classType.base)
+                        return TypeInferenceMemberExpressionWalkerPlugin.getMember(classType, member, context, loc, isStaticAccess);
                     if (classType?.kind === 'intersection' || classType?.kind === 'union')
+                        return TypeInferenceMemberExpressionWalkerPlugin.getMember(classType, member, context, loc, isStaticAccess);
+                    // `type A = B<X>`: an alias that is itself a reference to another declaration (an interface, a generic class)
+                    if (classType?.kind === 'typeRef' && !classType.base && classType.name && classType.name !== sourceType.name)
                         return TypeInferenceMemberExpressionWalkerPlugin.getMember(classType, member, context, loc, isStaticAccess);
                     if (classType?.kind !== 'class' && classType?.kind !== 'enum' && classType?.kind !== 'object')
                     {

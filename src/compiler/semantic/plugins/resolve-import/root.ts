@@ -1,4 +1,4 @@
-import { declareExport } from '../type-inference/_declare.js';
+import { declareExport, setImportedDeclarationLoader } from '../type-inference/_declare.js';
 /**
  * Import Resolver - Semantic analyzer for multi-file compilation
  * 
@@ -697,3 +697,10 @@ export class ImportResolverAnalyzer
         return resolveImportPath(importPath, baseDir);
     }
 }
+// the declaration pass (a lazily built `exports`) resolves what a module imports through this: the importer's own import statements may never have
+// been resolved (a module reached only through type-only imports is parsed, not resolved)
+setImportedDeclarationLoader((options, importerSource, from, exportedName) =>
+{
+    const loaded = ImportResolverAnalyzer.importModule(resolveImportPath(from, path.dirname(importerSource)), options as CompilationOptions<any>);
+    return loaded.success ? loaded.output?.exports[exportedName] : undefined;
+});

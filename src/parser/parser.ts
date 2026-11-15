@@ -1,4 +1,4 @@
-import { lazyExports } from '../compiler/semantic/plugins/type-inference/_declare.js';
+import { lazyExports, loadImportedDeclaration } from '../compiler/semantic/plugins/type-inference/_declare.js';
 import { PluginRegistry } from '../pipeline/plugin-registry.js';
 import type { CompilationOptions } from '../compiler/types.js';
 import { type PhaseName, type PhaseSupport, type PipelineContext, type PipelineRunResult } from '../pipeline/types.js';
@@ -886,6 +886,12 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
                     for (const specifier of info.imports)
                         if ((specifier.alias ?? specifier.name) === importedName)
                             return modules.get(info.resolvedPath)?.output?.exports[specifier.name];
+                // a module that was only parsed (reached through type-only imports) has recorded nothing: read its import statements
+                for (const statement of statements as unknown as { statementKind?: string; from?: string; imports?: { name: string; alias?: string }[] }[])
+                    if (statement.statementKind === 'import-declaration' && statement.from)
+                        for (const specifier of statement.imports ?? [])
+                            if ((specifier.alias ?? specifier.name) === importedName)
+                                return loadImportedDeclaration(this.options, importerSource, statement.from, specifier.name);
                 return undefined;
             };
             compiledModule.output = { program: pgm, exports: lazyExports({}, () => pgm, imported), imports: {} };

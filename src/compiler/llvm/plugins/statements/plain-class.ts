@@ -5,6 +5,7 @@ import { lookupRegisteredAlias, lookupRegisteredClass } from '../../../semantic/
 import { concreteForSlot, convertArgument, convertResult, isSlotType } from '../erasure.js';
 import { ensureArrayType } from '../parser/array-emit.js';
 import { ensureFunctionDeclared } from './vtable.js';
+import { callClosure, closurePointer, emitMethodClosure } from './closure.js';
 import { emitECMAScriptStringToCString } from '../operators/ecmascript-string-cstring.js';
 import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
 import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
@@ -135,24 +136,14 @@ export function writeProperty(context: LLVMCodeGenContext, object: LLVMIRValue, 
     call(context, 'JSObject.set', [asPointer(context, object, jsObjectPointer), emitKey(context, name), convertArgument(context, concreteForSlot(context, value, semantic), bytePointer)]);
 }
 
-/** the function stored under `name` on the object's prototype chain, as a callable pointer of the given signature */
-export function lookupMethod(context: LLVMCodeGenContext, object: LLVMIRValue, name: string, returnType: LLVMIRType, parameters: { name: string; type: LLVMIRType }[]): LLVMIRValue
+/**
+ * `receiver.name(args)`: the callable stored under `name` on the object or its prototype chain is a closure; a method closure takes the receiver as
+ * `this`, a function stored in a property (object literal) keeps its own environment (see `callClosure`). `parameters` exclude `this`.
+ */
+export function callMethod(context: LLVMCodeGenContext, receiver: LLVMIRValue, name: string, returnType: LLVMIRType, parameters: { name: string; type: LLVMIRType }[], args: LLVMIRValue[]): LLVMIRValue | undefined
 {
-    const slot = call(context, 'JSObject.get', [asPointer(context, object, jsObjectPointer), emitKey(context, name)])!;
-    const functionPointer: LLVMIRType = { kind: 'ptr', to: { kind: 'function', returnType, parameters } };
-    return asPointer(context, slot, functionPointer);
-}
-
-/** `fn(args)` where `fn` is a pointer produced by `lookupMethod` */
-export function callPointer(context: LLVMCodeGenContext, callee: LLVMIRValue, returnType: LLVMIRType, args: LLVMIRValue[]): LLVMIRValue | undefined
-{
-    const result = returnType.kind === 'void' ? undefined : context.nextSSA();
-    context.currentBlock!.instructions.push({
-        kind: 'call', ...(result ? { result } : {}),
-        func: { kind: 'ssa', name: (callee as { name: string }).name, type: callee.type },
-        args, type: returnType,
-    });
-    return result ? { kind: 'ssa', name: result, type: returnType } : undefined;
+    const closure = readProperty(context, receiver, name, closurePointer);
+    return callClosure(context, closure, returnType, parameters, args, asPointer(context, receiver, jsObjectPointer));
 }
 
 /** `Foo.__proto()` / `Foo.__ctor()` (declared when the class lives in another module) */
@@ -255,9 +246,9 @@ export function emitPlainClassSupport(
             const fn = context.module.functions.find(func => func.name === `${className}.${method}`);
             if (!fn)
                 continue;
-            const functionPointer: LLVMIRType = { kind: 'ptr', to: { kind: 'function', returnType: fn.returnType, parameters: fn.parameters } };
-            const asBytes = asPointer(context, { kind: 'var', name: fn.name, type: functionPointer }, bytePointer);
-            call(context, 'JSObject.set', [prototype, emitKey(context, method), asBytes]);
+            // a closure flagged as a method: called through a property it receives the receiver as `this`
+            const closure = emitMethodClosure(context, { name: fn.name, returnType: fn.returnType, parameters: fn.parameters });
+            call(context, 'JSObject.set', [prototype, emitKey(context, method), asPointer(context, closure, bytePointer)]);
         }
     });
 
@@ -329,8 +320,7 @@ export function callAccessor(
     args: LLVMIRValue[],
 ): LLVMIRValue | undefined
 {
-    const callee = lookupMethod(context, object, `${half}${name}`, returnType, [{ name: 'this', type: jsObjectPointer }, ...args.map((arg, i) => ({ name: `arg${i}`, type: arg.type }))]);
-    return callPointer(context, callee, returnType, [asPointer(context, object, jsObjectPointer), ...args]);
+    return callMethod(context, object, `${half}${name}`, returnType, args.map((arg, i) => ({ name: `arg${i}`, type: arg.type })), args);
 }
 
 export { isSlotType };

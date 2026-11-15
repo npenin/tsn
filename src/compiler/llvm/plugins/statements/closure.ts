@@ -10,7 +10,7 @@ import { convertArgument, convertResult, isSlotType } from '../erasure.js';
  * of pointer-sized slots holding the captured variables (captured by value).
  */
 export { bytePointer, closureStruct, closurePointer } from './closure-types.js';
-import { bytePointer, closureStruct, closurePointer } from './closure-types.js';
+import { bytePointer, closureSize, closureStruct, closurePointer } from './closure-types.js';
 
 export function ensureClosureType(context: LLVMCodeGenContext): void
 {
@@ -41,10 +41,11 @@ function fieldPointer(context: LLVMCodeGenContext, closure: LLVMIRValue, index: 
  * (generic `T` code cannot know the concrete types). A lifted function keeps its concrete signature; `name.__abi` is the entry
  * the closure object points to: it converts the slots to the concrete parameters, calls, and converts the result back.
  */
-function emitSlotEntry(context: LLVMCodeGenContext, concrete: { name: string; returnType: LLVMIRType; parameters: { name: string; type: LLVMIRType }[] }): { name: string; returnType: LLVMIRType; parameters: { name: string; type: LLVMIRType }[] }
+function emitSlotEntry(context: LLVMCodeGenContext, concrete: { name: string; returnType: LLVMIRType; parameters: { name: string; type: LLVMIRType }[] }, asMethod = false): { name: string; returnType: LLVMIRType; parameters: { name: string; type: LLVMIRType }[] }
 {
     const explicit = concrete.parameters.slice(1);
-    const abiName = `${concrete.name}.__abi`;
+    // a method (`this` first): the entry takes the receiver where a closure takes its environment, and hands it on as `this`
+    const abiName = `${concrete.name}.${asMethod ? '__mabi' : '__abi'}`;
     const abiParameters = explicit.map((_, i) => ({ name: `a${i}`, type: slotType }));
     const abiReturn: LLVMIRType = concrete.returnType.kind === 'void' ? concrete.returnType : slotType;
     const entryFunction = { name: abiName, returnType: abiReturn, parameters: [{ name: '__env', type: bytePointer }, ...abiParameters] };
@@ -60,7 +61,10 @@ function emitSlotEntry(context: LLVMCodeGenContext, concrete: { name: string; re
     context.currentBlock = block;
     try
     {
-        const args: LLVMIRValue[] = [{ kind: 'ssa', name: '__env', type: bytePointer }];
+        const environment: LLVMIRValue = { kind: 'ssa', name: '__env', type: bytePointer };
+        const args: LLVMIRValue[] = [asMethod && concrete.parameters[0] && concrete.parameters[0].type.kind === 'ptr' && !isSlotType(concrete.parameters[0].type)
+            ? cast(context, 'bitcast', environment, concrete.parameters[0].type)
+            : environment];
         explicit.forEach((parameter, i) =>
         {
             const slot: LLVMIRValue = { kind: 'ssa', name: `a${i}`, type: slotType };
@@ -88,10 +92,10 @@ function emitSlotEntry(context: LLVMCodeGenContext, concrete: { name: string; re
 }
 
 /** `{ fn, env }` for a lifted function and its captured slots (already converted to slots) */
-export function emitClosure(context: LLVMCodeGenContext, concrete: { name: string; returnType: LLVMIRType; parameters: { name: string; type: LLVMIRType }[] }, slots: LLVMIRValue[]): LLVMIRValue
+export function emitClosure(context: LLVMCodeGenContext, concrete: { name: string; returnType: LLVMIRType; parameters: { name: string; type: LLVMIRType }[] }, slots: LLVMIRValue[], asMethod = false): LLVMIRValue
 {
     ensureClosureType(context);
-    const fn = emitSlotEntry(context, concrete);
+    const fn = emitSlotEntry(context, concrete, asMethod);
     let env: LLVMIRValue = { kind: 'const-null', type: bytePointer };
     if (slots.length)
     {
@@ -109,13 +113,15 @@ export function emitClosure(context: LLVMCodeGenContext, concrete: { name: strin
     }
     const raw = emitCall(context, 'calloc', bytePointer, [
         { kind: 'const-int', value: 1, type: i32Type },
-        { kind: 'const-int', value: 16, type: i32Type },
+        { kind: 'const-int', value: closureSize, type: i32Type },
     ]);
     const closure = castArrayValue(context, raw, closurePointer);
     const functionPointer: LLVMIRType = { kind: 'ptr', to: { kind: 'function', returnType: fn.returnType, parameters: fn.parameters } };
     const asBytes = cast(context, 'bitcast', { kind: 'var', name: fn.name, type: functionPointer }, bytePointer);
     context.currentBlock!.instructions.push({ kind: 'store', value: asBytes, ptr: fieldPointer(context, closure, 0, bytePointer) });
     context.currentBlock!.instructions.push({ kind: 'store', value: env, ptr: fieldPointer(context, closure, 1, bytePointer) });
+    if (asMethod)
+        context.currentBlock!.instructions.push({ kind: 'store', value: { kind: 'const-int', value: 1, type: i32Type }, ptr: fieldPointer(context, closure, 2, i32Type) });
     return closure;
 }
 
@@ -134,7 +140,7 @@ export function loadCapture(context: LLVMCodeGenContext, env: LLVMIRValue, index
 export const captureSlot = (context: LLVMCodeGenContext, value: LLVMIRValue): LLVMIRValue => toSlot(context, value) ?? value;
 
 /** `closure(args)`: load `fn` and `env`, call `fn(env, args...)` (slots in, slot out: see `emitSlotEntry`) */
-export function callClosure(context: LLVMCodeGenContext, closure: LLVMIRValue, returnType: LLVMIRType, parameters: { name: string; type: LLVMIRType }[], args: LLVMIRValue[]): LLVMIRValue | undefined
+export function callClosure(context: LLVMCodeGenContext, closure: LLVMIRValue, returnType: LLVMIRType, parameters: { name: string; type: LLVMIRType }[], args: LLVMIRValue[], receiver?: LLVMIRValue): LLVMIRValue | undefined
 {
     const fnField = fieldPointer(context, closure, 0, bytePointer);
     const rawFn = context.nextSSA();
@@ -142,6 +148,23 @@ export function callClosure(context: LLVMCodeGenContext, closure: LLVMIRValue, r
     const envField = fieldPointer(context, closure, 1, bytePointer);
     const env = context.nextSSA();
     context.currentBlock!.instructions.push({ kind: 'load', result: env, type: bytePointer, ptr: envField });
+    let environment: LLVMIRValue = { kind: 'ssa', name: env, type: bytePointer };
+    if (receiver)
+    {
+        // called as `receiver.f(...)`: a method closure takes the receiver where a function closure takes its own environment
+        const flagsField = fieldPointer(context, closure, 2, i32Type);
+        const flags = context.nextSSA();
+        context.currentBlock!.instructions.push({ kind: 'load', result: flags, type: i32Type, ptr: flagsField });
+        const isMethod = context.nextSSA();
+        context.currentBlock!.instructions.push({ kind: 'icmp', result: isMethod, type: i32Type, cond: 'ne', left: { kind: 'ssa', name: flags, type: i32Type }, right: { kind: 'const-int', value: 0, type: i32Type } });
+        const receiverBytes = isSlotType(receiver.type) ? receiver : cast(context, 'bitcast', receiver, bytePointer);
+        const chosen = context.nextSSA();
+        context.currentBlock!.instructions.push({
+            kind: 'select', result: chosen, condition: { kind: 'ssa', name: isMethod, type: { kind: 'i1' } },
+            trueValue: receiverBytes, falseValue: environment, type: bytePointer,
+        });
+        environment = { kind: 'ssa', name: chosen, type: bytePointer };
+    }
     const slotArgs = args.map((arg, i) =>
     {
         const converted = parameters[i] ? convertArgument(context, arg, parameters[i]!.type) : arg;
@@ -154,7 +177,7 @@ export function callClosure(context: LLVMCodeGenContext, closure: LLVMIRValue, r
     context.currentBlock!.instructions.push({
         kind: 'call', ...(result ? { result } : {}),
         func: { kind: 'ssa', name: (callee as { name: string }).name, type: callee.type },
-        args: [{ kind: 'ssa', name: env, type: bytePointer }, ...slotArgs], type: slotReturn,
+        args: [environment, ...slotArgs], type: slotReturn,
     });
     return result ? convertResult(context, { kind: 'ssa', name: result, type: slotReturn }, returnType) : undefined;
 }
@@ -239,4 +262,10 @@ export function emitFunctionValue(context: LLVMCodeGenContext, name: string, ret
         }
     }
     return emitClosure(context, { name: thunkName, returnType, parameters: [{ name: '__env', type: bytePointer }, ...thunkParameters] }, []);
+}
+
+/** a method (`Foo.m(this, ...)`) as a closure object for a class prototype: called through a property it receives the receiver as `this` */
+export function emitMethodClosure(context: LLVMCodeGenContext, fn: { name: string; returnType: LLVMIRType; parameters: { name: string; type: LLVMIRType }[] }): LLVMIRValue
+{
+    return emitClosure(context, fn, [], true);
 }

@@ -24,7 +24,7 @@ export class TypeInferenceInterfaceDeclarationPlugin
             // inherited members first (`interface B extends A`)
             for (const base of statement.extends ?? [])
             {
-                const resolved = resolveNamed(context, base);
+                const resolved = resolveDeclared(context, base);
                 if (resolved?.kind === 'object')
                 {
                     for (const [name, descriptor] of resolved.properties)
@@ -70,4 +70,31 @@ export function resolveNamed(context: TypeInferenceContext<any>, reference: Type
 export function activateNamedTypes(context: TypeInferenceContext<any>): void
 {
     setNamedTypeResolver(reference => resolveNamed(context, reference) as never);
+}
+
+
+/**
+ * What a reference to a declaration stands for, followed through generic wrappers (`B<X>`: a reference whose `base` is the reference to `B`),
+ * imports (a reference with a `modulePath` is looked up in that module's exports) and names in scope.
+ */
+export function resolveDeclared(context: TypeInferenceContext<any>, reference: Type<any>): Type<any> | undefined
+{
+    let current: Type<any> | undefined = reference;
+    for (let guard = 0; current && guard < 6; guard++)
+    {
+        if (current.kind !== 'typeRef')
+            return current;
+        if (current.base)
+            current = current.base;
+        else if (current.modulePath && current.name)
+            current = context.modules.get(current.modulePath)?.output?.exports[current.name];
+        else if (current.name)
+        {
+            const found: Type<any> | undefined = context.lookupVariable(current.name)?.type;
+            current = found === current ? undefined : found;
+        }
+        else
+            return undefined;
+    }
+    return current?.kind === 'typeRef' ? undefined : current;
 }

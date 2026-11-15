@@ -602,4 +602,13 @@ Add failing probe in `src/test/selfhost/`, fix compiler, keep 249 tests green, r
   through an INTERFACE-typed receiver that really is a plain-class instance crashes: prototypes store raw method pointers (called with `this`), while
   `emitObjectFunctionCall` expects closures (object literals store closures). Repro: `selfhost` style program with `interface Reader { getType(n:
   number): number }`, `class Ctx { getType(n) {..} }`, `function read2(h: Reader) { return h.getType(4) }` -> segfault.
-  DECISION NEEDED for (b): see the options in the conversation (closure-with-receiver-flag recommended).
+- 2026-11-15 method closures (option A) + interface declarations (401 tests; `selfhost/type-gaps.test.ts`):
+  * A `Closure` is `{ fn, env, flags }` (24 bytes). Class prototypes now store METHOD closures (`flags` = 1, `Foo.m.__mabi(this-as-env, slots..)`,
+    `emitMethodClosure`); a call through a property (`callMethod` / `callClosure(.., receiver)`) selects the receiver or the closure's own env with a
+    `select`, so ONE call site serves object-literal functions and class methods (interface-typed receivers no longer crash). `lookupMethod` /
+    `callPointer` are gone; accessors and plain method calls use `callMethod`. Caveat: `const f = obj.method; f()` passes a null `this`.
+  * Declaration pass: interfaces keep their `extends` (also `B<X>` wrappers, bases imported from other modules through `loadImportedDeclaration`, a
+    hook set by `root.ts` that loads the module on demand); `type A = B<X>` binds `B` in the declaring module (`bindAliasTarget`); member lookup follows
+    alias -> reference-with-base -> interface. `resolveDeclared` (`interface.ts`) follows generic wrappers, imports and names for bases.
+  * Probe `pipeline/context.ts` passes the interface wall; it then stops at `super.enterScope` because the probe ROOT is the base-class module itself
+    (not a real cycle: choose another root). Probe `compiler/llvm/codeGenContext.ts` stops at `llvm-ir-ast.ts:653:63` ("source type is not defined").

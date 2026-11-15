@@ -1,5 +1,5 @@
 import type { ClassDeclaration, Program } from '../../../../parser/statements/index.js';
-import type { ClassType, ObjectType, Type } from './_types.js';
+import { StringClassType, type ClassType, type ObjectType, type Type } from './_types.js';
 import { baseClassName, lookupRegisteredClass, registerClassType, registerTypeAliasType } from './_inheritance.js';
 
 /**
@@ -44,9 +44,13 @@ export function declareExport(program: Program, name: string, depth = 0, importe
         const aliased = (declaration as unknown as { type: Type<any> }).type;
         if (aliased?.kind !== 'union' && aliased?.kind !== 'intersection')
         {
-            if (aliased)
-                registerTypeAliasType(name, aliased);
-            return aliased;
+            // `type A = B<X>` where `B` is declared here or imported by THIS module: bind it, the user of `A` cannot see this module's names
+            const bound: Type<any> | undefined = aliased?.kind === 'typeRef'
+                ? bindAliasTarget(aliased, name, targetName => declareExport(program, targetName, depth + 1, imported) ?? imported?.(targetName))
+                : aliased as Type<any> | undefined;
+            if (bound)
+                registerTypeAliasType(name, bound);
+            return bound;
         }
         const members = aliased.members.map((member): Type<any> =>
         {
@@ -64,11 +68,31 @@ export function declareExport(program: Program, name: string, depth = 0, importe
     {
         const interfaceDeclaration = declaration as unknown as { properties: { name: string; type: Type<any>; optional: boolean; readonly: boolean }[]; methods: { name: string; parameters: { name: unknown; declaredType?: Type<any>; optional?: boolean; rest?: boolean }[]; returnType?: Type<any> }[] };
         const properties = new Map<string | number | Symbol, any>();
+        let indexSignature: ObjectType<any>['indexSignature'];
+        // inherited members first (`interface B extends A`), the base declared here or imported
+        for (const base of (declaration as unknown as { extends?: { name?: string; base?: { name?: string } }[] }).extends ?? [])
+        {
+            // `B<X>` is a reference whose `base` is the reference to `B`
+            const baseName = base.name ?? base.base?.name;
+            const resolved = baseName ? declareExport(program, baseName, depth + 1, imported) ?? imported?.(baseName) : undefined;
+            const object = resolved?.kind === 'object' ? resolved : resolved?.kind === 'class' && resolved.instanceType.kind === 'object' ? resolved.instanceType : undefined;
+            if (object)
+            {
+                for (const [name, descriptor] of object.properties)
+                    properties.set(name, descriptor);
+                indexSignature ??= object.indexSignature;
+                // a mapped type approximated by an empty object: any key may exist
+                if (!object.properties.size && !object.indexSignature)
+                    indexSignature ??= { keyType: StringClassType as Type<any>, valueType: { kind: 'primitive', name: 'any' } };
+            }
+            else
+                indexSignature ??= { keyType: StringClassType as Type<any>, valueType: { kind: 'primitive', name: 'any' } };
+        }
         for (const property of interfaceDeclaration.properties)
             properties.set(property.name, { optional: property.optional, readonly: property.readonly, type: property.type });
         for (const method of interfaceDeclaration.methods)
             properties.set(method.name, { optional: false, readonly: true, type: functionSignature(method) });
-        return { kind: 'object', properties, callSignatures: [], indexSignature: undefined } as ObjectType<any>;
+        return { kind: 'object', properties, callSignatures: [], indexSignature } as ObjectType<any>;
     }
 
     return functionSignature(declaration as never);
@@ -181,4 +205,41 @@ export function lazyExports<T extends Record<PropertyKey, Type<any>>>(exports: T
             return Reflect.get(target, key, receiver);
         },
     });
+}
+
+
+/**
+ * `type A = B<X>`: the reference to `B` (the type itself, or the `base` of the generic wrapper the parser made) is bound to what `B` is in the
+ * module that declares `A`, so the users of `A` (which do not see that module's names) can find its members.
+ */
+export function bindAliasTarget(type: Type<any>, selfName: string, resolve: (name: string) => Type<any> | undefined): Type<any>
+{
+    if (type.kind !== 'typeRef')
+        return type;
+    const inner = type.base?.kind === 'typeRef' ? type.base : type;
+    if (inner.kind !== 'typeRef' || !inner.name || inner.name === selfName || inner.modulePath || (inner.base && inner.base.kind !== 'typeRef'))
+        return type;
+    const target = resolve(inner.name);
+    if (!target || target.kind === 'typeRef')
+        return type;
+    return inner === type ? { ...type, base: target } as Type<any> : { ...type, base: { ...inner, base: target } } as Type<any>;
+}
+
+
+/**
+ * Loads the module a name is imported from (parsing it if nobody did) and returns its declaration of `name`. Set by the import resolver (which owns
+ * path resolution and module loading); the declaration pass only asks.
+ */
+export type ImportedDeclarationLoader = (options: unknown, importerSource: string, from: string, exportedName: string) => Type<any> | undefined;
+
+let importedDeclarationLoader: ImportedDeclarationLoader | undefined;
+
+export function setImportedDeclarationLoader(loader: ImportedDeclarationLoader): void
+{
+    importedDeclarationLoader = loader;
+}
+
+export function loadImportedDeclaration(options: unknown, importerSource: string, from: string, exportedName: string): Type<any> | undefined
+{
+    return importedDeclarationLoader?.(options, importerSource, from, exportedName);
 }

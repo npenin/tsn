@@ -69,4 +69,22 @@ function read(holder: unknown, n: number): number
 }`, `    puts(read(new Ctx<number, 'x'>(), 4).toString());`));
         assert.equal(out, '5\n');
     });
+
+    it('a method called through an INTERFACE-typed receiver works on a plain class instance and on an object literal (method closures)', () =>
+    {
+        const out = runProgram(program(`
+interface Reader { getType(n: number): number }
+class Ctx
+{
+    offset = 10;
+    getType(n: number): number { return n + this.offset; }
+}
+function read(reader: Reader, n: number): number
+{
+    return reader.getType(n);
+}`, `    puts(read(new Ctx(), 4).toString());
+    const literal: Reader = { getType: (n: number): number => n * 2 };
+    puts(read(literal, 4).toString());`));
+        assert.equal(out, '14\n8\n');
+    });
 });

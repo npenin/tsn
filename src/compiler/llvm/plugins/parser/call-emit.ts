@@ -8,7 +8,7 @@ import type { ExpressionLite } from '../../../../parser/expressions/expression.j
 import { ParameterExpression } from '../../../../parser/expressions/parameter-expression.js';
 import { callClosure, closurePointer, closureStruct } from '../statements/closure.js';
 import { ensureFunctionDeclared } from '../statements/vtable.js';
-import { ensureJSObjectRuntime, classOf, readProperty, asPointer, callPointer, jsObjectPointer, lookupMethod, plainClassOf } from '../statements/plain-class.js';
+import { ensureJSObjectRuntime, classOf, readProperty, asPointer, callMethod, jsObjectPointer, plainClassOf } from '../statements/plain-class.js';
 import { padArguments, concreteForSlot, convertArgument, convertResult, isSlotType, undefinedFor } from '../erasure.js';
 import { emitTruthiness } from '../../truthiness.js';
 import { emitVirtualCall, semanticClass } from '../statements/vtable.js';
@@ -393,7 +393,6 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
                     expression.loc
                 );
             }
-
             return context.reportUnrecoverableError(`Unable to determine function type for call to ${emittedMethodName}`, expression.loc);
         }
         if (!context.module.functions.some(func => func.name === emittedMethodName))
@@ -587,8 +586,7 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             args.push(value);
         }
 
-        const callee = lookupMethod(context, receiver, methodName, signature.returnType, [{ name: 'this', type: jsObjectPointer }, ...signature.parameters]);
-        const result = callPointer(context, callee, signature.returnType, [asPointer(context, receiver, jsObjectPointer), ...padArguments(args, signature.parameters)]);
+        const result = callMethod(context, receiver, methodName, signature.returnType, signature.parameters, padArguments(args, signature.parameters));
         if (!result)
             return context.pass({ kind: 'const-int', value: 0, type: i32Type });
         return context.pass(convertResult(context, result, (context.getType(expression) ?? signature.returnType) as LLVMIRType));
@@ -649,7 +647,7 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
                 value = this.coerceIntegerArgument(value, parameterType, context) ?? value;
             args.push(value);
         }
-        const result = callClosure(context, closure, returnType, parameters as { name: string; type: LLVMIRType }[], padArguments(args, parameters as { type: LLVMIRType }[]));
+        const result = callClosure(context, closure, returnType, parameters as { name: string; type: LLVMIRType }[], padArguments(args, parameters as { type: LLVMIRType }[]), asPointer(context, object, jsObjectPointer));
         if (!result)
             return context.pass({ kind: 'const-int', value: 0, type: i32Type });
         return context.pass(convertResult(context, result, (context.getType(expression) ?? returnType) as LLVMIRType));

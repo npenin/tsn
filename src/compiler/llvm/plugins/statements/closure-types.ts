@@ -2,7 +2,13 @@ import { i8Type, type LLVMIRModule, type LLVMIRType } from '../../../../llvm-ada
 
 /** Function values are closures `{ i8* fn, i8* env }` (see closure.ts). */
 export const bytePointer: LLVMIRType = { kind: 'ptr', to: i8Type };
-export const closureStruct = { kind: 'struct' as const, name: 'class.Closure', fields: new Map<string, LLVMIRType>([['fn', bytePointer], ['env', bytePointer]]) };
+/**
+ * `{ fn, env, flags }`. `flags` = 1 marks a METHOD closure (a method stored on a class prototype): its `env` slot is not used, a call through
+ * an object property passes the receiver there instead (`callClosure` with a receiver), so one call site serves object-literal functions and methods.
+ */
+export const closureStruct = { kind: 'struct' as const, name: 'class.Closure', fields: new Map<string, LLVMIRType>([['fn', bytePointer], ['env', bytePointer], ['flags', { kind: 'i32' }]]) };
+/** bytes of a closure object */
+export const closureSize = 24;
 export const closurePointer: LLVMIRType = { kind: 'ptr', to: closureStruct };
 
 

@@ -5,6 +5,7 @@ import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 import type { Type } from './_types.js';
 import { registerTypeAliasType } from './_inheritance.js';
+import { bindAliasTarget } from './_declare.js';
 
 /**
  * `type Modifiers<T> = A & { visibility?: ... }` is registered under its name (like an interface), so
@@ -38,6 +39,8 @@ export class TypeInferenceTypeAliasDeclarationPlugin
  */
 function bindMemberReferences(type: Type<any>, selfName: string, context: TypeInferenceContext<any>): Type<any>
 {
+    if (type.kind === 'typeRef')
+        return bindAliasTarget(type, selfName, targetName => context.lookupVariable(targetName)?.type);
     if (type.kind !== 'union' && type.kind !== 'intersection')
         return type;
     const members = type.members.map((member): Type<any> =>

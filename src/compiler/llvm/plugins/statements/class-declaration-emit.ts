@@ -1,3 +1,4 @@
+import { arrayClassName } from '../../runtime-classes.js';
 import { LLVMEmitPlugin, type CompilerResult } from '../../emit-plugin.js';
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 import type { BlockStatement, ClassDeclaration, Statement } from '../../../../parser/statements/index.js';
@@ -68,7 +69,7 @@ export class ClassDeclarationEmitPlugin
 
         for (const referencedClass of referencedClassNames)
         {
-            if (referencedClass === 'Array')
+            if (referencedClass === arrayClassName())
             {
                 ensureArrayType(context);
                 continue;

@@ -2,74 +2,70 @@
 
 'use native';
 
-// ECMAScript `Array`, written in the language itself. Elements are stored as pointer-sized slots
-// (erased `T`, like `collections.tsn`); the compiler converts values to and from slots at the boundary.
-// Raw `ptr[]` storage is only an implementation detail of this class.
+// ECMAScript `Array`, written in the language itself.
+//
+// This is the object behind every `T[]`. The compiler creates it (literals, rest arguments) with the layout below and
+// reads `length` and the slots directly for `a.length` / `a[i]`, so the fields must stay `data` then `length`.
+// Elements are stored as slots (erased `T`, like `collections.tsn`); the compiler converts values to and from slots
+// at the boundary. The methods see the same object as a raw slot array (`ptr[]`), the one native array the compiler
+// still builds itself.
 
 export class ECMAScriptArray<T>
 {
-    slots: ptr[];
-
-    constructor()
-    {
-        this.slots = [];
-    }
-
-    get length(): number
-    {
-        return this.slots.length;
-    }
+    data: ptr;
+    length: u32;
 
     at(index: number): T
     {
-        const i = index < 0 ? this.slots.length + index : index;
-        return this.slots[i] as T;
+        const slots = this as ptr as ptr[];
+        const i = index < 0 ? slots.length + index : index;
+        return slots[i] as T;
     }
 
     set(index: number, value: T): void
     {
-        this.slots[index] = value as ptr;
-    }
-
-    push(...items: T[]): number
-    {
-        for (let i = 0; i < items.length; i++)
-            this.slots.push(items[i] as ptr);
-        return this.slots.length;
+        const slots = this as ptr as ptr[];
+        slots[index] = value as ptr;
     }
 
     pop(): T
     {
-        return this.slots.pop() as T;
+        const slots = this as ptr as ptr[];
+        return slots.pop() as T;
     }
 
     shift(): T
     {
-        if (this.slots.length === 0)
+        const slots = this as ptr as ptr[];
+        if (slots.length === 0)
             return undefined;
-        const first = this.slots[0];
-        for (let i = 0; i < this.slots.length - 1; i++)
-            this.slots[i] = this.slots[i + 1];
-        this.slots.pop();
+        const first = slots[0];
+        for (let i = 0; i < slots.length - 1; i++)
+            slots[i] = slots[i + 1];
+        slots.pop();
         return first as T;
     }
 
     unshift(...items: T[]): number
     {
-        const count = items.length;
-        const length = this.slots.length;
+        const slots = this as ptr as ptr[];
+        const added = items as ptr as ptr[];
+        const count = added.length;
+        const length = slots.length;
         for (let i = 0; i < count; i++)
-            this.slots.push(undefined);
+            slots.push(undefined);
         for (let i = length - 1; i >= 0; i--)
-            this.slots[i + count] = this.slots[i];
+            slots[i + count] = slots[i];
         for (let i = 0; i < count; i++)
-            this.slots[i] = items[i] as ptr;
-        return this.slots.length;
+            slots[i] = added[i];
+        return slots.length;
     }
 
-    splice(start: number, deleteCount: number, ...items: T[]): ECMAScriptArray<T>
+    splice(start: number, deleteCount: number, ...items: T[]): T[]
     {
-        const length = this.slots.length;
+        const slots = this as ptr as ptr[];
+        const added = items as ptr as ptr[];
+        const length = slots.length;
         let from = start < 0 ? length + start : start;
         if (from < 0)
             from = 0;
@@ -80,58 +76,67 @@ export class ECMAScriptArray<T>
             count = length - from;
         if (count < 0)
             count = 0;
-        const removed = new ECMAScriptArray<T>();
+        const removed: ptr[] = [];
         for (let i = 0; i < count; i++)
-            removed.slots.push(this.slots[from + i]);
+            removed.push(slots[from + i]);
         const tail: ptr[] = [];
         for (let i = from + count; i < length; i++)
-            tail.push(this.slots[i]);
-        while (this.slots.length > from)
-            this.slots.pop();
-        for (let i = 0; i < items.length; i++)
-            this.slots.push(items[i] as ptr);
+            tail.push(slots[i]);
+        while (slots.length > from)
+            slots.pop();
+        for (let i = 0; i < added.length; i++)
+            slots.push(added[i]);
         for (let i = 0; i < tail.length; i++)
-            this.slots.push(tail[i]);
-        return removed;
+            slots.push(tail[i]);
+        return removed as ptr as T[];
     }
 
-    reverse(): ECMAScriptArray<T>
+    reverse(): T[]
     {
+        const slots = this as ptr as ptr[];
         let low = 0;
-        let high = this.slots.length - 1;
+        let high = slots.length - 1;
         while (low < high)
         {
-            const swap = this.slots[low];
-            this.slots[low] = this.slots[high];
-            this.slots[high] = swap;
+            const swap = slots[low];
+            slots[low] = slots[high];
+            slots[high] = swap;
             low++;
             high--;
         }
-        return this;
+        return slots as ptr as T[];
     }
 
-    concat(other: ECMAScriptArray<T>): ECMAScriptArray<T>
+    concat(...others: T[][]): T[]
     {
-        const result = new ECMAScriptArray<T>();
-        for (let i = 0; i < this.slots.length; i++)
-            result.slots.push(this.slots[i]);
-        for (let i = 0; i < other.slots.length; i++)
-            result.slots.push(other.slots[i]);
-        return result;
+        const slots = this as ptr as ptr[];
+        const result: ptr[] = [];
+        for (let i = 0; i < slots.length; i++)
+            result.push(slots[i]);
+        const lists = others as ptr as ptr[];
+        for (let i = 0; i < lists.length; i++)
+        {
+            const list = lists[i] as ptr as ptr[];
+            for (let j = 0; j < list.length; j++)
+                result.push(list[j]);
+        }
+        return result as ptr as T[];
     }
 
     indexOf(item: T): number
     {
-        for (let i = 0; i < this.slots.length; i++)
-            if (this.slots[i] === (item as ptr))
+        const slots = this as ptr as ptr[];
+        for (let i = 0; i < slots.length; i++)
+            if (slots[i] === (item as ptr))
                 return i;
         return 0 - 1;
     }
 
     lastIndexOf(item: T): number
     {
-        for (let i = this.slots.length - 1; i >= 0; i--)
-            if (this.slots[i] === (item as ptr))
+        const slots = this as ptr as ptr[];
+        for (let i = slots.length - 1; i >= 0; i--)
+            if (slots[i] === (item as ptr))
                 return i;
         return 0 - 1;
     }

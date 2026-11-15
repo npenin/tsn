@@ -1,3 +1,4 @@
+import { arrayStructName } from '../../runtime-classes.js';
 import { closurePointer } from '../statements/closure-types.js';
 import { classStructName } from '../../../semantic/plugins/type-inference/_inheritance.js';
 import { isTypeParamName } from '../../../semantic/plugins/type-inference/_inheritance.js';
@@ -154,7 +155,7 @@ export function lowerSemanticType(
 
     // a tuple is an array of pointer-sized slots (each element converted at read / write)
     if (resolvedType.kind === 'tuple')
-        return { kind: 'native', native: { kind: 'ptr', to: { kind: 'struct', name: 'class.Array', fields: new Map() } } };
+        return { kind: 'native', native: { kind: 'ptr', to: { kind: 'struct', name: arrayStructName(), fields: new Map() } } };
 
     // an object type (interface, object literal, type alias of one) is a plain object: a JSObject
     if (resolvedType.kind === 'object' && !resolvedType.callSignatures?.length)
@@ -162,7 +163,7 @@ export function lowerSemanticType(
 
     // `Array<U>` named without a base (result of a generic array method): the native array object
     if (resolvedType.kind === 'typeRef' && !resolvedType.base && resolvedType.name === 'Array')
-        return { kind: 'native', native: { kind: 'ptr', to: { kind: 'struct', name: 'class.Array', fields: new Map() } } };
+        return { kind: 'native', native: { kind: 'ptr', to: { kind: 'struct', name: arrayStructName(), fields: new Map() } } };
 
     const optionalMember = nullableMember(resolvedType);
     if (optionalMember)
@@ -198,6 +199,10 @@ export function lowerSemanticType(
     // The built-in `String` class (what the `string` annotation resolves to) is backed by the ECMAScriptString runtime class.
     if (resolvedType.kind === 'class' && resolvedType.name === 'String')
         return { kind: 'native', native: { kind: 'ptr', to: { kind: 'struct', name: 'class.ECMAScriptString', fields: new Map() } } };
+
+    // the built-in `Array` is whichever runtime class the extension configured (runtime-classes.ts)
+    if (resolvedType.kind === 'class' && resolvedType.name === 'Array')
+        return { kind: 'native', native: { kind: 'ptr', to: { kind: 'struct', name: arrayStructName(), fields: new Map() } } };
 
     if (resolvedType.kind === 'class')
         return { kind: 'native', native: { kind: 'ptr', to: { kind: 'struct', name: classStructName(resolvedType.name), fields: new Map() } } };

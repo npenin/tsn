@@ -14,17 +14,21 @@ import { puts } from 'std:libc';
 import { ECMAScriptArray } from '${arrayModule}';
 export function main(): i32
 {
-    const a = new ECMAScriptArray<string>();
-    a.push("b", "c");
+    // the object behind a string array is an ECMAScriptArray: view it as one
+    const list = ["b", "c"];
+    const a = list as ptr as ECMAScriptArray<string>;
     a.unshift("a");
     const removed = a.splice(1, 1, "x", "y");
-    puts(removed.at(0));
+    const gone: string = removed[0];
+    puts(gone);
     a.reverse();
-    puts(a.at(0));
-    puts(a.shift());
+    puts(list[0]);
+    const first: string = a.shift();
+    puts(first);
     const joined = a.concat(removed);
-    puts(joined.at(joined.length - 1));
-    if (a.lastIndexOf(a.at(1)) === 1) puts("last");
+    const last: string = joined[joined.length - 1];
+    puts(last);
+    if (a.lastIndexOf(list[1]) === 1) puts("last");
     return 0 as i32;
 }
 `);

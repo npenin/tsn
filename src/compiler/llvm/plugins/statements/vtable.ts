@@ -2,9 +2,9 @@ import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 import { i32Type, i8Type, voidType, type LLVMIRFunction, type LLVMIRModule, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { ClassType } from '../../../semantic/plugins/type-inference/_types.js';
 import { classModulePath, definingRegisteredClass, lookupRegisteredClass } from '../../../semantic/plugins/type-inference/_inheritance.js';
+import { runtimeModulePath } from '../../runtime-classes.js';
 import { setRuntimeDeclarer } from '../runtime-declare.js';
 import { currentSSA, restoreSSA } from '../../../../llvm-adapter/ssa.js';
-import { fileURLToPath } from 'node:url';
 import { ImportResolverAnalyzer } from '../../../semantic/plugins/resolve-import/root.js';
 import { castArrayValue, emitCall } from '../parser/array-emit.js';
 import { convertArgument, isSlotType } from '../erasure.js';
@@ -18,19 +18,6 @@ export function semanticClass(context: LLVMCodeGenContext, className: string): C
 {
     return lookupRegisteredClass(className);
 }
-
-/** the runtime module (compiled on demand) that defines functions named `Prefix.*` */
-const runtimeModules: Record<string, string> = {
-    JSObject: '../../../../../src/compiler/plugins/ecmascript-base/js-object.tsn',
-    Value: '../../../../../src/compiler/plugins/ecmascript-base/value.tsn',
-    ExceptionRuntime: '../../../../../src/compiler/plugins/ecmascript-base/exceptions.tsn',
-    ExceptionHandler: '../../../../../src/compiler/plugins/ecmascript-base/exceptions.tsn',
-    Error: '../../../../../src/compiler/plugins/ecmascript-base/error.tsn',
-    ObjectRuntime: '../../../../../src/compiler/plugins/ecmascript-base/object-runtime.tsn',
-    RegExp: '../../../../../src/compiler/plugins/ecmascript-base/regexp.tsn',
-    ECMAScriptString: '../../../../../src/compiler/plugins/ecmascript-base/string.ts',
-    Uint8Array: '../../../../../src/compiler/plugins/ecmascript-base/uint8array.ts',
-};
 
 function findCompiledFunction(context: LLVMCodeGenContext, name: string): LLVMIRFunction | undefined
 {
@@ -54,8 +41,7 @@ export function ensureFunctionDeclared(context: LLVMCodeGenContext, name: string
     {
         // a runtime module that was injected too late to have been compiled yet: compile it now
         const prefix = name.split('.')[0]!;
-        const relative = runtimeModules[prefix];
-        const modulePath = relative ? fileURLToPath(import.meta.resolve(relative)) : classModulePath(prefix);
+        const modulePath = runtimeModulePath(prefix) ?? classModulePath(prefix);
         if (modulePath && modulePath !== context.options.source)
         {
             // compiling the module resets the (global) SSA counter: this function's numbering must go on where it was

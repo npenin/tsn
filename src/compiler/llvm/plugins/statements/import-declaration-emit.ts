@@ -1,3 +1,4 @@
+import { arrayStructName } from '../../runtime-classes.js';
 import { ensureArrayType } from '../parser/array-emit.js';
 import type { LLVMIRModule } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import { LLVMEmitPlugin, type CompilerResult } from '../../emit-plugin.js';
@@ -82,7 +83,7 @@ export class ImportDeclarationEmitPlugin
             const target = global.type.kind === 'ptr' ? global.type.to : undefined;
             if (target?.kind === 'struct')
             {
-                if (target.name === 'class.Array')
+                if (target.name === arrayStructName())
                     ensureArrayType(context);
                 else if (!context.module.globals.some(existing => existing.name === target.name))
                     this.importClassLayout(target.name.replace(/^class\./, ''), context);
@@ -115,7 +116,7 @@ export class ImportDeclarationEmitPlugin
                 const target = fieldType.kind === 'ptr' ? fieldType.to : undefined;
                 if (target?.kind !== 'struct' || target.name === structName)
                     continue;
-                if (target.name === 'class.Array')
+                if (target.name === arrayStructName())
                     ensureArrayType(context);
                 else if (!context.module.globals.some(global => global.name === target.name))
                     this.importClassLayout(target.name.replace(/^class\./, ''), context);

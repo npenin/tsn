@@ -521,6 +521,14 @@ Add failing probe in `src/test/selfhost/`, fix compiler, keep 249 tests green, r
     SLOT (`slotSize` = 8 in `slots.ts`, `loadElement` / `storeElement` in `array-emit.ts`), whatever its type; typed storage is `Uint8Array`.
     Wider than a slot (i128/u128): to be boxed with a warning diagnostic (not done). A generic class named inside itself (`Box<T>` in
     `Box`) now binds to the use's type args (`resolveGeneric`).
-  * NEXT: lower `T[]` to `ECMAScriptArray` (native `ptr[]` stays only for dialect internals: literal, index, length, push, pop), so literals,
-    index, `for..of`, spread and rest become calls on the class; then move `forEach/map/filter/some/every/find/findIndex/reduce/sort/slice`
-    into the class and delete `array-methods-emit.ts` / `collection-emit.ts` hardcoding. Needs a config entry (extension) naming the class.
+  * DONE 2026-11-15 (wiring): `src/compiler/runtime-classes.ts` is the registry (class -> runtime module, the array class name, implicit
+    imports); `src/extensions/llvm.ts` fills it. The array object IS `ECMAScriptArray` (layout `{data, length}`, struct name from config);
+    every program gets an implicit `import { ECMAScriptArray }` (`global-imports.ts`, `always`), and its methods that the built-in
+    `ArrayClassType` does not describe (`splice`, `shift`, `unshift`, `reverse`, `concat`, `indexOf`, `lastIndexOf`, `at`, `set`) are ADOPTED
+    from the declaration (`_runtime-array.ts`) so `list.splice(...)` is an ordinary call on the dialect class.
+  * Known gaps: `indexOf/lastIndexOf` compare slots by identity (a string element needs content equality: needs an element-type-aware
+    equality); the implicit import is skipped for in-memory snippets (no module graph); `lowerSemanticType` still special-cases `String`
+    -> `ECMAScriptString` and `process`/Map/Set emitters are still hardcoded.
+  * NEXT: move `push/pop/slice/forEach/map/filter/some/every/find/findIndex/reduce/sort/join` into the class and delete the emitters in
+    `array-methods-emit.ts` / the array branches in `call-emit.ts`; same for `collection-emit.ts` (Map/Set); literals/index/for-of then
+    only need the layout. Then flatMap, Value-boxing warning for wide natives, and rerun the rung 9 probes (`context.ts` should pass `splice`).

@@ -9,7 +9,7 @@ import { augmentResults } from '../../../../pipeline/runner.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { ArrayClassType, stringType, undefinedType, unknownType, type Type, type UnionType } from './_types.js';
 import { excludeFromUnion, isAssignableTo, isImplicitlyConvertible, typesEqual } from './_type-match.js';
-import type { ParameterExpression } from '../../../../parser/expressions/index.js';
+import { CallExpression, ConstantExpression, type ParameterExpression } from '../../../../parser/expressions/index.js';
 
 export class TypeInferenceForStatementWalkerPlugin
     extends extendWalker<'inferType', TypeInferenceContext<any>, LocatedASTNode, Located & ForStatement, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, TypeInferenceAnalyzer<any>>
@@ -75,7 +75,20 @@ export class TypeInferenceForStatementWalkerPlugin
                             // operators with a `replace` (`a ?? b`) hand back a new node: it owns the type
                             if (iterableResult.output && iterableResult.output !== (statement.iterable as unknown))
                                 (statement as { iterable: unknown }).iterable = iterableResult.output;
-                            const rawIterableType = context.getType(statement.iterable);
+                            let rawIterableType = context.getType(statement.iterable);
+                            // `for (const [k, v] of map)` / `for (const x of set)`: iterating a collection is iterating `entries()` / `values()`
+                            const collectionName = rawIterableType?.kind === 'class' ? rawIterableType.name
+                                : rawIterableType?.kind === 'typeRef' ? (rawIterableType.base?.kind === 'class' ? rawIterableType.base.name : rawIterableType.name)
+                                    : undefined;
+                            if (collectionName === 'Map' || collectionName === 'Set')
+                            {
+                                const loc = (statement.iterable as unknown as Located).loc;
+                                const call = Object.assign(new CallExpression(statement.iterable as never, Object.assign(new ConstantExpression(collectionName === 'Map' ? 'entries' : 'values'), { loc }) as never, [], false), { loc });
+                                const converted = walker.inferType(call as unknown as LocatedASTNode, context, walker);
+                                augmentResults(context, converted);
+                                (statement as { iterable: unknown }).iterable = converted.output ?? call;
+                                rawIterableType = context.getType(statement.iterable);
+                            }
                             if (!rawIterableType)
                                 return context.reportRecoverableError('unable to determine the type of the iterated expression', (statement.iterable as unknown as Located).loc);
                             const iterableType = context.resolveGeneric!(rawIterableType);

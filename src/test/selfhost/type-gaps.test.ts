@@ -1,0 +1,72 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { runProgram } from './run-program.js';
+
+const program = (extra: string, body: string): string => `import { puts } from 'std:libc';\n${extra}\nexport function main(): i32\n{\n${body}\n    return 0 as i32;\n}\n`;
+
+describe('type gaps found compiling the compiler', () =>
+{
+    it('a cast to an intersection inside an array literal keeps its type (elements were inferred twice)', () =>
+    {
+        const out = runProgram(program(`
+interface Info { name: string }
+function width(info: Info): number
+{
+    const t = ["k", (info as Info & { extra?: string }).extra];
+    return t.length;
+}`, `    puts(width({ name: "n" }).toString());`));
+        assert.equal(out, '2\n');
+    });
+
+    it('an interface merged into a class (declaration merging) gives it that interface\'s members', () =>
+    {
+        const out = runProgram(program(`
+type Bag = { [key: string]: number };
+interface Plugin extends Bag
+{
+}
+class Plugin
+{
+    constructor(n: number)
+    {
+        this['can_x'] = n;
+    }
+}`, `    const p = new Plugin(4);\n    puts("ok");`));
+        assert.equal(out, 'ok\n');
+    });
+
+    it('for..of over a Map iterates its entries, over a Set its values', () =>
+    {
+        const out = runProgram(program('', `
+    const m = new Map<string, number>();
+    m.set("a", 1);
+    m.set("b", 2);
+    let total = 0;
+    for (const [k, v] of m)
+    {
+        puts(k);
+        total += v;
+    }
+    puts(total.toString());
+    const s = new Set<string>();
+    s.add("x");
+    for (const e of s)
+        puts(e);`));
+        assert.equal(out, 'a\nb\n3\nx\n');
+    });
+
+    it('a method call through a cast to an alias of a generic class finds the class (aliases survive to emit)', () =>
+    {
+        const out = runProgram(program(`
+class Ctx<T, P extends string>
+{
+    getType(n: number): number { return n + 1; }
+}
+type CtxAlias = Ctx<number, 'x'>;
+function read(holder: unknown, n: number): number
+{
+    return (holder as CtxAlias).getType(n);
+}`, `    puts(read(new Ctx<number, 'x'>(), 4).toString());`));
+        assert.equal(out, '5\n');
+    });
+});

@@ -394,7 +394,7 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
                 );
             }
 
-            return context.reportUnrecoverableError(`Unable to determine function type for call to ${emittedMethodName}`);
+            return context.reportUnrecoverableError(`Unable to determine function type for call to ${emittedMethodName}`, expression.loc);
         }
         if (!context.module.functions.some(func => func.name === emittedMethodName))
         {

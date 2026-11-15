@@ -40,6 +40,25 @@ export class TypeInferenceMemberExpressionWalkerPlugin
             while (sourceType?.kind === 'typeRef' && sourceType.base)
                 sourceType = sourceType.base;
 
+            // `a as A & { x?: T }`: the member is looked up in each part
+            if (sourceType?.kind === 'intersection' && expression.member.type === ExpressionType.ConstantExpression)
+            {
+                const wanted = (expression.member as ConstantExpression<string | number>).value;
+                for (const part of sourceType.members)
+                {
+                    let resolvedPart: Type<LLVMIRType> | undefined = part;
+                    while (resolvedPart?.kind === 'typeRef' && resolvedPart.base)
+                        resolvedPart = resolvedPart.base;
+                    const found = resolvedPart?.kind === 'object' ? resolvedPart.properties.get(wanted)?.type
+                        : resolvedPart?.kind === 'class' && resolvedPart.instanceType.kind === 'object' ? resolvedPart.instanceType.properties.get(wanted)?.type
+                            : undefined;
+                    if (found)
+                    {
+                        semanticMemberType = found;
+                        break;
+                    }
+                }
+            }
             if (expression.member.type === ExpressionType.ConstantExpression)
             {
                 const memberName = (expression.member as ConstantExpression<string | number>).value;

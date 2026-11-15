@@ -112,6 +112,15 @@ export class TypeInferenceClassDeclarationPlugin
                 };
             }
 
+            // declaration merging: `interface Foo extends Bar {}` next to `class Foo` adds the interface's members to the class
+            const merged = context.lookupVariable(classDecl.name)?.type;
+            if (merged?.kind === 'object' && self.instanceType.kind === 'object')
+            {
+                for (const [name, descriptor] of merged.properties)
+                    if (!self.instanceType.properties.has(name))
+                        self.instanceType.properties.set(name, descriptor);
+                self.instanceType.indexSignature ??= merged.indexSignature;
+            }
             registerClassType(self, (context as { options?: { source?: string } }).options?.source);
             context.registerVariable({
                 name: classDecl.name,
@@ -125,6 +134,16 @@ export class TypeInferenceClassDeclarationPlugin
                 if ((prop as { inherited?: boolean }).inherited || (prop as { synthetic?: boolean }).synthetic)
                     continue;
                 augmentResults(context, composer.inferType(prop as Located & ClassProperty<Type<any>>, context, composer))
+                // `private count = 0;`: no annotation, the type is the initializer's (widened unless readonly, as in TypeScript)
+                if (!prop.type && prop.initializer)
+                {
+                    const initialized = composer.inferType(prop.initializer as unknown as LocatedASTNode, context, composer);
+                    augmentResults(context, initialized);
+                    const initializerNode = (initialized.output ?? prop.initializer) as unknown as Located & ExpressionLite;
+                    const initializerType = context.getType(initializerNode);
+                    if (initializerType)
+                        prop.type = (prop.readonly ? initializerType : initializerType.kind === 'literal' ? initializerType.parent : initializerType) as Type<any>;
+                }
                 const propType = prop.type!;
                 if (prop.static)
                 {

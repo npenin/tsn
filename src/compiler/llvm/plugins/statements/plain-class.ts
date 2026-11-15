@@ -1,7 +1,7 @@
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 import { i32Type, i8Type, voidType, type LLVMIRBasicBlock, type LLVMIRFunction, type LLVMIRModule, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { ClassType } from '../../../semantic/plugins/type-inference/_types.js';
-import { lookupRegisteredClass } from '../../../semantic/plugins/type-inference/_inheritance.js';
+import { lookupRegisteredAlias, lookupRegisteredClass } from '../../../semantic/plugins/type-inference/_inheritance.js';
 import { concreteForSlot, convertArgument, convertResult, isSlotType } from '../erasure.js';
 import { ensureArrayType } from '../parser/array-emit.js';
 import { ensureFunctionDeclared } from './vtable.js';
@@ -304,7 +304,7 @@ export function classOf(context: LLVMCodeGenContext, node: unknown): ClassType<a
         if (type.kind === 'typeRef')
         {
             const registered: Type<any> | undefined = type.name ? lookupRegisteredClass(type.name) : undefined;
-            type = registered ?? resolveTypeReference(typeContext, type) ?? (type.base as Type<any> | undefined);
+            type = registered ?? (type.name ? lookupRegisteredAlias(type.name) : undefined) ?? resolveTypeReference(typeContext, type) ?? (type.base as Type<any> | undefined);
         }
         else if (type.kind === 'union')
         {

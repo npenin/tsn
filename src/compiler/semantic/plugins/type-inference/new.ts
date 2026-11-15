@@ -76,28 +76,21 @@ export class TypeInferenceNewExpressionWalkerPlugin
                 });
             else if (expression.newType === '[')
             {
-                const subTypes = expression.init.map(e => walker.inferType(e.source as unknown as Located & ExpressionLite, context, walker));
+                // the elements were inferred (and their replacement nodes stored) by the loop above: inferring them again would see
+                // the node an operator handed back (`x as T` is `x` retyped) without the retyping
                 const distinctSubTypes: Type<any>[] = [];
-                for (let subTypeIdx = 0; subTypeIdx < subTypes.length; subTypeIdx++)
+                for (let subTypeIdx = 0; subTypeIdx < expression.init.length; subTypeIdx++)
                 {
-                    augmentResults(context, subTypes[subTypeIdx]);
-                    if (subTypes[subTypeIdx]!.success)
-                    {
-                        if (subTypes[subTypeIdx]?.output)
-                            expression.init[subTypeIdx] = subTypes[subTypeIdx]!.output as any;
-                        let expType = context.getType(expression.init[subTypeIdx]!.source);
-                        // `[...xs, 1]`: a spread contributes the element type of `xs`
-                        if ((expression.init[subTypeIdx]!.source as { type?: string }).type === 'spread' && expType?.kind === 'typeRef' && expType.typeArgs?.[0])
-                            expType = expType.typeArgs[0] as Type<any>;
-                        // `[1, 2]` is `number[]`: literal element types widen
-                        if (expType?.kind === 'literal')
-                            expType = expType.parent as Type<any>;
-                        const widened = expType;
-                        if (widened && !distinctSubTypes.some(existing => existing === widened || (existing.kind === 'primitive' && widened.kind === 'primitive' && existing.name === widened.name)))
-                            distinctSubTypes.push(widened);
-                        else
-                            debugger;
-                    }
+                    let expType = context.getType(expression.init[subTypeIdx]!.source);
+                    // `[...xs, 1]`: a spread contributes the element type of `xs`
+                    if ((expression.init[subTypeIdx]!.source as { type?: string }).type === 'spread' && expType?.kind === 'typeRef' && expType.typeArgs?.[0])
+                        expType = expType.typeArgs[0] as Type<any>;
+                    // `[1, 2]` is `number[]`: literal element types widen
+                    if (expType?.kind === 'literal')
+                        expType = expType.parent as Type<any>;
+                    const widened = expType;
+                    if (widened && !distinctSubTypes.some(existing => existing === widened || (existing.kind === 'primitive' && widened.kind === 'primitive' && existing.name === widened.name)))
+                        distinctSubTypes.push(widened);
                 }
                 switch (distinctSubTypes.length)
                 {

@@ -1,6 +1,6 @@
 import type { ClassDeclaration, Program } from '../../../../parser/statements/index.js';
 import type { ClassType, ObjectType, Type } from './_types.js';
-import { baseClassName, lookupRegisteredClass, registerClassType } from './_inheritance.js';
+import { baseClassName, lookupRegisteredClass, registerClassType, registerTypeAliasType } from './_inheritance.js';
 
 /**
  * The DECLARATION view of a module: the type of an exported class / interface / enum / function built from its
@@ -26,7 +26,10 @@ function declaredName(declaration: AnyDeclaration): string | undefined
     return declaration.name;
 }
 
-export function declareExport(program: Program, name: string, depth = 0): Type<any> | undefined
+/** the declaration of a name this module imports (a base class of another module), if it can be told */
+export type ImportedDeclaration = (importedName: string) => Type<any> | undefined;
+
+export function declareExport(program: Program, name: string, depth = 0, imported?: ImportedDeclaration): Type<any> | undefined
 {
     if (depth > 8)
         return undefined;
@@ -36,9 +39,26 @@ export function declareExport(program: Program, name: string, depth = 0): Type<a
         return undefined;
 
     if (declaration.statementKind === 'type-alias-declaration')
-        return (declaration as unknown as { type: Type<any> }).type;
+    {
+        // the members of `type K = A | B` that are bare names refer to declarations of THIS module (an importer cannot see them): bind them here
+        const aliased = (declaration as unknown as { type: Type<any> }).type;
+        if (aliased?.kind !== 'union' && aliased?.kind !== 'intersection')
+        {
+            if (aliased)
+                registerTypeAliasType(name, aliased);
+            return aliased;
+        }
+        const members = aliased.members.map((member): Type<any> =>
+        {
+            if (member.kind !== 'typeRef' || member.base || member.modulePath || member.typeArgs?.length || !member.name || member.name === name)
+                return member;
+            const bound = declareExport(program, member.name, depth + 1);
+            return bound && bound.kind !== 'typeRef' ? bound : member;
+        });
+        return members.some((member, index) => member !== aliased.members[index]) ? { ...aliased, members } as Type<any> : aliased;
+    }
     if (declaration.statementKind === 'class-declaration')
-        return declareClass(program, declaration as unknown as ClassDeclaration<any>, depth);
+        return declareClass(program, declaration as unknown as ClassDeclaration<any>, depth, imported);
 
     if (declaration.statementKind === 'interface-declaration')
     {
@@ -89,12 +109,13 @@ function functionSignature(method: { parameters: { name: unknown; declaredType?:
     } as Type<any>;
 }
 
-function declareClass(program: Program, declaration: ClassDeclaration<any>, depth: number): ClassType<any>
+function declareClass(program: Program, declaration: ClassDeclaration<any>, depth: number, imported?: ImportedDeclaration): ClassType<any>
 {
     const properties = new Map<string | number | Symbol, any>();
     const staticProperties = new Map<string | number | Symbol, any>();
     const baseName = baseClassName(declaration);
-    const base = baseName ? declareExport(program, baseName, depth + 1) : undefined;
+    // the base may be declared here or imported from another module
+    const base = baseName ? declareExport(program, baseName, depth + 1, imported) ?? imported?.(baseName) : undefined;
     if (base?.kind === 'class')
         for (const [name, descriptor] of base.instanceType.properties)
             properties.set(name, descriptor);
@@ -133,7 +154,7 @@ function declareClass(program: Program, declaration: ClassDeclaration<any>, dept
 }
 
 /** `exports` that builds the declaration of a missing name from the module's program */
-export function lazyExports<T extends Record<PropertyKey, Type<any>>>(exports: T, program: () => Program | undefined): T
+export function lazyExports<T extends Record<PropertyKey, Type<any>>>(exports: T, program: () => Program | undefined, imported?: ImportedDeclaration): T
 {
     const building = new Set<string>();
     return new Proxy(exports, {
@@ -147,7 +168,7 @@ export function lazyExports<T extends Record<PropertyKey, Type<any>>>(exports: T
                     building.add(key);
                     try
                     {
-                        const declared = declareExport(current, key);
+                        const declared = declareExport(current, key, 0, imported);
                         if (declared)
                             return declared;
                     }

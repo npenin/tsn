@@ -876,7 +876,20 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
         // a standalone parse (no Compiler / resolveImport) has no registered module to record the program in
         const compiledModule = this.options.compiledModules?.get(context.sourceFileName!);
         if (compiledModule)
-            compiledModule.output = { program: pgm, exports: lazyExports({}, () => pgm), imports: {} };
+        {
+            // a base class of another module: found through the imports this module recorded (`resolveImport`) and the exports of the target
+            const modules = this.options.compiledModules!;
+            const importerSource = context.sourceFileName!;
+            const imported = (importedName: string) =>
+            {
+                for (const info of Object.values(modules.get(importerSource)?.output?.imports ?? {}) as { resolvedPath: string; imports: { name: string; alias?: string }[] }[])
+                    for (const specifier of info.imports)
+                        if ((specifier.alias ?? specifier.name) === importedName)
+                            return modules.get(info.resolvedPath)?.output?.exports[specifier.name];
+                return undefined;
+            };
+            compiledModule.output = { program: pgm, exports: lazyExports({}, () => pgm, imported), imports: {} };
+        }
         return context.pass(pgm);
     }
 

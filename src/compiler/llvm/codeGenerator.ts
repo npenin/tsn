@@ -19,6 +19,7 @@ import { DefaultPipelineContextWithScope, PhaseHolder, type PipelineContext } fr
 import type { VariableInfo } from '../../parser/types.js';
 import type { ExtensionLoader } from '../../shared/extension-loader.js';
 import { installProcessEntry } from './process-entry.js';
+import { declareClosureTypeIfReferenced } from './plugins/statements/closure-types.js';
 import { AsOperatorEmitPlugin } from './plugins/parser/as-operator-emit.js';
 
 export interface LLVMVariable extends VariableInfo<LLVMIRType>
@@ -129,6 +130,7 @@ export class LLVMCodeGenerator extends PhaseHolder<LLVMIRType, 'emit', LLVMCodeG
         }
 
         installProcessEntry(module, entryPoint);
+        declareClosureTypeIfReferenced(module);
         context.exitScope(program);
 
         return { ...result, output: module };

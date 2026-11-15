@@ -134,3 +134,20 @@ export function classStructName(name: string): string
 {
     return lookupRegisteredClass(name)?.native === false ? 'class.JSObject' : `class.${name}`;
 }
+
+
+/**
+ * `type Alias = Foo<number>` (and interfaces): the emit phase no longer has the inference scopes, so what a bare name stands for is also kept here,
+ * by name (same caveat as the class registry).
+ */
+const registeredAliases = new Map<string, Type<any>>();
+
+export function registerTypeAliasType(name: string, type: Type<any>): void
+{
+    registeredAliases.set(name, type);
+}
+
+export function lookupRegisteredAlias(name: string): Type<any> | undefined
+{
+    return registeredAliases.get(name);
+}

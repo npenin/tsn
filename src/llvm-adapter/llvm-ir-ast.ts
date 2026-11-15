@@ -11,37 +11,51 @@ export type LLVMIRCStringType = { kind: 'cstring' };
 export type LLVMIRVariadicType = { kind: 'vararg' };
 export type LLVMIRFunctionType = { kind: 'function', returnType: LLVMIRType, parameters: { name: string, type: LLVMIRType }[] };
 
-export const i32Type = { kind: 'i32' as const };
-export const i1Type = { kind: 'i1' as const };
-export const voidType = { kind: 'void' as const };
-export const f32Type = { kind: 'float' as const };
-export const f64Type = { kind: 'double' as const };
-export const i64Type = { kind: 'i64' as const };
-export const i8Type = { kind: 'i8' as const };
-export const i16Type = { kind: 'i16' as const };
-export const i128Type = { kind: 'i128' as const };
+export type LLVMIRI32Type = { kind: 'i32' };
+export const i32Type: LLVMIRI32Type = { kind: 'i32' };
+export type LLVMIRI1Type = { kind: 'i1' };
+export const i1Type: LLVMIRI1Type = { kind: 'i1' };
+export type LLVMIRVoidType = { kind: 'void' };
+export const voidType: LLVMIRVoidType = { kind: 'void' };
+export type LLVMIRF32Type = { kind: 'float' };
+export const f32Type: LLVMIRF32Type = { kind: 'float' };
+export type LLVMIRF64Type = { kind: 'double' };
+export const f64Type: LLVMIRF64Type = { kind: 'double' };
+export type LLVMIRI64Type = { kind: 'i64' };
+export const i64Type: LLVMIRI64Type = { kind: 'i64' };
+export type LLVMIRI8Type = { kind: 'i8' };
+export const i8Type: LLVMIRI8Type = { kind: 'i8' };
+export type LLVMIRI16Type = { kind: 'i16' };
+export const i16Type: LLVMIRI16Type = { kind: 'i16' };
+export type LLVMIRI128Type = { kind: 'i128' };
+export const i128Type: LLVMIRI128Type = { kind: 'i128' };
 
-export const u32Type = { kind: 'u32' as const };
-export const u64Type = { kind: 'u64' as const };
-export const u8Type = { kind: 'u8' as const };
-export const u16Type = { kind: 'u16' as const };
-export const u128Type = { kind: 'u128' as const };
+export type LLVMIRU32Type = { kind: 'u32' };
+export const u32Type: LLVMIRU32Type = { kind: 'u32' };
+export type LLVMIRU64Type = { kind: 'u64' };
+export const u64Type: LLVMIRU64Type = { kind: 'u64' };
+export type LLVMIRU8Type = { kind: 'u8' };
+export const u8Type: LLVMIRU8Type = { kind: 'u8' };
+export type LLVMIRU16Type = { kind: 'u16' };
+export const u16Type: LLVMIRU16Type = { kind: 'u16' };
+export type LLVMIRU128Type = { kind: 'u128' };
+export const u128Type: LLVMIRU128Type = { kind: 'u128' };
 
 export type LLVMIRType =
-    typeof voidType
-    | typeof i1Type
-    | typeof i8Type
-    | typeof i16Type
-    | typeof i32Type
-    | typeof i64Type
-    | typeof i128Type
-    | typeof f32Type
-    | typeof f64Type
-    | typeof u8Type
-    | typeof u16Type
-    | typeof u32Type
-    | typeof u64Type
-    | typeof u128Type
+    LLVMIRVoidType
+    | LLVMIRI1Type
+    | LLVMIRI8Type
+    | LLVMIRI16Type
+    | LLVMIRI32Type
+    | LLVMIRI64Type
+    | LLVMIRI128Type
+    | LLVMIRF32Type
+    | LLVMIRF64Type
+    | LLVMIRU8Type
+    | LLVMIRU16Type
+    | LLVMIRU32Type
+    | LLVMIRU64Type
+    | LLVMIRU128Type
     | { kind: 'opaque' }
     | LLVMIRVariadicType
     | LLVMIRPointerType

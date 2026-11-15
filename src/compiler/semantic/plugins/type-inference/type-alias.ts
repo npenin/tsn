@@ -4,6 +4,7 @@ import { extendWalker } from '../../../../pipeline/types.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 import type { Type } from './_types.js';
+import { registerTypeAliasType } from './_inheritance.js';
 
 /**
  * `type Modifiers<T> = A & { visibility?: ... }` is registered under its name (like an interface), so
@@ -20,8 +21,31 @@ export class TypeInferenceTypeAliasDeclarationPlugin
         {
             const name = (statement.source as { name?: string; base?: { name?: string } }).name ?? (statement.source as { base?: { name?: string } }).base?.name;
             if (name && statement.type && !context.lookupVariable(name))
-                context.registerVariable({ name, type: statement.type, mutable: false, exported: false });
+            {
+                const bound = bindMemberReferences(statement.type, name, context);
+                context.registerVariable({ name, type: bound, mutable: false, exported: false });
+                registerTypeAliasType(name, bound);
+            }
             return context;
         })
 {
+}
+
+/**
+ * `type K = typeof a | OtherAlias | { ... }`: the members that are bare names refer to declarations of THIS module. An importer of `K` cannot see
+ * them (and would read their members as `any`), so they are bound here, while the module's names are in scope. A name that is not declared yet
+ * (a recursive or later alias) stays a reference.
+ */
+function bindMemberReferences(type: Type<any>, selfName: string, context: TypeInferenceContext<any>): Type<any>
+{
+    if (type.kind !== 'union' && type.kind !== 'intersection')
+        return type;
+    const members = type.members.map((member): Type<any> =>
+    {
+        if (member.kind !== 'typeRef' || member.base || member.modulePath || member.typeArgs?.length || !member.name || member.name === selfName)
+            return member;
+        const found = context.lookupVariable(member.name)?.type;
+        return found && found.kind !== 'typeRef' ? found : member;
+    });
+    return members.some((member, index) => member !== type.members[index]) ? { ...type, members } as Type<any> : type;
 }

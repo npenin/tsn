@@ -581,3 +581,25 @@ Add failing probe in `src/test/selfhost/`, fix compiler, keep 249 tests green, r
   determine type"), `this.can_llvm-serialize` (member of a type-only imported class through a computed key, `serializer/types.ts:37`),
   `toString()` on a `T` value (`parser/parser.ts`, wall d for generics: `T` values are untagged slots).
   NEXT: those three walls, then `flatMap`, then rerun `plugin-registry.ts` and `parser/parser.ts`.
+- 2026-11-15 three probe walls of `pipeline/context.ts` fixed (399 tests; `selfhost/field-initializer-type.test.ts`, `selfhost/type-gaps.test.ts`):
+  * a class field without annotation (`private labelCounter = 0;`) took no type (member access: "could not determine type"): it is the initializer's
+    type now, widened like a `let` (`class.ts`);
+  * declaration merging (`interface X extends Y {}` + `class X`): the interface's members are merged into the class; an interface extending a base
+    this compiler cannot expand (the `PhaseSupport<..>` mapped type over template-literal keys, approximated by an empty object) gets a `string -> any`
+    index signature (`interface.ts`), which the class inherits, so `this['can_llvm-serialize']` resolves to `any`;
+  * `x as A & B` inside an array literal lost its cast: `NewExpression` inferred its elements TWICE (a first loop for all `new`, then again in the
+    `[` branch) and the first pass had already replaced the `as` node by its retyped operand. The `[` branch reuses the first pass now.
+    Also: an intersection source in LLVM-phase member inference looks the member up in each part.
+- 2026-11-15 probe `pipeline/context.ts` (400 tests; more cases in `selfhost/type-gaps.test.ts`): INFERENCE now passes for the whole module; emit is next.
+  Fixed on the way: `for..of` over a Map / Set iterates `entries()` / `values()`; type aliases whose union members are bare names of the defining
+  module are bound at registration and in the declaration pass (`type-alias.ts`, `_declare.ts`; `llvm-ir-ast.ts` now names its `typeof xType`
+  members as real aliases, a `typeof variable` cannot be declared lazily); aliases are kept for emit (`registerTypeAliasType`), so a cast to
+  `type A = Foo<number>` finds the class; `%class.Closure` is declared in any module whose signatures mention it; a base class imported from
+  another module is resolved by the lazy declaration (`ImportedDeclaration`, built in `parser.ts` from the module's recorded imports).
+  WALL (emit, `codeGenContext.ts:26`): `(x as LLVMTypeInferenceContext)?.getType(exp)`. `TypeInferenceContext` is an INTERFACE (it extends
+  `ISemanticContext`, which declares `getType`). Two gaps: (a) the declaration pass ignores `extends` of interfaces (and of interfaces imported
+  from other modules), so `getType` is unknown and the call falls to the generic path (`JSObject.getType`); (b) once (a) is fixed, calling a method
+  through an INTERFACE-typed receiver that really is a plain-class instance crashes: prototypes store raw method pointers (called with `this`), while
+  `emitObjectFunctionCall` expects closures (object literals store closures). Repro: `selfhost` style program with `interface Reader { getType(n:
+  number): number }`, `class Ctx { getType(n) {..} }`, `function read2(h: Reader) { return h.getType(4) }` -> segfault.
+  DECISION NEEDED for (b): see the options in the conversation (closure-with-receiver-flag recommended).

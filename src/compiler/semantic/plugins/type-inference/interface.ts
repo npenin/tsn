@@ -3,7 +3,7 @@ import type { InterfaceDeclaration } from '../../../../parser/statements/index.j
 import type { TypeInferenceContext, TypeInferenceAnalyzer } from '../type-inference.js';
 import { extendWalker } from '../../../../pipeline/types.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
-import type { ObjectType, PropertyDescriptor, Type } from './_types.js';
+import { StringClassType, type ObjectType, type PropertyDescriptor, type Type } from './_types.js';
 import { setNamedTypeResolver } from './_type-match.js';
 
 /**
@@ -19,14 +19,24 @@ export class TypeInferenceInterfaceDeclarationPlugin
         function (statement, context)
         {
             const properties = new Map<string | number | Symbol, PropertyDescriptor<any>>();
+            let indexSignature: ObjectType<any>['indexSignature'];
 
             // inherited members first (`interface B extends A`)
             for (const base of statement.extends ?? [])
             {
                 const resolved = resolveNamed(context, base);
                 if (resolved?.kind === 'object')
+                {
                     for (const [name, descriptor] of resolved.properties)
                         properties.set(name, descriptor);
+                    indexSignature ??= resolved.indexSignature;
+                    // a mapped type over computed keys is approximated by an empty object: any key may exist
+                    if (!resolved.properties.size && !resolved.indexSignature)
+                        indexSignature ??= { keyType: StringClassType as Type<any>, valueType: { kind: 'primitive', name: 'any' } };
+                }
+                // a base this compiler cannot expand (a mapped type over template-literal keys, an intersection of such): any key may exist
+                else
+                    indexSignature ??= { keyType: StringClassType as Type<any>, valueType: { kind: 'primitive', name: 'any' } };
             }
             for (const property of statement.properties)
                 properties.set(property.name, { optional: property.optional, readonly: property.readonly, type: property.type });
@@ -40,7 +50,7 @@ export class TypeInferenceInterfaceDeclarationPlugin
                     } as Type<any>,
                 });
 
-            const type: ObjectType<any> = { kind: 'object', properties, callSignatures: [], indexSignature: undefined };
+            const type: ObjectType<any> = { kind: 'object', properties, callSignatures: [], indexSignature };
             context.registerVariable({ name: statement.name, type, mutable: false, exported: false });
             return context;
         })

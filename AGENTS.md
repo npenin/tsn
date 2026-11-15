@@ -6,7 +6,7 @@ It was written on 2026-11-12, on branch `move-narrowing-to-types`. `agent-guide/
 
 ---
 
-## 0. The 12 rules you must not break
+## 0. The 13 rules you must not break
 
 1. **Build before you test.** Tests run from `dist/`, not from `src/`. Run `pnpm build` (which runs `tsc`) and then the tests.
 2. **`tsc` emits files even when it reports errors.** A build can "finish" and still leave you with broken JS. Always read the `tsc` output and check that it has zero `error TS` lines.
@@ -20,6 +20,7 @@ It was written on 2026-11-12, on branch `move-narrowing-to-types`. `agent-guide/
 10. **Keep `src/` next to `dist/`.** The string runtime (`src/compiler/plugins/ecmascript-base/string.ts`, `uint8array.ts`) is compiled as source code *by the compiler itself*, and it is located through `import.meta.resolve('../../../../src/...')`.
 11. **Don't trust the other top-level markdown files without checking.** `PROJECT_SUMMARY.md`, `CHEAT_SHEET.md`, `QUICK_REFERENCE.md`, `NAME_MANGLING*.md`, `GENERATOR_PLUGIN_REFACTORING.md`, `COMPLETION_CHECKLIST.md`, most of `docs/*.md`, and parts of `claude-memory.md` describe older designs. Some of the paths they mention, such as `src/compiler/codegen/` and `main.ts`, do not exist anymore. When they disagree with this guide (`AGENTS.md` and `agent-guide/`), trust the code, then this guide.
 12. **Don't commit generated junk.** The repository root holds outputs such as `out.ll`, `out.o`, `a.out`, `*.ll`, `*.o`, `sumExecutable`, `tmp.log` and `.build.log`. Leave them alone unless you are asked to clean up.
+13. **The core must not know runtime types.** No per-type emitters for `Array`, `Map`, `string`: behavior comes from configuration (operators, runtime classes registered by an extension) and from classes/helpers written in the dialect (`.tsn`). Arrays are an `ECMAScriptArray` dialect class; raw `ptr` arrays get dialect helper functions.
 
 ---
 

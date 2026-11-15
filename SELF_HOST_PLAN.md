@@ -509,5 +509,11 @@ Add failing probe in `src/test/selfhost/`, fix compiler, keep 249 tests green, r
   * Probe state: `pipeline/context.ts` stops at `Array.splice` (codeGenContext.ts:101); `parser/parser.ts` at `toString()` on a `T` value;
     `plugin-registry.ts` finishes inference slowly (~2 min) and stops at an unlocated receiver error.
   * Array methods the compiler sources use and the backend lacks: `splice` (7), `unshift` (27 incl. non-array), `shift` (1), `reverse` (2),
-    `concat` (6), `flatMap` (8), `lastIndexOf` (2). Options: IR emitters like `emitArraySlice`, or small helper functions in a shared util
-    written in the dialect (34 call sites to edit).
+    `concat` (6), `flatMap` (8), `lastIndexOf` (2).
+- 2026-11-15 DESIGN DECISION (user): no more backend emitters per runtime type. The core must be unaware of Array/Map/string layouts;
+  behavior is configuration + dialect code. Arrays become an `ECMAScriptArray` class written in the dialect (ECMAScript semantics, erased
+  `T` in pointer-sized slots like `collections.tsn`); raw `ptr` arrays get helper functions written in the dialect. Proven: a generic
+  dialect class over `ptr[]` with `unshift/shift` compiles and runs today. Plan: (1) `ecmascript-array.tsn` with the missing methods;
+  (2) an extension config entry maps the array type to that class (typing from its declaration, calls as ordinary method calls);
+  (3) migrate `array-emit.ts`, `array-methods-emit.ts` (push/pop/slice/callbacks) and `collection-emit.ts` (Map/Set) to the same
+  mechanism and delete the hardcoded emitters. Open point: element size (uniform 8-byte slot is simplest).

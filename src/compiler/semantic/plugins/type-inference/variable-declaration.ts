@@ -26,6 +26,15 @@ export const BaseFactory = function <TNative>()
             // already inferred on demand by an earlier use (module-level variable referenced before its declaration)
             if ((statement as { inferenceDone?: boolean }).inferenceDone)
                 return context;
+            // `const f = (x: A): R => ... f(..)`: the signature is written out, so the body can call `f` before the declaration is complete
+            const arrow = statement.initializer as unknown as { type?: string; parameters?: { declaredType?: Type<TNative> }[]; returnType?: Type<TNative> } | undefined;
+            if (typeof statement.name === 'string' && arrow?.type === 'function-declaration' && arrow.returnType && arrow.parameters?.every(parameter => parameter.declaredType))
+                context.registerVariable({
+                    name: statement.name,
+                    type: { kind: 'function', parameters: arrow.parameters.map(parameter => ({ ...(parameter as object), type: parameter.declaredType! })) as never, returnType: arrow.returnType } as Type<TNative>,
+                    mutable: !!statement.mutable,
+                    exported: !!statement.exported,
+                });
             if (statement.initializer)
             {
                 const initializer = walker.inferType(statement.initializer, context, walker);

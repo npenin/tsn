@@ -34,4 +34,40 @@ export function main(): i32
 }`);
         assert.equal(out, 'hi\n42\nyes\n');
     });
+
+    it('a discriminant check in a ternary narrows its true branch', () =>
+    {
+        const out = runProgram(`
+import { puts } from 'std:libc';
+interface P { kind: 'ptr'; to: T }
+interface S { kind: 'struct'; name: string }
+type T = P | S;
+const deep = (t: T): boolean => t.kind === 'ptr' ? t.to.kind === 'struct' || deep(t.to) : false;
+export function main(): i32
+{
+    const p: T = { kind: 'ptr', to: { kind: 'struct', name: 'a' } };
+    puts(deep(p) ? "yes" : "no");
+    return 0 as i32;
+}`);
+        assert.equal(out, 'yes\n');
+    });
+
+    it('a ternary evaluates only the chosen branch (optional discriminant, nested)', () =>
+    {
+        const out = runProgram(`
+import { puts } from 'std:libc';
+interface P { kind: 'ptr'; to: T }
+interface F { kind: 'function'; returnType: T }
+interface S { kind: 'struct'; name: string }
+type T = P | F | S;
+const m = (type: T | undefined): boolean =>
+    type?.kind === 'ptr' ? type.to.kind === 'struct' || m(type.to) : type?.kind === 'function' ? m(type.returnType) : false;
+export function main(): i32
+{
+    const p: T = { kind: 'ptr', to: { kind: 'struct', name: 'a' } };
+    puts(m(p) ? "yes" : "no");
+    return 0 as i32;
+}`);
+        assert.equal(out, 'yes\n');
+    });
 });

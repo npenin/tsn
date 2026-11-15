@@ -16,6 +16,24 @@ import { coerceNumeric } from '../../numeric-coerce.js';
 import type { Located } from '../../../../shared/extensions.js';
 import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
 
+const pureOperators = new Set(['+', '-', '*', '<', '>', '<=', '>=', '==', '!=', '===', '!==']);
+
+/** a constant, a variable read, or plain arithmetic over those: evaluating it early is harmless */
+function isSimple(node: ExpressionLite): boolean
+{
+    const candidate = node as { type?: ExpressionType; operator?: string; left?: ExpressionLite; right?: ExpressionLite; operand?: ExpressionLite };
+    switch (candidate.type)
+    {
+        case ExpressionType.ConstantExpression:
+        case ExpressionType.ParameterExpression:
+            return true;
+        case ExpressionType.BinaryExpression:
+            return pureOperators.has(candidate.operator ?? '') && !!candidate.left && !!candidate.right && isSimple(candidate.left) && isSimple(candidate.right);
+        default:
+            return false;
+    }
+}
+
 export class TernaryEmitPlugin extends LLVMEmitPlugin<Located & TernaryExpression<any>>
 {
 
@@ -62,6 +80,14 @@ export class TernaryEmitPlugin extends LLVMEmitPlugin<Located & TernaryExpressio
                 return context.reportRecoverableError('Ternary condition must have boolean type', expression.first.loc);
             conditionValue = truthy;
 
+            // a branch that does work (a call, a member read on a value the condition guards) only runs when chosen
+            if (!isSimple(expression.second) || !isSimple(expression.third))
+            {
+                const lazy = this.emitLazy(expression, truthy, context, walker);
+                if (lazy)
+                    return lazy;
+            }
+
             const emittedTrueValue = walker.emit(expression.second, context, walker);
             if (!emittedTrueValue.success)
                 return emittedTrueValue;
@@ -103,5 +129,35 @@ export class TernaryEmitPlugin extends LLVMEmitPlugin<Located & TernaryExpressio
         context.currentBlock!.instructions.push(selectInstruction);
 
         return context.pass({ kind: 'ssa', name: ssa, type: resultType });
+    }
+
+    /** `c ? a : b` with real branches: only the chosen one is evaluated; the result goes through a stack slot */
+    private emitLazy(expression: TernaryExpression<any>, condition: LLVMIRValue, context: LLVMCodeGenContext, walker: LLVMEmitPlugin): CompilerResult | undefined
+    {
+        const resultType = context.getType(expression);
+        if (!resultType || resultType.kind === 'void')
+            return undefined;
+        const instructions = () => context.currentBlock!.instructions;
+        const slot = context.nextSSA();
+        instructions().push({ kind: 'alloca', result: slot, type: resultType });
+        const slotValue: LLVMIRValue = { kind: 'ssa', name: slot, type: { kind: 'ptr', to: resultType } };
+        const thenLabel = context.nextLabel('tern_then'), elseLabel = context.nextLabel('tern_else'), endLabel = context.nextLabel('tern_end');
+        instructions().push({ kind: 'condbr', condition, thenLabel, elseLabel }, { kind: 'label', text: thenLabel });
+        for (const [branch, label] of [[expression.second, elseLabel], [expression.third, endLabel]] as const)
+        {
+            const emitted = walker.emit(branch, context, walker);
+            if (!emitted.success)
+                return emitted;
+            if (!isValue(emitted.output))
+                return context.reportRecoverableError('Ternary branch did not produce an LLVM value', branch.loc);
+            const value = emitted.output.type.kind !== resultType.kind ? coerceNumeric(emitted.output, resultType, context) ?? emitted.output : emitted.output;
+            instructions().push({ kind: 'store', value, ptr: slotValue }, { kind: 'br', label: endLabel });
+            if (label === elseLabel)
+                instructions().push({ kind: 'label', text: elseLabel });
+        }
+        instructions().push({ kind: 'label', text: endLabel });
+        const result = context.nextSSA();
+        instructions().push({ kind: 'load', result, type: resultType, ptr: slotValue });
+        return context.pass({ kind: 'ssa', name: result, type: resultType });
     }
 }

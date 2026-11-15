@@ -37,7 +37,8 @@ export function discriminantNarrow(
         if (typeof key !== 'string' || lit?.kind !== 'literal') return undefined;
         const dot = key.lastIndexOf('.');
         if (dot <= 0) return undefined;
-        const baseKey = key.slice(0, dot);
+        // `a?.k === 'lit'`: the key reads `a?.k`, the narrowed value is `a`
+        const baseKey = key.slice(0, dot).replace(/\?$/, '');
         return discriminantFact(baseKey, lookup(baseKey), key.slice(dot + 1), lit, resolve, negated);
     };
     const fact = attempt(leftKey, rightType) ?? attempt(rightKey, leftType);

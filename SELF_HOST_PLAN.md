@@ -650,3 +650,6 @@ Add failing probe in `src/test/selfhost/`, fix compiler, keep 249 tests green, r
   ternary branch types (`slots.ts:34`, `closure-types.ts:16`: ternary chains returning `boolean` with `||`/`&&` over `type?.kind`);
   "source type is not defined" in `serializer/*RenderPlugin.ts` (`super((input) => input.kind === ..)` lambdas, `core-renderer.ts:58`);
   `numeric-convert.ts:22` `Value.push` (an `any`-typed array receiver); `lambda-expression.ts:27` member on a lambda.
+- 2026-11-15 ternary + narrowing fixes (407 tests): the ternary adopts the node its condition returns (narrowing facts were lost, `if` already did);
+  `a?.k === 'lit'` narrows `a`; `const f = (x: A): R => .. f(..)` registers `f` before its body is inferred; a ternary whose branches do work now
+  emits blocks (was `select`: BOTH branches ran, so `p ? p.x : 0` read null) - constants / variables / plain arithmetic stay a `select`.

@@ -27,7 +27,11 @@ export class TypeInferenceTernaryExpressionWalkerPlugin
             walker
         )
         {
-            augmentResults(context, walker.inferType(expression.first as ExpressionLite as LocatedASTNode, context, walker));
+            const condition = walker.inferType(expression.first as ExpressionLite as LocatedASTNode, context, walker);
+            augmentResults(context, condition);
+            // an operator may hand back a new node (it owns the type, and the narrowing it carries)
+            if (condition.success && condition.output)
+                expression.first = condition.output as any;
 
             const facts = factsOf(context.getType(expression.first));
 

@@ -653,3 +653,7 @@ Add failing probe in `src/test/selfhost/`, fix compiler, keep 249 tests green, r
 - 2026-11-15 ternary + narrowing fixes (407 tests): the ternary adopts the node its condition returns (narrowing facts were lost, `if` already did);
   `a?.k === 'lit'` narrows `a`; `const f = (x: A): R => .. f(..)` registers `f` before its body is inferred; a ternary whose branches do work now
   emits blocks (was `select`: BOTH branches ran, so `p ? p.x : 0` read null) - constants / variables / plain arithmetic stay a `select`.
+- 2026-11-15 `super((input) => ..)`: an unannotated lambda argument of `super(..)` takes its parameter types from the base constructor's callback parameter
+  (`inferSuperCall`, 408 tests). Probe `codeGenContext.ts` still lists the `serializer/*RenderPlugin.ts` lambdas: there the base `LLVMRenderPlugin<T>` takes a
+  GENERIC callback (`(input: LLVMAstNode) => input is T`-like), so the expected type needs `T` bound from `extends LLVMRenderPlugin<LLVMIRFunction>`. NEXT: that,
+  then `slots.ts:34` ternary, `numeric-convert.ts:22` (`Value.push`), `stdlib-handler.ts:238`, `ecmascript/llvm.ts:80`, `WeakMap`, `matchAll`.

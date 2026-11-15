@@ -70,4 +70,31 @@ export function main(): i32
 }`);
         assert.equal(out, 'yes\n');
     });
+
+    it('an unannotated lambda in super(..) takes its parameter types from the base constructor', () =>
+    {
+        const out = runProgram(`
+import { puts } from 'std:libc';
+interface Node { kind: string }
+class A
+{
+    test: (n: Node) => boolean;
+    constructor(test: (n: Node) => boolean) { this.test = test; }
+}
+class B extends A
+{
+    constructor()
+    {
+        super((input) => input.kind === 'x');
+    }
+}
+export function main(): i32
+{
+    const n: Node = { kind: 'x' };
+    const b = new B();
+    puts(b.test(n) ? "yes" : "no");
+    return 0 as i32;
+}`);
+        assert.equal(out, 'yes\n');
+    });
 });

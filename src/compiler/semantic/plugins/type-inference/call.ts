@@ -448,6 +448,18 @@ function inferSuperCall(expression: Located & CallExpression<any, any>, context:
     const parameters = baseDecl?.constructor?.parameters ?? [];
     for (let i = 0; i < expression.arguments.length; i++)
     {
+        // an unannotated lambda takes its parameter types from the base constructor's callback parameter (`super((input) => ..)`)
+        const lambda = expression.arguments[i] as unknown as { type?: string; name?: unknown; parameters?: { declaredType?: Type<any> }[] };
+        let callback = parameters[i]?.declaredType;
+        while (callback?.kind === 'typeRef' && callback.base)
+            callback = callback.base;
+        if (lambda.type === 'function-declaration' && typeof lambda.name === 'string' && lambda.name.startsWith('anonymous<') && callback?.kind === 'function')
+            lambda.parameters?.forEach((parameter, j) =>
+            {
+                const expected = callback.parameters[j]?.type;
+                if (!parameter.declaredType && expected)
+                    parameter.declaredType = expected;
+            });
         const inferred = walker.inferType(expression.arguments[i] as ASTNode as LocatedASTNode, context, walker);
         augmentResults(context, inferred);
         if (inferred.output)

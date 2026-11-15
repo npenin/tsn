@@ -159,6 +159,23 @@ export const operators: Operator<any, ExpressionLite>[] = [
         },
     },
     {
+        // `String` class instance (the type a specialized generic gives to `T = string`) -> cstring
+        kind: 'function',
+        type: 'implicit',
+        parameters: [
+            { name: 'this', rest: false, optional: false, type: StringClassType as Type<any> },
+        ],
+        returnType: { kind: 'native', native: { kind: 'cstring' } },
+        operator: '<>',
+        tokenType: 'operator',
+        precedence: 0,
+        parsingModes: ['expressions'],
+        emit(context, value, _expression, options)
+        {
+            return emitStringToCString(context, value, options);
+        },
+    },
+    {
         // string -> cstring (e.g. when passing a string to a libc function)
         kind: 'function',
         type: 'implicit',

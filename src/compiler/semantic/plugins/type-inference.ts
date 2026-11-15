@@ -288,6 +288,14 @@ export class TypeInferenceAnalyzer<TNative>
                             else
                                 return specializeClass(func.base, args as Type<TNative>[]) as TType1;
                         }
+                        // a generic class named inside its own declaration (`Box<T>` in `Box`): bind it to this use's arguments
+                        if (!func.base && func.name)
+                        {
+                            const named = result.lookupVariable(func.name)?.type;
+                            const typeArgs = args.length ? args as Type<TNative>[] : func.typeArgs;
+                            if (named?.kind === 'class' && named.typeParams?.length && typeArgs?.length)
+                                return specializeClass(named, typeArgs) as TType1;
+                        }
                         return func;
                     case "class":
                         if (func.kind == 'class' && func.typeParams?.length)

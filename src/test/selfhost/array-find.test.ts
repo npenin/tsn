@@ -19,4 +19,22 @@ export function main(): i32
 }`);
         assert.match(out, /^5\nnone\n$/);
     });
+
+    it('a miss is undefined for strings too, and the receiver and callback run once', () =>
+    {
+        const out = runProgram(`
+import { puts } from 'std:libc';
+let calls = 0;
+function pick(): string[] { calls++; return ["a", "bb"]; }
+export function main(): i32
+{
+    const hit = pick().find(s => s.length === 2);
+    const miss = pick().find(s => s.length === 9);
+    puts(hit);
+    if (miss === undefined) puts("none");
+    puts(calls.toString());
+    return 0 as i32;
+}`);
+        assert.equal(out, 'bb\nnone\n2\n');
+    });
 });

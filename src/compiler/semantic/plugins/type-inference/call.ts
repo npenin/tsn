@@ -9,7 +9,7 @@ import { augmentResults } from '../../../../pipeline/runner.js';
 import type { FunctionType, Type, TypeReference } from './_types.js';
 import { unionOf } from './_type-match.js';
 import { TypeInferenceMemberExpressionWalkerPlugin, namespaceMember } from './member.js';
-import { UnaryExpression, ParameterExpression, ConstantExpression, BinaryExpression, TernaryExpression } from '../../../../parser/expressions/index.js';
+import { UnaryExpression, ParameterExpression, ConstantExpression, BinaryExpression, TernaryExpression, MemberExpression, CallExpression as CallNode } from '../../../../parser/expressions/index.js';
 import { TernaryOperator } from '../../../../parser/expressions/ternary-operator.js';
 import { formatType, typesEqual, returnTypeOf, specializeFunction, substituteTypeParams } from './_type-match.js';
 import { insertImplicitCast } from './_implicit-casts.js';
@@ -178,6 +178,37 @@ export class TypeInferenceCallExpressionWalkerPlugin
                 const arrayish = widen(context.getType(previous as ExpressionLite) ?? unknownType) as Type<any>;
                 const isArray = (arrayish.kind === 'typeRef' && (arrayish.name === 'Array' || !!arrayish.name?.startsWith('Array<') || !!arrayish.name?.endsWith('[]')))
                     || (arrayish.kind === 'class' && arrayish.name === 'Array');
+                // `xs.find(f)` -> `((a) => { const i = a.findIndex(f); return i < 0 ? undefined : a[i]; })(xs)`: the receiver and `f` run once, and the
+                // miss is typed `undefined` at the call site, which knows how its element type spells it (a slot cannot: a `0` and a miss look alike)
+                if (isArray && name === 'find')
+                {
+                    const loc = expression.loc;
+                    const at = <T extends object>(node: T): T => Object.assign(node, { loc });
+                    const identifier = (id: string) => at(new ParameterExpression(id)) as ExpressionLite;
+                    const index = at(new CallNode(identifier('$a') as any, at(new ConstantExpression('findIndex')) as any, [expression.arguments[0]! as never], false));
+                    const lambda = {
+                        type: 'function-declaration', name: 'anonymous<' + crypto.randomUUID() + '>', isAsync: false, returnType: undefined,
+                        parameters: [{ name: '$a', type: 'parameter-declaration', declaredType: arrayish, mutable: true, optional: false, exported: false, rest: false, initializer: undefined, loc }],
+                        body: {
+                            statementKind: 'block', loc, statements: [
+                                { statementKind: 'variable-declaration', name: '$i', mutable: false, isConst: true, optional: false, exported: false, declaredType: undefined, initializer: index, loc },
+                                {
+                                    statementKind: 'return', loc, value: at(new TernaryExpression(
+                                        at(new BinaryExpression(identifier('$i'), '<', at(new ConstantExpression(0)) as ExpressionLite)) as ExpressionLite,
+                                        TernaryOperator.Question,
+                                        identifier('undefined'),
+                                        at(new MemberExpression(identifier('$a') as any, identifier('$i') as any, false)) as ExpressionLite,
+                                    )),
+                                },
+                            ],
+                        },
+                        exported: false, generic: undefined, loc,
+                    };
+                    (expression as { source: unknown }).source = undefined;
+                    (expression as { method: unknown }).method = lambda;
+                    (expression as { arguments: unknown[] }).arguments = [previous];
+                    previous = undefined;
+                }
                 if (isArray && (name === 'indexOf' || name === 'includes'))
                 {
                     const loc = expression.loc;
@@ -251,6 +282,9 @@ export class TypeInferenceCallExpressionWalkerPlugin
                     return context.reportUnrecoverableError('cannot find function ', expression.loc);
                 const f = context.lookupVariable(functionName);
                 let type = f?.type;
+                // a lambda called where it is written (`((a) => ...)(x)`): its own inferred type
+                if ((expression.method as { type?: unknown }).type === 'function-declaration')
+                    type = context.getType(expression.method as ExpressionLite) ?? type;
                 if (type?.kind === 'typeRef')
                 {
                     if (type.modulePath)

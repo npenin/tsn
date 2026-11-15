@@ -1000,7 +1000,7 @@ export function specializeClass<Kind>(
     // typeParams: [] marks it as no-longer-generic, same as specializeFunction
     // does — without this, the result is fully substituted but still reports
     // itself as generic to anything checking typeParams.length.
-    const shell: ClassType<Kind> = { ...classType, typeParams: [] };
+    const shell: ClassType<Kind> = { ...classType, typeParams: [], appliedTypeArgs: typeParams.map(param => env.get(param.name)!), genericOrigin: classType };
     cacheForClass.set(key, shell);
 
     try
@@ -1404,6 +1404,13 @@ function subst<Kind>(type: Type<Kind>, env: Map<string, Type<Kind>>): Type<Kind>
         case "class": {
             const c = type as ClassType<Kind>;
             const typeParams = c.typeParams ?? [];
+
+            // a specialization made while an argument was still free (`Array<U>` inside `mapTo<U>`): bind it now
+            if (c.genericOrigin && c.appliedTypeArgs)
+            {
+                const boundArgs = substAll(c.appliedTypeArgs, env);
+                return boundArgs === c.appliedTypeArgs ? type : specializeClass(c.genericOrigin, boundArgs);
+            }
 
             if (typeParams.length === 0) return type;
 

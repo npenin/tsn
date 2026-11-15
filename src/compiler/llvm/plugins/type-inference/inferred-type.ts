@@ -188,6 +188,10 @@ export function lowerSemanticType(
         return undefined;
     }
 
+    // a function value (lambda, callback, function-typed parameter) is a closure object
+    if (resolvedType.kind === 'function')
+        return { kind: 'native', native: closurePointer };
+
     if (!canConvertToLLVM(resolvedType))
     {
         // a reference nothing declared here resolves (an interface of another module, `RegExp`...) is an object
@@ -214,10 +218,6 @@ export function lowerSemanticType(
     // At runtime a `string` value is an ECMAScriptString object (see string-emit.ts / ecmascript-base/string.ts).
     if (resolvedType.kind === 'primitive' && resolvedType.name === 'string')
         return { kind: 'native', native: { kind: 'ptr', to: { kind: 'struct', name: 'class.ECMAScriptString', fields: new Map() } } };
-
-    // a function value (lambda, callback, function-typed parameter) is a closure object
-    if (resolvedType.kind === 'function')
-        return { kind: 'native', native: closurePointer };
 
     // an alias resolved to `A & { x: T }`: one object, like its object member
     if (resolvedType.kind === 'intersection')

@@ -532,3 +532,52 @@ Add failing probe in `src/test/selfhost/`, fix compiler, keep 249 tests green, r
   * NEXT: move `push/pop/slice/forEach/map/filter/some/every/find/findIndex/reduce/sort/join` into the class and delete the emitters in
     `array-methods-emit.ts` / the array branches in `call-emit.ts`; same for `collection-emit.ts` (Map/Set); literals/index/for-of then
     only need the layout. Then flatMap, Value-boxing warning for wide natives, and rerun the rung 9 probes (`context.ts` should pass `splice`).
+- 2026-11-15 probe: callback methods (`each(fn: (v: T, i: number) => void)`, `mapTo<U>`) in `ecmascript-array.tsn`.
+  Fixed on the way: function types with `T` params lower to a closure (`lowerSemanticType` checked `canConvertToLLVM` first, so a method
+  param `fn: (v: T) => void` had no LLVM type); `%class.Closure` is declared on a call through a closure too (`fieldPointer`).
+  `each` works for string elements. WALL: closure ABI vs erased generics. A lambda compiled with concrete types (`(v, i) => i * 2`
+  takes/returns `double`) is called by the dialect class with SLOTS (`i8*`); pointers work by luck, numbers break (`nums[1]` also
+  loses `U`). Decision needed: (a) wrap a lambda passed to an erased-generic function-typed parameter in an adapter thunk that converts
+  slots <-> concrete types (`erasure.ts`, at the call site), or (b) keep callback methods (forEach/map/filter/reduce...) inlined in
+  `array-methods-emit.ts`. Recommend (a): it also fixes `Map.forEach` and any user generic taking callbacks.
+- 2026-11-15 closure slot ABI DONE (thunks; 390 tests; `selfhost/closure-slot-abi.test.ts`): EVERY closure is now called with slots.
+  `emitClosure` points the closure at `name.__abi(env, i8* ...) -> i8*` (`emitSlotEntry`), a thunk that converts slots to the lifted
+  function's concrete parameters, calls it, and converts the result back; `callClosure` converts args to slots and the result from the
+  slot. No call-site detection or declared-type lookup needed, so dialect classes (`ECMAScriptArray`, `Map`) can call any lambda.
+  Probe verified: `each` / `mapTo<U>` as methods of `ecmascript-array.tsn` work for strings and numbers (probe methods removed again).
+  NEXT: move `forEach/map/filter/some/every/find/findIndex/reduce/sort/join/push/pop/slice` into `ecmascript-array.tsn`, delete the
+  emitters in `array-methods-emit.ts`, then the same for `collection-emit.ts` (Map/Set).
+- 2026-11-15 generic results keep `U` (391 tests): the loss was in `subst` (`_type-match.ts`), not in the typeRef. Member lookup specializes the
+  class for `T` while a method's own `U` is still free, which makes a specialized class shell with a free `U` inside; the `class` case of
+  `subst` returned any shell with empty `typeParams` unchanged, so the later binding of `U` never reached it. Now a shell records
+  `appliedTypeArgs` + `genericOrigin` (`ClassType`), and `subst` re-specializes it when those args change. `arrayElementOf` (`_types.ts`)
+  reads the element type from a `typeRef` or a specialized class. The earlier `unbindArrays` workaround is gone.
+- 2026-11-15 array callback methods moved to the dialect (392 tests): `forEach/map/filter/some/every/findIndex/reduce/sort` are methods of
+  `ecmascript-array.tsn`; `emitArrayMethod`, `emitSort` and `arrayCallbackMethods` are DELETED (`array-methods-emit.ts` keeps only `emitArraySlice`).
+  * `find` is desugared in `call.ts` inference to `((a: T[]) => { const i = a.findIndex(f); return i < 0 ? undefined : a[i]; })(xs)`: a slot cannot
+    carry `undefined` (a stored `0` and a miss have the same bits), the call site can (NaN for numbers, null for pointers). Needed for it: a lambda
+    called where it is written works now (inference uses the callee node's own type, `llvmInferType` walks its body, `emitClosureCall` emits the
+    callee), and `coerceNumeric` turns the `undefined` literal into NaN for a double target (a ternary used `-1.0`).
+  * Call sites of generic methods known only from typing now read the slot return from `funcType` (`reduce` gave 3 instead of 16).
+  NEXT: `push`/`pop`/`slice` into the class (`push` is variadic; `emitArrayPush` is also used by literals and spread), `join` (still a reduce desugar),
+  then `collection-emit.ts` (Map/Set), then flatMap and rerun the rung 9 probes (`context.ts` should pass `splice`).
+- 2026-11-15 `push` / `pop` / `slice` moved to the dialect (395 tests; `selfhost/array-class-methods.test.ts`): `array-methods-emit.ts` is DELETED and
+  `emitArrayPop` too; `call-emit.ts` has no array special cases left. The class cannot be built from `push` of a raw slot array, so `push` grows
+  with `realloc` and writes slots by index, `pop` / `shift` / `splice` set `this.length`. `emitArrayPush` stays in `array-emit.ts` as a LAYOUT
+  primitive (literals, spread, `for..of` desugars). Rest arguments of numbers are converted with `concreteForSlot` at the call site.
+  Bug fixed on the way: missing trailing arguments were padded from `funcType.parameters.slice(argValues.length)`, which is off by one when the
+  receiver is in `argValues` but the callee type (from typing) does not list `this`: `xs.slice(1)` read a garbage `end`.
+  `join` stays a desugar (to `reduce`): the class cannot stringify an erased `T`. Still open: `flatMap`, `lastIndexOf`/`indexOf` of strings compare
+  slots by identity (the desugar covers `indexOf`/`includes` only).
+  NEXT: `collection-emit.ts` (Map/Set) as dialect classes behind the config, then rerun the rung 9 probes.
+- 2026-11-15 Map / Set moved to the dialect (395 tests): `collection-emit.ts` is DELETED; `m.get(k)` / `s.add(v)` are ordinary method calls on the generic
+  dialect classes `Map<K, V>` / `Set<T>` (`collections.tsn`; the generic boundary converts slots, as for arrays). Making the classes generic matters:
+  the built-in typing names `K` / `V` were never registered as type parameters, so they lowered to `JSObject*`. The hidden `kind` constructor
+  argument (1 = string keys) is no longer computed in `instantiate-emit.ts`: `registerHiddenConstructorArguments` (`runtime-classes.ts`) lets the
+  extension (`extensions/llvm.ts`) say which classes take extra constants and how to compute them from the type arguments.
+  Still hardcoded: `string-usage.ts` injects `#Map` / `#Set` (scans `new Map`), `_types.ts` keeps `MapClassType` / `SetClassType` as the typing
+  surface (like `ArrayClassType`). Both can move to `registerImplicitImport` + adoption later.
+  RUNG 9 PROBE `pipeline/context.ts` now passes `splice` and stops at: `this.labelCounter` (a field typed by a later assignment: "could not
+  determine type"), `this.can_llvm-serialize` (member of a type-only imported class through a computed key, `serializer/types.ts:37`),
+  `toString()` on a `T` value (`parser/parser.ts`, wall d for generics: `T` values are untagged slots).
+  NEXT: those three walls, then `flatMap`, then rerun `plugin-registry.ts` and `parser/parser.ts`.

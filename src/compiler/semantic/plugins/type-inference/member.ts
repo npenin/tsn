@@ -134,6 +134,12 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                         context.setType(expression, sourceType.typeArgs[0]!);
                         break;
                     }
+                    // a specialized array class (`Array<number>` from a generic method) remembers its element type
+                    if (sourceType.kind === 'class' && sourceType.name === 'Array' && sourceType.appliedTypeArgs?.length === 1)
+                    {
+                        context.setType(expression, sourceType.appliedTypeArgs[0]!);
+                        break;
+                    }
                     if (sourceType.kind == 'typeRef' && sourceType.base)
                         sourceType = context.resolveGeneric!(sourceType.base!, ...(sourceType.typeArgs ?? []));
 

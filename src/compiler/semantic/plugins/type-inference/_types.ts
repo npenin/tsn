@@ -199,6 +199,10 @@ export interface ClassType<TNative>
     instanceType: ObjectType<TNative>;   // the shape of `new C()`
     staticType: ObjectType<TNative>;     // the shape of `C` itself
     constructors: FunctionType<TNative>[];
+    /** a specialization (`Array<number>`): the type arguments it was made with, in the order of the declaration's type parameters */
+    appliedTypeArgs?: Type<TNative>[];
+    /** a specialization: the generic declaration it was made from (so free parameters in `appliedTypeArgs` can be bound later) */
+    genericOrigin?: ClassType<TNative>;
     /** names of the instance methods this class declares itself (not inherited) */
     ownMethods?: Set<string>;
     /**
@@ -284,7 +288,7 @@ ArrayClassType.instanceType.properties.set('concat', {
         returnType: { kind: 'typeRef', name: '', base: ArrayClassType, typeArgs: [{ kind: 'typeRef', name: 'T' }] }
     }
 })
-// Callback based methods (compiled as inline loops, see array-methods-emit.ts)
+// Callback based methods (typing only: the code is in the array class, ecmascript-array.tsn)
 {
     const T: Type<any> = { kind: 'typeRef', name: 'T' };
     const U: Type<any> = { kind: 'typeRef', name: 'U' };
@@ -834,3 +838,12 @@ export const BuiltInTypes = {
     }
 
 } satisfies Record<string, Type<any>>;
+/** the element type of an array type: `Array<T>` as a reference, or a specialized array class (which remembers its type arguments) */
+export function arrayElementOf<Kind>(type: Type<Kind> | undefined): Type<Kind> | undefined
+{
+    if (type?.kind === 'typeRef')
+        return type.typeArgs?.[0];
+    if (type?.kind === 'class')
+        return type.appliedTypeArgs?.[0];
+    return undefined;
+}

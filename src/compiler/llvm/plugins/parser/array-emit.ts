@@ -10,6 +10,7 @@ import { LLVMEmitPlugin, type CompilerResult, type ILLVMEmitPlugin } from '../..
 import { coerceNumeric } from '../../numeric-coerce.js';
 import { fromSlot, slotSize, toSlot } from '../slots.js';
 import { arrayStructName } from '../../../runtime-classes.js';
+import { arrayElementOf } from '../../../semantic/plugins/type-inference/_types.js';
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 
 // the layout of the array class (`ecmascript-array.tsn`); only its name is configuration
@@ -106,7 +107,7 @@ export function arrayElementType(context: LLVMCodeGenContext, node: unknown): LL
     if (!typeContext)
         return undefined;
     const semanticType = getSemanticType(typeContext, node as LocatedASTNode);
-    const element = semanticType?.kind === 'typeRef' ? semanticType.typeArgs?.[0] : undefined;
+    const element = arrayElementOf(semanticType);
     const lowered = element ? lowerSemanticType(element, typeContext) : undefined;
     return lowered?.kind === 'native' ? lowered.native : undefined;
 }
@@ -404,30 +405,6 @@ export function emitArrayPush(
     }
 
     return length;
-}
-
-/** `a.pop()`: shrinks the array by one and returns the removed element (undefined behaviour when empty). */
-export function emitArrayPop(
-    context: LLVMCodeGenContext,
-    instance: LLVMIRValue,
-    elementType: LLVMIRType,
-): LLVMIRValue
-{
-    const dataField = emitFieldPointer(context, instance, 0, bytePointer);
-    const lengthField = emitFieldPointer(context, instance, 1, i32Type);
-    const data = context.nextSSA();
-    context.currentBlock!.instructions.push({ kind: 'load', result: data, type: bytePointer, ptr: dataField });
-    const length = context.nextSSA();
-    context.currentBlock!.instructions.push({ kind: 'load', result: length, type: i32Type, ptr: lengthField });
-    const newLength = context.nextSSA();
-    context.currentBlock!.instructions.push({
-        kind: 'binop', op: 'sub', result: newLength, type: i32Type,
-        left: { kind: 'ssa', name: length, type: i32Type },
-        right: { kind: 'const-int', value: 1, type: i32Type },
-    });
-    const element = loadElement(context, { kind: 'ssa', name: data, type: bytePointer }, { kind: 'ssa', name: newLength, type: i32Type }, elementType);
-    context.currentBlock!.instructions.push({ kind: 'store', value: { kind: 'ssa', name: newLength, type: i32Type }, ptr: lengthField });
-    return element;
 }
 
 /** `dest.push(...source)`: appends every element of the array `source` to `dest` (inline loop) */

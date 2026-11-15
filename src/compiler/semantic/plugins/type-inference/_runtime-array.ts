@@ -20,3 +20,4 @@ export function adoptRuntimeArrayMembers(declared: ClassType<any>): void
     }
     forgetSpecializations(ArrayClassType as ClassType<any>);
 }
+

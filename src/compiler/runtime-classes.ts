@@ -55,3 +55,21 @@ export function implicitImportList(): readonly ImplicitImport[]
 {
     return implicitImports;
 }
+
+/**
+ * Extra constants some runtime classes take as trailing constructor arguments, computed from the type arguments of the `new` expression
+ * (`new Map<string, V>()` tells the class its keys compare by content). The backend does not know which classes or what the numbers mean.
+ */
+export type HiddenConstructorArguments = (typeArguments: readonly unknown[]) => number[];
+
+const hiddenConstructorArguments = new Map<string, HiddenConstructorArguments>();
+
+export function registerHiddenConstructorArguments(className: string, compute: HiddenConstructorArguments): void
+{
+    hiddenConstructorArguments.set(className, compute);
+}
+
+export function hiddenConstructorArgumentsOf(className: string): HiddenConstructorArguments | undefined
+{
+    return hiddenConstructorArguments.get(className);
+}

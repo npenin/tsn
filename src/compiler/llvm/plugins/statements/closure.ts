@@ -1,8 +1,8 @@
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 import { i32Type, i8Type, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import { emitCall, castArrayValue } from '../parser/array-emit.js';
-import { fromSlot, toSlot } from '../slots.js';
-import { isSlotType } from '../erasure.js';
+import { fromSlot, slotType, toSlot } from '../slots.js';
+import { convertArgument, convertResult, isSlotType } from '../erasure.js';
 
 /**
  * Function values (lambdas, function expressions, callbacks) are closures: a heap object
@@ -27,6 +27,7 @@ const cast = (context: LLVMCodeGenContext, op: 'bitcast', value: LLVMIRValue, to
 
 function fieldPointer(context: LLVMCodeGenContext, closure: LLVMIRValue, index: number, type: LLVMIRType): LLVMIRValue
 {
+    ensureClosureType(context);
     const result = context.nextSSA();
     context.currentBlock!.instructions.push({
         kind: 'gep', result, type: closureStruct, ptr: closure,
@@ -35,10 +36,62 @@ function fieldPointer(context: LLVMCodeGenContext, closure: LLVMIRValue, index: 
     return { kind: 'ssa', name: result, type: { kind: 'ptr', to: type } };
 }
 
+/**
+ * Every closure is called with the SAME convention, whatever its signature: parameters and result are pointer-sized slots
+ * (generic `T` code cannot know the concrete types). A lifted function keeps its concrete signature; `name.__abi` is the entry
+ * the closure object points to: it converts the slots to the concrete parameters, calls, and converts the result back.
+ */
+function emitSlotEntry(context: LLVMCodeGenContext, concrete: { name: string; returnType: LLVMIRType; parameters: { name: string; type: LLVMIRType }[] }): { name: string; returnType: LLVMIRType; parameters: { name: string; type: LLVMIRType }[] }
+{
+    const explicit = concrete.parameters.slice(1);
+    const abiName = `${concrete.name}.__abi`;
+    const abiParameters = explicit.map((_, i) => ({ name: `a${i}`, type: slotType }));
+    const abiReturn: LLVMIRType = concrete.returnType.kind === 'void' ? concrete.returnType : slotType;
+    const entryFunction = { name: abiName, returnType: abiReturn, parameters: [{ name: '__env', type: bytePointer }, ...abiParameters] };
+    if (context.module.functions.some(func => func.name === abiName))
+        return entryFunction;
+
+    const block = { kind: 'block' as const, label: `${abiName}_entry`, instructions: [] as import('../../../../llvm-adapter/llvm-ir-ast.js').LLVMIRInstruction[] };
+    context.module.functions.push({
+        kind: 'function', ...entryFunction, blocks: [block],
+        ...(concrete.name.startsWith('lambda.') ? { linkage: 'internal' as const } : {}),
+    });
+    const outer = context.currentBlock;
+    context.currentBlock = block;
+    try
+    {
+        const args: LLVMIRValue[] = [{ kind: 'ssa', name: '__env', type: bytePointer }];
+        explicit.forEach((parameter, i) =>
+        {
+            const slot: LLVMIRValue = { kind: 'ssa', name: `a${i}`, type: slotType };
+            args.push(isSlotType(parameter.type) ? slot : fromSlot(context, slot, parameter.type) ?? slot);
+        });
+        const result = concrete.returnType.kind === 'void' ? undefined : context.nextSSA();
+        block.instructions.push({
+            kind: 'call', ...(result ? { result } : {}),
+            func: { kind: 'var', name: concrete.name, type: { kind: 'function', returnType: concrete.returnType, parameters: concrete.parameters } },
+            args, type: concrete.returnType,
+        });
+        if (!result)
+            block.instructions.push({ kind: 'ret' });
+        else
+        {
+            const value: LLVMIRValue = { kind: 'ssa', name: result, type: concrete.returnType };
+            block.instructions.push({ kind: 'ret', value: isSlotType(concrete.returnType) ? value : toSlot(context, value) ?? value });
+        }
+    }
+    finally
+    {
+        context.currentBlock = outer;
+    }
+    return entryFunction;
+}
+
 /** `{ fn, env }` for a lifted function and its captured slots (already converted to slots) */
-export function emitClosure(context: LLVMCodeGenContext, fn: { name: string; returnType: LLVMIRType; parameters: { name: string; type: LLVMIRType }[] }, slots: LLVMIRValue[]): LLVMIRValue
+export function emitClosure(context: LLVMCodeGenContext, concrete: { name: string; returnType: LLVMIRType; parameters: { name: string; type: LLVMIRType }[] }, slots: LLVMIRValue[]): LLVMIRValue
 {
     ensureClosureType(context);
+    const fn = emitSlotEntry(context, concrete);
     let env: LLVMIRValue = { kind: 'const-null', type: bytePointer };
     if (slots.length)
     {
@@ -80,7 +133,7 @@ export function loadCapture(context: LLVMCodeGenContext, env: LLVMIRValue, index
 
 export const captureSlot = (context: LLVMCodeGenContext, value: LLVMIRValue): LLVMIRValue => toSlot(context, value) ?? value;
 
-/** `closure(args)`: load `fn` and `env`, call `fn(env, args...)` */
+/** `closure(args)`: load `fn` and `env`, call `fn(env, args...)` (slots in, slot out: see `emitSlotEntry`) */
 export function callClosure(context: LLVMCodeGenContext, closure: LLVMIRValue, returnType: LLVMIRType, parameters: { name: string; type: LLVMIRType }[], args: LLVMIRValue[]): LLVMIRValue | undefined
 {
     const fnField = fieldPointer(context, closure, 0, bytePointer);
@@ -89,15 +142,21 @@ export function callClosure(context: LLVMCodeGenContext, closure: LLVMIRValue, r
     const envField = fieldPointer(context, closure, 1, bytePointer);
     const env = context.nextSSA();
     context.currentBlock!.instructions.push({ kind: 'load', result: env, type: bytePointer, ptr: envField });
-    const functionType = { kind: 'function' as const, returnType, parameters: [{ name: '__env', type: bytePointer }, ...parameters] };
+    const slotArgs = args.map((arg, i) =>
+    {
+        const converted = parameters[i] ? convertArgument(context, arg, parameters[i]!.type) : arg;
+        return isSlotType(converted.type) ? converted : toSlot(context, converted) ?? converted;
+    });
+    const slotReturn: LLVMIRType = returnType.kind === 'void' ? returnType : slotType;
+    const functionType = { kind: 'function' as const, returnType: slotReturn, parameters: [{ name: '__env', type: bytePointer }, ...slotArgs.map((arg, i) => ({ name: `a${i}`, type: arg.type }))] };
     const callee = cast(context, 'bitcast', { kind: 'ssa', name: rawFn, type: bytePointer }, { kind: 'ptr', to: functionType });
-    const result = returnType.kind === 'void' ? undefined : context.nextSSA();
+    const result = slotReturn.kind === 'void' ? undefined : context.nextSSA();
     context.currentBlock!.instructions.push({
         kind: 'call', ...(result ? { result } : {}),
         func: { kind: 'ssa', name: (callee as { name: string }).name, type: callee.type },
-        args: [{ kind: 'ssa', name: env, type: bytePointer }, ...args], type: returnType,
+        args: [{ kind: 'ssa', name: env, type: bytePointer }, ...slotArgs], type: slotReturn,
     });
-    return result ? { kind: 'ssa', name: result, type: returnType } : undefined;
+    return result ? convertResult(context, { kind: 'ssa', name: result, type: slotReturn }, returnType) : undefined;
 }
 
 /** identifiers used in `node` (`referenced`) and names it declares itself (`declared`: locals, nested parameters) */

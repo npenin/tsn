@@ -135,6 +135,15 @@ export class TypeInferenceCallExpressionWalkerPlugin
             }
             else
             {
+                // a lambda called where it is written (`((a) => ...)(x)`): its body is inferred here, the call has the type of its result
+                if ((expression.method as { type?: unknown }).type === 'function-declaration')
+                {
+                    augmentResults(context, walker.llvmInferType(expression.method as ASTNode as LocatedASTNode, context, walker));
+                    const semanticCall = getSemanticType(context, expression);
+                    const loweredCall = semanticCall ? lowerSemanticType(semanticCall, context) : undefined;
+                    if (loweredCall)
+                        returnType ??= loweredCall;
+                }
                 const methodName = walker.getFunctionName(expression.method);
                 let semanticMethodType = methodName
                     ? getActiveSemanticVariableType(context, methodName)

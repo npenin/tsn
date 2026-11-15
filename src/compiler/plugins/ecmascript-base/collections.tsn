@@ -9,14 +9,14 @@ import { ECMAScriptString } from './string.js';
 // Runtime behind `Map<K, V>` and `Set<T>`.
 //
 // It is not generic: keys and values are stored as pointer-sized slots, and the compiler converts values
-// to and from slots at every call site (see collection-emit.ts). Lookup is a linear scan and nothing is
+// to and from slots at every call site (the generic boundary: erasure.ts, slots.ts). Lookup is a linear scan and nothing is
 // ever freed; both are fine for now (the compiler's own maps are small) and can be replaced by a hash
 // table behind the same interface.
 //
 // `kind` tells how keys are compared: 1 = string content, anything else = identity (pointer / number bits).
 // A missing key reads as the null slot (so a `Map<string, number>` miss reads as 0).
 
-export class Map
+export class Map<K, V>
 {
     keySlots: ptr[];
     valueSlots: ptr[];
@@ -31,7 +31,7 @@ export class Map
         this.size = 0;
     }
 
-    private find(key: ptr): number
+    private find(key: K): number
     {
         for (let i = 0; i < this.size; i++)
         {
@@ -40,40 +40,40 @@ export class Map
                 if (ECMAScriptString.equals(this.keySlots[i] as ECMAScriptString, key as ECMAScriptString))
                     return i;
             }
-            else if (this.keySlots[i] === key)
+            else if (this.keySlots[i] === (key as ptr))
                 return i;
         }
         return 0 - 1;
     }
 
-    get(key: ptr): ptr
+    get(key: K): V
     {
         const index = this.find(key);
         if (index < 0)
             return undefined;
-        return this.valueSlots[index];
+        return this.valueSlots[index] as V;
     }
 
-    set(key: ptr, value: ptr): Map
+    set(key: K, value: V): Map<K, V>
     {
         const index = this.find(key);
         if (index < 0)
         {
-            this.keySlots.push(key);
-            this.valueSlots.push(value);
+            this.keySlots.push(key as ptr);
+            this.valueSlots.push(value as ptr);
             this.size = this.size + 1;
         }
         else
-            this.valueSlots[index] = value;
+            this.valueSlots[index] = value as ptr;
         return this;
     }
 
-    has(key: ptr): boolean
+    has(key: K): boolean
     {
         return this.find(key) >= 0;
     }
 
-    delete(key: ptr): boolean
+    delete(key: K): boolean
     {
         const index = this.find(key);
         if (index < 0)
@@ -127,7 +127,7 @@ export class Map
     }
 }
 
-export class Set
+export class Set<T>
 {
     slots: ptr[];
     kind: number;
@@ -140,7 +140,7 @@ export class Set
         this.size = 0;
     }
 
-    private find(value: ptr): number
+    private find(value: T): number
     {
         for (let i = 0; i < this.size; i++)
         {
@@ -149,28 +149,28 @@ export class Set
                 if (ECMAScriptString.equals(this.slots[i] as ECMAScriptString, value as ECMAScriptString))
                     return i;
             }
-            else if (this.slots[i] === value)
+            else if (this.slots[i] === (value as ptr))
                 return i;
         }
         return 0 - 1;
     }
 
-    add(value: ptr): Set
+    add(value: T): Set<T>
     {
         if (this.find(value) < 0)
         {
-            this.slots.push(value);
+            this.slots.push(value as ptr);
             this.size = this.size + 1;
         }
         return this;
     }
 
-    has(value: ptr): boolean
+    has(value: T): boolean
     {
         return this.find(value) >= 0;
     }
 
-    delete(value: ptr): boolean
+    delete(value: T): boolean
     {
         const index = this.find(value);
         if (index < 0)

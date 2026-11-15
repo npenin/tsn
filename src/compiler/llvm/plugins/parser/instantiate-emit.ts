@@ -1,3 +1,4 @@
+import { hiddenConstructorArgumentsOf } from '../../../runtime-classes.js';
 import { classStructName } from '../../../semantic/plugins/type-inference/_inheritance.js';
 import type { CompilerResult, ILLVMEmitPlugin, ILLVMTypeInference, LLVMTypeInferenceContext } from '../../emit-plugin.js';
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
@@ -212,21 +213,16 @@ export class InstantiateEmitPlugin implements ILLVMEmitPlugin<Located & Instanti
         }
 
         const constructorName = `${className}.constructor`;
-        if (className === 'Map' || className === 'Set')
+        const hiddenArguments = hiddenConstructorArgumentsOf(className);
+        if (hiddenArguments)
         {
             ensureArrayType(context);
-            // The collections runtime takes a hidden `kind` argument: 1 = string keys (compared by content).
             const typeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext | undefined;
             const semantic = typeContext ? getSemanticType(typeContext, expression as unknown as LocatedASTNode) : undefined;
-            let keyType: Type<LLVMIRType> | undefined = semantic?.kind === 'typeRef' ? semantic.typeArgs?.[0] : undefined;
-            while (keyType?.kind === 'typeRef' && keyType.base)
-                keyType = keyType.base;
-            const stringKeys = keyType?.kind === 'class' && keyType.name === 'String'
-                || keyType?.kind === 'primitive' && keyType.name === 'string'
-                || keyType?.kind === 'typeRef' && keyType.name === 'string';
-            argValues.push({ kind: 'const-float', value: stringKeys ? 1 : 0, type: f64Type });
+            const hidden = hiddenArguments(semantic?.kind === 'typeRef' ? semantic.typeArgs ?? [] : []);
+            argValues.push(...hidden.map(value => ({ kind: 'const-float' as const, value, type: f64Type })));
             const existing = context.module.functions.find(func => func.name === constructorName);
-            const parameters = [{ name: 'this', type: structPtrType as LLVMIRType }, { name: 'kind', type: f64Type as LLVMIRType }];
+            const parameters = [{ name: 'this', type: structPtrType as LLVMIRType }, ...hidden.map((_, i) => ({ name: `hidden${i}`, type: f64Type as LLVMIRType }))];
             if (existing)
                 existing.parameters = parameters;
             else

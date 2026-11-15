@@ -124,7 +124,7 @@ import { operators as i32Operators } from "../compiler/plugins/ecmascript-base/i
 import { operators as ptrOperators, identityOperators } from "../compiler/plugins/ecmascript-base/ptr.js";
 import { operatorPlugin } from '../shared/operator-registry.js';
 
-import { configureArrayClass, registerImplicitImport, registerRuntimeModule } from '../compiler/runtime-classes.js';
+import { configureArrayClass, registerHiddenConstructorArguments, registerImplicitImport, registerRuntimeModule } from '../compiler/runtime-classes.js';
 
 // The language runtime is written in the language itself (`src/`, next to `dist/`): which module defines which class.
 const runtimeSource = (file: string): string => fileURLToPath(new URL(`../../src/compiler/plugins/ecmascript-base/${file}`, import.meta.url));
@@ -139,6 +139,19 @@ registerRuntimeModule('ECMAScriptString', runtimeSource('string.ts'));
 registerRuntimeModule('Uint8Array', runtimeSource('uint8array.ts'));
 registerRuntimeModule('ECMAScriptArray', runtimeSource('ecmascript-array.tsn'));
 configureArrayClass('ECMAScriptArray');
+// `Map` / `Set` (collections.tsn) compare string keys by content: their constructor takes a trailing `kind` (1 = string keys)
+const stringKeyKind = (typeArguments: readonly unknown[]): number[] =>
+{
+    let key = typeArguments[0] as { kind?: string; base?: unknown; name?: string } | undefined;
+    while (key?.kind === 'typeRef' && key.base)
+        key = key.base as typeof key;
+    const isString = key?.kind === 'class' && key.name === 'String'
+        || key?.kind === 'primitive' && key.name === 'string'
+        || key?.kind === 'typeRef' && key.name === 'string';
+    return [isString ? 1 : 0];
+};
+registerHiddenConstructorArguments('Map', stringKeyKind);
+registerHiddenConstructorArguments('Set', stringKeyKind);
 registerImplicitImport({ name: 'process', from: 'node:process', when: 'used' });
 registerImplicitImport({ name: 'ECMAScriptArray', from: runtimeSource('ecmascript-array.tsn'), when: 'always' });
 

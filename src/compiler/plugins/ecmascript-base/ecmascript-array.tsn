@@ -2,6 +2,8 @@
 
 'use native';
 
+import { realloc } from 'std:libc';
+
 // ECMAScript `Array`, written in the language itself.
 //
 // This is the object behind every `T[]`. The compiler creates it (literals, rest arguments) with the layout below and
@@ -28,10 +30,50 @@ export class ECMAScriptArray<T>
         slots[index] = value as ptr;
     }
 
+    // `push` and `pop` are written on the layout (`data`, `length`) and on slot indexing, never on each other: this class is what a
+    // `T[]` is, so a method here cannot be built from `push` of a raw slot array
+    push(...items: T[]): number
+    {
+        const slots = this as ptr as ptr[];
+        const added = items as ptr as ptr[];
+        const count = added.length;
+        const length = this.length;
+        this.data = realloc(this.data, (length + count) * 8);
+        for (let i = 0; i < count; i++)
+            slots[length + i] = added[i];
+        this.length = length + count;
+        return length + count;
+    }
+
     pop(): T
     {
         const slots = this as ptr as ptr[];
-        return slots.pop() as T;
+        if (this.length === 0)
+            return undefined;
+        const last = this.length - 1;
+        const value = slots[last];
+        this.length = last;
+        return value as T;
+    }
+
+    slice(start?: number, end?: number): T[]
+    {
+        const slots = this as ptr as ptr[];
+        const length = slots.length;
+        let from = start === undefined ? 0 : start;
+        if (from < 0)
+            from = length + from;
+        if (from < 0)
+            from = 0;
+        let to = end === undefined ? length : end;
+        if (to < 0)
+            to = length + to;
+        if (to > length)
+            to = length;
+        const result: ptr[] = [];
+        for (let i = from; i < to; i++)
+            result.push(slots[i]);
+        return result as ptr as T[];
     }
 
     shift(): T
@@ -42,7 +84,7 @@ export class ECMAScriptArray<T>
         const first = slots[0];
         for (let i = 0; i < slots.length - 1; i++)
             slots[i] = slots[i + 1];
-        slots.pop();
+        this.length = this.length - 1;
         return first as T;
     }
 
@@ -82,8 +124,7 @@ export class ECMAScriptArray<T>
         const tail: ptr[] = [];
         for (let i = from + count; i < length; i++)
             tail.push(slots[i]);
-        while (slots.length > from)
-            slots.pop();
+        this.length = from;
         for (let i = 0; i < added.length; i++)
             slots.push(added[i]);
         for (let i = 0; i < tail.length; i++)
@@ -139,5 +180,84 @@ export class ECMAScriptArray<T>
             if (slots[i] === (item as ptr))
                 return i;
         return 0 - 1;
+    }
+
+    forEach(fn: (value: T, index: number) => void): void
+    {
+        const slots = this as ptr as ptr[];
+        for (let i = 0; i < slots.length; i++)
+            fn(slots[i] as T, i);
+    }
+
+    map<U>(fn: (value: T, index: number) => U): U[]
+    {
+        const slots = this as ptr as ptr[];
+        const result: ptr[] = [];
+        for (let i = 0; i < slots.length; i++)
+            result.push(fn(slots[i] as T, i) as ptr);
+        return result as ptr as U[];
+    }
+
+    filter(fn: (value: T, index: number) => boolean): T[]
+    {
+        const slots = this as ptr as ptr[];
+        const result: ptr[] = [];
+        for (let i = 0; i < slots.length; i++)
+            if (fn(slots[i] as T, i))
+                result.push(slots[i]);
+        return result as ptr as T[];
+    }
+
+    some(fn: (value: T, index: number) => boolean): boolean
+    {
+        const slots = this as ptr as ptr[];
+        for (let i = 0; i < slots.length; i++)
+            if (fn(slots[i] as T, i))
+                return true;
+        return false;
+    }
+
+    every(fn: (value: T, index: number) => boolean): boolean
+    {
+        const slots = this as ptr as ptr[];
+        for (let i = 0; i < slots.length; i++)
+            if (!fn(slots[i] as T, i))
+                return false;
+        return true;
+    }
+
+    findIndex(fn: (value: T, index: number) => boolean): number
+    {
+        const slots = this as ptr as ptr[];
+        for (let i = 0; i < slots.length; i++)
+            if (fn(slots[i] as T, i))
+                return i;
+        return 0 - 1;
+    }
+
+    reduce<U>(fn: (acc: U, value: T, index: number) => U, initial: U): U
+    {
+        const slots = this as ptr as ptr[];
+        let acc = initial;
+        for (let i = 0; i < slots.length; i++)
+            acc = fn(acc, slots[i] as T, i);
+        return acc;
+    }
+
+    sort(compare: (a: T, b: T) => number): T[]
+    {
+        const slots = this as ptr as ptr[];
+        for (let i = 1; i < slots.length; i++)
+        {
+            const key = slots[i];
+            let j = i - 1;
+            while (j >= 0 && compare(slots[j] as T, key as T) > 0)
+            {
+                slots[j + 1] = slots[j];
+                j--;
+            }
+            slots[j + 1] = key;
+        }
+        return slots as ptr as T[];
     }
 }

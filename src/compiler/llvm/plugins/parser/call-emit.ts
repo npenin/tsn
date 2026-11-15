@@ -23,9 +23,7 @@ import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
 import { Uint8ArrayClassType } from '../../../semantic/plugins/type-inference/_types.js';
 import type { TypeInferenceContext } from '../../../semantic/plugins/type-inference.js';
 import { getActiveSemanticVariableType, getSemanticType, lowerSemanticType, resolveTypeReference } from '../type-inference/inferred-type.js';
-import { emitCollectionCall, isCollectionCall } from './collection-emit.js';
-import { arrayCallbackMethods, emitArrayMethod, emitArraySlice } from './array-methods-emit.js';
-import { arrayElementType, emitArrayPop, emitArrayPush, emitArrayValues, isLLVMArrayType } from './array-emit.js';
+import { arrayElementType, emitArrayValues } from './array-emit.js';
 
 export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<any, any>>
 {
@@ -178,6 +176,9 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             : expression.method.type === 'param'
                 ? expression.method.name
                 : undefined;
+        // a lambda called where it is written: the callee expression is the closure itself
+        if (!methodName && !expression.source && (expression.method as { type?: unknown }).type === 'function-declaration')
+            return this.emitClosureCall(expression, 'lambda', context, walker);
         if (!methodName)
             return context.reportRecoverableError(`Only constant method calls can be emitted directly, got ${expression.method.type}`);
 
@@ -262,32 +263,6 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             const receiverType = literalReceiver
                 ? { kind: 'ptr', to: { kind: 'struct', name: 'class.ECMAScriptString', fields: new Map() } } as LLVMIRType
                 : context.getType(expression.source);
-            if (isCollectionCall(receiverType, methodName))
-                return emitCollectionCall(expression, methodName, sourceValue, context, walker);
-            if (isLLVMArrayType(receiverType) && methodName === 'pop')
-            {
-                const popElementType = arrayElementType(context, expression.source);
-                if (!popElementType)
-                    return context.reportRecoverableError('Unable to determine array element type for pop()', expression.loc);
-                return context.pass(emitArrayPop(context, sourceValue, popElementType));
-            }
-            if (isLLVMArrayType(receiverType) && methodName === 'slice')
-                return emitArraySlice(expression, sourceValue, context, walker);
-            if (isLLVMArrayType(receiverType) && arrayCallbackMethods.has(methodName))
-                return emitArrayMethod(expression, methodName, sourceValue, context, walker);
-            if (isLLVMArrayType(receiverType) && methodName === 'push')
-            {
-                for (const arg of expression.arguments)
-                {
-                    const argResult = walker.emit(arg as ASTNode as LocatedASTNode, context, walker);
-                    if (!argResult?.success || !argResult.output || !isValue(argResult.output))
-                        return argResult || context.reportRecoverableError('Array push argument did not produce a value', expression.loc);
-                    argValues.push(argResult.output);
-                }
-                const newLength = emitArrayPush(context, sourceValue, argValues, arrayElementType(context, expression.source));
-                // `push` returns a `number`
-                return context.pass(coerceNumeric(newLength, f64Type, context) ?? newLength);
-            }
             if (!staticClassName && receiverType?.kind === 'ptr' && receiverType.to.kind === 'struct')
             {
                 let className = receiverType.to.name.replace(/^%?class\./, '');
@@ -467,7 +442,7 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
 
             if (restParameter && i >= restParameterIndex)
             {
-                restValues.push(actualValue);
+                restValues.push(concreteForSlot(context, actualValue, typeContext ? getSemanticType(typeContext, arg as ASTNode as LocatedASTNode) : undefined));
                 continue;
             }
 
@@ -508,7 +483,9 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         // missing trailing arguments are `undefined` (default parameters test for it in the callee)
         if (!restParameter)
         {
-            const missing = funcType.parameters.slice(argValues.length);
+            // the receiver is in `argValues` even when the callee's type (taken from typing) does not list `this`
+            const receiverNotListed = hasReceiver && !methodHasReceiver && funcType.parameters[0]?.name !== 'this' && argValues.length > 0 ? 1 : 0;
+            const missing = funcType.parameters.slice(argValues.length - receiverNotListed);
             for (const parameter of missing)
             {
                 const t = parameter.type;
@@ -534,14 +511,14 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
 
         const expectedType = (context.getType(expression) ?? i32Type) as LLVMIRType;
         // a generic callee returns a slot (`T`); the caller sees the concrete type
-        const slotReturn = methodFunction !== undefined && isSlotType(methodFunction.returnType) && !isSlotType(expectedType);
+        const slotReturn = isSlotType((methodFunction ?? funcType).returnType) && !isSlotType(expectedType);
         // the callee's real numeric return type wins over the semantic one (`number` is a double, `indexOf` returns an i32)
         const numericKinds = ['i1', 'i8', 'i16', 'i32', 'i64', 'u8', 'u16', 'u32', 'u64', 'float', 'double'];
         const calleeNumeric = methodFunction !== undefined && numericKinds.includes(methodFunction.returnType.kind)
             && numericKinds.includes(expectedType.kind) && methodFunction.returnType.kind !== expectedType.kind;
         // `indexOf` family: `-1` is a real result, so the u32 is read as signed
         const signedIndex = calleeNumeric && methodFunction!.returnType.kind === 'u32' && /\.(indexOf|lastIndexOf|search)$/.test(emittedMethodName);
-        const returnType = signedIndex ? { kind: 'i32' as const } : slotReturn || calleeNumeric ? methodFunction!.returnType : expectedType;
+        const returnType = signedIndex ? { kind: 'i32' as const } : slotReturn ? (methodFunction ?? funcType).returnType : calleeNumeric ? methodFunction!.returnType : expectedType;
         if (virtualSlot >= 0 && hasReceiver && methodHasReceiver)
         {
             const result = emitVirtualCall(context, argValues[0]!, virtualSlot, returnType, funcType.parameters.slice(1), argValues.slice(1));
@@ -696,7 +673,10 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         if (!returnType || parameters.some(parameter => !parameter.type))
             return context.reportRecoverableError(`Unable to lower the signature of function value '${name}'`, expression.loc);
 
-        const closure = walker.emit(Object.assign(new ParameterExpression(name), { loc: expression.loc }) as unknown as LocatedASTNode, context, walker);
+        const calleeNode = (expression.method as { type?: unknown }).type === 'function-declaration'
+            ? expression.method as unknown as LocatedASTNode
+            : Object.assign(new ParameterExpression(name), { loc: expression.loc }) as unknown as LocatedASTNode;
+        const closure = walker.emit(calleeNode, context, walker);
         if (!closure.success || !closure.output || !isValue(closure.output))
             return closure.success ? context.reportRecoverableError(`Cannot read function value '${name}'`, expression.loc) : closure;
 

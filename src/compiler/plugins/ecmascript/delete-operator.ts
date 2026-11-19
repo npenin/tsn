@@ -33,6 +33,10 @@ export class DeleteOperatorPlugin<TType> implements ParserPlugin<Located & Unary
         const operand = parser.parseExpression(source, context, 0);
         if (!operand.success)
             return asFailure(operand);
-        return context.pass(Object.assign(new UnaryExpression(operand.output!, DeleteToken.value), { loc: { start, end: source.getPosition() } }));
+        parser.tryReadEndOfStatement(source);
+        // `delete o.x;` is a statement (its boolean result is not used)
+        const loc = { start, end: source.getPosition() };
+        const expression = Object.assign(new UnaryExpression(operand.output!, DeleteToken.value), { loc });
+        return context.pass({ statementKind: 'expression', expression, loc } as unknown as Located & UnaryExpression);
     }
 }

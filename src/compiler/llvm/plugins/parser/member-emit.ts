@@ -10,7 +10,7 @@ import type { ASTNode, Located, LocatedASTNode } from '../../../../shared/extens
 import type { ASTNoPhaseSupport, PipelineContext } from '../../../../pipeline/types.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
 import type { ExpressionLite } from '../../../../parser/expressions/index.js';
-import { classOf, callMethod, callAccessor, emitDynamicKey, emitSingletonAccessor, plainClassOf, readProperty, readPropertyByKey } from '../statements/plain-class.js';
+import { functionProps, isFunctionValue, classOf, callMethod, callAccessor, emitDynamicKey, emitSingletonAccessor, plainClassOf, readProperty, readPropertyByKey } from '../statements/plain-class.js';
 import { undefinedFor, convertResult, isTypeParameter, isBoxedTypeParameter } from '../erasure.js';
 import { boxingEnabled, valuePointer } from '../value-emit.js';
 import { erasedSlotType, getSemanticType } from '../type-inference/inferred-type.js';
@@ -193,7 +193,9 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
         }
 
 
-        const plainSource = isValue(sourceResult.output) ? sourceResult.output : undefined;
+        // `f.name` on a function value: a property of its bag
+        const functionSource = isValue(sourceResult.output) && isFunctionValue(context, expression.source);
+        const plainSource = isValue(sourceResult.output) ? (functionSource ? functionProps(context, sourceResult.output) : sourceResult.output) : undefined;
         // property hook: `o[k]` / `o.name` on a plain class that defines `__get(key)` (`Proxy`) for a name the class does not declare
         const hookClass = plainSource ? plainClassOf(context, expression.source) : undefined;
         const hookName = expression.member.type === ExpressionType.ConstantExpression ? (expression.member as ConstantExpression<unknown>).value : undefined;
@@ -209,7 +211,7 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
         }
         const plainClass = isIndexAccess || !plainSource ? undefined : plainClassOf(context, expression.source);
         // a JSObject pointer whose class the inference could not name (e.g. `list[i].field`) is still a plain object
-        const anonymousObject = !isIndexAccess && !plainClass && !classOf(context, expression.source) && plainSource?.type.kind === 'ptr' && plainSource.type.to.kind === 'struct' && plainSource.type.to.name === 'class.JSObject';
+        const anonymousObject = (functionSource && !isIndexAccess) || !isIndexAccess && !plainClass && !classOf(context, expression.source) && plainSource?.type.kind === 'ptr' && plainSource.type.to.kind === 'struct' && plainSource.type.to.name === 'class.JSObject';
         if ((plainClass || anonymousObject) && plainSource)
         {
             const name = String((expression.member as ConstantExpression<unknown>).value);

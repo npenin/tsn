@@ -378,7 +378,14 @@ export class ClassDeclarationEmitPlugin
                     return emitted?.success && emitted.output && isValue(emitted.output) ? emitted.output : undefined;
                 },
             }));
-            emitPlainClassSupport(context, classDecl.name, semantic, classDecl.methods.filter(method => !method.static && method.body).map(method => method.name), staticInitializers);
+            emitPlainClassSupport(context, classDecl.name, semantic, classDecl.methods.filter(method => !method.static && method.body).map(method => method.name), staticInitializers,
+                (semantic.superClass as { constructorValueBase?: boolean } | undefined)?.constructorValueBase
+                    ? () =>
+                    {
+                        const emitted = walker.emit(classDecl.extends as unknown as LocatedASTNode, context, walker);
+                        return emitted?.success && emitted.output && isValue(emitted.output) ? emitted.output : undefined;
+                    }
+                    : undefined);
         }
         else if (semantic?.virtualSlots)
             emitVtableInit(context, classDecl.name, semantic, {

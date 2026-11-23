@@ -33,6 +33,10 @@ export function inferClassDeclarationLLVMTypes(
     composer: TypeInferenceAnalyzer
 ): PipelineRunResult<any>
 {
+    // `class D extends makeBase(..)`: the call (and the lambdas among its arguments) is evaluated when the prototype is created
+    const baseCall = classDecl.extends as unknown as (Located & { type?: string }) | undefined;
+    if (baseCall?.type === 'call')
+        augmentResults(context, composer.llvmInferType(baseCall as LocatedASTNode, context, composer));
     for (const prop of classDecl.properties)
     {
         augmentResults(context, composer.llvmInferType(prop as Located & ClassProperty<LLVMIRType>, context, composer))

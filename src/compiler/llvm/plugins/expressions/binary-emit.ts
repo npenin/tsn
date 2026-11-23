@@ -11,7 +11,7 @@ import type { ExpressionLite } from '../../../../parser/expressions/expression.j
 import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
 import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
 import type { ClassType } from '../../../semantic/plugins/type-inference/_types.js';
-import { emitInstanceOf, asPlainObject, emitHasProperty, callMethod, classOf, callAccessor, emitDynamicKey, emitSingletonAccessor, plainClassOf, writeProperty, writePropertyByKey } from '../statements/plain-class.js';
+import { functionProps, isFunctionValue, emitInstanceOf, asPlainObject, emitHasProperty, callMethod, classOf, callAccessor, emitDynamicKey, emitSingletonAccessor, plainClassOf, writeProperty, writePropertyByKey } from '../statements/plain-class.js';
 import { concreteForSlot, convertArgument, isTypeParameter, isBoxedTypeParameter } from '../erasure.js';
 import { erasedSlotType } from '../type-inference/inferred-type.js';
 import { emitMethodCallOn } from '../statements/vtable.js';
@@ -398,6 +398,17 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
             const boxedValue = convertArgument(context, concreteForSlot(context, rightResult.output, this.semanticTypeOf(expression.right, context)), valuePointer);
             callMethod(context, objectResult.output, '__set', i1Type,
                 [{ name: 'key', type: keyResult.output.type }, { name: 'value', type: valuePointer }], [keyResult.output, boxedValue]);
+            return context.pass(previousValue ?? rightResult.output);
+        }
+        else if (expression.left instanceof MemberExpression && isFunctionValue(context, expression.left.source)
+            && expression.left.member.type === ExpressionType.ConstantExpression && typeof (expression.left.member as { value?: unknown }).value === 'string')
+        {
+            // `f.name = value` on a function value: stored in its property bag
+            const field = String((expression.left.member as { value?: unknown }).value);
+            const functionResult = walker.emit(expression.left.source, context, walker);
+            if (!functionResult.success || !isValue(functionResult.output))
+                return functionResult.success ? context.reportRecoverableError('Assignment target source did not produce a value', expression.left.loc) : functionResult;
+            writeProperty(context, functionProps(context, functionResult.output), field, rightResult.output, this.semanticTypeOf(expression.right, context));
             return context.pass(previousValue ?? rightResult.output);
         }
         else if (expression.left instanceof MemberExpression && this.plainTarget(expression.left, context))

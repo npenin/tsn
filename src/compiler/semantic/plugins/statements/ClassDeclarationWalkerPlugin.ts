@@ -16,6 +16,10 @@ export class ClassDeclarationWalkerPlugin
 
     walk(statement: ClassDeclaration<any>, context: PipelineContext<any>, composer: NoPhaseSupport<ExpressionLite | Statement>): PipelineRunResult<any>
     {
+        // `class D extends makeBase(..)`: the call is an expression evaluated when the class is created
+        const base = statement.extends as unknown as { type?: string } | undefined;
+        if (base?.type === 'call')
+            augmentResults(context, composer.walk(base as ExpressionLite, context, composer));
         for (const member of [statement.constructor, ...statement.properties, ...statement.methods, ...statement.accessors])
         {
             if (member)

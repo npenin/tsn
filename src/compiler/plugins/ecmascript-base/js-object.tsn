@@ -17,6 +17,15 @@ import { strcmp } from 'std:libc';
 // A class `Foo` owns two lazily created objects: `Foo.prototype` (methods, accessors; `proto` = the base
 // class prototype) and the constructor object (static members). Instances have `Foo.prototype` as `proto`.
 
+/** the layout of a closure (`closureStruct` in closure-types.ts): only `props` is read here */
+export class FunctionObject
+{
+    fn: ptr;
+    env: ptr;
+    flags: i32;
+    props: ptr;
+}
+
 export class JSObject
 {
     proto: JSObject;
@@ -61,6 +70,18 @@ export class JSObject
     static create(proto: JSObject): JSObject
     {
         return new JSObject(proto);
+    }
+
+    /** the property bag of a function value (`f.prototype = x`): created on first use, `closure` is a `class.Closure` pointer */
+    static functionProps(closure: ptr): JSObject
+    {
+        const fn = closure as FunctionObject;
+        if (!fn.props)
+        {
+            const created = new JSObject(undefined as JSObject);
+            fn.props = created as ptr;
+        }
+        return fn.props as JSObject;
     }
 
     /** the own property names as C strings: the table of an ordinary object, the `ownKeys` result of an exotic one */

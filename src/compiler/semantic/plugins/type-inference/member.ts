@@ -505,6 +505,9 @@ export class TypeInferenceMemberExpressionWalkerPlugin
 
         if (result)
             return result;
+        // a function is an object: `f.prototype = x` and other properties live in its property bag (read as `any`)
+        if (sourceType.kind === 'function')
+            return anyType;
         // a value of a string enum is a string (`op[0]`, `op.length`)
         if (sourceType.kind === 'enum' && [...sourceType.members.values()].every(value => typeof value === 'string'))
             return typeof member === 'number'

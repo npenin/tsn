@@ -516,6 +516,10 @@ class StringUsageStatementWalkerPlugin<TType>
             if (statement.statementKind === 'class-declaration')
             {
                 const cls = statement as Located & ClassDeclaration<any>;
+                // `class D extends makeBase(..)`: the call (and its string literals) runs when the class is created
+                const baseCall = cls.extends as unknown as { type?: string } | undefined;
+                if (baseCall?.type === 'call')
+                    augmentResults(context, composer.walk(baseCall as Located & Expression, context, composer));
                 for (const prop of cls.properties)
                 {
                     if (composer.isStringInternalType(prop.type))

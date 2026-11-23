@@ -387,6 +387,37 @@ function desugarFieldInitializers(classDecl: Located & ClassDeclaration<Type<any
 
 
 /**
+ * `class D extends f(..)` where `f` returns `new () => T`: the instance type of the synthetic base is `T`'s members; the prototype chain is
+ * linked at run time (the emit reads `prototype` from the constructor function the call returns).
+ */
+function inheritFromConstructorValue(classDecl: Located & ClassDeclaration<Type<any>>, extendsNode: Located, context: TypeInferenceContext<any>, composer: TypeInferenceAnalyzer<any>): { type: ClassType<any> }
+{
+    augmentResults(context, composer.inferType(extendsNode as LocatedASTNode, context, composer));
+    const callee = context.lookupVariable(baseClassName(classDecl)!)?.type;
+    const returned = (callee?.kind === 'function' ? callee.returnType : undefined) as { constructors?: { returnType?: Type<any> }[] } | undefined;
+    let instance: Type<any> | undefined = returned?.constructors?.[0]?.returnType;
+    if (instance?.kind === 'typeRef' && instance.name)
+    {
+        const declared = context.lookupVariable(instance.name)?.type;
+        instance = declared?.kind === 'typeRef' && declared.base ? declared.base : declared ?? instance;
+    }
+    const properties = instance?.kind === 'object' ? new Map(instance.properties) : new Map();
+    return {
+        type: {
+            kind: 'class',
+            name: `${classDecl.name}$base`,
+            constructors: [],
+            instanceType: { kind: 'object', callSignatures: [], indexSignature: undefined, properties },
+            staticType: { kind: 'object', callSignatures: [], indexSignature: undefined, properties: new Map() },
+            interfaces: [],
+            native: false,
+            constructorValueBase: true,
+            ownMethods: new Set(),
+        } as unknown as ClassType<any>,
+    };
+}
+
+/**
  * `class D extends B`: the base is inferred first, its (non-static) fields become the prefix of D's layout
  * (so a `D*` is also a valid `B*`), and D gets a constructor forwarding to `super(...)` when it has none.
  * Returns `undefined` without a base class, `null` when the base cannot be resolved (error reported).
@@ -396,6 +427,11 @@ function inheritFromBase(classDecl: Located & ClassDeclaration<Type<any>>, conte
     const baseName = baseClassName(classDecl);
     if (!baseName)
         return undefined;
+
+    // `class D extends makeBase(..)`: the base is a constructor FUNCTION made at run time (plain classes only; `extendWalker`)
+    const extendsNode = classDecl.extends as unknown as (Located & { type?: string }) | undefined;
+    if (!isNative && extendsNode?.type === ExpressionType.CallExpression && context.lookupVariable(baseName)?.type.kind === 'function')
+        return inheritFromConstructorValue(classDecl, extendsNode, context, composer);
 
     const variable = context.lookupVariable(baseName);
     const baseDecl = findClassDeclaration(context, baseName, variable?.type.kind === 'typeRef' ? variable.type.modulePath : undefined);

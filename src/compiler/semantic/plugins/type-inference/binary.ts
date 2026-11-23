@@ -23,6 +23,7 @@ function narrowKeyOfOperand(operand: ExpressionLite): string | undefined
 }
 import { resolveDeclared, resolveNamed } from './interface.js';
 import { applyFacts, factsOf, wrapNarrow, widen, type NarrowingFact } from './_narrowing.js';
+import { unionOf } from './_type-match.js';
 import { insertImplicitCast } from './_implicit-casts.js';
 import { NumberRuntimeMarker, numberRuntimeType } from '../../../plugins/ecmascript-base/number-runtime.js';
 import { ecmascriptStringType } from '../../../plugins/ecmascript-base/string.operators.js';
@@ -139,11 +140,19 @@ export class TypeInferenceBinaryExpressionWalkerPlugin
                     ownFacts = factsOf(ownNarrowType);
                 }
 
-                const allFacts = [...leftFacts, ...rightFacts, ...ownFacts];
+                const allFacts = [...combineShortCircuitFacts(leftFacts, rightFacts, shortCircuit, key => TypeInferenceMemberExpressionWalkerPlugin.lookupKeyType(key, context)), ...ownFacts];
 
                 if (inferredType.replace)
                 {
                     const newExp = inferredType.replace(context, expression.left, expression.right) as LocatedASTNode;
+                    // an operand the operator wrapped in a conversion (`"x" + 1` -> `concat("x", String(1))`) is typed like any call
+                    const replacedArguments = (newExp as { arguments?: unknown[] }).arguments;
+                    if (replacedArguments?.[1] && replacedArguments[1] !== expression.right)
+                    {
+                        const converted = walker.inferType(replacedArguments[1] as LocatedASTNode, context, walker);
+                        augmentResults(context, converted);
+                        replacedArguments[1] = converted.output ?? replacedArguments[1];
+                    }
                     if (!context.getType(newExp))
                         context.setType(newExp, wrapNarrow(inferredType.returnType ?? inferredType, allFacts) ?? inferredType.returnType);
                     return context.pass(newExp);
@@ -154,4 +163,41 @@ export class TypeInferenceBinaryExpressionWalkerPlugin
                 return context;
             })
 {
+}
+
+/**
+ * Facts of `a && b` / `a || b`. `b` was inferred under the facts of `a`, so on the side where both ran
+ * (true for `&&`, false for `||`) the right fact is the narrower one. On the other side either operand may
+ * have decided the result: a key both operands narrow is the UNION of their narrowed types (`t.kind === 'p' || t.kind === 'c'`
+ * makes `t` a `P | C`); a key only one narrows is not narrowed there (its declared type).
+ */
+function combineShortCircuitFacts(left: NarrowingFact<any>[], right: NarrowingFact<any>[], shortCircuit: 'whenTrue' | 'whenFalse' | undefined,
+    declared: (key: string) => Type<any> | undefined): NarrowingFact<any>[]
+{
+    if (!shortCircuit || !left.length || !right.length)
+        return [...left, ...right];
+    const both = shortCircuit;                                  // side where both operands ran
+    const either: 'whenTrue' | 'whenFalse' = both === 'whenTrue' ? 'whenFalse' : 'whenTrue';
+    const result = new Map<PropertyKey, NarrowingFact<any>>();
+    const rightByKey = new Map(right.map(fact => [fact.key, fact]));
+    for (const fact of left)
+    {
+        const other = rightByKey.get(fact.key);
+        if (!other)
+        {
+            const declaredType = typeof fact.key === 'string' ? declared(fact.key) : undefined;
+            result.set(fact.key, declaredType ? { ...fact, [either]: declaredType } : fact);
+            continue;
+        }
+        const merged = { ...other } as NarrowingFact<any>;
+        merged[either] = unionOf([fact[either], other[either]]);
+        result.set(fact.key, merged);
+    }
+    for (const fact of right)
+        if (!result.has(fact.key))
+        {
+            const declaredType = typeof fact.key === 'string' ? declared(fact.key) : undefined;
+            result.set(fact.key, declaredType ? { ...fact, [either]: declaredType } : fact);
+        }
+    return [...result.values()];
 }

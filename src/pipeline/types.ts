@@ -29,7 +29,7 @@ export interface PipelineDiagnostic
     span?: SourceSpan | undefined;
 }
 
-export function formatPosition(position: SourcePosition | undefined, withOffset?: boolean)
+export function formatPosition(position: SourcePosition | undefined, withOffset?: boolean): string
 {
     const result = formatLocation(position?.line, position?.column, position?.source);
     if (withOffset)
@@ -69,6 +69,12 @@ export interface PipelinePhaseConfig<TPhase extends PhaseName = PhaseName>
     enabled?: boolean | undefined;
     options?: Record<string, unknown> | undefined;
     root?: PhaseWalkerPlugin<TPhase>
+    /**
+     * What the modules a module imports at runtime must have reached before this phase runs on it:
+     * a phase name, or `'last'` for the last phase of the pipeline. Unset: no requirement.
+     * Dependencies are advanced on demand by the module scheduler; modules of an import cycle are skipped, not waited for.
+     */
+    imports?: PhaseName | 'last' | undefined;
 }
 
 export interface PipelineConfig

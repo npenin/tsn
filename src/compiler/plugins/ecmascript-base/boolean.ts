@@ -1,7 +1,7 @@
 import { i1Type, type LLVMIRType, type LLVMIRValue } from "../../../llvm-adapter/llvm-ir-ast.js";
 import { emitTruthiness } from "../../llvm/truthiness.js";
 import type { LLVMCodeGenContext } from "../../llvm/codeGenContext.js";
-import { booleanType, unknownType, type FunctionType, type Operator } from "../../semantic/plugins/type-inference/_types.js";
+import { booleanType, undefinedType, unknownType, type FunctionType, type Operator } from "../../semantic/plugins/type-inference/_types.js";
 import { invertFacts, factsOf, wrapNarrow } from "../../semantic/plugins/type-inference/_narrowing.js";
 import type { ExpressionLite } from "../../../parser/expressions/index.js";
 import { TokenType } from "../../../language-service.js";
@@ -75,6 +75,22 @@ export const operators = [
             const result = (context as LLVMCodeGenContext).nextSSA();
             (context as LLVMCodeGenContext).currentBlock!.instructions.push({ kind: 'binop', op: 'xor', result, type: i1Type, left: truthy, right: { kind: 'const-bool', value: true, type: i1Type } });
             return { kind: 'ssa', name: result, type: i1Type };
+        },
+    },
+    {
+        ...unaryFunction,
+        // `void x`: the operand is evaluated, the value is `undefined`
+        parameters: [{ name: 'operand', rest: false, optional: false, type: unknownType }],
+        returnType: undefinedType,
+        operator: 'void',
+        tokenType: 'keyword',
+        type: 'prefix',
+        precedence: 90,
+        associativity: 'right',
+        parsingModes: ['expressions'],
+        emit()
+        {
+            return { kind: 'const-null', type: { kind: 'ptr', to: { kind: 'i8' } }, undefinedLiteral: true } as unknown as LLVMIRValue;
         },
     }
 ] satisfies Operator<LLVMIRType, ExpressionLite>[];

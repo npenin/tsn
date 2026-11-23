@@ -6,18 +6,21 @@ import { coerceNumeric } from '../../numeric-coerce.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 
 import { ParameterExpression } from '../../../../parser/expressions/parameter-expression.js';
-import { callClosure, closurePointer, closureStruct } from '../statements/closure.js';
+import { callClosure, closurePointer, closureReturnKind, closureStruct } from '../statements/closure.js';
 import { ensureFunctionDeclared } from '../statements/vtable.js';
-import { ensureJSObjectRuntime, classOf, readProperty, asPointer, callMethod, jsObjectPointer, plainClassOf } from '../statements/plain-class.js';
+import { ensureJSObjectRuntime, asPlainObject, classOf, emitDynamicKey, readProperty, readPropertyByKey, asPointer, callMethod, jsObjectPointer, plainClassOf, unionPlainMethod } from '../statements/plain-class.js';
 import { padArguments, concreteForSlot, convertArgument, convertResult, isSlotType, undefinedFor } from '../erasure.js';
 import { emitTruthiness } from '../../truthiness.js';
 import { emitVirtualCall, semanticClass } from '../statements/vtable.js';
-import { definingRegisteredClass, lookupRegisteredClass } from '../../../semantic/plugins/type-inference/_inheritance.js';
+import { definingRegisteredClass, lookupRegisteredAlias, lookupRegisteredClass, lookupTypeAliasParams } from '../../../semantic/plugins/type-inference/_inheritance.js';
+import { substituteTypeParams } from '../../../semantic/plugins/type-inference/_type-match.js';
 import { CallExpression } from '../../../../parser/expressions/call-expression.js';
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
 import type { Statement } from '../../../../parser/statements/index.js';
-import { f64Type, i32Type, isValue, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { f64Type, i1Type, i32Type, i64Type, isValue, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { slotType } from '../slots.js';
+import { valuePointer } from '../value-emit.js';
 import type { ASTNode, ASTNoPhaseSupport, Located, LocatedASTNode, PipelineContext, PipelineRunResult } from '../../../../index.js';
 import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
 import { Uint8ArrayClassType } from '../../../semantic/plugins/type-inference/_types.js';
@@ -108,10 +111,70 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         return context.pass(target);
     }
 
+    /**
+     * `o[key](args)` / `o[key]?.(args)`: the closure stored under a name computed at run time. Arguments go in as slots (by their static
+     * type), the result comes back as a slot that the closure's own return kind boxes (`Value.fromDynamic`): the call is an `unknown` value.
+     * A missing callee reads as `undefined`.
+     */
+    private emitDynamicCall(expression: Located & CallExpression<any, any>, context: LLVMCodeGenContext, walker: ILLVMEmitPlugin): CompilerResult
+    {
+        ensureJSObjectRuntime(context);
+        const typeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext | undefined;
+        const objectResult = walker.emit(expression.source as ASTNode as LocatedASTNode, context, walker);
+        if (!objectResult?.success || !objectResult.output || !isValue(objectResult.output))
+            return objectResult ?? context.reportRecoverableError('Failed to emit the object of a dynamic call', expression.loc);
+        const object = asPlainObject(context, objectResult.output);
+        if (!object)
+            return context.reportRecoverableError('A call through a computed name is only supported on plain objects', expression.loc);
+        const keyResult = walker.emit(expression.method as ASTNode as LocatedASTNode, context, walker);
+        if (!keyResult?.success || !keyResult.output || !isValue(keyResult.output))
+            return keyResult ?? context.reportRecoverableError('Failed to emit the name of a dynamic call', expression.loc);
+        const closure = readPropertyByKey(context, object, emitDynamicKey(context, keyResult.output), closurePointer);
+
+        const instructions = () => context.currentBlock!.instructions;
+        const slot = context.nextSSA();
+        instructions().push({ kind: 'alloca', result: slot, type: valuePointer });
+        const slotValue: LLVMIRValue = { kind: 'ssa', name: slot, type: { kind: 'ptr', to: valuePointer } };
+        instructions().push({ kind: 'store', value: { kind: 'const-null', type: valuePointer }, ptr: slotValue });
+        const present = emitTruthiness(closure, context);
+        if (!present)
+            return context.reportRecoverableError('Cannot test the callee of a dynamic call', expression.loc);
+        const bodyLabel = context.nextLabel('dyncall_body'), endLabel = context.nextLabel('dyncall_end');
+        instructions().push({ kind: 'condbr', condition: present, thenLabel: bodyLabel, elseLabel: endLabel }, { kind: 'label', text: bodyLabel });
+
+        const args: LLVMIRValue[] = [];
+        for (let i = 0; i < expression.arguments.length; i++)
+        {
+            const argument = expression.arguments[i] as ASTNode as LocatedASTNode;
+            const emitted = walker.emit(argument, context, walker);
+            if (!emitted?.success || !emitted.output || !isValue(emitted.output))
+                return emitted ?? context.reportRecoverableError(`Failed to emit argument ${i}`, expression.loc);
+            args.push(convertArgument(context, concreteForSlot(context, emitted.output, typeContext ? getSemanticType(typeContext, argument) : undefined), slotType));
+        }
+        const result = callClosure(context, closure, slotType, args.map((arg, i) => ({ name: `a${i}`, type: slotType })), args, asPointer(context, object, jsObjectPointer))!;
+        // the slot, read as a number and as a boolean, and the kind the closure declared
+        const bits = context.nextSSA();
+        instructions().push({ kind: 'cast', op: 'ptrtoint', result: bits, value: result, toType: i64Type });
+        const asNumber = context.nextSSA();
+        instructions().push({ kind: 'cast', op: 'bitcast', result: asNumber, value: { kind: 'ssa', name: bits, type: i64Type }, toType: f64Type });
+        const asFlag = context.nextSSA();
+        instructions().push({ kind: 'icmp', result: asFlag, type: i64Type, cond: 'ne', left: { kind: 'ssa', name: bits, type: i64Type }, right: { kind: 'const-int', value: 0, type: i64Type } });
+        const kind = closureReturnKind(context, closure);
+        const kindNumber: LLVMIRValue = coerceNumeric(kind, f64Type, context) ?? kind;
+        const boxed = callValueFunction(context, 'fromDynamic', [kindNumber, result, { kind: 'ssa', name: asNumber, type: f64Type }, { kind: 'ssa', name: asFlag, type: i1Type }], valuePointer);
+        instructions().push({ kind: 'store', value: boxed, ptr: slotValue }, { kind: 'br', label: endLabel }, { kind: 'label', text: endLabel });
+        const loaded = context.nextSSA();
+        instructions().push({ kind: 'load', result: loaded, type: valuePointer, ptr: slotValue });
+        const expected = (context.getType(expression) ?? valuePointer) as LLVMIRType;
+        return context.pass(convertResult(context, { kind: 'ssa', name: loaded, type: valuePointer }, expected));
+    }
+
     /** `a?.m(args)`: the call runs only when `a` is present, else the result is `undefined` */
     private emitOptionalCall(expression: Located & (CallExpression<any, any>), context: LLVMCodeGenContext, walker: ILLVMEmitPlugin): CompilerResult
     {
-        const sourceResult = walker.emit(expression.source as ASTNode as LocatedASTNode, context, walker);
+        // `f?.(args)` on a function value has no source: the callee itself is what must be present
+        const calleeNode = (expression.source ?? Object.assign(new ParameterExpression((expression.method as { name: string }).name), { loc: expression.loc })) as ASTNode as LocatedASTNode;
+        const sourceResult = walker.emit(calleeNode, context, walker);
         if (!sourceResult?.success || !sourceResult.output || !isValue(sourceResult.output))
             return sourceResult ?? context.reportRecoverableError('Failed to emit source expression');
         const source = sourceResult.output;
@@ -130,7 +193,8 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         }
         if (present)
             instructions().push({ kind: 'condbr', condition: present, thenLabel: bodyLabel, elseLabel: endLabel }, { kind: 'label', text: bodyLabel });
-        context.precomputed.set(expression.source as object, source);
+        if (expression.source)
+            context.precomputed.set(expression.source as object, source);
         expression.optional = false;
         let result: CompilerResult;
         try
@@ -140,7 +204,8 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         finally
         {
             expression.optional = true;
-            context.precomputed.delete(expression.source as object);
+            if (expression.source)
+                context.precomputed.delete(expression.source as object);
         }
         if (!result.success)
             return result;
@@ -157,7 +222,10 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
 
     emit(expression: Located & (CallExpression<any, any>), context: LLVMCodeGenContext, walker: ILLVMEmitPlugin): CompilerResult
     {
-        if (expression.optional && expression.source)
+        // `o[key](args)`: the callee is looked up by a name computed at run time (the runtime's dynamic call)
+        if (expression.source && !['const', 'param'].includes((expression.method as { type?: string }).type ?? '') && (expression.method as { type?: string }).type !== 'function-declaration')
+            return this.emitDynamicCall(expression, context, walker);
+        if (expression.optional && (expression.source || (expression.method as { type?: string }).type === 'param'))
             return this.emitOptionalCall(expression, context, walker);
         const typeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext | undefined;
         const sourceName = expression.source && 'name' in expression.source
@@ -171,6 +239,13 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             sourceSemanticType = getActiveSemanticVariableType(typeContext, sourceName);
         if (typeContext)
             sourceSemanticType = resolveTypeReference(typeContext, sourceSemanticType);
+        // `x?.m()` on `T | undefined`: the method of `T` (the absence was tested before the call)
+        if (sourceSemanticType?.kind === 'union')
+        {
+            const present = sourceSemanticType.members.filter(member => !(member.kind === 'primitive' && (member.name === 'undefined' || member.name === 'null')));
+            if (present.length === 1)
+                sourceSemanticType = typeContext ? resolveTypeReference(typeContext, present[0]) : present[0];
+        }
         const methodName = expression.method.type === 'const'
             ? String(expression.method.value)
             : expression.method.type === 'param'
@@ -180,7 +255,7 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         if (!methodName && !expression.source && (expression.method as { type?: unknown }).type === 'function-declaration')
             return this.emitClosureCall(expression, 'lambda', context, walker);
         if (!methodName)
-            return context.reportRecoverableError(`Only constant method calls can be emitted directly, got ${expression.method.type}`);
+            return context.reportRecoverableError(`Only constant method calls can be emitted directly, got ${expression.method.type}`, expression.loc);
 
         const superTarget = (expression as { superTarget?: string }).superTarget;
         if (methodName === 'super' && superTarget && !expression.source)
@@ -229,6 +304,11 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
 
         const plainClass = sourceValue && !staticClassName ? plainClassOf(context, expression.source) : undefined;
         const plainMember = plainClass?.instanceType.kind === 'object' ? plainClass.instanceType.properties.get(methodName) : undefined;
+        // `x.m()` on a union of plain classes that all declare `m` (`TypedExpression<T>`): looked up on the object's prototype chain at run time
+        const unionMethod = sourceValue && expression.source && !staticClassName && !plainClass && sourceValue.type.kind === 'ptr' && sourceValue.type.to.kind === 'struct' && sourceValue.type.to.name === 'class.JSObject'
+            ? unionPlainMethod(context, expression.source, methodName) : undefined;
+        if (unionMethod && sourceValue)
+            return this.emitPlainMethodCall(expression, methodName, unionMethod, sourceValue, context, walker);
         // `x.toString()` on a value nothing declares `toString` for: an `any` box asks its tag, a plain object is `[object Object]`
         if (sourceValue && expression.source && !staticClassName && methodName === 'toString' && !expression.arguments?.length && !plainMember)
         {
@@ -242,7 +322,14 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             && sourceValue.type.kind === 'ptr' && sourceValue.type.to.kind === 'struct' && sourceValue.type.to.name === 'class.JSObject')
         {
             const typeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext | undefined;
-            const callee = typeContext ? getSemanticType(typeContext, expression.method) : undefined;
+            let callee = typeContext ? getSemanticType(typeContext, expression.method) : undefined;
+            // an optional member (`narrow?(..)`, `op.narrow!(..)`): the function it holds
+            if (callee?.kind === 'union')
+            {
+                const present = callee.members.filter(member => !(member.kind === 'primitive' && (member.name === 'undefined' || member.name === 'null')));
+                if (present.length === 1)
+                    callee = present[0];
+            }
             if (callee?.kind === 'function' && typeContext)
                 return this.emitObjectFunctionCall(expression, methodName, callee, sourceValue, context, walker);
         }
@@ -441,6 +528,9 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
 
             if (restParameter && i >= restParameterIndex)
             {
+                // `"x" + anyValue`: a box is printed with its own `toString`, not unboxed to a pointer
+                if (emittedMethodName === 'ECMAScriptString.concat' && boxingEnabled(context) && isValuePointer(actualValue.type))
+                    actualValue = callValueFunction(context, 'toString', [actualValue], { kind: 'ptr', to: { kind: 'struct', name: 'class.ECMAScriptString', fields: new Map() } });
                 restValues.push(concreteForSlot(context, actualValue, typeContext ? getSemanticType(typeContext, arg as ASTNode as LocatedASTNode) : undefined));
                 continue;
             }
@@ -449,7 +539,7 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             if (!parameterType)
                 return context.reportUnrecoverableError(`Missing parameter type ${i} for call to ${emittedMethodName}`);
 
-            if (isSlotType(parameterType) && !isSlotType(actualValue.type))
+            if ((isSlotType(parameterType) && !isSlotType(actualValue.type)) || (isValuePointer(parameterType) && !isValuePointer(actualValue.type)))
                 actualValue = convertArgument(context, concreteForSlot(context, actualValue, typeContext ? getSemanticType(typeContext, arg as ASTNode as LocatedASTNode) : undefined), parameterType);
             else if (actualValue.type.kind === 'ptr' && parameterType.kind === 'ptr')
                 actualValue = this.upcastPointer(actualValue, parameterType, context);
@@ -510,7 +600,8 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
 
         const expectedType = (context.getType(expression) ?? i32Type) as LLVMIRType;
         // a generic callee returns a slot (`T`); the caller sees the concrete type
-        const slotReturn = isSlotType((methodFunction ?? funcType).returnType) && !isSlotType(expectedType);
+        const calleeReturn = (methodFunction ?? funcType).returnType;
+        const slotReturn = (isSlotType(calleeReturn) && !isSlotType(expectedType)) || (isValuePointer(calleeReturn) && !isValuePointer(expectedType) && !isSlotType(expectedType));
         // the callee's real numeric return type wins over the semantic one (`number` is a double, `indexOf` returns an i32)
         const numericKinds = ['i1', 'i8', 'i16', 'i32', 'i64', 'u8', 'u16', 'u32', 'u64', 'float', 'double'];
         const calleeNumeric = methodFunction !== undefined && numericKinds.includes(methodFunction.returnType.kind)
@@ -569,23 +660,42 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         const signature = { returnType: lowerReturn, parameters: lowerParameters as { name: string; type: LLVMIRType }[] };
 
         const args: LLVMIRValue[] = [];
+        // `m(...rest: T[])`: the trailing arguments are collected into one array
+        const restIndex = declaredType.parameters.findIndex(parameter => parameter.rest);
+        const restValues: LLVMIRValue[] = [];
         for (let i = 0; i < expression.arguments.length; i++)
         {
             const argument = expression.arguments[i] as ASTNode as LocatedASTNode;
             const emitted = walker.emit(argument, context, walker);
             if (!emitted?.success || !emitted.output || !isValue(emitted.output))
                 return emitted ?? context.reportRecoverableError(`Failed to emit argument ${i} of '${methodName}'`, expression.loc);
+            if (restIndex >= 0 && i >= restIndex)
+            {
+                const elementSemantic = declaredType.parameters[restIndex]!.type.kind === 'typeRef' ? (declaredType.parameters[restIndex]!.type as { typeArgs?: Type<any>[] }).typeArgs?.[0] : undefined;
+                const loweredElement = elementSemantic ? lowerSemanticType(elementSemantic, typeContext) : undefined;
+                let element = concreteForSlot(context, emitted.output, typeContext ? getSemanticType(typeContext, argument) : undefined);
+                if (loweredElement?.kind === 'native' && isValuePointer(loweredElement.native) && !isValuePointer(element.type))
+                    element = convertArgument(context, element, loweredElement.native);
+                restValues.push(element);
+                continue;
+            }
             const parameterType = signature.parameters[i]?.type;
             if (!parameterType)
                 return context.reportRecoverableError(`Too many arguments for method '${methodName}'`, expression.loc);
             let value = emitted.output;
-            if (isSlotType(parameterType) && !isSlotType(value.type))
+            if ((isSlotType(parameterType) && !isSlotType(value.type)) || (isValuePointer(parameterType) && !isValuePointer(value.type)))
                 value = convertArgument(context, concreteForSlot(context, value, typeContext ? getSemanticType(typeContext, argument) : undefined), parameterType);
             else if (value.type.kind !== parameterType.kind)
                 value = this.coerceIntegerArgument(value, parameterType, context) ?? value;
             args.push(value);
         }
 
+        if (restIndex >= 0)
+        {
+            const elementSemantic = declaredType.parameters[restIndex]!.type.kind === 'typeRef' ? (declaredType.parameters[restIndex]!.type as { typeArgs?: Type<any>[] }).typeArgs?.[0] : undefined;
+            const loweredElement = elementSemantic ? lowerSemanticType(elementSemantic, typeContext) : undefined;
+            args.push(emitArrayValues(context, restValues, loweredElement?.kind === 'native' ? loweredElement.native : restValues[0]?.type));
+        }
         const result = callMethod(context, receiver, methodName, signature.returnType, signature.parameters, padArguments(args, signature.parameters));
         if (!result)
             return context.pass({ kind: 'const-int', value: 0, type: i32Type });
@@ -641,7 +751,7 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             if (!parameterType)
                 return context.reportRecoverableError(`Too many arguments for '${name}'`, expression.loc);
             let value = emitted.output;
-            if (isSlotType(parameterType) && !isSlotType(value.type))
+            if ((isSlotType(parameterType) && !isSlotType(value.type)) || (isValuePointer(parameterType) && !isValuePointer(value.type)))
                 value = convertArgument(context, concreteForSlot(context, value, getSemanticType(typeContext, argument)), parameterType);
             else if (value.type.kind !== parameterType.kind)
                 value = this.coerceIntegerArgument(value, parameterType, context) ?? value;
@@ -658,7 +768,26 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
     {
         const typeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext | undefined;
         const semantic = typeContext ? getSemanticType(typeContext, expression.method) ?? getActiveSemanticVariableType(typeContext, name) : undefined;
-        const calleeSemantic = semantic && typeContext ? resolveTypeReference(typeContext, semantic) : undefined;
+        let calleeSemantic = semantic && typeContext ? resolveTypeReference(typeContext, semantic) : undefined;
+        // an optional callback (`hook?: (x) => y`): the function it holds
+        if (calleeSemantic?.kind === 'union')
+        {
+            const present = calleeSemantic.members.filter(member => !(member.kind === 'primitive' && (member.name === 'undefined' || member.name === 'null')));
+            if (present.length === 1)
+                calleeSemantic = typeContext ? resolveTypeReference(typeContext, present[0]!) : present[0];
+        }
+        // an alias of a function type (`type Loader = (name: string) => string`) declared in another module: the type registered under that name
+        if (calleeSemantic?.kind === 'typeRef' && !calleeSemantic.base && calleeSemantic.name)
+        {
+            const alias = lookupRegisteredAlias(calleeSemantic.name);
+            if (alias?.kind === 'function')
+            {
+                const env = new Map<string, Type<any>>();
+                const aliasArguments = calleeSemantic.typeArgs ?? [];
+                (lookupTypeAliasParams(calleeSemantic.name) ?? []).forEach((param, index) => { if (aliasArguments[index]) env.set(param, aliasArguments[index]!); });
+                calleeSemantic = (env.size ? substituteTypeParams(alias, env) : alias) as typeof calleeSemantic;
+            }
+        }
         if (calleeSemantic?.kind !== 'function' || !typeContext)
             return context.reportRecoverableError(`Unable to determine the signature of function value '${name}'`, expression.loc);
         const lowerPart = (type: Type<any>): LLVMIRType | undefined =>
@@ -697,7 +826,7 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             if (!parameterType)
                 return context.reportRecoverableError(`Too many arguments for function value '${name}'`, expression.loc);
             let value = emitted.output;
-            if (isSlotType(parameterType) && !isSlotType(value.type))
+            if ((isSlotType(parameterType) && !isSlotType(value.type)) || (isValuePointer(parameterType) && !isValuePointer(value.type)))
                 value = convertArgument(context, concreteForSlot(context, value, getSemanticType(typeContext, argument)), parameterType);
             else if (value.type.kind !== parameterType.kind)
                 value = this.coerceIntegerArgument(value, parameterType, context) ?? value;
@@ -737,7 +866,7 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             if (!parameterType)
                 return context.reportRecoverableError(`'super.${methodName}' does not accept argument ${i}`, expression.loc);
             let value = emitted.output;
-            if (isSlotType(parameterType) && !isSlotType(value.type))
+            if ((isSlotType(parameterType) && !isSlotType(value.type)) || (isValuePointer(parameterType) && !isValuePointer(value.type)))
                 value = convertArgument(context, value, parameterType);
             else if (value.type.kind === 'ptr' && parameterType.kind === 'ptr')
                 value = this.upcastPointer(value, parameterType, context);

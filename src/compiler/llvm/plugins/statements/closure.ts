@@ -10,7 +10,7 @@ import { convertArgument, convertResult, isSlotType } from '../erasure.js';
  * of pointer-sized slots holding the captured variables (captured by value).
  */
 export { bytePointer, closureStruct, closurePointer } from './closure-types.js';
-import { bytePointer, closureSize, closureStruct, closurePointer } from './closure-types.js';
+import { bytePointer, closureSize, closureStruct, closurePointer, returnKindOf, returnKindShift } from './closure-types.js';
 
 export function ensureClosureType(context: LLVMCodeGenContext): void
 {
@@ -120,8 +120,10 @@ export function emitClosure(context: LLVMCodeGenContext, concrete: { name: strin
     const asBytes = cast(context, 'bitcast', { kind: 'var', name: fn.name, type: functionPointer }, bytePointer);
     context.currentBlock!.instructions.push({ kind: 'store', value: asBytes, ptr: fieldPointer(context, closure, 0, bytePointer) });
     context.currentBlock!.instructions.push({ kind: 'store', value: env, ptr: fieldPointer(context, closure, 1, bytePointer) });
-    if (asMethod)
-        context.currentBlock!.instructions.push({ kind: 'store', value: { kind: 'const-int', value: 1, type: i32Type }, ptr: fieldPointer(context, closure, 2, i32Type) });
+    // bit 0: a method closure; the upper bits: what it returns (see `returnKindOf`)
+    const flags = (asMethod ? 1 : 0) + returnKindOf(concrete.returnType) * returnKindShift;
+    if (flags)
+        context.currentBlock!.instructions.push({ kind: 'store', value: { kind: 'const-int', value: flags, type: i32Type }, ptr: fieldPointer(context, closure, 2, i32Type) });
     return closure;
 }
 
@@ -155,8 +157,10 @@ export function callClosure(context: LLVMCodeGenContext, closure: LLVMIRValue, r
         const flagsField = fieldPointer(context, closure, 2, i32Type);
         const flags = context.nextSSA();
         context.currentBlock!.instructions.push({ kind: 'load', result: flags, type: i32Type, ptr: flagsField });
+        const methodBit = context.nextSSA();
+        context.currentBlock!.instructions.push({ kind: 'binop', op: 'and', result: methodBit, type: i32Type, left: { kind: 'ssa', name: flags, type: i32Type }, right: { kind: 'const-int', value: 1, type: i32Type } });
         const isMethod = context.nextSSA();
-        context.currentBlock!.instructions.push({ kind: 'icmp', result: isMethod, type: i32Type, cond: 'ne', left: { kind: 'ssa', name: flags, type: i32Type }, right: { kind: 'const-int', value: 0, type: i32Type } });
+        context.currentBlock!.instructions.push({ kind: 'icmp', result: isMethod, type: i32Type, cond: 'ne', left: { kind: 'ssa', name: methodBit, type: i32Type }, right: { kind: 'const-int', value: 0, type: i32Type } });
         const receiverBytes = isSlotType(receiver.type) ? receiver : cast(context, 'bitcast', receiver, bytePointer);
         const chosen = context.nextSSA();
         context.currentBlock!.instructions.push({
@@ -268,4 +272,16 @@ export function emitFunctionValue(context: LLVMCodeGenContext, name: string, ret
 export function emitMethodClosure(context: LLVMCodeGenContext, fn: { name: string; returnType: LLVMIRType; parameters: { name: string; type: LLVMIRType }[] }): LLVMIRValue
 {
     return emitClosure(context, fn, [], true);
+}
+
+
+/** the return kind of a closure (see `returnKindOf`), read from its flags at run time */
+export function closureReturnKind(context: LLVMCodeGenContext, closure: LLVMIRValue): LLVMIRValue
+{
+    const flagsField = fieldPointer(context, closure, 2, i32Type);
+    const flags = context.nextSSA();
+    context.currentBlock!.instructions.push({ kind: 'load', result: flags, type: i32Type, ptr: flagsField });
+    const kind = context.nextSSA();
+    context.currentBlock!.instructions.push({ kind: 'binop', op: 'udiv', result: kind, type: i32Type, left: { kind: 'ssa', name: flags, type: i32Type }, right: { kind: 'const-int', value: returnKindShift, type: i32Type } });
+    return { kind: 'ssa', name: kind, type: i32Type };
 }

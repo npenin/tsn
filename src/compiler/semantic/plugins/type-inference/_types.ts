@@ -314,6 +314,9 @@ ArrayClassType.instanceType.properties.set('concat', {
     method('findIndex', [{ name: 'callback', type: callback(booleanType, T, numberType) }], numberType);
     method('find', [{ name: 'callback', type: callback(booleanType, T, numberType) }], { kind: 'union', members: [T, undefinedType] } as any);
     method('sort', [{ name: 'compare', type: callback(numberType, T, T) }], arrayOf(T));
+    // `[index, value]` pairs: each a tuple (an array of slots), built by the runtime's `entries()` / `values()`
+    method('entries', [], arrayOf({ kind: 'tuple', elements: [{ type: numberType }, { type: T }] } as any));
+    method('values', [], arrayOf(T));
     method('reduce', [{ name: 'callback', type: callback(U, U, T, numberType) }, { name: 'initial', type: U }], U, [{ kind: 'typeParam', name: 'U' }]);
 }
 ArrayClassType.instanceType.properties.set('pop', {
@@ -656,6 +659,7 @@ export const ErrorClassType: ClassType<PrimitiveKind> = {
     staticType: { kind: 'object', callSignatures: [], indexSignature: undefined, properties: new Map() },
 };
 ErrorClassType.constructors.push({ kind: 'function', parameters: [{ name: 'message', optional: true, rest: false, type: stringType }], returnType: ErrorClassType });
+(ErrorClassType.staticType as ObjectType<PrimitiveKind>).properties.set('captureStackTrace', { type: { kind: 'function', parameters: [{ name: 'target', optional: false, rest: false, type: anyType }], returnType: voidType }, optional: false, readonly: false });
 (ErrorClassType.instanceType as ObjectType<PrimitiveKind>).properties.set('message', { type: stringType, optional: false, readonly: false });
 (ErrorClassType.instanceType as ObjectType<PrimitiveKind>).properties.set('toString', { type: { kind: 'function', parameters: [], returnType: stringType }, optional: false, readonly: false });
 
@@ -677,6 +681,7 @@ for (const [name, descriptor] of Object.entries({
     delete: method([['value', typeParamRef('T')]], booleanType),
     clear: method([], voidType),
     values: method([], arrayOf(typeParamRef('T'))),
+    union: method([['other', selfRef('Set', SetClassType, ['T'])]], selfRef('Set', SetClassType, ['T'])),
 }))
     (SetClassType.instanceType as ObjectType<PrimitiveKind>).properties.set(name, descriptor);
 
@@ -701,6 +706,12 @@ RegExpClassType.constructors.push({
     const matchArray: Type<PrimitiveKind> = { kind: 'union', members: [{ kind: 'typeRef', name: 'string[]', base: ArrayClassType as Type<PrimitiveKind>, typeArgs: [stringType] }, undefinedType] };
     props.set('test', method([['input', stringType]], booleanType));
     props.set('exec', method([['input', stringType]], matchArray));
+    const stringArrays: Type<PrimitiveKind> = { kind: 'typeRef', name: 'string[][]', base: ArrayClassType as Type<PrimitiveKind>, typeArgs: [{ kind: 'typeRef', name: 'string[]', base: ArrayClassType as Type<PrimitiveKind>, typeArgs: [stringType] }] };
+    props.set('matchAll', method([['input', stringType]], stringArrays));
+    props.set('match', method([['input', stringType]], matchArray));
+    props.set('search', method([['input', stringType]], numberType));
+    props.set('replace', method([['input', stringType], ['replacement', stringType]], stringType));
+    props.set('split', method([['input', stringType]], { kind: 'typeRef', name: 'string[]', base: ArrayClassType as Type<PrimitiveKind>, typeArgs: [stringType] }));
     for (const name of ['lastIndex', 'matchIndex'])
         props.set(name, { type: numberType, optional: false, readonly: false });
     for (const name of ['global', 'sticky', 'ignoreCase', 'multiline'])
@@ -792,7 +803,35 @@ export const BuiltInTypes = {
         },
         typeParams: [{ kind: 'typeParam', name: 'TIn' }, { kind: 'typeParam', name: 'TExclude' }]
     },
-    [MandatoryType.name]: MandatoryType,
+    // `Record<K, V>`: an object whose every key has the value type V
+    Record: {
+        kind: 'generic',
+        name: 'Record',
+        base: { kind: 'object', properties: new Map(), callSignatures: [], indexSignature: { keyType: { kind: 'typeRef', name: 'K' }, valueType: { kind: 'typeRef', name: 'V' } } },
+        typeParams: [{ kind: 'typeParam', name: 'K' }, { kind: 'typeParam', name: 'V' }]
+    },
+    // `Iterable<T>`: what `for..of` accepts. Arrays, Sets and Maps are native, so a parameter typed so is an `Array<T>`;
+    // a Set / Map / iterable object passed to it is converted at the call (see the call inference)
+    Iterable: {
+        kind: 'generic',
+        name: 'Iterable',
+        base: { kind: 'typeRef', name: 'Array', typeArgs: [{ kind: 'typeRef', name: 'T' }] },
+        typeParams: [{ kind: 'typeParam', name: 'T' }]
+    },
+    // `Extract<T, U>`: the members of T assignable to U
+    Extract: {
+        kind: 'generic',
+        name: 'Extract',
+        base: {
+            kind: 'conditional',
+            checkType: { kind: 'typeRef', name: 'TIn' },
+            extendsType: { kind: 'typeRef', name: 'TExtract' },
+            trueType: { kind: 'typeRef', name: 'TIn' },
+            falseType: neverType
+        },
+        typeParams: [{ kind: 'typeParam', name: 'TIn' }, { kind: 'typeParam', name: 'TExtract' }]
+    },
+    '##Mandatory': MandatoryType,
     Uint8Array: Uint8ArrayClassType,
     Error: ErrorClassType,
     RegExp: RegExpClassType,

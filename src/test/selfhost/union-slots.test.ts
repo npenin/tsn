@@ -97,4 +97,76 @@ export function main(): i32
 }`);
         assert.equal(out, 'yes\n');
     });
+    it('super(..) lambda parameter types follow `extends Base<X>`', () =>
+    {
+        const out = runProgram(`
+import { puts } from 'std:libc';
+interface Node { kind: string }
+class A<T>
+{
+    test: (n: T) => boolean;
+    constructor(test: (n: T) => boolean) { this.test = test; }
+}
+class B extends A<Node>
+{
+    constructor()
+    {
+        super((input) => input.kind === 'x');
+    }
+}
+export function main(): i32
+{
+    const n: Node = { kind: 'x' };
+    const b = new B();
+    puts(b.test(n) ? "yes" : "no");
+    return 0 as i32;
+}`);
+        assert.equal(out, 'yes\n');
+    });
+    it('super(..) lambda follows a generic alias of a function type', () =>
+    {
+        const out = runProgram(`
+import { puts } from 'std:libc';
+interface N { kind: string }
+type Can<A, I extends A = A> = (node: A, n?: number) => node is I;
+class P<T extends N = N>
+{
+    can: Can<N, T>;
+    constructor(can: Can<N, T>) { this.can = can; }
+}
+interface F extends N { x: number }
+class Q extends P<F>
+{
+    constructor() { super((input) => input.kind === 'f'); }
+}
+export function main(): i32
+{
+    const q = new Q();
+    puts(q ? "yes" : "no");
+    return 0 as i32;
+}`);
+        assert.equal(out, 'yes\n');
+    });
+    it('`a || b` on one discriminant narrows to the union of both members', () =>
+    {
+        const out = runProgram(`
+import { puts } from 'std:libc';
+interface P { kind: 'ptr'; to: Q }
+interface C { kind: 'cstring' }
+interface Q { kind: 'i8' | 'i32' }
+type T = P | C | { kind: 'float' };
+function f(t: T): number
+{
+    if (t.kind === 'ptr' || t.kind === 'cstring')
+        return t.kind === 'ptr' && t.to.kind === 'i8' ? 1 : 2;
+    return 3;
+}
+export function main(): i32
+{
+    const t: T = { kind: 'cstring' };
+    puts(f(t) === 2 ? "ok" : "bad");
+    return 0 as i32;
+}`);
+        assert.equal(out, 'ok\n');
+    });
 });

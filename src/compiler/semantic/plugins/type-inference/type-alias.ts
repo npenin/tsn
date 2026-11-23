@@ -5,7 +5,7 @@ import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 import type { Type } from './_types.js';
 import type { Program } from '../../../../parser/statements/index.js';
-import { registerTypeAliasType } from './_inheritance.js';
+import { registerTypeAliasType, registerTypeAliasParams } from './_inheritance.js';
 import { bindAliasTarget, bindUnionMembers, declareExport } from './_declare.js';
 
 /**
@@ -27,6 +27,9 @@ export class TypeInferenceTypeAliasDeclarationPlugin
                 const bound = bindMemberReferences(statement.type, name, context);
                 context.registerVariable({ name, type: bound, mutable: false, exported: false });
                 registerTypeAliasType(name, bound);
+                const params = (statement.source as { typeParams?: { name?: string }[] }).typeParams;
+                if (params?.length)
+                    registerTypeAliasParams(name, params.map(param => param.name ?? ''));
             }
             return context;
         })

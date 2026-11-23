@@ -65,7 +65,8 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                 if (sourceType?.kind === 'class' && sourceType.instanceType.kind === 'object')
                     semanticMemberType = sourceType.instanceType.properties.get(memberName)?.type;
                 else if (sourceType?.kind === 'object')
-                    semanticMemberType = sourceType.properties.get(memberName)?.type;
+                    // a constant key that is not a declared property reads through the index signature (`t["a"]` on `{ [key: string]: unknown }`)
+                    semanticMemberType = sourceType.properties.get(memberName)?.type ?? sourceType.indexSignature?.valueType;
                 else if (sourceType?.kind === 'native')
                     semanticMemberType = (sourceType.native as LLVMIRStructType).fields.get(String(memberName))
                         ? { kind: 'native', native: (sourceType.native as LLVMIRStructType).fields.get(String(memberName))! }

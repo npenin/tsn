@@ -57,4 +57,31 @@ export function main(): i32
 `, { 'lib.tsn': 'export const k: number = 5;\nexport const s: string = "hi";\n' });
         assert.strictEqual(out.trim(), '6\nhi');
     });
+
+    it('an optional function value of an imported module: `hook?.(x)` is undefined until it is set', () =>
+    {
+        const out = runProgram(`import { puts } from 'std:libc';
+import { setLoader, load } from './lib';
+export function main(): i32
+{
+    puts(load("a") ?? "none");
+    setLoader((name: string): string | undefined => "loaded " + name);
+    puts(load("b") ?? "none");
+    return 0 as i32;
+}
+`, {
+            'lib.tsn': `export type Loader = (name: string) => string | undefined;
+let loader: Loader | undefined;
+export function setLoader(next: Loader): void
+{
+    loader = next;
+}
+export function load(name: string): string | undefined
+{
+    return loader?.(name);
+}
+`,
+        });
+        assert.equal(out, 'none\nloaded b\n');
+    });
 });

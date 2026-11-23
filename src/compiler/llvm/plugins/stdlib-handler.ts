@@ -139,6 +139,13 @@ export const StandardLibraries = {
             { name: 'n', type: { kind: 'i32' } }], name: 'memcpy'
         },
 
+        // POSIX file-descriptor write (`console.error` writes to fd 2)
+        write: {
+            returnType: { kind: 'i32' },
+            parameters: [{ name: 'fd', type: { kind: 'i32' } }, { name: 'buf', type: { kind: 'cstring' } }, { name: 'count', type: { kind: 'i32' } }],
+            name: 'write'
+        },
+
         // String Operations
         strlen: {
             returnType: { kind: 'i32' },

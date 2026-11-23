@@ -26,11 +26,14 @@ export function findClassDeclaration(context: TypeInferenceContext<any>, name: s
         : [...context.modules.values()];
     for (const module of modules)
     {
-        const found = module.output?.program?.statements.find(statement =>
-            'statementKind' in statement && statement.statementKind === 'class-declaration'
-            && (statement as ClassDeclaration<any>).name === name);
-        if (found)
-            return found as Located & ClassDeclaration<any>;
+        for (const statement of module.output?.program?.statements ?? [])
+        {
+            // `export class X` is an export declaration around the class
+            const declaration = (statement as { statementKind?: string; declaration?: unknown }).statementKind === 'export-declaration'
+                ? (statement as { declaration?: unknown }).declaration : statement;
+            if (declaration && (declaration as { statementKind?: string }).statementKind === 'class-declaration' && (declaration as ClassDeclaration<any>).name === name)
+                return declaration as Located & ClassDeclaration<any>;
+        }
     }
     return undefined;
 }
@@ -124,6 +127,75 @@ export function registerTypeParams(params: readonly { name?: unknown }[] | undef
             typeParamNames.add(param.name);
 }
 
+/**
+ * Generic values of plain (non-native) declarations are tagged boxes (`Value`), those of native classes raw slots.
+ * The two kinds are told apart by the NAME of the type parameter: `markBoxedGenerics` renames the parameters of a
+ * plain class or function (`T` -> `T$box`) and every reference to them inside it, once, before it is inferred.
+ */
+export const BOXED_SUFFIX = '$box';
+export const isBoxedTypeParamName = (name: string | undefined): boolean => !!name?.endsWith(BOXED_SUFFIX);
+
+/** a type parameter constrained to a plain object type (`T extends Record<..>`): its values are `JSObject` pointers, not boxes (renamed `T` -> `T$obj`) */
+export const OBJECT_SUFFIX = '$obj';
+/** the constraint of each renamed object parameter (`TContext` + `$PluginRegistry` + the suffix -> `PipelineContext<TPhase>`): member access on the parameter follows it */
+const objectConstraints = new Map<string, unknown>();
+export const registerObjectConstraints = (params: { name?: unknown; constraint?: unknown }[]): void =>
+{
+    for (const param of params)
+        if (typeof param.name === 'string' && param.name.endsWith(OBJECT_SUFFIX) && param.constraint)
+            objectConstraints.set(param.name, param.constraint);
+};
+export const lookupObjectConstraint = (name: string | undefined): never | undefined => (name ? objectConstraints.get(name) : undefined) as never;
+
+export const isObjectTypeParamName = (name: string | undefined): boolean => !!name?.endsWith(OBJECT_SUFFIX);
+export const isObjectConstraint = (constraint: unknown, resolve?: (name: string) => unknown, depth: number = 0): boolean =>
+{
+    const type = constraint as { kind?: string; name?: string; base?: unknown; native?: boolean; members?: unknown[] } | undefined;
+    if (!type || depth > 4)
+        return false;
+    if (type.kind === 'object' || type.name === 'Record')
+        return true;
+    // a plain class: its values are `JSObject`s
+    if (type.kind === 'class')
+        return type.native === false;
+    if (type.kind === 'intersection')
+        return !!type.members?.some(member => isObjectConstraint(member, resolve, depth + 1));
+    // `Record<K, V>` arrives as a typeRef whose base is the generic alias
+    if ((type.kind === 'typeRef' || type.kind === 'generic') && type.base)
+        return isObjectConstraint(type.base, resolve, depth + 1);
+    // a name (an interface, a class, an alias): what it is declared as
+    if (type.kind === 'typeRef' && type.name && resolve)
+    {
+        const declared = resolve(type.name);
+        return !!declared && declared !== constraint && isObjectConstraint(declared, resolve, depth + 1);
+    }
+    return false;
+};
+
+export function markBoxedGenerics(root: unknown, params: { name?: unknown }[] | undefined, suffix: string = BOXED_SUFFIX): void
+{
+    const names = new Set((params ?? []).map(param => param.name).filter((name): name is string => typeof name === 'string' && !name.endsWith(BOXED_SUFFIX) && !name.endsWith(OBJECT_SUFFIX)));
+    if (!names.size)
+        return;
+    const seen = new Set<object>();
+    const visit = (value: unknown): void =>
+    {
+        if (typeof value !== 'object' || value === null || seen.has(value))
+            return;
+        seen.add(value);
+        const node = value as { kind?: string; name?: unknown; base?: unknown };
+        if ((node.kind === 'typeRef' || node.kind === 'typeParam') && typeof node.name === 'string' && names.has(node.name) && !node.base)
+            node.name = node.name + suffix;
+        for (const [key, child] of Object.entries(value))
+            if (key !== 'base' && key !== 'loc' && key !== 'parent')
+                visit(child);
+    };
+    visit(root);
+    for (const param of params ?? [])
+        if (typeof param.name === 'string' && names.has(param.name))
+            param.name = param.name + suffix;
+}
+
 export function isTypeParamName(name: string | undefined): boolean
 {
     return name !== undefined && typeParamNames.has(name);
@@ -141,6 +213,19 @@ export function classStructName(name: string): string
  * by name (same caveat as the class registry).
  */
 const registeredAliases = new Map<string, Type<any>>();
+
+const registeredAliasParams = new Map<string, string[]>();
+
+/** the type parameter names of a generic alias (`type Can<A, I> = ..`), so a use `Can<X, Y>` can be expanded */
+export function registerTypeAliasParams(name: string, params: string[]): void
+{
+    registeredAliasParams.set(name, params);
+}
+
+export function lookupTypeAliasParams(name: string): string[] | undefined
+{
+    return registeredAliasParams.get(name);
+}
 
 export function registerTypeAliasType(name: string, type: Type<any>): void
 {

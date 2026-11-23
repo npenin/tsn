@@ -10,6 +10,7 @@
  */
 
 import { StringCursor } from '../parser/parser.js';
+import { ModuleScheduler } from './module-scheduler.js';
 import type {
     CompilationOptions,
 } from './types.js';
@@ -73,7 +74,7 @@ export class Compiler<Kind, TOutput>
         {
             const extensionPhases = Array.from(this.options.loader?.loadedExtensions.values().map(e => e.phases));
             if (!extensionPhases.length)
-                this.options.phases = ['parse', 'inferType', 'emit'];
+                this.options.phases = ['parse', 'resolveImport', 'inferType', 'emit'];
             else
             {
                 const resolvePhaseName = (phase: PhaseName | { name: PhaseName } | undefined): PhaseName | undefined =>
@@ -185,10 +186,7 @@ export class Compiler<Kind, TOutput>
             }
         }
 
-        if (!this.options.phases.includes('resolveImport'))
-        {
-            this.options.phases.splice(this.options.phases.indexOf('inferType'), 0, 'resolveImport');
-        }
+        ModuleScheduler.of(this.options);
         this.runner = new PipelineRunner(this.options);
     }
 

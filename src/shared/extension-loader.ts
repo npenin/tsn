@@ -348,6 +348,21 @@ export class ExtensionLoader<TType>
     /**
      * Get all loaded extensions.
      */
+    /** the declaration of a phase by the loaded extensions (the first one that declares requirements wins) */
+    phaseConfig(name: PhaseName): PipelinePhaseConfig<any> | undefined
+    {
+        let found: PipelinePhaseConfig<any> | undefined;
+        for (const extension of this.loadedExtensions.values())
+            for (const phase of extension.phases ?? [])
+                if (phase.name === name)
+                {
+                    found ??= phase;
+                    if (phase.imports)
+                        return phase;
+                }
+        return found;
+    }
+
     getExtensions(): Extension<TType>[]
     {
         return Array.from(this.loadedExtensions.values());

@@ -12,6 +12,7 @@ import { castArrayValue, emitCall, ensureArrayType } from './array-emit.js';
 import type { ASTNode } from '../../../../shared/extensions.js';
 import { emitNewObject, isPlainClass } from '../statements/plain-class.js';
 import { concreteForSlot, convertArgument, isSlotType } from '../erasure.js';
+import { isValuePointer } from '../value-emit.js';
 import { ensureFunctionDeclared, semanticClass } from '../statements/vtable.js';
 import { getSemanticType } from '../type-inference/inferred-type.js';
 import type { ASTNoPhaseSupport, Located, LocatedASTNode, PipelineContext } from '../../../../index.js';
@@ -205,7 +206,7 @@ export class InstantiateEmitPlugin implements ILLVMEmitPlugin<Located & Instanti
 
             // convert to the constructor's declared parameter type (e.g. an `i32` literal to a `number`)
             const declaredParameter = declaredConstructor?.parameters[argValues.length]?.type;
-            argValues.push(declaredParameter && (declaredParameter.kind !== argValue.output.type.kind || isSlotType(declaredParameter))
+            argValues.push(declaredParameter && (declaredParameter.kind !== argValue.output.type.kind || isSlotType(declaredParameter) || isValuePointer(declaredParameter) !== isValuePointer(argValue.output.type))
                 ? convertArgument(context, isSlotType(declaredParameter)
                     ? concreteForSlot(context, argValue.output, getSemanticType(context.executedPhases.llvmInferType as LLVMTypeInferenceContext, arg as ASTNode as LocatedASTNode))
                     : argValue.output, declaredParameter)
@@ -222,8 +223,11 @@ export class InstantiateEmitPlugin implements ILLVMEmitPlugin<Located & Instanti
             const hidden = hiddenArguments(semantic?.kind === 'typeRef' ? semantic.typeArgs ?? [] : []);
             argValues.push(...hidden.map(value => ({ kind: 'const-float' as const, value, type: f64Type })));
             const existing = context.module.functions.find(func => func.name === constructorName);
-            const parameters = [{ name: 'this', type: structPtrType as LLVMIRType }, ...hidden.map((_, i) => ({ name: `hidden${i}`, type: f64Type as LLVMIRType }))];
-            if (existing)
+            let parameters = [{ name: 'this', type: structPtrType as LLVMIRType }, ...hidden.map((_, i) => ({ name: `hidden${i}`, type: f64Type as LLVMIRType }))];
+            // inside the class's own module the constructor is already defined (its `kind` parameter keeps its name)
+            if (existing && existing.blocks.length)
+                parameters = existing.parameters as typeof parameters;
+            else if (existing)
                 existing.parameters = parameters;
             else
                 context.module.functions.unshift({ kind: 'function', name: constructorName, returnType: voidType, parameters, blocks: [], linkage: 'external' });

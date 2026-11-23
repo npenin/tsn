@@ -7,7 +7,8 @@ import { i64Type, type LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.j
 import { extendWalker } from '../../../../pipeline/types.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
-import { ArrayClassType, stringType, undefinedType, unknownType, type Type, type UnionType } from './_types.js';
+import { TypeInferenceMemberExpressionWalkerPlugin } from './member.js';
+import { ArrayClassType, type ClassType, stringType, undefinedType, unknownType, type Type, type UnionType } from './_types.js';
 import { excludeFromUnion, isAssignableTo, isImplicitlyConvertible, typesEqual } from './_type-match.js';
 import { CallExpression, ConstantExpression, type ParameterExpression } from '../../../../parser/expressions/index.js';
 
@@ -89,11 +90,25 @@ export class TypeInferenceForStatementWalkerPlugin
                                 (statement as { iterable: unknown }).iterable = converted.output ?? call;
                                 rawIterableType = context.getType(statement.iterable);
                             }
+                            // non-strict null semantics: iterating `T | undefined` iterates `T`
+                            if (rawIterableType?.kind === 'union')
+                            {
+                                const present = rawIterableType.members.filter(member => !(member.kind === 'primitive' && (member.name === 'undefined' || member.name === 'null')));
+                                if (present.length === 1)
+                                    rawIterableType = present[0];
+                            }
+                            // `Iterable<T>` is an `Array<T>` (arrays, Sets and Maps are native)
+                            if (rawIterableType?.kind === 'typeRef' && rawIterableType.base?.kind === 'generic' && rawIterableType.base.name === 'Iterable')
+                                rawIterableType = { kind: 'typeRef', name: 'Array', typeArgs: rawIterableType.typeArgs ?? [] } as Type<any>;
                             if (!rawIterableType)
                                 return context.reportRecoverableError('unable to determine the type of the iterated expression', (statement.iterable as unknown as Located).loc);
                             const iterableType = context.resolveGeneric!(rawIterableType);
 
-                            let elementType = iterableType.kind === 'typeRef' && !iterableType.base && iterableType.name === 'Array' && iterableType.typeArgs?.[0] ? iterableType.typeArgs[0] as Type<any> : iterableType.kind === 'class' ? iterableType.instanceType.indexSignature ? excludeFromUnion(iterableType.instanceType.indexSignature.valueType, undefinedType) : { kind: 'union', members: Array.from(iterableType.instanceType.properties.values().map(s => s.type)) } as UnionType<any> : unknownType;
+                            // a specialized array class (`Iterable<number>` resolves to one) remembers its element type
+                            const appliedElement = iterableType.kind === 'class' && iterableType.name === 'Array' ? iterableType.appliedTypeArgs?.[0] as Type<any> | undefined : undefined;
+                            // an object with `__iterator()` (the `Symbol.iterator` of the dialect): its elements are what `next()` yields as `value`
+                            const protocolElement = iterableType.kind === 'class' && iterableType.native === false ? protocolElementType(iterableType, context, (statement.iterable as unknown as Located).loc) : undefined;
+                            let elementType = protocolElement ?? appliedElement ?? (iterableType.kind === 'typeRef' && !iterableType.base && iterableType.name === 'Array' && iterableType.typeArgs?.[0] ? iterableType.typeArgs[0] as Type<any> : iterableType.kind === 'class' ? iterableType.instanceType.indexSignature ? excludeFromUnion(iterableType.instanceType.indexSignature.valueType, undefinedType) : { kind: 'union', members: Array.from(iterableType.instanceType.properties.values().map(s => s.type)) } as UnionType<any> : unknownType);
 
                             if (elementType.kind === 'typeRef')
                                 elementType = context.lookupVariable(elementType.name!)?.type ?? elementType;
@@ -166,4 +181,18 @@ export class TypeInferenceForStatementWalkerPlugin
             }
         )
 {
+}
+
+
+/** the type of `value` in what `next()` returns, for a class whose `__iterator()` hands out an iterator (undefined when the class has no `__iterator`) */
+function protocolElementType(iterable: ClassType<any>, context: TypeInferenceContext<any>, loc: Located['loc']): Type<any> | undefined
+{
+    const factory = iterable.instanceType.kind === 'object' ? iterable.instanceType.properties.get('__iterator')?.type : undefined;
+    if (factory?.kind !== 'function')
+        return undefined;
+    const next = TypeInferenceMemberExpressionWalkerPlugin.getMember(factory.returnType, 'next', context, loc);
+    if (next?.kind !== 'function')
+        return undefined;
+    const value = TypeInferenceMemberExpressionWalkerPlugin.getMember(next.returnType, 'value', context, loc);
+    return value ?? unknownType;
 }

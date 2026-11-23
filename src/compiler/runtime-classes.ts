@@ -39,6 +39,8 @@ export function arrayStructName(): string
 export interface ImplicitImport
 {
     name: string;
+    /** the name the module exports it under, when it differs from `name` (`WeakMap` is the runtime `Map`) */
+    exportName?: string;
     from: string;
     /** `used`: only a program that mentions `name`. `always`: every program (the compiler needs the class for its own values). */
     when: 'used' | 'always';

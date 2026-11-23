@@ -3,6 +3,7 @@ import type { InterfaceDeclaration } from '../../../../parser/statements/index.j
 import type { TypeInferenceContext, TypeInferenceAnalyzer } from '../type-inference.js';
 import { extendWalker } from '../../../../pipeline/types.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
+import { registerTypeAliasParams } from './_inheritance.js';
 import { StringClassType, type ObjectType, type PropertyDescriptor, type Type } from './_types.js';
 import { setNamedTypeResolver } from './_type-match.js';
 
@@ -14,10 +15,14 @@ export class TypeInferenceInterfaceDeclarationPlugin
     extends extendWalker<'inferType', TypeInferenceContext<any>, LocatedASTNode, Located & InterfaceDeclaration<Type<any>>, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, TypeInferenceAnalyzer<any>>('inferType',
         function (node: LocatedASTNode): node is Located & InterfaceDeclaration<Type<any>>
         {
-            return 'statementKind' in node && node.statementKind === 'interface-declaration';
+            return 'statementKind' in node && (node.statementKind === 'interface-declaration'
+                || node.statementKind === 'export-declaration' && 'declaration' in node && typeof node.declaration === 'object' && node.declaration !== null
+                && 'statementKind' in node.declaration && node.declaration.statementKind === 'interface-declaration');
         },
-        function (statement, context)
+        function (node, context)
         {
+            const exported = (node as { statementKind?: string }).statementKind === 'export-declaration';
+            const statement = (exported ? (node as unknown as { declaration: Located & InterfaceDeclaration<Type<any>> }).declaration : node) as Located & InterfaceDeclaration<Type<any>>;
             const properties = new Map<string | number | Symbol, PropertyDescriptor<any>>();
             let indexSignature: ObjectType<any>['indexSignature'];
 
@@ -51,7 +56,10 @@ export class TypeInferenceInterfaceDeclarationPlugin
                 });
 
             const type: ObjectType<any> = { kind: 'object', properties, callSignatures: [], indexSignature };
-            context.registerVariable({ name: statement.name, type, mutable: false, exported: false });
+            // `interface Box<T>`: a use `Box<X>` binds the parameters
+            if (statement.types?.length)
+                registerTypeAliasParams(statement.name, statement.types.map(param => param.name));
+            context.registerVariable({ name: statement.name, type, mutable: false, exported });
             return context;
         })
 {

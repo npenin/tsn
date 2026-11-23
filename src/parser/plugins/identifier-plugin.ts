@@ -39,9 +39,10 @@ export class IdentifierPlugin implements ParserWalkerPlugin<Located & ParameterE
     {
         const start = source.getPosition();
         const id = parser.readIdentifier(source);
-        if (!previous && id && BuiltInTypes[id] && 'tokenType' in BuiltInTypes[id] && BuiltInTypes[id]?.tokenType)
+        const builtIn = id ? (BuiltInTypes as Record<string, { tokenType?: (typeof context.tokens)[number]['type'] } | undefined>)[id] : undefined;
+        if (!previous && id && builtIn && 'tokenType' in builtIn && builtIn.tokenType)
         {
-            context.tokens.push({ start: start.offset, end: source.offset, type: BuiltInTypes[id].tokenType, modifiers: ['readonly'] });
+            context.tokens.push({ start: start.offset, end: source.offset, type: builtIn.tokenType, modifiers: ['readonly'] });
         }
         else
             context.tokens.push({ start: start.offset, end: source.offset, type: 'variable' });

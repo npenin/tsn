@@ -1,7 +1,7 @@
 import { arrayStructName } from '../../../runtime-classes.js';
 import { closurePointer } from '../statements/closure-types.js';
 import { classStructName } from '../../../semantic/plugins/type-inference/_inheritance.js';
-import { isTypeParamName } from '../../../semantic/plugins/type-inference/_inheritance.js';
+import { isBoxedTypeParamName, isObjectTypeParamName, isTypeParamName } from '../../../semantic/plugins/type-inference/_inheritance.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 import type { Statement } from '../../../../parser/statements/index.js';
 import type { LocatedASTNode } from '../../../../shared/extensions.js';
@@ -93,6 +93,12 @@ function exportedByName(context: LLVMTypeInferenceContext, name: string): Type<L
 /** The representation of a value whose static type is a type parameter: a pointer-sized slot. */
 export const erasedSlotType: LLVMIRType = { kind: 'ptr', to: { kind: 'i8' } };
 const erasedSlot: Type<LLVMIRType> = { kind: 'native', native: erasedSlotType };
+/** a value of a plain generic's type parameter is a tagged `Value` box (like `any`) */
+const boxedSlot: Type<LLVMIRType> = { kind: 'native', native: { kind: 'ptr', to: { kind: 'struct', name: 'class.Value', fields: new Map() } } };
+
+/** a parameter constrained to a plain object type (`T$obj`, see `isObjectTypeParamName`) is a pointer to that object */
+const objectSlot: Type<LLVMIRType> = { kind: 'native', native: { kind: 'ptr', to: { kind: 'struct', name: 'class.JSObject', fields: new Map() } } };
+const slotOfTypeParam = (name: string | undefined): Type<LLVMIRType> => isBoxedTypeParamName(name) ? boxedSlot : isObjectTypeParamName(name) ? objectSlot : erasedSlot;
 
 export function lowerSemanticType(
     type: Type<LLVMIRType> | undefined,
@@ -103,7 +109,7 @@ export function lowerSemanticType(
         return undefined;
 
     if (type.kind === 'typeParam')
-        return erasedSlot;
+        return slotOfTypeParam(type.name);
 
     // `A & { x: T }`: one object, represented like the object member (or the first member that is not a bare reference)
     if (type.kind === 'intersection')
@@ -144,10 +150,28 @@ export function lowerSemanticType(
             break;
     }
 
+    // `x.k === 'a'` is a boolean that carries narrowing facts: it lowers as the boolean
+    if ((type as { kind: string }).kind === 'narrow')
+        return lowerSemanticType((type as unknown as { of: Type<LLVMIRType> }).of, context);
+
+    // a generic alias reference (`Record<string, V>`): lowered like what it expands to
+    if (resolvedType.kind === 'generic' && resolvedType.base)
+        return lowerSemanticType(resolvedType.base, context);
+
     // an unresolved reference to a type parameter (`T` inside `class Box<T>`): generics are erased to a slot
     if (resolvedType.kind === 'typeParam'
         || resolvedType.kind === 'typeRef' && !resolvedType.base && !resolvedType.modulePath && !resolvedType.typeArgs?.length && isTypeParamName(resolvedType.name))
+        return slotOfTypeParam(resolvedType.name);
+
+    // a conditional type left unresolved (`P<T>` with `T` generic): like a type parameter, an erased slot
+    if (resolvedType.kind === 'conditional')
+    {
+        // `Extract<Union, {..}>` / `Exclude<..>`: an object type (a JSObject); other deferred conditionals stay erased slots
+        const isObjectBranch = (branch: Type<LLVMIRType>): boolean => branch.kind === 'typeRef' && !isTypeParamName(branch.name) || branch.kind === 'object';
+        if (isObjectBranch(resolvedType.trueType as Type<LLVMIRType>) || isObjectBranch(resolvedType.falseType as Type<LLVMIRType>))
+            return { kind: 'native', native: { kind: 'ptr', to: { kind: 'struct', name: 'class.JSObject', fields: new Map() } } };
         return erasedSlot;
+    }
 
     // a type guard (`x is T`) returns a boolean; as a written return type it is still the binary `is` node
     const guard = resolvedType as unknown as { type?: string; operator?: string };
@@ -196,6 +220,10 @@ export function lowerSemanticType(
             return { kind: 'native', native: { kind: 'ptr', to: { kind: 'struct', name: 'class.Value', fields: new Map() } } };
         return undefined;
     }
+
+    // a value of a string enum is a string
+    if (resolvedType.kind === 'enum' && resolvedType.members.size > 0 && [...resolvedType.members.values()].every(value => typeof value === 'string'))
+        return lowerSemanticType({ kind: 'primitive', name: 'string' }, context);
 
     // a function value (lambda, callback, function-typed parameter) is a closure object
     if (resolvedType.kind === 'function')

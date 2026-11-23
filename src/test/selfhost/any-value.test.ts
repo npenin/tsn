@@ -95,4 +95,23 @@ export function main(): i32
 `);
         assert.strictEqual(out.trim(), 's\n42\ntrue\n[object Object]');
     });
+
+    it('boxes a concrete ternary branch when the result is unknown', () =>
+    {
+        const out = runProgram(`
+import { puts } from 'std:libc';
+function f(t: { [key: string]: unknown }, key: string): unknown
+{
+    return key === "x" ? "trapped" : t[key];
+}
+export function main(): i32
+{
+    const target: { [key: string]: unknown } = {};
+    target["a"] = "from target";
+    puts(f(target, "x") as string);
+    puts(f(target, "a") as string);
+    return 0 as i32;
+}`);
+        assert.strictEqual(out.trim(), 'trapped\nfrom target');
+    });
 });

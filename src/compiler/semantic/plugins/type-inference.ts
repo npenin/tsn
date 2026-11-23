@@ -41,6 +41,7 @@ import { PhaseHolder, type PipelineContext, type PipelineRunResult } from '../..
 import type { Located, LocatedASTNode, MaybeLocated } from '../../../shared/extensions.js';
 import { ExpressionType, TernaryExpression, type ExpressionLite, type IdentifierExpression } from '../../../parser/expressions/index.js';
 import type { ExtensionLoader } from '../../../shared/extension-loader.js';
+import { monomorphizeNativeGenerics } from './type-inference/_monomorphize.js';
 import type { Program } from '../../../parser/statements/index.js';
 import type { ImportSpecifier } from '../../plugins/statements/import-declaration.js';
 import { anyType, booleanType, BuiltInTypes, neverType, undefinedType, unknownType, voidType, type FunctionType, type ImplicitOperator, type Operator, type Type, type TypeParam } from './type-inference/_types.js';
@@ -52,8 +53,9 @@ import { anyType, booleanType, BuiltInTypes, neverType, undefinedType, unknownTy
 // import { operators as u8Operators } from "../../plugins/ecmascript-base/u8.js";
 import { collectPendingDeclarations } from './type-inference/_pending.js';
 import { TypeInferenceTryStatementPlugin } from './type-inference/try.js';
-import { TypeInferenceInterfaceDeclarationPlugin, activateNamedTypes } from './type-inference/interface.js';
+import { TypeInferenceInterfaceDeclarationPlugin, activateNamedTypes, resolveDeclared } from './type-inference/interface.js';
 import { TypeInferenceTypeAliasDeclarationPlugin } from './type-inference/type-alias.js';
+import { lookupTypeAliasParams } from "./type-inference/_inheritance.js";
 import { findOverload, setLookupCastOperators, specializeClass, specializeFunction, specializeTypeRef, substituteTypeParams } from "./type-inference/_type-match.js";
 import type { CompiledModuleInfo, ImportResolverContext } from "./resolve-import/root.js";
 import type { CompilationOptions } from "../../index.js";
@@ -274,6 +276,16 @@ export class TypeInferenceAnalyzer<TNative>
                 {
                     case "function":
                         return specializeFunction(func, args.map(a => 'kind' in a ? a : result.getType(a)!)) as TType1;
+                    case "generic":
+                        // a generic alias applied to its arguments (`Record<string, V>`)
+                        if (func.base && args.length)
+                        {
+                            // a named argument (`Extract<Alias, ..>`) is replaced by what it stands for, so a conditional can be evaluated on it
+                            const resolveArgument = (argument: Type<TNative> | undefined): Type<TNative> | undefined =>
+                                argument?.kind === 'typeRef' && !argument.base ? (resolveDeclared(result as never, argument as never) as Type<TNative> | undefined) ?? argument : argument;
+                            return substituteTypeParams(func.base, new Map(func.typeParams.map((param, i) => [(param as TypeParam<TNative>).name, resolveArgument(args[i] as Type<TNative> | undefined) ?? ({ kind: 'primitive', name: 'any' } as Type<TNative>)] as const))) as TType1;
+                        }
+                        return func;
                     case "typeRef":
                         if (func.base?.kind === 'generic')
                         {
@@ -288,6 +300,17 @@ export class TypeInferenceAnalyzer<TNative>
                             else
                                 return specializeClass(func.base, args as Type<TNative>[]) as TType1;
                         }
+                        // a generic interface whose declaration the reference already carries (`PipelineRunResult<X>`)
+                        if (func.base?.kind === 'object' && func.name && args.length)
+                        {
+                            const params = lookupTypeAliasParams(func.name);
+                            if (params?.length)
+                            {
+                                const env = new Map<string, Type<TNative>>();
+                                params.forEach((param, i) => { if (args[i]) env.set(param, args[i] as Type<TNative>); });
+                                return substituteTypeParams(func.base, env) as TType1;
+                            }
+                        }
                         // a generic class named inside its own declaration (`Box<T>` in `Box`): bind it to this use's arguments
                         if (!func.base && func.name)
                         {
@@ -295,6 +318,15 @@ export class TypeInferenceAnalyzer<TNative>
                             const typeArgs = args.length ? args as Type<TNative>[] : func.typeArgs;
                             if (named?.kind === 'class' && named.typeParams?.length && typeArgs?.length)
                                 return specializeClass(named, typeArgs) as TType1;
+                            // a generic interface applied to its arguments (`PipelineRunResult<X>`)
+                            const interfaceParams = lookupTypeAliasParams(func.name);
+                            const declared = named?.kind === 'object' ? named : resolveDeclared(result as never, func as never) as Type<TNative> | undefined;
+                            if (declared?.kind === 'object' && interfaceParams?.length && typeArgs?.length)
+                            {
+                                const env = new Map<string, Type<TNative>>();
+                                interfaceParams.forEach((param, i) => { if (typeArgs[i]) env.set(param, typeArgs[i]!); });
+                                return substituteTypeParams(declared, env) as TType1;
+                            }
                         }
                         return func;
                     case "class":
@@ -537,6 +569,7 @@ export class TypeInferenceAnalyzer<TNative>
         const statements = program.statements as unknown as unknown[];
         if (statements?.some(isInterface))
             statements.splice(0, statements.length, ...statements.filter(isInterface), ...statements.filter(statement => !isInterface(statement)));
+        monomorphizeNativeGenerics(program as { statements?: unknown[] });
         (context as { pendingTopLevel?: unknown }).pendingTopLevel = collectPendingDeclarations(program);
         // the module being inferred: a declaration that comes later in the file (an alias before the interfaces it names) is built from it on demand
         (context as { moduleProgram?: unknown }).moduleProgram = program;

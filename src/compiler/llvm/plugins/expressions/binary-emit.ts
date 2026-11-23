@@ -11,8 +11,8 @@ import type { ExpressionLite } from '../../../../parser/expressions/expression.j
 import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
 import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
 import type { ClassType } from '../../../semantic/plugins/type-inference/_types.js';
-import { emitInstanceOf, classOf, callAccessor, emitDynamicKey, emitSingletonAccessor, plainClassOf, writeProperty, writePropertyByKey } from '../statements/plain-class.js';
-import { concreteForSlot, convertArgument, isTypeParameter } from '../erasure.js';
+import { emitInstanceOf, asPlainObject, emitHasProperty, callMethod, classOf, callAccessor, emitDynamicKey, emitSingletonAccessor, plainClassOf, writeProperty, writePropertyByKey } from '../statements/plain-class.js';
+import { concreteForSlot, convertArgument, isTypeParameter, isBoxedTypeParameter } from '../erasure.js';
 import { erasedSlotType } from '../type-inference/inferred-type.js';
 import { emitMethodCallOn } from '../statements/vtable.js';
 import { lookupRegisteredClass } from '../../../semantic/plugins/type-inference/_inheritance.js';
@@ -71,6 +71,24 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
             if (!operand.success || !isValue(operand.output))
                 return operand.success ? context.reportRecoverableError("Left operand of 'instanceof' did not produce a value", expression.loc) : operand;
             return context.pass(emitInstanceOf(context, operand.output, cls.name));
+        }
+
+        if (expression.operator === 'in')
+        {
+            // `key in object` on a plain object: `__has(key)` when the class defines that property hook, else the own / inherited property test
+            const keyResult = walker.emit(expression.left, context, walker);
+            const objectResult = keyResult.success ? walker.emit(expression.right, context, walker) : keyResult;
+            if (!keyResult.success || !isValue(keyResult.output))
+                return keyResult.success ? context.reportRecoverableError("Left operand of 'in' did not produce a value", expression.loc) : keyResult;
+            if (!objectResult.success || !isValue(objectResult.output))
+                return objectResult.success ? context.reportRecoverableError("Right operand of 'in' did not produce a value", expression.loc) : objectResult;
+            const cls = plainClassOf(context, expression.right);
+            if (cls?.instanceType.kind === 'object' && cls.instanceType.properties.has('__has'))
+                return context.pass(callMethod(context, objectResult.output, '__has', i1Type, [{ name: 'key', type: keyResult.output.type }], [keyResult.output])!);
+            const plain = asPlainObject(context, objectResult.output);
+            if (plain)
+                return context.pass(emitHasProperty(context, plain, emitDynamicKey(context, keyResult.output)));
+            return context.reportRecoverableError("'in' is only supported on plain objects", expression.loc);
         }
 
         const leftResult = walker.emit(expression.left, context, walker);
@@ -302,6 +320,26 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
         return context.pass({ kind: 'ssa', name: result, type: i1Type });
     }
 
+    /** the plain class of `left.source` when it defines `__set` and does not declare the assigned name */
+    private setHookTarget(left: MemberExpression<any, any, any>, context: LLVMCodeGenContext): boolean
+    {
+        const cls = plainClassOf(context, left.source);
+        if (cls?.instanceType.kind !== 'object' || !cls.instanceType.properties.has('__set'))
+            return false;
+        const member = left.member as { type?: string; value?: unknown };
+        const name = member.type === ExpressionType.ConstantExpression ? member.value : undefined;
+        return !(typeof name === 'string' && (cls.instanceType.properties.has(name) || name.startsWith('__') || cls.accessors?.has(name)));
+    }
+
+    /** the assigned location is typed `unknown` / `any` (a record value, a field): its slot holds a tagged box (the read side expects a `Value*`) */
+    private holdsBoxes(left: ExpressionLite, context: LLVMCodeGenContext): boolean
+    {
+        if (!boxingEnabled(context))
+            return false;
+        const type = this.semanticTypeOf(left, context);
+        return isValuePointer(context.getType(left)) || type?.kind === 'primitive' && (type.name === 'unknown' || type.name === 'any');
+    }
+
     private semanticTypeOf(node: ExpressionLite, context: LLVMCodeGenContext): Type<any> | undefined
     {
         const typeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext | undefined;
@@ -348,6 +386,20 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
             writeProperty(context, emitSingletonAccessor(context, cls.name, '__ctor'), field, rightResult.output, this.semanticTypeOf(expression.right, context));
             return context.pass(previousValue ?? rightResult.output);
         }
+        else if (expression.left instanceof MemberExpression && this.setHookTarget(expression.left, context))
+        {
+            // property hook: `o[k] = v` / `o.name = v` on a plain class that defines `__set(key, value)` (`Proxy`) for a name the class does not declare
+            const objectResult = walker.emit(expression.left.source, context, walker);
+            const keyResult = walker.emit(expression.left.member as ASTNode as LocatedASTNode, context, walker);
+            if (!objectResult.success || !isValue(objectResult.output))
+                return objectResult.success ? context.reportRecoverableError('Assignment target source did not produce a value', expression.left.loc) : objectResult;
+            if (!keyResult.success || !isValue(keyResult.output))
+                return keyResult.success ? context.reportRecoverableError('The property key did not produce a value', expression.left.loc) : keyResult;
+            const boxedValue = convertArgument(context, concreteForSlot(context, rightResult.output, this.semanticTypeOf(expression.right, context)), valuePointer);
+            callMethod(context, objectResult.output, '__set', i1Type,
+                [{ name: 'key', type: keyResult.output.type }, { name: 'value', type: valuePointer }], [keyResult.output, boxedValue]);
+            return context.pass(previousValue ?? rightResult.output);
+        }
         else if (expression.left instanceof MemberExpression && this.plainTarget(expression.left, context))
         {
             // `object.name = value` on a plain class instance: setter through the prototype chain, else an own property
@@ -363,7 +415,15 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
                 callAccessor(context, objectResult.output, '__set_', field, { kind: 'void' }, [argument]);
             }
             else
-                writeProperty(context, objectResult.output, field, rightResult.output, semantic);
+            {
+                // a field declared with a type parameter of a plain class holds a tagged box
+                const declaredField = cls?.instanceType?.kind === 'object' ? cls.instanceType.properties.get(field)?.type : undefined;
+                const boxed = isBoxedTypeParameter(declaredField) || this.holdsBoxes(expression.left, context);
+                const stored = boxed
+                    ? convertArgument(context, concreteForSlot(context, rightResult.output, semantic), valuePointer)
+                    : rightResult.output;
+                writeProperty(context, objectResult.output, field, stored, boxed ? undefined : semantic);
+            }
             return context.pass(previousValue ?? rightResult.output);
         }
         else if (expression.left instanceof MemberExpression && this.dynamicKeyTarget(expression.left, context))
@@ -375,7 +435,10 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
                 return objectResult.success ? context.reportRecoverableError('Assignment target source did not produce a value', expression.left.loc) : objectResult;
             if (!keyResult.success || !isValue(keyResult.output))
                 return keyResult.success ? context.reportRecoverableError('The property key did not produce a value', expression.left.loc) : keyResult;
-            writePropertyByKey(context, objectResult.output, emitDynamicKey(context, keyResult.output), rightResult.output, this.semanticTypeOf(expression.right, context));
+            const holdsBoxes = this.holdsBoxes(expression.left, context);
+            const semantic = this.semanticTypeOf(expression.right, context);
+            const stored = holdsBoxes ? convertArgument(context, concreteForSlot(context, rightResult.output, semantic), valuePointer) : rightResult.output;
+            writePropertyByKey(context, objectResult.output, emitDynamicKey(context, keyResult.output), stored, holdsBoxes ? undefined : semantic);
             return context.pass(previousValue ?? rightResult.output);
         }
         else if (expression.left instanceof MemberExpression && this.staticTarget(expression.left, context))

@@ -6,17 +6,19 @@ import type { TypeInferenceAnalyzer } from '../type-inference.js';
 import { extendWalker, type PipelineRunResult } from '../../../../pipeline/types.js';
 import type { ASTNode, Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
-import type { FunctionType, Type, TypeReference } from './_types.js';
+import type { ClassType, FunctionType, Type, TypeReference } from './_types.js';
 import { unionOf } from './_type-match.js';
 import { TypeInferenceMemberExpressionWalkerPlugin, namespaceMember } from './member.js';
 import { UnaryExpression, ParameterExpression, ConstantExpression, BinaryExpression, TernaryExpression, MemberExpression, CallExpression as CallNode } from '../../../../parser/expressions/index.js';
 import { TernaryOperator } from '../../../../parser/expressions/ternary-operator.js';
 import { formatType, typesEqual, returnTypeOf, specializeFunction, substituteTypeParams } from './_type-match.js';
-import { insertImplicitCast } from './_implicit-casts.js';
+import { convertToIterable, insertImplicitCast } from './_implicit-casts.js';
 import { NumberRuntimeMarker, numberRuntimeType } from '../../../plugins/ecmascript-base/number-runtime.js';
 import { widen } from './_narrowing.js';
-import { findClassDeclaration, resolveClassType } from './_inheritance.js';
-import { anyType, stringType, unknownType, voidType } from './_types.js';
+import { findClassDeclaration, resolveClassType, lookupTypeAliasParams, lookupRegisteredAlias } from './_inheritance.js';
+import { declareFromAnyModule } from './_declare.js';
+import { resolveDeclared } from './interface.js';
+import { anyType, ArrayClassType, stringType, unknownType, voidType } from './_types.js';
 import type { ClassDeclaration } from '../../../../parser/statements/index.js';
 
 
@@ -34,6 +36,23 @@ export class TypeInferenceCallExpressionWalkerPlugin
             walker: TypeInferenceAnalyzer<any>
         ): PipelineRunResult<LocatedASTNode>
         {
+            // `f!(x)` / `o.m!(x)`: the call of a non-null assertion is a call of what it asserts
+            for (let method = expression.method as unknown as { type?: string; operator?: string; right?: { name?: unknown }; left?: { type?: string; source?: unknown; member?: unknown; name?: unknown } };
+                method?.type === 'binary' && method.operator === 'as' && method.right?.name === '##Mandatory' && method.left;
+                method = expression.method as unknown as typeof method)
+            {
+                const inner = method.left!;
+                if (inner.type === ExpressionType.MemberExpression && inner.source && inner.member && !expression.source)
+                {
+                    expression.source = inner.source as never;
+                    expression.method = inner.member as never;
+                }
+                else if (!expression.source && typeof inner.name === 'string')
+                    expression.method = inner as never;
+                else
+                    break;
+            }
+
             if (!expression.source && (expression.method as { name?: unknown }).name === 'super')
                 return inferSuperCall(expression, context, walker);
 
@@ -87,6 +106,35 @@ export class TypeInferenceCallExpressionWalkerPlugin
                     expression.method = at(new ParameterExpression('parseInt')) as any;
                 }
             }
+            // `Number.parseInt(s, radix)` is the global `parseInt`
+            const numberSource = expression.source as { type?: string; name?: unknown } | undefined;
+            if (numberSource?.type === ExpressionType.ParameterExpression && numberSource.name === 'Number'
+                && (expression.method as { value?: unknown }).value === 'parseInt')
+            {
+                expression.source = undefined as any;
+                expression.method = Object.assign(new ParameterExpression('parseInt'), { loc: expression.loc }) as any;
+            }
+            // `Array.from(x)` / `Array.from(x, fn)`: a copy of the array, the values of a Set, the entries of a Map (optionally mapped)
+            const arraySource = expression.source as { type?: string; name?: unknown } | undefined;
+            if (arraySource?.type === ExpressionType.ParameterExpression && arraySource.name === 'Array'
+                && (expression.method as { value?: unknown }).value === 'from' && expression.arguments.length >= 1 && expression.arguments.length <= 2)
+            {
+                const loc = expression.loc;
+                const at = <T extends object>(node: T): T => Object.assign(node, { loc });
+                const iterableResult = walker.inferType(expression.arguments[0] as ASTNode as LocatedASTNode, context, walker);
+                augmentResults(context, iterableResult);
+                const iterable = (iterableResult.output ?? expression.arguments[0]) as Located & ExpressionLite;
+                const rawType = iterableResult.success ? widen(context.getType(iterable)) : undefined;
+                const collectionName = rawType?.kind === 'class' ? rawType.name
+                    : rawType?.kind === 'typeRef' ? (rawType.base?.kind === 'class' ? rawType.base.name : rawType.name) : undefined;
+                const copyMethod = collectionName === 'Map' ? 'entries' : collectionName === 'Set' ? 'values' : 'slice';
+                let copy = at(new CallNode(iterable as never, at(new ConstantExpression(copyMethod)) as never, [], false));
+                if (expression.arguments.length === 2)
+                    copy = at(new CallNode(copy as never, at(new ConstantExpression('map')) as never, [expression.arguments[1]!] as never, false));
+                const rewritten = walker.inferType(copy as unknown as LocatedASTNode, context, walker);
+                augmentResults(context, rewritten);
+                return context.pass((rewritten.output ?? copy) as any) as any;
+            }
             let previous = expression.source as ExpressionLite as Located & ExpressionLite | undefined;
             // an operator's synthesized call (`ECMAScriptString.concat(a, b)` for `a + b`) is typed by the operator; a second
             // walk over the same node (an array literal element is inferred twice) has nothing new to learn from its class receiver
@@ -123,8 +171,33 @@ export class TypeInferenceCallExpressionWalkerPlugin
                 if (plainType?.kind === 'union')
                 {
                     const present = plainType.members.filter(t => !(t.kind === 'primitive' && (t.name === 'undefined' || t.name === 'null')));
-                    if (present.length === 1)
+                    // the same member read through several union parts (`op.precedence` on an operator union) has one type
+                    if (present.length >= 1 && present.every(candidate => typesEqual(candidate, present[0]!)))
                         plainType = present[0];
+                }
+                // `s.replace(re, x)` / `replaceAll` / `split` / `search` / `match` / `matchAll` with a regex: the RegExp runtime does the work, `re.replace(s, x)`
+                const regexMethod = expression.method.type === ExpressionType.ConstantExpression ? (expression.method as ConstantExpression<string>).value : undefined;
+                const isStringReceiver = plainType !== undefined
+                    && (plainType.kind === 'primitive' && plainType.name === 'string' || plainType.kind === 'class' && plainType.name === 'String'
+                        || plainType.kind === 'literal' && plainType.parent.kind === 'primitive' && plainType.parent.name === 'string');
+                if (isStringReceiver && typeof regexMethod === 'string' && ['replace', 'replaceAll', 'split', 'search', 'match', 'matchAll'].includes(regexMethod) && expression.arguments.length >= 1)
+                {
+                    const patternResult = walker.inferType(expression.arguments[0] as ASTNode as LocatedASTNode, context, walker);
+                    augmentResults(context, patternResult);
+                    const pattern = (patternResult.output ?? expression.arguments[0]) as Located & ExpressionLite;
+                    const patternType = patternResult.success ? widen(context.getType(pattern)) : undefined;
+                    const isRegex = patternType !== undefined
+                        && (patternType.kind === 'primitive' && patternType.name === 'regex' || patternType.kind === 'class' && patternType.name === 'RegExp'
+                            || patternType.kind === 'typeRef' && (patternType.name === 'RegExp' || patternType.base?.kind === 'class' && patternType.base.name === 'RegExp'));
+                    if (isRegex)
+                    {
+                        const loc = expression.loc;
+                        const rewritten = Object.assign(new CallNode(pattern as never, Object.assign(new ConstantExpression(regexMethod === 'replaceAll' ? 'replace' : regexMethod), { loc }) as never,
+                            [previous, ...(expression.arguments as unknown[]).slice(1)] as never, false), { loc });
+                        const rewrittenResult = walker.inferType(rewritten as unknown as LocatedASTNode, context, walker);
+                        augmentResults(context, rewrittenResult);
+                        return context.pass((rewrittenResult.output ?? rewritten) as any) as any;
+                    }
                 }
                 const isNumber = plainType !== undefined
                     && ((plainType.kind === 'primitive' && plainType.name === 'number')
@@ -146,8 +219,7 @@ export class TypeInferenceCallExpressionWalkerPlugin
                 && (expression.method as ConstantExpression<string>).value === 'join')
             {
                 const arrayish = widen(context.getType(previous as ExpressionLite) ?? unknownType) as Type<any>;
-                const isArray = (arrayish.kind === 'typeRef' && (arrayish.name === 'Array' || !!arrayish.name?.startsWith('Array<') || !!arrayish.name?.endsWith('[]')))
-                    || (arrayish.kind === 'class' && arrayish.name === 'Array');
+                const isArray = isArrayLike(arrayish);
                 if (isArray)
                 {
                     const loc = expression.loc;
@@ -176,8 +248,7 @@ export class TypeInferenceCallExpressionWalkerPlugin
             {
                 const name = (expression.method as ConstantExpression<string>).value;
                 const arrayish = widen(context.getType(previous as ExpressionLite) ?? unknownType) as Type<any>;
-                const isArray = (arrayish.kind === 'typeRef' && (arrayish.name === 'Array' || !!arrayish.name?.startsWith('Array<') || !!arrayish.name?.endsWith('[]')))
-                    || (arrayish.kind === 'class' && arrayish.name === 'Array');
+                const isArray = isArrayLike(arrayish);
                 // `xs.find(f)` -> `((a) => { const i = a.findIndex(f); return i < 0 ? undefined : a[i]; })(xs)`: the receiver and `f` run once, and the
                 // miss is typed `undefined` at the call site, which knows how its element type spells it (a slot cannot: a `0` and a miss look alike)
                 if (isArray && name === 'find')
@@ -222,7 +293,12 @@ export class TypeInferenceCallExpressionWalkerPlugin
                     (expression as { arguments: unknown[] }).arguments = [lambda];
                 }
             }
-            augmentResults(context, walker.inferType(expression.method as ExpressionLite as LocatedASTNode, context, walker, previous));
+            const methodResult = walker.inferType(expression.method as ExpressionLite as LocatedASTNode, context, walker, previous);
+            augmentResults(context, methodResult);
+            // a computed name (`o["a" + b](x)`) may be replaced by the operator that typed it (a concatenation is a call)
+            if (expression.source && methodResult.success && methodResult.output
+                && ![ExpressionType.ConstantExpression, ExpressionType.ParameterExpression].includes((expression.method as { type?: ExpressionType }).type as ExpressionType))
+                (expression as { method: unknown }).method = methodResult.output;
 
             // A lambda whose parameters carry no annotation takes them from the callee's callback parameter
             // (`xs.map(x => x * 2)`); it is inferred after the other arguments, which may bind type parameters.
@@ -254,6 +330,20 @@ export class TypeInferenceCallExpressionWalkerPlugin
                     if (argumentType)
                         bindTypeParams(parameter.type, argumentType, names, bindings);
                 });
+                // `Array<P>` named without a base: the class parameters (`T`) of the callback's signature are the receiver's type arguments
+                const receiverType = previous ? context.getType(previous) : undefined;
+                // (the reference is either the name itself or a wrapper whose base is the name)
+                const receiverName = receiverType?.kind === 'typeRef' ? (receiverType.base?.kind === 'typeRef' && !receiverType.base.base ? receiverType.base.name : !receiverType.base ? receiverType.name : undefined) : undefined;
+                if (receiverType?.kind === 'typeRef' && receiverType.typeArgs?.length && receiverName)
+                {
+                    const receiverClass = receiverName === 'Array' ? ArrayClassType : context.lookupVariable(receiverName)?.type;
+                    if (receiverClass?.kind === 'class')
+                        (receiverClass.typeParams as { name: string }[] | undefined)?.forEach((param, index) =>
+                        {
+                            if (receiverType.typeArgs![index] && !bindings.has(param.name))
+                                bindings.set(param.name, receiverType.typeArgs![index]!);
+                        });
+                }
                 for (const i of contextual)
                 {
                     const callback = callee?.parameters[i]?.type;
@@ -279,7 +369,9 @@ export class TypeInferenceCallExpressionWalkerPlugin
             {
                 const functionName = walker.getFunctionName(expression.method);
                 if (!functionName)
+                {
                     return context.reportUnrecoverableError('cannot find function ', expression.loc);
+                }
                 const f = context.lookupVariable(functionName);
                 let type = f?.type;
                 // a lambda called where it is written (`((a) => ...)(x)`): its own inferred type
@@ -304,6 +396,15 @@ export class TypeInferenceCallExpressionWalkerPlugin
                         type = context.resolveGeneric!(type);
                     }
                 }
+                // an optional callback (`imported?.(x)`): the function it holds; an alias of a function type (`type Hook = (x) => y`): the function itself
+                if (type?.kind === 'union')
+                {
+                    const present = type.members.filter(member => !(member.kind === 'primitive' && (member.name === 'undefined' || member.name === 'null')));
+                    if (present.length === 1)
+                        type = present[0];
+                }
+                if (type?.kind === 'typeRef' && type.name && !type.base)
+                    type = expandFunctionAlias(context, { name: type.name, typeArgs: type.typeArgs ?? [] }) ?? type;
                 if (type?.kind === 'function')
                 {
                     type = specializeGenericCall(type, expression, context);
@@ -345,13 +446,27 @@ export class TypeInferenceCallExpressionWalkerPlugin
                 const isStaticAccess = (sourceName !== undefined
                     && (sourceName === className || sourceName === `#${className}`))
                     || (expression.source as ExpressionLite & { value?: unknown }).value === NumberRuntimeMarker;
-                const member = TypeInferenceMemberExpressionWalkerPlugin.getMember(
+                // `o[key](args)`: the callee is looked up at run time by a computed name, the result is whatever it returns
+                const methodKind = (expression.method as { type?: string }).type;
+                if (methodKind !== ExpressionType.ConstantExpression && methodKind !== ExpressionType.ParameterExpression)
+                {
+                    context.setType(expression, unknownType);
+                    return context;
+                }
+                let member = TypeInferenceMemberExpressionWalkerPlugin.getMember(
                     sourceType,
                     (expression.method as ConstantExpression<string>).value,
                     context,
                     expression.loc,
                     isStaticAccess,
                 );
+                // a member typed by a generic alias of a function type (`walk: SupportedWalk<A, B>`): the alias expanded with its arguments
+                if (member?.kind === 'typeRef' && (member.name ?? (member.base as { name?: string } | undefined)?.name))
+                {
+                    const expanded = expandFunctionAlias(context, { name: member.name ?? (member.base as { name?: string } | undefined)?.name, typeArgs: member.typeArgs ?? [] });
+                    if (expanded)
+                        member = expanded;
+                }
                 if (member)
                     context.setType(expression.method, member);
 
@@ -405,10 +520,28 @@ export class TypeInferenceCallExpressionWalkerPlugin
                     {
                         const candidates = [...objectType.properties.values()].map(property => widen(property.type) as Type<any>)
                             .map(type => type.kind === 'literal' ? type.parent : type);
-                        if (objectType.indexSignature && !candidates.length)
+                        const indexed = objectType.indexSignature?.valueType;
+                        // a record of `unknown` / `any` holds tagged boxes whatever narrowing added to its properties
+                        if (indexed?.kind === 'primitive' && (indexed.name === 'unknown' || indexed.name === 'any'))
+                            valueType = indexed;
+                        else if (objectType.indexSignature && !candidates.length)
                             valueType = objectType.indexSignature.valueType;
                         else if (candidates.length && candidates.every(type => typesEqual(type, candidates[0]!)))
                             valueType = candidates[0];
+                    }
+                    // an object with property hooks (`Proxy`): its values are what `__get` returns
+                    else if ((objectType?.kind === 'typeRef' && objectType.base?.kind === 'class' ? objectType.base : objectType)?.kind === 'class')
+                    {
+                        const hooked = (objectType?.kind === 'typeRef' ? objectType.base : objectType) as ClassType<any>;
+                        if (hooked.instanceType.kind === 'object' && hooked.instanceType.indexSignature)
+                            valueType = hooked.instanceType.indexSignature.valueType;
+                    }
+                    // `Record<string, V>` (an alias applied to its arguments)
+                    else if (objectType?.kind === 'typeRef' && objectType.base && objectType.typeArgs?.length)
+                    {
+                        const applied = context.resolveGeneric!(objectType.base, ...objectType.typeArgs) as Type<any>;
+                        if (applied.kind === 'object')
+                            valueType = applied.indexSignature?.valueType;
                     }
                     if (valueType)
                         returnType = { kind: 'typeRef', name: 'Array', typeArgs: [methodName === 'values' ? valueType : { kind: 'tuple', elements: [{ type: stringType }, { type: valueType }] }] } as Type<any>;
@@ -422,6 +555,18 @@ export class TypeInferenceCallExpressionWalkerPlugin
                 for (let i = 0; i < expression.arguments.length; i++)
                 {
                     const argument = expression.arguments[i] as ExpressionLite;
+                    // a Set / Map for an `Iterable<T>` parameter: handed over as `values()` / `entries()`
+                    const iterable = convertToIterable(argument, context.getType(argument), callableParameters[i]?.type, context, node =>
+                    {
+                        const inferred = walker.inferType(node as ASTNode as LocatedASTNode, context, walker);
+                        augmentResults(context, inferred);
+                        return (inferred.output ?? node) as ExpressionLite;
+                    });
+                    if (iterable)
+                    {
+                        expression.arguments[i] = iterable as typeof expression.arguments[number];
+                        continue;
+                    }
                     expression.arguments[i] = insertImplicitCast(
                         argument,
                         context.getType(argument),
@@ -436,6 +581,21 @@ export class TypeInferenceCallExpressionWalkerPlugin
 {
 }
 
+/** `Alias<A, B>` where `type Alias<X, Y> = (..) => ..`: the function type with the arguments substituted (the alias may be declared in a module this one does not import) */
+export function expandFunctionAlias(context: TypeInferenceContext<Type<any>>, reference: { name?: string | undefined; typeArgs?: Type<any>[] | undefined }): Type<any> | undefined
+{
+    const name = reference.name!;
+    if (!lookupTypeAliasParams(name) || !resolveDeclared(context, { kind: 'typeRef', name } as Type<any>))
+        declareFromAnyModule(context as never, name);
+    const params = lookupTypeAliasParams(name) ?? [];
+    const target = resolveDeclared(context, { kind: 'typeRef', name } as Type<any>) ?? lookupRegisteredAlias(name);
+    if (target?.kind !== 'function')
+        return undefined;
+    const env = new Map<string, Type<any>>();
+    params.forEach((param, index) => { if (reference.typeArgs?.[index]) env.set(param, reference.typeArgs[index]!); });
+    return substituteTypeParams(target, env);
+}
+
 /** `super(args)` inside a constructor: a call of the base class constructor on `this` (emit reads `superTarget`). */
 function inferSuperCall(expression: Located & CallExpression<any, any>, context: TypeInferenceContext<Type<any>>, walker: TypeInferenceAnalyzer<any>): PipelineRunResult<LocatedASTNode>
 {
@@ -446,13 +606,41 @@ function inferSuperCall(expression: Located & CallExpression<any, any>, context:
 
     const baseDecl = findClassDeclaration(context, base.name) as (Located & ClassDeclaration<Type<any>>) | undefined;
     const parameters = baseDecl?.constructor?.parameters ?? [];
+    // `class B extends A<X>`: bind A's type parameters to X so a generic callback parameter gets concrete types
+    const selfDecl = findClassDeclaration(context, self.name);
+    const extendsNode = selfDecl?.extends as unknown as { typeParams?: Type<any>[]; typeArgs?: Type<any>[] } | undefined;
+    const extendsArgs = extendsNode?.typeParams ?? extendsNode?.typeArgs ?? [];
+    const baseBindings = new Map<string, Type<any>>();
+    (baseDecl?.types as { name: string }[] | undefined)?.forEach((param, i) => { if (extendsArgs[i]) baseBindings.set(param.name, extendsArgs[i]!); });
     for (let i = 0; i < expression.arguments.length; i++)
     {
         // an unannotated lambda takes its parameter types from the base constructor's callback parameter (`super((input) => ..)`)
         const lambda = expression.arguments[i] as unknown as { type?: string; name?: unknown; parameters?: { declaredType?: Type<any> }[] };
         let callback = parameters[i]?.declaredType;
+        let useArgs: Type<any>[] | undefined;
         while (callback?.kind === 'typeRef' && callback.base)
+        {
+            useArgs ??= callback.typeArgs?.length ? callback.typeArgs as Type<any>[] : undefined;
             callback = callback.base;
+        }
+        // a generic alias of a function type (`can: Can<N, T>`): expand it with the use's type arguments
+        if (callback?.kind === 'typeRef' && callback.name && (useArgs ?? callback.typeArgs)?.length)
+        {
+            // an alias of ANOTHER module (not imported here, declared lazily): found in the module that declares it
+            if (!lookupTypeAliasParams(callback.name) || !resolveDeclared(context, { kind: 'typeRef', name: callback.name } as Type<any>))
+                declareFromAnyModule(context as never, callback.name);
+            const alias = lookupTypeAliasParams(callback.name);
+            const target = resolveDeclared(context, { kind: 'typeRef', name: callback.name } as Type<any>) ?? lookupRegisteredAlias(callback.name);
+            if (alias && target?.kind === 'function')
+            {
+                const args = (useArgs ?? callback.typeArgs) as Type<any>[];
+                const env = new Map<string, Type<any>>();
+                alias.forEach((param, k) => { if (args[k]) env.set(param, baseBindings.size ? substituteTypeParams(args[k]!, baseBindings) : args[k]!); });
+                callback = substituteTypeParams(target, env);
+            }
+        }
+        if (callback && baseBindings.size)
+            callback = substituteTypeParams(callback, baseBindings);
         if (lambda.type === 'function-declaration' && typeof lambda.name === 'string' && lambda.name.startsWith('anonymous<') && callback?.kind === 'function')
             lambda.parameters?.forEach((parameter, j) =>
             {
@@ -474,7 +662,7 @@ function inferSuperCall(expression: Located & CallExpression<any, any>, context:
 
 
 /** `T` in `x: T` / `xs: Array<T>` bound from the argument types (first binding of a name wins) */
-function bindTypeParams(parameter: Type<any>, argument: Type<any>, names: Set<string>, bindings: Map<string, Type<any>>): void
+export function bindTypeParams(parameter: Type<any>, argument: Type<any>, names: Set<string>, bindings: Map<string, Type<any>>): void
 {
     const actual: Type<any> = widen(argument) ?? argument;
     if (parameter.kind === 'typeParam' || parameter.kind === 'typeRef' && !parameter.base && !parameter.typeArgs?.length && parameter.name && names.has(parameter.name))
@@ -533,4 +721,16 @@ function calleeSignature(expression: CallExpression<any, any>, context: TypeInfe
         return undefined;
     const member = TypeInferenceMemberExpressionWalkerPlugin.getMember(sourceType, method, context, expression.loc!);
     return member?.kind === 'function' ? member : undefined;
+}
+
+
+
+
+/** an array reference or class; a union of them (the same member read through several union parts) counts too */
+function isArrayLike(type: Type<any>): boolean
+{
+    if (type.kind === 'union')
+        return type.members.length > 0 && type.members.every(member => isArrayLike(member));
+    return (type.kind === 'typeRef' && (type.name === 'Array' || !!type.name?.startsWith('Array<') || !!type.name?.endsWith('[]')))
+        || (type.kind === 'class' && type.name === 'Array');
 }

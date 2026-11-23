@@ -27,8 +27,9 @@ export class ObjectRuntime
         const result: ptr[] = [];
         if (!object)
             return result;
-        for (let i = 0; i < object.count; i++)
-            result.push(ObjectRuntime.fromKey(object.keys[i]) as ptr);
+        const names = object.ownKeyList();
+        for (let i = 0; i < names.length; i++)
+            result.push(ObjectRuntime.fromKey(names[i]) as ptr);
         return result;
     }
 
@@ -37,6 +38,13 @@ export class ObjectRuntime
         const result: ptr[] = [];
         if (!object)
             return result;
+        if (object.onKeys)
+        {
+            const names = object.ownKeyList();
+            for (let i = 0; i < names.length; i++)
+                result.push(object.get(names[i]));
+            return result;
+        }
         for (let i = 0; i < object.count; i++)
             result.push(object.slots[i]);
         return result;
@@ -47,11 +55,12 @@ export class ObjectRuntime
         const result: ptr[] = [];
         if (!object)
             return result;
-        for (let i = 0; i < object.count; i++)
+        const names = object.ownKeyList();
+        for (let i = 0; i < names.length; i++)
         {
             const pair: ptr[] = [];
-            pair.push(ObjectRuntime.fromKey(object.keys[i]) as ptr);
-            pair.push(object.slots[i]);
+            pair.push(ObjectRuntime.fromKey(names[i]) as ptr);
+            pair.push(object.onKeys ? object.get(names[i]) : object.slots[i]);
             result.push(pair as ptr);
         }
         return result;

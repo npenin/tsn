@@ -10,14 +10,16 @@ import type { ASTNode, Located, LocatedASTNode } from '../../../../shared/extens
 import type { ASTNoPhaseSupport, PipelineContext } from '../../../../pipeline/types.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
 import type { ExpressionLite } from '../../../../parser/expressions/index.js';
-import { classOf, callAccessor, emitDynamicKey, emitSingletonAccessor, plainClassOf, readProperty, readPropertyByKey } from '../statements/plain-class.js';
-import { undefinedFor, convertResult, isTypeParameter } from '../erasure.js';
+import { classOf, callMethod, callAccessor, emitDynamicKey, emitSingletonAccessor, plainClassOf, readProperty, readPropertyByKey } from '../statements/plain-class.js';
+import { undefinedFor, convertResult, isTypeParameter, isBoxedTypeParameter } from '../erasure.js';
+import { boxingEnabled, valuePointer } from '../value-emit.js';
 import { erasedSlotType, getSemanticType } from '../type-inference/inferred-type.js';
 import { ensureFunctionDeclared, emitMethodCallOn } from '../statements/vtable.js';
 import { lookupRegisteredClass } from '../../../semantic/plugins/type-inference/_inheritance.js';
 import { emitTruthiness } from '../../truthiness.js';
 import { coerceNumeric } from '../../numeric-coerce.js';
 import { fromSlot, slotType } from '../slots.js';
+import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
 import { emitArrayFieldPointer, isLLVMArrayType, loadElement } from './array-emit.js';
 
 export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<any, any, any>>
@@ -108,6 +110,46 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
         return context.pass({ kind: 'ssa', name: result, type });
     }
 
+    /**
+     * `o[k]` / `o["a"]` read through the index signature of a record whose values are `unknown` / `any`: the slot holds a tagged box, whatever
+     * type narrowing gives the expression (`t["a"] = "x"` narrows the read to string). The declared type decides the slot representation.
+     */
+    private readsBoxedSlot(expression: Located & MemberExpression<any, any, any>, context: LLVMCodeGenContext): boolean
+    {
+        if (!boxingEnabled(context))
+            return false;
+        const typeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext | undefined;
+        let source = typeContext ? getSemanticType(typeContext, expression.source as ASTNode as LocatedASTNode) : undefined;
+        // `Record<K, V>` arrives as a reference to the generic alias: its value type is the second argument
+        let valueType: Type<any> | undefined;
+        let properties: ReadonlyMap<unknown, unknown> = new Map();
+        for (let depth = 0; source && depth < 6 && !valueType; depth++)
+        {
+            if (source.kind === 'object')
+            {
+                valueType = source.indexSignature?.valueType;
+                properties = source.properties;
+            }
+            else if (source.kind === 'typeRef' && source.name === 'Record' && source.typeArgs?.length === 2)
+                valueType = source.typeArgs[1];
+            else if (source.kind === 'typeRef' || source.kind === 'generic')
+                source = source.base as typeof source | undefined;
+            else
+                break;
+        }
+        // an alias whose arguments were not kept (`Record<string, unknown>` seen through its generic): the type of the access itself, when not narrowed
+        if (!valueType || valueType.kind === 'typeRef' || valueType.kind === 'typeParam')
+        {
+            const own = typeContext ? getSemanticType(typeContext, expression as unknown as LocatedASTNode) : undefined;
+            if (own?.kind === 'primitive' && (own.name === 'unknown' || own.name === 'any'))
+                valueType = own;
+        }
+        if (valueType?.kind !== 'primitive' || (valueType.name !== 'unknown' && valueType.name !== 'any'))
+            return false;
+        const member = expression.member as { type?: string; value?: unknown };
+        return !(member.type === ExpressionType.ConstantExpression && typeof member.value === 'string' && properties.has(member.value));
+    }
+
     /** the constant of `Enum.Member` when `Enum` is an enum (declared here or exported by another module) */
     private enumMemberValue(expression: Located & MemberExpression<any, any, any>, context: LLVMCodeGenContext): string | number | undefined
     {
@@ -152,6 +194,19 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
 
 
         const plainSource = isValue(sourceResult.output) ? sourceResult.output : undefined;
+        // property hook: `o[k]` / `o.name` on a plain class that defines `__get(key)` (`Proxy`) for a name the class does not declare
+        const hookClass = plainSource ? plainClassOf(context, expression.source) : undefined;
+        const hookName = expression.member.type === ExpressionType.ConstantExpression ? (expression.member as ConstantExpression<unknown>).value : undefined;
+        if (plainSource && hookClass?.instanceType.kind === 'object' && hookClass.instanceType.properties.has('__get')
+            && !(typeof hookName === 'string' && (hookClass.instanceType.properties.has(hookName) || hookName.startsWith('__') || hookClass.accessors?.has(hookName))))
+        {
+            const keyResult = walker.emit(expression.member as ASTNode as LocatedASTNode, context, walker);
+            if (!keyResult.success || !isValue(keyResult.output))
+                return keyResult.success ? context.reportRecoverableError('The property key did not produce a value', expression.loc) : keyResult;
+            const expected = context.getType(expression) ?? valuePointer;
+            const boxed = callMethod(context, plainSource, '__get', valuePointer, [{ name: 'key', type: keyResult.output.type }], [keyResult.output]);
+            return context.pass(convertResult(context, boxed!, expected));
+        }
         const plainClass = isIndexAccess || !plainSource ? undefined : plainClassOf(context, expression.source);
         // a JSObject pointer whose class the inference could not name (e.g. `list[i].field`) is still a plain object
         const anonymousObject = !isIndexAccess && !plainClass && !classOf(context, expression.source) && plainSource?.type.kind === 'ptr' && plainSource.type.to.kind === 'struct' && plainSource.type.to.name === 'class.JSObject';
@@ -161,6 +216,11 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
             const expected = context.getType(expression) ?? i32Type;
             if (plainClass?.accessors?.get(name)?.get && !plainClass.accessors.get(name)!.static)
                 return context.pass(convertResult(context, callAccessor(context, plainSource, '__get_', name, expected, [])!, expected));
+            // a field declared with a type parameter of a plain class holds a tagged box: read it as such, then convert to what this use site sees
+            if (plainClass?.instanceType.kind === 'object' && isBoxedTypeParameter(plainClass.instanceType.properties.get(name)?.type))
+                return context.pass(convertResult(context, readProperty(context, plainSource, name, valuePointer), expected));
+            if (this.readsBoxedSlot(expression, context))
+                return context.pass(convertResult(context, readProperty(context, plainSource, name, valuePointer), expected));
             return context.pass(readProperty(context, plainSource, name, expected));
         }
 
@@ -172,7 +232,10 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
             if (!keyResult.success || !isValue(keyResult.output))
                 return keyResult.success ? context.reportRecoverableError('The property key did not produce a value', expression.loc) : keyResult;
             const expected = context.getType(expression) ?? i32Type;
-            return context.pass(readPropertyByKey(context, plainSource, emitDynamicKey(context, keyResult.output), expected));
+            const key = emitDynamicKey(context, keyResult.output);
+            if (this.readsBoxedSlot(expression, context))
+                return context.pass(convertResult(context, readPropertyByKey(context, plainSource, key, valuePointer), expected));
+            return context.pass(readPropertyByKey(context, plainSource, key, expected));
         }
 
         const sourceType = context.getType(expression.source);
@@ -232,8 +295,19 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
                     tupleTarget = memberType;
                     memberType = slotType;
                 }
+                // an `unknown[]` / `any[]` holds tagged boxes whatever type a cast gave this read (`xs[0] as string`): read the box, then convert
+                const declaredElement = semanticSource?.kind === 'typeRef' && semanticSource.name === 'Array' ? semanticSource.typeArgs?.[0]
+                    : semanticSource?.kind === 'class' && semanticSource.name === 'Array' ? semanticSource.appliedTypeArgs?.[0] : undefined;
+                let boxedElementTarget: LLVMIRType | undefined;
+                if (boxingEnabled(context) && declaredElement?.kind === 'primitive' && (declaredElement.name === 'unknown' || declaredElement.name === 'any'))
+                {
+                    boxedElementTarget = memberType;
+                    memberType = valuePointer;
+                }
                 // every element is one slot: read it and convert it to the element type
                 const element = loadElement(context, { kind: 'ssa', name: dataValue, type: { kind: 'ptr', to: { kind: 'i8' } } }, indexValue, memberType);
+                if (boxedElementTarget)
+                    return context.pass(convertResult(context, element, boxedElementTarget));
                 if (tupleTarget)
                 {
                     const converted = fromSlot(context, element, tupleTarget);

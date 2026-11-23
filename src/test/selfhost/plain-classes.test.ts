@@ -78,6 +78,33 @@ class Box<T>
         assert.equal(out, '4\n');
     });
 
+    it('a plain generic boxes T: toString() dispatches on the value (number, string)', () =>
+    {
+        const out = runProgram(program(`
+    puts(new C<number>(42).show());
+    puts(new C<string>("hi").show());`, `
+class C<T>
+{
+    constructor(public readonly value: T) { }
+    show(): string { return this.value?.toString() ?? 'undefined'; }
+}`));
+        assert.equal(out, '42\nhi\n');
+    });
+
+    it('a generic class instantiated without type arguments binds T from the constructor arguments', () =>
+    {
+        const out = runProgram(program(`
+    const c = new Ctx('emit');
+    puts(c.phase);
+    const n = new Ctx(5);
+    puts(n.phase.toString());`, `
+class Ctx<T>
+{
+    constructor(public phase: T, public readonly extra: number = 0) { }
+}`));
+        assert.equal(out, 'emit\n5\n');
+    });
+
     it('generic class over a pointer type and a generic function', () =>
     {
         const out = runProgram(program(`

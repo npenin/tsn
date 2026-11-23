@@ -117,9 +117,9 @@ import { SwitchRenderPlugin } from '../llvm-adapter/serializer/SwitchRenderPlugi
 import type { LLVMRenderPlugin } from '../llvm-adapter/serializer/types.js';
 import { UnreachableRenderPlugin } from '../llvm-adapter/serializer/UnreachableRenderPlugin.js';
 import { LLVMNodeRenderEngine } from '../llvm-adapter/serializer/core-renderer.js';
-import { operators as u32Operators } from "../compiler/plugins/ecmascript-base/u32.js";
+import { operators as u32Operators } from "../compiler/plugins/ecmascript-base/u32.operators.js";
 import { operators as i1Operators } from "../compiler/plugins/ecmascript-base/i1.js";
-import { operators as u8Operators } from "../compiler/plugins/ecmascript-base/u8.js";
+import { operators as u8Operators } from "../compiler/plugins/ecmascript-base/u8.operators.js";
 import { operators as i32Operators } from "../compiler/plugins/ecmascript-base/i32.js";
 import { operators as ptrOperators, identityOperators } from "../compiler/plugins/ecmascript-base/ptr.js";
 import { operatorPlugin } from '../shared/operator-registry.js';
@@ -136,7 +136,7 @@ registerRuntimeModule('Error', runtimeSource('error.tsn'));
 registerRuntimeModule('ObjectRuntime', runtimeSource('object-runtime.tsn'));
 registerRuntimeModule('RegExp', runtimeSource('regexp.tsn'));
 registerRuntimeModule('ECMAScriptString', runtimeSource('string.ts'));
-registerRuntimeModule('Uint8Array', runtimeSource('uint8array.ts'));
+registerRuntimeModule('Uint8Array', runtimeSource('uint8array.tsn'));
 registerRuntimeModule('ECMAScriptArray', runtimeSource('ecmascript-array.tsn'));
 registerRuntimeModule('Math', runtimeSource('number.tsn'));
 configureArrayClass('ECMAScriptArray');
@@ -154,7 +154,11 @@ const stringKeyKind = (typeArguments: readonly unknown[]): number[] =>
 registerHiddenConstructorArguments('Map', stringKeyKind);
 registerHiddenConstructorArguments('Set', stringKeyKind);
 registerImplicitImport({ name: 'Math', from: runtimeSource('number.tsn'), when: 'used' });
+// weak collections hold their keys strongly (nothing is ever freed anyway): the same runtime classes
+registerImplicitImport({ name: 'WeakMap', exportName: 'Map', from: runtimeSource('collections.tsn'), when: 'used' });
+registerImplicitImport({ name: 'WeakSet', exportName: 'Set', from: runtimeSource('collections.tsn'), when: 'used' });
 registerImplicitImport({ name: 'process', from: 'node:process', when: 'used' });
+registerImplicitImport({ name: 'console', from: 'node:console', when: 'used' });
 registerImplicitImport({ name: 'ECMAScriptArray', from: runtimeSource('ecmascript-array.tsn'), when: 'always' });
 
 const PRESET_MINIMAL: ExtensionPreset[] = ['minimal', 'basic', 'full'];
@@ -263,7 +267,7 @@ export function createLLVMExtension(preset: ExtensionPreset): Extension<LLVMIRTy
         },
         phases: [
             { name: 'resolveImport', enabled: true },
-            { name: 'inferType', enabled: true },
+            { name: 'inferType', enabled: true, imports: 'last' },
             { name: 'llvm-lower', enabled: true },
             { name: 'llvm-stdlib-usage', enabled: true },
             { name: 'llvm-string-usage', enabled: true },

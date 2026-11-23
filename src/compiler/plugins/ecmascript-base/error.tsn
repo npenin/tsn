@@ -13,6 +13,11 @@ export class Error
         this.message = message;
     }
 
+    // V8's stack capture: there are no stack traces here, so the target is left as it is
+    static captureStackTrace(target: any): void
+    {
+    }
+
     toString(): string
     {
         return this.message;

@@ -42,6 +42,8 @@ export class LLVMRenderPlugin<TNode extends LLVMAstNode = LLVMAstNode>
 export interface LLVMNodeRenderer extends LLVMRenderContext,
     PhaseSupport<'llvm-serialize', PipelineContext<'llvm-serialize'>, LLVMAstNode, LLVMAstNode, string, string, void, LLVMNodeRenderer>
 {
+    // spelled out (it also comes from the mapped type `PhaseSupport`): the self-hosted compiler does not evaluate mapped types over template literal keys
+    'llvm-serialize': SupportedWalk<'llvm-serialize', PipelineContext<'llvm-serialize'>, LLVMAstNode, LLVMAstNode, string, string, void, LLVMNodeRenderer>;
     // registerPlugin(plugin: LLVMRenderPlugin): void;
     // registerBasePlugin(plugin: LLVMRenderPlugin): void;
     // registerOverridePlugin(plugin: LLVMRenderPlugin): void;

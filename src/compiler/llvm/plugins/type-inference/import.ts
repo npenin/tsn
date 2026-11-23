@@ -66,6 +66,9 @@ export class TypeInferenceImportStatementPlugin
 
             for (const x of expression.imports)
             {
+                // `export * from './x'` (a barrel): the semantic phase merged the exports, nothing to bind here
+                if (x.name === '*' && !x.alias)
+                    continue;
                 const exportType = moduleInfo.output!.exports[x.name];
                 if (exportType === undefined)
                 {

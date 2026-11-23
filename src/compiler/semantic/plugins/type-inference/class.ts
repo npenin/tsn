@@ -1,4 +1,6 @@
 import { adoptRuntimeArrayMembers } from './_runtime-array.js';
+import { bindReferences } from './_declare.js';
+import { resolveDeclared } from './interface.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
 import { ParameterExpression } from '../../../../parser/expressions/parameter-expression.js';
@@ -14,9 +16,10 @@ import type { ClassAccessor, ClassDeclaration, ClassMethod, ClassProperty, State
 import { extendWalker, type PipelineRunResult } from '../../../../pipeline/types.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
-import { numberType, undefinedType, voidType as semanticVoidType, type ClassType, type Type } from './_types.js';
-import { isAssignableTo } from './_type-match.js';
-import { baseClassName, findClassDeclaration, registerTypeParams, registerClassType, resolveClassType } from './_inheritance.js';
+import { numberType, stringType, undefinedType, voidType as semanticVoidType, type ClassType, type Type } from './_types.js';
+import { isAssignableTo, substituteTypeParams } from './_type-match.js';
+import { declareFromAnyModule } from './_declare.js';
+import { isBoxedTypeParamName, isObjectConstraint, OBJECT_SUFFIX, registerObjectConstraints, markBoxedGenerics, baseClassName, findClassDeclaration, registerTypeParams, registerClassType, resolveClassType } from './_inheritance.js';
 
 export class TypeInferenceClassDeclarationPlugin
     extends extendWalker<'inferType', TypeInferenceContext<any>, LocatedASTNode, Located & ClassDeclaration<Type<any>>, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, TypeInferenceAnalyzer<any>>('inferType',
@@ -40,10 +43,29 @@ export class TypeInferenceClassDeclarationPlugin
             desugarParameterProperties(classDecl, context);
             desugarFieldInitializers(classDecl, context);
             const accessors = desugarAccessors(classDecl);
+            const isNative = !!classDecl.modifiers?.isNative;
+            for (const member of [...classDecl.methods, classDecl.constructor, ...classDecl.accessors])
+                if (member)
+                    (member as { genericOwnerIsClass?: boolean }).genericOwnerIsClass = true;
+            if (!isNative)
+            {
+                // a parameter constrained to an object type (`T extends Record<..>`) is a pointer already: it needs no tagged box
+                const params = [...((classDecl.types ?? []) as { name?: string; constraint?: unknown }[]), ...classDecl.methods.flatMap(method => (method.generic ?? []) as { name?: string; constraint?: unknown }[])];
+                const resolveConstraint = (name: string): unknown =>
+                {
+                    const found = context.lookupVariable(name)?.type ?? declareFromAnyModule(context as never, name);
+                    // an imported name is a reference to the module that declares it
+                    return found?.kind === 'typeRef' && found.modulePath && found.name ? context.modules.get(found.modulePath)?.output?.exports[found.name] ?? found : found;
+                };
+                const objectParams = params.filter(param => isObjectConstraint(param.constraint, resolveConstraint));
+                markBoxedGenerics(classDecl, objectParams, '$' + classDecl.name + OBJECT_SUFFIX);
+                registerObjectConstraints(objectParams);
+                markBoxedGenerics(classDecl, params);
+            }
             registerTypeParams(classDecl.types);
             for (const method of classDecl.methods)
                 registerTypeParams(method.generic);
-            const isNative = !!classDecl.modifiers?.isNative;
+            const typeParamNames = new Set(((classDecl.types ?? []) as { name?: string }[]).map(param => param.name));
             const base = inheritFromBase(classDecl, context, composer, isNative);
             if (base === null)
                 return context;
@@ -96,8 +118,20 @@ export class TypeInferenceClassDeclarationPlugin
             }
             if (base)
             {
+                // `class B extends A<X>`: the members of a plain generic base are seen with `T` bound to `X` (its `T` is a tagged box)
+                const baseDecl = findClassDeclaration(context, base.type.name);
+                const extendsNode = classDecl.extends as unknown as { typeParams?: Type<any>[]; typeArgs?: Type<any>[] } | undefined;
+                const extendsArgs = extendsNode?.typeParams ?? extendsNode?.typeArgs ?? [];
+                const bindings = new Map<string, Type<any>>();
+                (baseDecl?.types as { name: string }[] | undefined)?.forEach((param, i) =>
+                {
+                    if (extendsArgs[i] && isBoxedTypeParamName(param.name))
+                        bindings.set(param.name, extendsArgs[i]!);
+                });
                 for (const [name, descriptor] of (base.type.instanceType as { properties: Map<string, any> }).properties)
-                    (self.instanceType as { properties: Map<string, any> }).properties.set(name, descriptor);
+                    (self.instanceType as { properties: Map<string, any> }).properties.set(name, bindings.size && descriptor.type
+                        ? { ...descriptor, type: substituteTypeParams(descriptor.type, bindings) }
+                        : descriptor);
                 for (const [name, descriptor] of (base.type.staticType as { properties: Map<string, any> }).properties)
                     (self.staticType as { properties: Map<string, any> }).properties.set(name, descriptor);
             }
@@ -145,6 +179,8 @@ export class TypeInferenceClassDeclarationPlugin
                         prop.type = (prop.readonly ? initializerType : initializerType.kind === 'literal' ? initializerType.parent : initializerType) as Type<any>;
                 }
                 const propType = prop.type!;
+                if (!propType)
+                    context.reportRecoverableError(`Could not determine the type of property '${prop.name}' of class ${classDecl.name}`, (prop as unknown as { loc?: never }).loc as never);
                 if (prop.static)
                 {
                     if (self.staticType.kind === 'object')
@@ -161,7 +197,8 @@ export class TypeInferenceClassDeclarationPlugin
                         self.instanceType.properties.set(prop.name, {
                             optional: !!prop.initializer || isAssignableTo(propType, undefinedType),
                             readonly: prop.readonly,
-                            type: propType
+                            // names of THIS module (`block: Block | null`) are bound here: an importing module may not have them in scope
+                            type: bindReferences(propType, classDecl.name, targetName => { const found = typeParamNames.has(targetName) ? undefined : context.lookupVariable(targetName)?.type; return found?.kind === 'typeRef' ? resolveDeclared(context, found) : found; }, 0)
                         });
                     else
                         throw new Error('NotImplemented')
@@ -200,7 +237,8 @@ export class TypeInferenceClassDeclarationPlugin
                         type: p.declaredType!,
                         rest: p.rest ?? false
                     })),
-                    returnType: method.returnType!,
+                    // no annotation and no `return value` anywhere in the body: `void` (callers may be inferred before the body is)
+                    returnType: method.returnType ?? (!returnsAValue(method.body) ? semanticVoidType : undefined)!,
                     typeParams: method.generic ?? []
                 };
 
@@ -215,6 +253,12 @@ export class TypeInferenceClassDeclarationPlugin
                     else
                         throw new Error('NotImplemented')
             }
+
+            // property hooks: a plain class that defines `__get(key: string)` answers `o[k]` / `o.name` for names it does not declare
+            // (the language feature behind `Proxy`; the core knows no class name). `__set` / `__has` / `__delete` are used at emit time.
+            const getHook = self.instanceType.kind === 'object' ? self.instanceType.properties.get('__get')?.type : undefined;
+            if (!isNative && getHook?.kind === 'function' && self.instanceType.kind === 'object')
+                self.instanceType.indexSignature = { keyType: stringType, valueType: getHook.returnType };
 
             adoptRuntimeArrayMembers(self);
 
@@ -355,7 +399,11 @@ function inheritFromBase(classDecl: Located & ClassDeclaration<Type<any>>, conte
 
     const variable = context.lookupVariable(baseName);
     const baseDecl = findClassDeclaration(context, baseName, variable?.type.kind === 'typeRef' ? variable.type.modulePath : undefined);
-    if (baseDecl && baseDecl !== classDecl && !(baseDecl as { inferenceStarted?: boolean }).inferenceStarted)
+    // a base class of ANOTHER module is not inferred here (its names are not in scope): its module infers it, or its declaration is read lazily (import cycles)
+    const moduleStatements = (context as { moduleProgram?: { statements?: unknown[] } }).moduleProgram?.statements;
+    const declaredHere = !moduleStatements || moduleStatements.some(statement => statement === baseDecl
+        || (statement as { statementKind?: string; declaration?: unknown }).statementKind === 'export-declaration' && (statement as { declaration?: unknown }).declaration === baseDecl);
+    if (baseDecl && baseDecl !== classDecl && declaredHere && !(baseDecl as { inferenceStarted?: boolean }).inferenceStarted)
         augmentResults(context, composer.inferType(baseDecl as LocatedASTNode, context, composer));
 
     const baseType = resolveClassType(context, context.lookupVariable(baseName)?.type);
@@ -502,4 +550,22 @@ function desugarParameterProperties(classDecl: Located & ClassDeclaration<Type<a
         assignments.push({ statementKind: 'expression', expression: assign, loc });
     }
     constructor.body.statements.unshift(...assignments as never[]);
+}
+
+
+/** does `node` contain `return <expression>` (nested functions and classes excluded)? */
+function returnsAValue(node: unknown, seen = new Set<object>()): boolean
+{
+    if (typeof node !== 'object' || node === null || seen.has(node))
+        return false;
+    seen.add(node);
+    const candidate = node as { statementKind?: string; type?: string; value?: unknown };
+    if (candidate.statementKind === 'return')
+        return candidate.value !== undefined;
+    if (candidate.type === 'function-declaration' || candidate.statementKind === 'class-declaration')
+        return false;
+    for (const child of Array.isArray(node) ? node : Object.values(node))
+        if (returnsAValue(child, seen))
+            return true;
+    return false;
 }

@@ -176,8 +176,18 @@ export class InterfaceDeclarationPlugin<TNative> implements ParserWalkerPlugin<L
                 source.skipWhitespaceAndComments(context.tokens);
             }
 
-            // Parse member name
+            // Parse member name (an identifier, or a quoted name: `'llvm-serialize': T`)
             let memberName = parser.readIdentifier(source);
+            if (!memberName && (source.char === "'" || source.char === '"'))
+            {
+                const quote = source.char;
+                const closing = source.string.indexOf(quote, source.offset + 1);
+                if (closing > 0)
+                {
+                    memberName = source.string.slice(source.offset + 1, closing);
+                    source.offset = closing + 1;
+                }
+            }
             if (!memberName)
             {
                 if (parser.parseComments(source, context))

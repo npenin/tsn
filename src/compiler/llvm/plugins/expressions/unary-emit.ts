@@ -3,7 +3,10 @@ import type { UnaryExpression } from '../../../../parser/expressions/unary-expre
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import type { Operator } from '../../../semantic/plugins/type-inference/_types.js';
-import type { LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { i1Type, isValue, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { MemberExpression } from '../../../../parser/expressions/member-expression.js';
+import type { ASTNode } from '../../../../shared/extensions.js';
+import { asPlainObject, callMethod, emitDeleteProperty, emitDynamicKey, plainClassOf } from '../statements/plain-class.js';
 import type { PipelineContext } from '../../../../pipeline/types.js';
 import { LLVMEmitPlugin, type CompilerResult } from '../../emit-plugin.js';
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
@@ -43,6 +46,8 @@ export class UnaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & UnaryExp
 
     emit(expression: Located & UnaryExpressionWithOverloads, context: LLVMCodeGenContext, walker: LLVMEmitPlugin): CompilerResult
     {
+        if (expression.operator === 'delete')
+            return this.emitDelete(expression, context, walker);
         const operator = expression.overloads?.find(candidate => typeof candidate.emit === 'function');
         if (!operator?.emit)
             return context.reportRecoverableError(`Unary operator '${expression.operator}' has no LLVM emit handler`, expression.loc);
@@ -68,5 +73,26 @@ export class UnaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & UnaryExp
         }
 
         return context.pass(emitted);
+    }
+
+    /** `delete o.name` / `delete o[key]`: `__delete(key)` when the class defines that hook, else the removal of an own property of a plain object */
+    private emitDelete(expression: Located & UnaryExpressionWithOverloads, context: LLVMCodeGenContext, walker: LLVMEmitPlugin): CompilerResult
+    {
+        const target = expression.operand as unknown;
+        if (!(target instanceof MemberExpression))
+            return context.reportRecoverableError("'delete' needs a property access (`delete o.x` or `delete o[k]`)", expression.loc);
+        const objectResult = walker.emit(target.source as ASTNode as LocatedASTNode, context, walker);
+        if (!objectResult.success || !isValue(objectResult.output))
+            return objectResult.success ? context.reportRecoverableError("The object of 'delete' did not produce a value", expression.loc) : objectResult;
+        const keyResult = walker.emit(target.member as ASTNode as LocatedASTNode, context, walker);
+        if (!keyResult.success || !isValue(keyResult.output))
+            return keyResult.success ? context.reportRecoverableError("The property key of 'delete' did not produce a value", expression.loc) : keyResult;
+        const cls = plainClassOf(context, target.source);
+        if (cls?.instanceType.kind === 'object' && cls.instanceType.properties.has('__delete'))
+            return context.pass(callMethod(context, objectResult.output, '__delete', i1Type, [{ name: 'key', type: keyResult.output.type }], [keyResult.output])!);
+        const plain = asPlainObject(context, objectResult.output);
+        if (plain)
+            return context.pass(emitDeleteProperty(context, plain, emitDynamicKey(context, keyResult.output)));
+        return context.reportRecoverableError("'delete' is only supported on a property of a plain object", expression.loc);
     }
 }

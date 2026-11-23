@@ -44,10 +44,14 @@ export class ReturnStatementEmitPlugin
             for (const entry of [...context.tryStack].reverse())
                 if (entry.hasHandler)
                     callExceptionRuntime(context, 'pop', []);
-            block.instructions.push({
-                kind: 'ret',
-                value: returned
-            });
+            // `return f();` / `return void 0;` in a function returning `void`: the value is dropped
+            if (returnType?.kind === 'void')
+                block.instructions.push({ kind: 'ret' });
+            else
+                block.instructions.push({
+                    kind: 'ret',
+                    value: returned
+                });
         }
         else
         {

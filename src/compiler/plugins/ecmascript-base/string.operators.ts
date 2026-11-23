@@ -125,11 +125,31 @@ export const operators: Operator<any, ExpressionLite>[] = [
         associativity: 'left',
         parsingModes: ['expressions'],
         assignable: true,
-        replace(_context, left: ExpressionLite, right: ExpressionLite)
+        replace(context, left: ExpressionLite, right: ExpressionLite)
         {
+            // `"x" + 1`: anything that is not a string is converted first (`String(right)`, which call inference turns into `right.toString()`)
+            const rightType = (context as { getType?: (node: ExpressionLite) => Type<any> | undefined }).getType?.(right);
+            const plain = rightType?.kind === 'literal' ? rightType.parent : rightType;
+            // `any` / a type parameter is converted by the inference (`value.toString()`)
+            const isStringLike = !plain || plain.kind === 'primitive' && (plain.name === 'any' || plain.name === 'unknown') || plain.kind === 'typeParam' || plain.kind === 'typeRef' && !plain.base || plain.kind === 'primitive' && plain.name === 'string' || plain.kind === 'class' && plain.name === 'String'
+                || plain.kind === 'typeRef' && (plain.name === 'string' || plain.name === 'String') || plain.kind === 'union' && plain.members.every(member =>
+                    member.kind === 'primitive' && (member.name === 'string' || member.name === 'undefined') || member.kind === 'class' && member.name === 'String' || member.kind === 'typeRef' && !member.base || member.kind === 'typeParam' || member.kind === 'primitive' && (member.name === 'any' || member.name === 'unknown') || member.kind === 'literal' && member.parent.kind === 'primitive' && member.parent.name === 'string')
+                || plain.kind === 'enum' && [...plain.members.values()].every(value => typeof value === 'string');
+            const literal = right as { type?: string; value?: unknown; loc?: unknown };
+            // a number / boolean literal is converted right here
+            const converted = isStringLike ? right
+                : literal.type === ExpressionType.ConstantExpression && (typeof literal.value === 'number' || typeof literal.value === 'boolean')
+                    ? Object.assign(Object.create(Object.getPrototypeOf(literal)), literal, { value: String(literal.value) }) as ExpressionLite
+                    : {
+                type: ExpressionType.CallExpression,
+                arguments: [right],
+                optional: false,
+                loc: (right as { loc?: unknown }).loc,
+                method: { type: ExpressionType.ParameterExpression, name: 'String', loc: (right as { loc?: unknown }).loc },
+            } as unknown as ExpressionLite;
             return {
                 type: ExpressionType.CallExpression,
-                arguments: [left, right],
+                arguments: [left, converted],
                 optional: false,
                 // diagnostics about the synthesized call point at the operand
                 loc: (left as { loc?: unknown }).loc,

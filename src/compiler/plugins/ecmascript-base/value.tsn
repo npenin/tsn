@@ -46,6 +46,23 @@ export class Value
         return box;
     }
 
+    /**
+     * The result of a call whose callee was only known at run time: the closure hands back a slot and tells (`kind`, see `returnKindOf`) what it is.
+     * `num` is the slot read as a number, `flag` as a boolean.
+     */
+    static fromDynamic(kind: number, slot: ptr, num: number, flag: boolean): Value
+    {
+        if (kind === 1)
+            return Value.fromBoolean(flag);
+        if (kind === 2)
+            return Value.fromNumber(num);
+        if (kind === 3 || kind === 4 || kind === 5)
+            return Value.fromPointer(kind, slot);
+        if (kind === 7)
+            return slot as Value;
+        return undefined as Value;
+    }
+
     static tagOf(value: Value): number
     {
         if (value === undefined)

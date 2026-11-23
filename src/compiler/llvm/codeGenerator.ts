@@ -1,4 +1,5 @@
 import { variableLLVMType } from './plugins/statements/variable-declaration-emit.js';
+import { isValuePointer, valueStruct } from './plugins/value-emit.js';
 import { collectPendingDeclarations } from '../semantic/plugins/type-inference/_pending.js';
 import { capturedByLambdas } from './plugins/statements/closure.js';
 /**
@@ -131,6 +132,10 @@ export class LLVMCodeGenerator extends PhaseHolder<LLVMIRType, 'emit', LLVMCodeG
 
         installProcessEntry(module, entryPoint);
         declareClosureTypeIfReferenced(module);
+        // a signature that mentions `Value*` (a plain generic's `T`) needs the type declared
+        if (!module.globals.some(global => global.name === valueStruct.name)
+            && module.functions.some(func => isValuePointer(func.returnType) || func.parameters.some(parameter => isValuePointer(parameter.type))))
+            module.globals.push({ kind: 'global', name: valueStruct.name, type: valueStruct });
         context.exitScope(program);
 
         return { ...result, output: module };

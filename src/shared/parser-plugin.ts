@@ -97,7 +97,7 @@ export abstract class CachedParserPlugin<
 
 }
 
-type DescribeMatchHook = NonNullable<ParserPlugin<any, any>['describeMatch']>;
+type DescribeMatchHook = (source: StringCursor, context: ParseContext, parser: Parser<any>, previous?: unknown, minPrecedence?: number) => string;
 
 export function describeParsedNode(node: unknown): string
 {

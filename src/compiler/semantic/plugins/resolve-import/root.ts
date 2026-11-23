@@ -1,4 +1,4 @@
-import { declareExport, setImportedDeclarationLoader } from '../type-inference/_declare.js';
+import { declareExport, importedDeclarationResolver, setImportedDeclarationLoader } from '../type-inference/_declare.js';
 /**
  * Import Resolver - Semantic analyzer for multi-file compilation
  * 
@@ -7,20 +7,20 @@ import { declareExport, setImportedDeclarationLoader } from '../type-inference/_
  */
 
 import path from 'node:path';
-import fs, { readFileSync } from 'node:fs';
+import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { ClassDeclaration, FunctionDeclaration, Program } from '../../../../parser/statements/index.js';
 import type { ImportDeclaration, ImportSpecifier } from '../../../plugins/statements/import-declaration.js';
+import { ModuleScheduler } from '../../../module-scheduler.js';
 import { injectHostGlobalImports } from './global-imports.js';
 import { isStandardLibrary, StandardLibraries } from '../../../llvm/plugins/stdlib-handler.js';
-import { augmentResults, DefaultPipelineContext, PhaseHolder, PipelineRunner, type PhaseName, type PipelineContext, type PipelineRunResult, type PhaseSupport } from '../../../../pipeline/index.js';
+import { augmentResults, DefaultPipelineContext, PhaseHolder, type PhaseName, type PipelineContext, type PipelineRunResult, type PhaseSupport } from '../../../../pipeline/index.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import type { ExtensionLoader } from '../../../../shared/extension-loader.js';
 import type { CompilationOptions } from '../../../types.js';
 import { llvmToType, type LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { FunctionType, Type } from '../type-inference/_types.js';
 import type { TypeInferenceContext } from '../../index.js';
-import { StringCursor } from '../../../../parser/parser.js';
 import type { SourcePosition } from '../../../../parser/types.js';
 import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
 import type { BinaryExpression } from '../../../../parser/expressions/index.js';
@@ -174,6 +174,7 @@ const shimModules: Record<string, string> = {
     'node:path': '../../../../../src/compiler/plugins/ecmascript-base/node-path.tsn',
     'node:fs': '../../../../../src/compiler/plugins/ecmascript-base/node-fs.tsn',
     'node:process': '../../../../../src/compiler/plugins/ecmascript-base/node-process.tsn',
+    'node:console': '../../../../../src/compiler/plugins/ecmascript-base/node-console.tsn',
     'fs': '../../../../../src/compiler/plugins/ecmascript-base/node-fs.tsn',
 };
 
@@ -318,7 +319,7 @@ export class ImportResolverAnalyzer
                             {
                                 const importedFrom = (declaration as ImportDeclaration).from;
                                 const currentModule = context.options.compiledModules!.get(context.options.source!)!;
-                                const importedModule = ImportResolverAnalyzer.importModule(resolveImportPath(importedFrom, context.baseDir ?? path.dirname(context.options.source ?? process.cwd())), context.options);
+                                const importedModule = ModuleScheduler.of(context.options).advance(resolveImportPath(importedFrom, context.baseDir ?? path.dirname(context.options.source ?? process.cwd())), context.currentPhase, context.options);
                                 if (importedModule.success)
                                     mergeReExports(currentModule.output!.exports, importedModule.output?.exports, (declaration as ImportDeclaration).imports);
                             }
@@ -330,11 +331,13 @@ export class ImportResolverAnalyzer
                                 members: new Map((declaration as EnumDeclaration).members.map(member => [member.name, member.value ?? 0]))
                             };
                             break;
+                        case 'interface-declaration':
                         case 'class-declaration':
                             {
                                 // the signature-only declaration (members from annotations); the full inference replaces it
                                 const currentExports = context.options.compiledModules!.get(context.options.source!)!.output!;
-                                const declared = declareExport(currentExports.program, (declaration as ClassDeclaration<LLVMIRType>).name);
+                                const declared = declareExport(currentExports.program, (declaration as ClassDeclaration<LLVMIRType>).name, 0,
+                                    importedDeclarationResolver(context.options as never, context.options.source!, (currentExports.program as { statements: unknown[] }).statements));
                                 if (declared)
                                     currentExports.exports[(declaration as ClassDeclaration<LLVMIRType>).name] = declared;
                             }
@@ -400,293 +403,27 @@ export class ImportResolverAnalyzer
             augmentResults(context, this.walk(statement, context, this));
         }
 
-        const parseOptions = {
-            ...context.options,
-            isScript: false,
-            phases: context.options.phases.slice(0, context.options.phases.indexOf(context.currentPhase) + 1),
-        };
-
-        context.discoveredImports?.forEach(i =>
+        // the imports found are brought to this phase (parsed, their own imports discovered and their exports declared);
+        // what they must reach before the later phases run is declared by those phases (`PipelinePhaseConfig.imports`)
+        const scheduler = ModuleScheduler.of(context.options);
+        for (const discovered of context.discoveredImports)
         {
-            // if (i.resolvedPath === 'std:libc')
-            // {
-            const mdule = ImportResolverAnalyzer.importModule(i.resolvedPath, parseOptions);
-            if (!mdule.success && mdule.diagnostics.length === 1 && mdule.diagnostics[0]!.code === i.resolvedPath)
-            {
-                context.reportRecoverableError(`No module found for import: ${i.importPath}`, i.position);
-            }
+            const mdule = scheduler.advance(discovered.resolvedPath, context.currentPhase, context.options);
+            if (!mdule.success && mdule.diagnostics.length === 1 && mdule.diagnostics[0]!.code === discovered.resolvedPath)
+                context.reportRecoverableError(`No module found for import: ${discovered.importPath}`, discovered.position);
             augmentResults(context, mdule);
-            // }
-        });
+        }
 
         if (!context.success)
             return context;
 
-        const postResolveImportOptions = {
-            ...context.options,
-            isScript: false,
-            phases: context.options.phases.slice(context.options.phases.indexOf(context.currentPhase) + 1),
-            allPhases: context.options.allPhases ?? context.options.phases,
-        };
-
-        const order = ImportResolverAnalyzer.topoOrder(new Map(context.discoveredImports.map(di => [di.resolvedPath, context.options.compiledModules!.get(di.resolvedPath)!.output!])));
-
-        // modules this one imports only for their types are parsed and declared, never compiled for it
-        const runtimePaths = new Set(context.discoveredImports.filter(info => ImportResolverAnalyzer.hasRuntimeImport(info as ImportInfo)).map(info => info.resolvedPath));
-        for (const mdule of order)
-            if (runtimePaths.has(mdule))
-                augmentResults(context, ImportResolverAnalyzer.importModule(mdule, postResolveImportOptions));
-        // }
-
         return context.pass(node);
     }
 
-    private static topoOrder(modules: Map<string, CompiledModuleInfo<any>>): string[]
-    {
-        const inDegree = new Map<string, number>([...modules.keys()].map(p => [p, 0]));
-        const dependents = new Map<string, string[]>();
-
-        for (const [p, rec] of modules)
-        {
-            for (const imp of Object.values(rec.imports))
-            {
-                if (!ImportResolverAnalyzer.hasRuntimeImport(imp))
-                    continue;
-
-                if (!modules.has(imp.resolvedPath)) continue; // stdlib etc.
-                inDegree.set(p, inDegree.get(p)! + 1);
-                dependents.set(imp.resolvedPath, [...(dependents.get(imp.resolvedPath) ?? []), p]);
-            }
-        }
-
-        const queue = [...inDegree].filter(([, d]) => d === 0).map(([p]) => p);
-        const order: string[] = [];
-
-        while (queue.length)
-        {
-            const p = queue.shift()!;
-            order.push(p);
-            for (const dep of dependents.get(p) ?? [])
-            {
-                inDegree.set(dep, inDegree.get(dep)! - 1);
-                if (inDegree.get(dep) === 0) queue.push(dep);
-            }
-        }
-
-        if (order.length !== modules.size)
-        {
-            const stuck = [...inDegree].filter(([, d]) => d > 0).map(([p]) => p);
-            throw new Error(`Circular import involving: ${stuck.join(', ')}`);
-        }
-
-        return order; // D, C, B, A for your example
-    }
-
-    private static hasRuntimeImport(importInfo: ImportInfo): boolean
-    {
-        return importInfo.imports.length === 0 || importInfo.imports.some(specifier => !specifier.typeOnly);
-    }
-
-    /** Modules whose pipeline is currently running (guards against re-entrant resumes on import cycles). */
-    private static readonly inProgress = new Set<string>();
-
-    /**
-     * Runs the phases of `options.phases` that a cached module has not executed yet,
-     * starting from its parsed program. This is what makes the two-stage import
-     * scheme work: imports are first run up to `resolveImport`, then the
-     * remaining phases are run in dependency order.
-     */
-    private static resumeModule<TNative>(absolutePath: string, cached: PipelineRunResult<CompiledModuleInfo<TNative>>, phases: PhaseName[], options: CompilationOptions<TNative>): PipelineRunResult<CompiledModuleInfo<TNative>>
-    {
-        const context = new DefaultPipelineContext(phases[0]!, { ...cached.executedPhases });
-        ImportResolverAnalyzer.inProgress.add(absolutePath);
-        try
-        {
-            // Transitive imports were only run up to `resolveImport` (when this
-            // module resolved its own imports); bring them to the same phases
-            // first, so their exports are typed before this module uses them.
-            for (const importInfo of Object.values(cached.output!.imports))
-            {
-                if (importInfo.resolvedPath === absolutePath || !options.compiledModules!.has(importInfo.resolvedPath))
-                    continue;
-                augmentResults(cached, ImportResolverAnalyzer.importModule(importInfo.resolvedPath, options));
-            }
-            if (!cached.success)
-                return cached;
-
-            const result = new PipelineRunner({
-                ...options,
-                isScript: false,
-                phases,
-                source: absolutePath,
-                loader: options.loader,
-                compiledModules: options.compiledModules!,
-            }).run(cached.output!.program, context as any, true);
-
-            augmentResults(cached, result);
-            cached.executedPhases = context.executedPhases;
-            if (result.success)
-            {
-                const generatedOutput = result.output;
-                if (generatedOutput && typeof generatedOutput === 'object' && 'kind' in generatedOutput && generatedOutput.kind === 'module')
-                    cached.output!.ir = generatedOutput;
-                cached.output!.lastPhase = context.currentPhase;
-            }
-            return cached;
-        }
-        finally
-        {
-            ImportResolverAnalyzer.inProgress.delete(absolutePath);
-        }
-    }
-
+    /** brings a module to the last phase of the compilation (a facade over the module scheduler, for plugins that need an imported module on demand) */
     public static importModule<TNative>(absolutePath: string, options: CompilationOptions<TNative>): PipelineRunResult<CompiledModuleInfo<TNative>>
     {
-        const compiledModules = options.compiledModules!;
-
-        const cached = compiledModules!.get(absolutePath);
-        if (cached)
-        {
-            if (absolutePath in StandardLibraries
-                || ImportResolverAnalyzer.inProgress.has(absolutePath)
-                || !cached.success
-                || !cached.output?.program)
-                return cached;
-
-            const executed = cached.executedPhases ?? {};
-            const remaining = options.phases.filter(phase => phase !== 'parse' && !(phase in executed));
-            if (!remaining.length)
-                return cached;
-
-            return ImportResolverAnalyzer.resumeModule(absolutePath, cached, remaining, options);
-        }
-
-
-        if (absolutePath in StandardLibraries)
-        {
-            compiledModules.set(absolutePath, {
-                success: true,
-                canContinue: true,
-                diagnostics: [],
-                executedPhases: {},
-                output: {
-                    imports: {},
-                    lastPhase: options.phases[options.phases.length - 1]!,
-                    program: {
-                        statementKind: 'program',
-                        statements: Object.entries(StandardLibraries[absolutePath as keyof typeof StandardLibraries]).map(e =>
-                        {
-                            return {
-                                statementKind: 'export-declaration',
-                                declaration: {
-                                    type: 'function-declaration',
-                                    exported: true,
-                                    name: e[0],
-                                    generic: undefined,
-                                    isAsync: e[1].isAsync,
-                                    parameters: e[1].parameters,
-                                    body: { statementKind: 'block', statements: [], loc: { start: { offset: 0, line: 0, column: 0 }, end: { offset: 0, line: 0, column: 0 } } },
-                                    returnType: llvmToType(e[1].returnType),
-                                    loc: { start: { offset: 0, line: 0, column: 0 }, end: { offset: 0, line: 0, column: 0 } }
-                                } as Located & FunctionDeclaration<Type<LLVMIRType>>
-                            }
-                        })
-                    },
-                    exports: Object.fromEntries(Object.entries(StandardLibraries['std:libc']).map(e =>
-                    {
-                        return [e[0], {
-                            kind: 'function',
-                            parameters: e[1].parameters.map(p => ({
-                                ...p,
-                                type: {
-                                    kind: 'native',
-                                    native: p.type
-                                }
-                            })),
-                            returnType: { kind: 'native', native: e[1].returnType }
-                        } as FunctionType<TNative>] as const;
-                    }))
-                }
-            });
-            return compiledModules!.get(absolutePath)!;
-        }
-
-        const mdule: PipelineRunResult<CompiledModuleInfo<TNative>> = {
-            success: true,
-            canContinue: true,
-            diagnostics: [],
-            executedPhases: {},
-            output: {
-                program: { statementKind: 'program', statements: [] },
-                imports: {},
-                exports: {},
-                lastPhase: options.phases[0]
-            }
-        };
-        compiledModules.set(absolutePath, mdule);
-
-        const context = new DefaultPipelineContext(options.phases[0] ?? 'parse', {});
-        options.compiledModules!.set(absolutePath, context);
-
-        let program: PipelineRunResult<Program>;
-        ImportResolverAnalyzer.inProgress.add(absolutePath);
-        try
-        {
-            program = new PipelineRunner({
-                ...options,
-                isScript: false,
-                phases: options.phases,
-                source: absolutePath,
-                loader: options.loader,
-                compiledModules,
-            }).run<Program>(new StringCursor(readFileSync(absolutePath, { encoding: 'utf-8' }), absolutePath), context as any)
-        }
-        catch (e)
-        {
-            if (e && typeof e === 'object' && 'code' in e && e.code === 'ENOENT')
-                return context.reportRecoverableErrorWithCode(absolutePath, 'No such module could be found named ' + absolutePath);
-            throw e;
-        }
-        finally
-        {
-            ImportResolverAnalyzer.inProgress.delete(absolutePath);
-        }
-        // const program = compiler.compile(, absolutePath, true);
-        augmentResults(mdule, program);
-        mdule.executedPhases = context.executedPhases;
-        // const inferredModuleContext = program.executedPhases?.inferType as TypeInferenceContext<TNative> | undefined;
-        if (program.success)
-        {
-            const generatedOutput = program.output;
-            const parsedProgram: unknown = compiledModules.get(absolutePath)?.output?.program;
-            if (!parsedProgram || typeof parsedProgram !== 'object' || !('statementKind' in parsedProgram) || parsedProgram.statementKind !== 'program')
-                return context.reportUnrecoverableError('Compilation completed without a parsed program');
-
-            const generatedIR = generatedOutput
-                && typeof generatedOutput === 'object'
-                && 'kind' in generatedOutput
-                && generatedOutput.kind === 'module'
-                ? generatedOutput
-                : undefined;
-            // While the pipeline ran, the map held the run's context, and the
-            // parser/import resolver recorded exports and imports on it.
-            const moduleExports = compiledModules.get(absolutePath)?.output?.exports ?? mdule.output!.exports;
-            const moduleImports = compiledModules.get(absolutePath)?.output?.imports ?? mdule.output!.imports;
-            mdule.output = {
-                ...mdule.output!,
-                program: parsedProgram as Program,
-                exports: moduleExports,
-                imports: moduleImports,
-                ir: generatedIR,
-                lastPhase: context.currentPhase
-                // exports: Object.fromEntries(
-                //     Array.from(inferredModuleContext?.currentScope?.variables?.entries() ?? []).map(([name, variable]) => [name, variable.type])
-                // )
-            };
-        }
-
-        compiledModules.set(absolutePath, mdule);
-        return mdule;
+        return ModuleScheduler.of(options).advance(absolutePath, 'last', options);
     }
 
     /**
@@ -701,6 +438,51 @@ export class ImportResolverAnalyzer
 // been resolved (a module reached only through type-only imports is parsed, not resolved)
 setImportedDeclarationLoader((options, importerSource, from, exportedName) =>
 {
-    const loaded = ImportResolverAnalyzer.importModule(resolveImportPath(from, path.dirname(importerSource)), options as CompilationOptions<any>);
-    return loaded.success ? loaded.output?.exports[exportedName] : undefined;
+    const target = resolveImportPath(from, path.dirname(importerSource));
+    // a declaration needs the module parsed, never run: advancing its pipeline here would compile it in the middle of another module's inference
+    const loaded = ModuleScheduler.of(options as CompilationOptions<any>).advance(target, 'parse', options as CompilationOptions<any>);
+    return loaded.output?.exports?.[exportedName];
+});
+
+/** `std:libc` and the other standard libraries are not files: their module is built from their declarations */
+ModuleScheduler.registerVirtualModules({
+    handles: modulePath => modulePath in StandardLibraries,
+    create(modulePath, options)
+    {
+        const library = StandardLibraries[modulePath as keyof typeof StandardLibraries];
+        const noLocation = { start: { offset: 0, line: 0, column: 0 }, end: { offset: 0, line: 0, column: 0 } };
+        return {
+            success: true,
+            canContinue: true,
+            diagnostics: [],
+            executedPhases: {},
+            output: {
+                imports: {},
+                lastPhase: options.phases[options.phases.length - 1]!,
+                program: {
+                    statementKind: 'program',
+                    statements: Object.entries(library).map(e => ({
+                        statementKind: 'export-declaration',
+                        declaration: {
+                            type: 'function-declaration',
+                            exported: true,
+                            name: e[0],
+                            generic: undefined,
+                            isAsync: e[1].isAsync,
+                            parameters: e[1].parameters,
+                            body: { statementKind: 'block', statements: [], loc: noLocation },
+                            returnType: llvmToType(e[1].returnType),
+                            loc: noLocation
+                        } as Located & FunctionDeclaration<Type<LLVMIRType>>
+                    }))
+                },
+                // (every standard library is exposed with the declarations of `std:libc`, as before)
+                exports: Object.fromEntries(Object.entries(StandardLibraries['std:libc']).map(e => [e[0], {
+                    kind: 'function',
+                    parameters: e[1].parameters.map(p => ({ ...p, type: { kind: 'native', native: p.type } })),
+                    returnType: { kind: 'native', native: e[1].returnType }
+                } as FunctionType<any>]))
+            }
+        } as never;
+    }
 });

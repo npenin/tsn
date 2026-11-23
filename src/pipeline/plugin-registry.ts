@@ -29,7 +29,7 @@ export class PluginRegistry<TPhase extends PhaseName,
         if (matches.length > 1)
         {
             const prioritizedMatches = matches as Array<typeof matches[number] & { precedence?: number }>;
-            const highestPrecedence = Math.max(...prioritizedMatches.map(match => match.precedence ?? 0));
+            const highestPrecedence = prioritizedMatches.reduce((highest: number, match) => Math.max(highest, match.precedence ?? 0), 0);
             const preferredMatches = prioritizedMatches.filter(match => (match.precedence ?? 0) === highestPrecedence);
 
             if (preferredMatches.length === 1)

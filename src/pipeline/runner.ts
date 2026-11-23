@@ -10,6 +10,7 @@ import
 } from './types.js';
 import { ExtensionLoader } from '../shared/extension-loader.js';
 import type { StringCursor } from '../parser/parser.js';
+import { getModuleDependencies } from './module-registry.js';
 
 const PARSE_PHASE: PhaseName = 'parse';
 
@@ -79,6 +80,29 @@ export class PipelineRunner<TContextMap extends { [key in PhaseName]: PipelineCo
 
         context ??= new DefaultPipelineContext(phasePlan[0]?.name ?? PARSE_PHASE);
 
+        // the module being run is mid-pipeline until this returns (a cycle back to it must not start it again)
+        const dependencies = getModuleDependencies(this.options.compiledModules);
+        const modulePath = this.options.source;
+        const entered = !!dependencies && !!modulePath && dependencies.enter(modulePath);
+        try
+        {
+            return this.runPhases<TOutput>(source, context, phasePlan, dependencies, modulePath);
+        }
+        finally
+        {
+            if (entered)
+                dependencies!.exit(modulePath!);
+        }
+    }
+
+    private runPhases<TOutput>(
+        source: unknown,
+        context: PipelineContext<PhaseName>,
+        phasePlan: PipelinePhaseConfig[],
+        dependencies: ReturnType<typeof getModuleDependencies>,
+        modulePath: string | undefined,
+    ): PipelineRunResult<TOutput>
+    {
         let currentArtifact: any = source;
 
         for (const phase of phasePlan)
@@ -86,6 +110,18 @@ export class PipelineRunner<TContextMap extends { [key in PhaseName]: PipelineCo
             const phaseName = phase.name;
             console.log('starting phase ' + phaseName + ' on ' + this.options.source)
             context.currentPhase = phaseName as any;
+
+            // the phase declares what the modules this one imports must have reached before it runs
+            const requirement = phase.imports ?? this.loader.phaseConfig(phaseName)?.imports;
+            if (requirement && dependencies && modulePath)
+            {
+                const unsatisfied = dependencies.satisfyImports(modulePath, requirement, this.options);
+                if (unsatisfied)
+                    augmentResults(context, unsatisfied);
+                if (!context.success)
+                    return context;
+            }
+
             const phasePlugins = this.loader.getPlugins(phaseName);
 
             if (!phasePlugins || phasePlugins.plugins.size == 0)
@@ -110,7 +146,7 @@ export class PipelineRunner<TContextMap extends { [key in PhaseName]: PipelineCo
             if ('initialize' in phase.root && typeof phase.root.initialize == 'function')
                 phase.root.initialize(this.loader);
 
-            const result = phase.root[phaseName](currentArtifact, phaseContext, phase.root);
+            const result = (phase.root as any)[phaseName](currentArtifact, phaseContext, phase.root);
 
             augmentResults(context, result);
 

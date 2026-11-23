@@ -277,6 +277,9 @@ export class ClassDeclarationEmitPlugin
 
         for (const method of classDecl.methods)
         {
+            // an abstract method declares a slot of the class but emits nothing
+            if (!method.body)
+                continue;
             const methodName = `${classDecl.name}.${method.name}`;
             const methodParameterTypes = method.parameters.map(param =>
                 getParameterNativeType(context, method, String(param.name)));
@@ -375,7 +378,7 @@ export class ClassDeclarationEmitPlugin
                     return emitted?.success && emitted.output && isValue(emitted.output) ? emitted.output : undefined;
                 },
             }));
-            emitPlainClassSupport(context, classDecl.name, semantic, classDecl.methods.filter(method => !method.static).map(method => method.name), staticInitializers);
+            emitPlainClassSupport(context, classDecl.name, semantic, classDecl.methods.filter(method => !method.static && method.body).map(method => method.name), staticInitializers);
         }
         else if (semantic?.virtualSlots)
             emitVtableInit(context, classDecl.name, semantic, {

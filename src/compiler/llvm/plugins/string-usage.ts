@@ -273,6 +273,9 @@ export class LLVMStringUsageAnalyzer
             const candidate = value as { kind?: string; name?: unknown };
             if (candidate.kind === 'primitive' && (candidate.name === 'any' || candidate.name === 'unknown'))
                 needed = true;
+            // the type parameters of plain generics (`T$box`) are tagged boxes
+            if (typeof candidate.name === 'string' && candidate.name.endsWith('$box'))
+                needed = true;
             for (const child of Array.isArray(value) ? value : Object.values(value))
                 scan(child);
         };
@@ -392,7 +395,7 @@ export class LLVMStringUsageAnalyzer
                 } as Located & ImportDeclaration);
         }
 
-        const uint8ArrayModulePath = import.meta.resolve('../../../../src/compiler/plugins/ecmascript-base/uint8array.ts');
+        const uint8ArrayModulePath = import.meta.resolve('../../../../src/compiler/plugins/ecmascript-base/uint8array.tsn');
         const alreadyImportsUint8Array = node.statements.some((statement) =>
             statement.statementKind === 'import-declaration'
             && (statement as Located & ImportDeclaration).from === uint8ArrayModulePath);
@@ -544,7 +547,9 @@ class StringUsageStatementWalkerPlugin<TType>
                             composer.markStringType(context.stringUsage);
                         }
                     }
-                    augmentResults(context, composer.walk(method.body as Located & BlockStatement<any>, context, composer));
+                    // an abstract method has no body
+                    if (method.body)
+                        augmentResults(context, composer.walk(method.body as Located & BlockStatement<any>, context, composer));
                 }
             }
         }

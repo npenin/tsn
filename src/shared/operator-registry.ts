@@ -1,16 +1,18 @@
-import type { InfixOperator, Operator } from "../compiler/semantic/plugins/type-inference/_types.js";
+import type { InfixOperator, Operator, Type } from "../compiler/semantic/plugins/type-inference/_types.js";
 import { Token } from "../parser/helpers/token.js";
 import type { Parser, StringCursor } from "../parser/parser.js";
 import type { CompilerExtension, Located } from "./extensions.js";
 import type { AssignmentExpression } from "../parser/expressions/assignment-expression.js";
 import { ExpressionType, type ExpressionLite } from "../parser/expressions/index.js";
+import type { TypeInferenceContext } from "../compiler/semantic/plugins/type-inference.js";
+import type { CompilationOptions } from "../compiler/index.js";
 
 export type MatchingOperator<Kind, TOperator extends Operator<Kind> = Operator<Kind>> = { token: Token, follow?: RegExp | undefined, operators: TOperator[] }
 
 export function operatorPlugin<Kind>(...operators: Operator<Kind>[]): CompilerExtension<Kind>
 {
     return {
-        initializeOptions(options)
+        initializeOptions(options: CompilationOptions<Kind>)
         {
             options.operators!.registerAll(operators);
         }
@@ -149,7 +151,7 @@ export class OperatorRegistry<Kind>
                 // (assignment target AND left operand of the underlying
                 // op), so swapping is never safe here regardless.
                 commutative: false,
-                replace(context, left, right)
+                replace(context: TypeInferenceContext<Type<Kind>>, left: ExpressionLite, right: ExpressionLite)
                 {
                     if (op.replace)
                         return {

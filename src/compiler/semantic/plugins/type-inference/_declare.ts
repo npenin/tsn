@@ -1,6 +1,6 @@
 import type { ClassDeclaration, Program } from '../../../../parser/statements/index.js';
 import { StringClassType, type ClassType, type ObjectType, type Type } from './_types.js';
-import { baseClassName, lookupRegisteredClass, registerClassType, registerTypeAliasType } from './_inheritance.js';
+import { baseClassName, lookupRegisteredClass, registerClassType, registerTypeAliasType, registerTypeAliasParams } from './_inheritance.js';
 
 /**
  * The DECLARATION view of a module: the type of an exported class / interface / enum / function built from its
@@ -27,9 +27,12 @@ function declaredName(declaration: AnyDeclaration): string | undefined
 }
 
 /** the declaration of a name this module imports (a base class of another module), if it can be told */
-export type ImportedDeclaration = (importedName: string) => Type<any> | undefined;
+/** `from` is given for a re-export (`export * from './x'`): the name is read from that module */
+export type ImportedDeclaration = (importedName: string, from?: string) => Type<any> | undefined;
 
 const declaring = new WeakMap<Program, Set<string>>();
+/** classes being declared: a request for one of them while its members are bound (an import cycle) gets the shell, filled in when done */
+const shells = new WeakMap<Program, Map<string, Type<any>>>();
 
 export function declareExport(program: Program, name: string, depth = 0, imported?: ImportedDeclaration): Type<any> | undefined
 {
@@ -38,7 +41,7 @@ export function declareExport(program: Program, name: string, depth = 0, importe
     if (!active)
         declaring.set(program, active = new Set());
     if (active.has(name))
-        return undefined;
+        return shells.get(program)?.get(name);
     active.add(name);
     try
     {
@@ -55,14 +58,34 @@ function declareExportUnguarded(program: Program, name: string, depth: number, i
     if (depth > 8)
         return undefined;
     const declaration = topLevelDeclarations(program).find(candidate =>
-        declaredName(candidate) === name && (candidate.statementKind === 'class-declaration' || candidate.statementKind === 'interface-declaration' || candidate.statementKind === 'type-alias-declaration' || candidate.type === 'function-declaration'));
+        declaredName(candidate) === name && (candidate.statementKind === 'class-declaration' || candidate.statementKind === 'enum-declaration' || candidate.statementKind === 'variable-declaration' && !!(candidate as unknown as { declaredType?: unknown }).declaredType || candidate.statementKind === 'interface-declaration' || candidate.statementKind === 'type-alias-declaration' || candidate.type === 'function-declaration'));
     if (!declaration)
+    {
+        // a barrel: `export * from './x'` / `export { name } from './x'`
+        for (const statement of program.statements as unknown as { statementKind?: string; declaration?: { statementKind?: string; from?: string; imports?: { name: string; alias?: string }[] } }[])
+        {
+            const reexport = statement.statementKind === 'export-declaration' ? statement.declaration : undefined;
+            if (reexport?.statementKind !== 'import-declaration' || !reexport.from)
+                continue;
+            const exported = reexport.imports?.some(specifier => specifier.name === '*' && !specifier.alias || (specifier.alias ?? specifier.name) === name);
+            if (!exported)
+                continue;
+            const real = reexport.imports?.find(specifier => specifier.alias === name)?.name ?? name;
+            const found = imported?.(real, reexport.from);
+            if (found)
+                return found;
+        }
         return undefined;
+    }
 
     if (declaration.statementKind === 'type-alias-declaration')
     {
         // the members of `type K = A | B` that are bare names refer to declarations of THIS module (an importer cannot see them): bind them here
         const aliased = (declaration as unknown as { type: Type<any> }).type;
+        // `type Can<N, T> = (n: N) => T`: the parameter names, so a use with type arguments (`Can<A, B>`) can be expanded
+        const aliasParams = (declaration as unknown as { source?: { typeParams?: { name?: string }[] } }).source?.typeParams;
+        if (aliasParams?.length)
+            registerTypeAliasParams(name, aliasParams.map(param => param.name ?? ''));
         if (aliased?.kind !== 'union' && aliased?.kind !== 'intersection')
         {
             // `type A = B<X>` where `B` is declared here or imported by THIS module: bind it, the user of `A` cannot see this module's names
@@ -75,11 +98,36 @@ function declareExportUnguarded(program: Program, name: string, depth: number, i
         }
         return bindUnionMembers(aliased, name, targetName => declareExport(program, targetName, depth + 1, imported) ?? imported?.(targetName));
     }
+    // `export enum E { .. }`
+    if (declaration.statementKind === 'enum-declaration')
+    {
+        const members = (declaration as unknown as { members: { name: string; value?: number | string }[] }).members;
+        let next = 0;
+        return {
+            kind: 'enum', name,
+            members: new Map(members.map((member): [string, number | string] =>
+            {
+                const value = member.value ?? next;
+                if (typeof value === 'number')
+                    next = value + 1;
+                return [member.name, value];
+            })),
+        } as Type<any>;
+    }
+    // `export const x: T = ..`: the annotation is the type
+    if (declaration.statementKind === 'variable-declaration')
+    {
+        const annotated = (declaration as unknown as { declaredType: Type<any> }).declaredType;
+        return bindReferences(annotated, name, targetName => declareExport(program, targetName, depth + 1, imported) ?? imported?.(targetName), 0);
+    }
     if (declaration.statementKind === 'class-declaration')
         return declareClass(program, declaration as unknown as ClassDeclaration<any>, depth, imported);
 
     if (declaration.statementKind === 'interface-declaration')
     {
+        const interfaceTypes = (declaration as unknown as { types?: { name: string }[] }).types;
+        if (interfaceTypes?.length)
+            registerTypeAliasParams(name, interfaceTypes.map(param => param.name));
         const interfaceDeclaration = declaration as unknown as { properties: { name: string; type: Type<any>; optional: boolean; readonly: boolean }[]; methods: { name: string; parameters: { name: unknown; declaredType?: Type<any>; optional?: boolean; rest?: boolean }[]; returnType?: Type<any> }[] };
         const properties = new Map<string | number | Symbol, any>();
         let indexSignature: ObjectType<any>['indexSignature'];
@@ -159,16 +207,26 @@ function declareClass(program: Program, declaration: ClassDeclaration<any>, dept
 {
     const properties = new Map<string | number | Symbol, any>();
     const staticProperties = new Map<string | number | Symbol, any>();
-    const baseName = baseClassName(declaration);
-    // the base may be declared here or imported from another module
-    const base = baseName ? declareExport(program, baseName, depth + 1, imported) ?? imported?.(baseName) : undefined;
-    if (base?.kind === 'class')
-        for (const [name, descriptor] of base.instanceType.properties)
-            properties.set(name, descriptor);
-
+    const self: ClassType<any> = {
+        kind: 'class',
+        name: declaration.name,
+        native: !!declaration.modifiers?.isNative,
+        typeParams: (declaration.types ?? []) as never,
+        superClass: undefined,
+        interfaces: [],
+        constructors: [],
+        instanceType: { kind: 'object', properties, callSignatures: [], indexSignature: undefined },
+        staticType: { kind: 'object', properties: staticProperties, callSignatures: [], indexSignature: undefined },
+        ownMethods: new Set(declaration.methods.filter(method => !method.static).map(method => method.name)),
+    };
+    let programShells = shells.get(program);
+    if (!programShells)
+        shells.set(program, programShells = new Map());
+    programShells.set(declaration.name, self);
+    // the members first with the types as written, so the shell is usable at once (binding the names below may load other modules, which use it);
+    // the loops below replace them with the bound types
     for (const property of declaration.properties)
         (property.static ? staticProperties : properties).set(property.name, { optional: !!property.initializer, readonly: property.readonly, type: property.type });
-    // `constructor(public readonly x: T)` also declares property `x`
     for (const parameter of (declaration.constructor?.parameters ?? []) as unknown as { name: unknown; declaredType?: Type<any>; propertyModifiers?: { isReadonly?: boolean }; optional?: boolean }[])
         if (parameter.propertyModifiers && typeof parameter.name === 'string')
             properties.set(parameter.name, { optional: !!parameter.optional, readonly: !!parameter.propertyModifiers.isReadonly, type: parameter.declaredType ?? { kind: 'primitive', name: 'unknown' } });
@@ -176,19 +234,29 @@ function declareClass(program: Program, declaration: ClassDeclaration<any>, dept
         (method.static ? staticProperties : properties).set(method.name, { optional: false, readonly: false, type: functionSignature(method as never, declaration.name) });
     for (const accessor of declaration.accessors)
         (accessor.static ? staticProperties : properties).set(accessor.name, { optional: false, readonly: accessor.kind === 'get', type: accessor.type });
+    const baseName = baseClassName(declaration);
+    // the base may be declared here or imported from another module
+    const base = baseName ? declareExport(program, baseName, depth + 1, imported) ?? imported?.(baseName) : undefined;
+    if (base?.kind === 'class')
+        for (const [name, descriptor] of base.instanceType.properties)
+            if (!properties.has(name))
+                properties.set(name, descriptor);
 
-    const self: ClassType<any> = {
-        kind: 'class',
-        name: declaration.name,
-        native: !!declaration.modifiers?.isNative,
-        typeParams: (declaration.types ?? []) as never,
-        superClass: base?.kind === 'class' ? base : undefined,
-        interfaces: [],
-        constructors: [],
-        instanceType: { kind: 'object', properties, callSignatures: [], indexSignature: undefined },
-        staticType: { kind: 'object', properties: staticProperties, callSignatures: [], indexSignature: undefined },
-        ownMethods: new Set(declaration.methods.filter(method => !method.static).map(method => method.name)),
-    };
+    // member types name declarations of THIS module (`currentBlock: LLVMIRBasicBlock | null`): an importer may not have them in scope, bind them here
+    const typeParamNames = new Set(((declaration.types ?? []) as { name?: string }[]).map(param => param.name));
+    const bind = (type: Type<any>): Type<any> => bindReferences(type, declaration.name, targetName => typeParamNames.has(targetName) ? undefined : declareExport(program, targetName, depth + 1, imported) ?? imported?.(targetName), 0);
+    for (const property of declaration.properties)
+        (property.static ? staticProperties : properties).set(property.name, { optional: !!property.initializer, readonly: property.readonly, type: property.type && bind(property.type) });
+    // `constructor(public readonly x: T)` also declares property `x`
+    for (const parameter of (declaration.constructor?.parameters ?? []) as unknown as { name: unknown; declaredType?: Type<any>; propertyModifiers?: { isReadonly?: boolean }; optional?: boolean }[])
+        if (parameter.propertyModifiers && typeof parameter.name === 'string')
+            properties.set(parameter.name, { optional: !!parameter.optional, readonly: !!parameter.propertyModifiers.isReadonly, type: parameter.declaredType ? bind(parameter.declaredType) : { kind: 'primitive', name: 'unknown' } });
+    for (const method of declaration.methods)
+        (method.static ? staticProperties : properties).set(method.name, { optional: false, readonly: false, type: functionSignature(method as never, declaration.name) });
+    for (const accessor of declaration.accessors)
+        (accessor.static ? staticProperties : properties).set(accessor.name, { optional: false, readonly: accessor.kind === 'get', type: accessor.type });
+
+    self.superClass = base?.kind === 'class' ? base : undefined;
     const constructorSignature = declaration.constructor
         ? functionSignature({ ...(declaration.constructor as never as { parameters: never[] }), returnType: self } as never)
         : ({ kind: 'function', parameters: [], returnType: self } as Type<any>);
@@ -206,6 +274,14 @@ export function lazyExports<T extends Record<PropertyKey, Type<any>>>(exports: T
     return new Proxy(exports, {
         get(target, key, receiver)
         {
+            // asked again while being declared (an import cycle): the shell of the class
+            if (typeof key === 'string' && !(key in target) && building.has(key))
+            {
+                const current = program();
+                const shell = current ? shells.get(current)?.get(key) : undefined;
+                if (shell)
+                    return shell;
+            }
             if (typeof key === 'string' && !(key in target) && !building.has(key))
             {
                 const current = program();
@@ -268,9 +344,9 @@ export function loadImportedDeclaration(options: unknown, importerSource: string
 
 
 /** binds the bare references inside a member type (through type arguments, unions and intersections), a few levels deep */
-function bindReferences(type: Type<any>, selfName: string, resolve: (name: string) => Type<any> | undefined, level: number): Type<any>
+export function bindReferences(type: Type<any>, selfName: string, resolve: (name: string) => Type<any> | undefined, level: number): Type<any>
 {
-    if (level > 3)
+    if (!type || level > 3)
         return type;
     switch (type.kind)
     {
@@ -321,4 +397,50 @@ export function bindUnionMembers(type: Type<any>, selfName: string, resolve: (na
         return bound && bound.kind !== 'typeRef' ? bound : member;
     });
     return members.some((member, index) => member !== type.members[index]) ? { ...type, members } as Type<any> : type;
+}
+
+
+/**
+ * What a name imported by `importerSource` stands for: through the imports the module recorded (`resolveImport`) and the exports of the target, or,
+ * for a module that was only parsed (reached through type-only imports), through its own import statements.
+ */
+export function importedDeclarationResolver(options: { compiledModules?: Map<string, { output?: { imports?: unknown; exports: Record<string, Type<any>> } }> }, importerSource: string, statements: readonly unknown[]): ImportedDeclaration
+{
+    const modules = options.compiledModules!;
+    return (importedName: string, reexportFrom?: string) =>
+    {
+        if (reexportFrom)
+            return loadImportedDeclaration(options, importerSource, reexportFrom, importedName);
+        for (const info of Object.values(modules.get(importerSource)?.output?.imports ?? {}) as { resolvedPath: string; imports: { name: string; alias?: string }[] }[])
+            for (const specifier of info.imports)
+                if ((specifier.alias ?? specifier.name) === importedName)
+                {
+                    const found = info.resolvedPath ? modules.get(info.resolvedPath)?.output?.exports[specifier.name] : undefined;
+                    if (found)
+                        return found;
+                }
+        for (const statement of statements as { statementKind?: string; from?: string; imports?: { name: string; alias?: string }[] }[])
+            if (statement.statementKind === 'import-declaration' && statement.from)
+                for (const specifier of statement.imports ?? [])
+                    if ((specifier.alias ?? specifier.name) === importedName)
+                        return loadImportedDeclaration(options, importerSource, statement.from, specifier.name);
+        return undefined;
+    };
+}
+
+
+/** the declaration of `name` in whichever parsed module declares it (imports of that module resolved), for a name the current module does not import */
+export function declareFromAnyModule(context: { modules: Map<string, { output?: { program?: Program; imports?: unknown; exports: Record<string, Type<any>> } }>; options?: unknown }, name: string): Type<any> | undefined
+{
+    for (const [modulePath, module] of context.modules)
+    {
+        const program = module.output?.program;
+        // the runtime modules (`Map`, `Set`, ...) are typed by the compiler itself
+        if (!program || /\/ecmascript-base\//.test(modulePath))
+            continue;
+        const declared = declareExport(program, name, 0, importedDeclarationResolver((context.options ?? { compiledModules: context.modules }) as never, modulePath, program.statements));
+        if (declared)
+            return declared;
+    }
+    return undefined;
 }

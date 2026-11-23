@@ -147,6 +147,9 @@ export abstract class BlockExpressionPlugin<T extends object = Located & Express
 
                         if (source.read('${'))
                         {
+                            // a template starting with `${x}` is a string whatever `x` is (`${a}${b}` must not add two numbers)
+                            if (!literal && expressions.length === 0)
+                                expressions.push(Object.assign(new ConstantExpression(''), { loc: { start: literalStart, end: literalStart } }));
                             if (literal)
                             {
                                 expressions.push(Object.assign(new ConstantExpression(this.decode(literal)), { loc: { start: literalStart, end: source.getPosition() } }));

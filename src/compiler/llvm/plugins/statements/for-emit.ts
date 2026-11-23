@@ -4,6 +4,7 @@ import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 import type { ForStatement, TraditionalForStatement, ForInStatement, ForOfStatement } from '../../../../parser/statements/index.js';
 import { i1Type, i32Type, i8Type, isValue, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import { emitArrayFieldPointer, isLLVMArrayType, loadElement } from '../parser/array-emit.js';
+import { callMethod, jsObjectPointer, plainClassOf, readProperty } from './plain-class.js';
 
 const i8PointerType: LLVMIRType = { kind: 'ptr', to: i8Type };
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
@@ -215,6 +216,66 @@ export class ForStatementEmitPlugin extends LLVMEmitPlugin<Located & ForStatemen
         }
     }
 
+    /**
+     * `for (x of obj)` where `obj` defines `__iterator()`: `it = obj.__iterator()`, then `r = it.next()` until `r.done`, `x = r.value`.
+     * (`continue` re-enters the loop at the `next()` call; the iterator and result objects are plain objects.)
+     */
+    private handleProtocolIteration(statement: Located & ForOfStatement, iterable: LLVMIRValue, context: LLVMCodeGenContext, walker: LLVMEmitPlugin): CompilerResult
+    {
+        const parentBlock = context.currentBlock!;
+        context.enterScope(statement);
+        try
+        {
+            const block = context.currentBlock!;
+            const id = this.labelCounter++;
+            const condLabel = `for.of.cond.${id}`;
+            const bodyLabel = `for.of.body.${id}`;
+            const endLabel = `for.of.end.${id}`;
+
+            const variable = context.lookupVariable(statement.variable as string);
+            const elementType: LLVMIRType | undefined = variable?.type.kind === 'native' ? variable.type.native : undefined;
+            if (!elementType)
+                return context.reportRecoverableError(`Could not determine the element type of '${statement.variable as string}'`, statement.loc);
+            context.registerVariable({ name: statement.variable as string, type: { kind: 'native', native: elementType }, mutable: true, exported: false });
+            const variableSlot: LLVMIRValue = { kind: 'ssa', name: context.getVariableSSA(statement.variable as string)!, type: { kind: 'ptr', to: elementType } };
+
+            const iterator = callMethod(context, iterable, '__iterator', jsObjectPointer, [], []);
+            if (!iterator)
+                return context.reportRecoverableError('__iterator() did not return an iterator', statement.loc);
+            block.instructions.push({ kind: 'br', label: condLabel }, { kind: 'label', text: condLabel });
+            const result = callMethod(context, iterator, 'next', jsObjectPointer, [], []);
+            if (!result)
+                return context.reportRecoverableError('next() did not return a result', statement.loc);
+            const done = readProperty(context, result, 'done', i1Type);
+            block.instructions.push({ kind: 'condbr', condition: done, thenLabel: endLabel, elseLabel: bodyLabel }, { kind: 'label', text: bodyLabel });
+            block.instructions.push({ kind: 'store', value: readProperty(context, result, 'value', elementType), ptr: variableSlot });
+
+            context.pushLoopLabels(endLabel, condLabel);
+            const bodyResult = walker.emit(statement.body, context, walker);
+            context.popLoopLabels();
+            if (!bodyResult.success)
+                return bodyResult;
+            const bodyScopeBlock = context.getScopeBlock(statement.body);
+            if (bodyScopeBlock && bodyScopeBlock !== block)
+                block.instructions.push(...bodyScopeBlock.instructions);
+            const bodyTerminator = block.instructions.at(-1);
+            if (bodyTerminator?.kind !== 'ret' && bodyTerminator?.kind !== 'br' && bodyTerminator?.kind !== 'condbr')
+                block.instructions.push({ kind: 'br', label: condLabel });
+            block.instructions.push({ kind: 'label', text: endLabel });
+            return context;
+        }
+        finally
+        {
+            const loopBlock = context.getScopeBlock(statement);
+            context.exitScope(statement);
+            if (loopBlock && loopBlock !== parentBlock)
+            {
+                parentBlock.instructions.push(...loopBlock.instructions);
+                loopBlock.instructions.length = 0;
+            }
+        }
+    }
+
     private handleForOf(statement: Located & ForOfStatement, context: LLVMCodeGenContext, walker: LLVMEmitPlugin): CompilerResult
     {
         if (typeof statement.variable !== 'string')
@@ -227,8 +288,12 @@ export class ForStatementEmitPlugin extends LLVMEmitPlugin<Located & ForStatemen
         if (!isValue(iterableResult.output))
             return augmentResults(context.reportRecoverableError('for-of iterable did not produce a value', statement.loc), iterableResult);
         const iterable = iterableResult.output;
+        // an object with `__iterator()` (the `Symbol.iterator` of the dialect): the iteration protocol
+        const iterableClass = plainClassOf(context, statement.iterable);
+        if (iterableClass?.instanceType.kind === 'object' && iterableClass.instanceType.properties.has('__iterator'))
+            return this.handleProtocolIteration(statement, iterable, context, walker);
         if (!isLLVMArrayType(iterable.type))
-            return context.reportRecoverableError(`for-of over '${iterable.type.kind}' is not supported; only arrays can be iterated`, statement.loc);
+            return context.reportRecoverableError(`for-of over '${iterable.type.kind}' is not supported; only arrays and objects with __iterator() can be iterated`, statement.loc);
 
         // The loop variable (with its element type) was registered in this scope by llvmInferType.
         context.enterScope(statement);

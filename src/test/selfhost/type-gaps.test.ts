@@ -35,6 +35,21 @@ class Plugin
         assert.equal(out, 'ok\n');
     });
 
+    it('a field typed by an unresolved conditional alias (Parameters<T>) lowers to an erased slot', () =>
+    {
+        const out = runProgram(program(`
+type P<T> = T extends (a: infer A) => unknown ? [A] : never;
+class L<T extends (...args: unknown[]) => unknown>
+{
+    public readonly parameters: P<T>;
+    constructor(public readonly body: number, ...parameters: P<T>)
+    {
+        this.parameters = parameters;
+    }
+}`, `    puts("ok");`));
+        assert.equal(out, 'ok\n');
+    });
+
     it('for..of over a Map iterates its entries, over a Set its values', () =>
     {
         const out = runProgram(program('', `
@@ -128,5 +143,21 @@ function name(value: A | B | undefined | C): string
 }`, `    puts(name({ kind: 'b' }));
     puts(name(undefined));`));
         assert.equal(out, 'b\nother\n');
+    });
+    it('class members typed by names of their own module resolve through a type-only import', () =>
+    {
+        const out = runProgram(`
+import type { Holder } from './holder';
+import { puts } from 'std:libc';
+function add(h: Holder): void { h.block!.items.push({ kind: 'x' }); }
+export function main(): i32
+{
+    puts("ok");
+    return 0 as i32;
+}`, {
+            'ast.tsn': `export interface Item { kind: string }\nexport interface Block { items: Item[] }`,
+            'holder.tsn': `import type { Block } from './ast';\nexport class Holder { constructor(public block: Block | null) {} }`,
+        });
+        assert.equal(out, 'ok\n');
     });
 });

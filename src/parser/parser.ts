@@ -880,8 +880,10 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
             // a base class of another module: found through the imports this module recorded (`resolveImport`) and the exports of the target
             const modules = this.options.compiledModules!;
             const importerSource = context.sourceFileName!;
-            const imported = (importedName: string) =>
+            const imported = (importedName: string, reexportFrom?: string) =>
             {
+                if (reexportFrom)
+                    return loadImportedDeclaration(this.options, importerSource, reexportFrom, importedName);
                 for (const info of Object.values(modules.get(importerSource)?.output?.imports ?? {}) as { resolvedPath: string; imports: { name: string; alias?: string }[] }[])
                     for (const specifier of info.imports)
                         if ((specifier.alias ?? specifier.name) === importedName)

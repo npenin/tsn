@@ -44,8 +44,6 @@ import { operators as narrowingOperators } from '../compiler/semantic/plugins/ty
 
 // ECMAScript operators
 import { TypeofOperatorPlugin } from '../compiler/plugins/ecmascript/typeof-operator.js';
-import { VoidOperatorPlugin } from '../compiler/plugins/ecmascript/void-operator.js';
-import { DeleteOperatorPlugin } from '../compiler/plugins/ecmascript/delete-operator.js';
 // import { OptionalChainingPlugin } from '../compiler/plugins/ecmascript/optional-chaining.js';
 // import { MandatoryPlugin, MandatoryChainingPlugin } from '../compiler/plugins/ecmascript/mandatory-chaining.js';
 // import { InstanceofOperatorPlugin } from '../compiler/plugins/operators/instanceof.js';
@@ -116,6 +114,13 @@ import { SpreadWalkerPlugin } from '../compiler/semantic/plugins/expressions/spr
 /**
  * TypeScript extension - TypeScript/ECMAScript language features.
  */
+import { registerImplicitImport } from '../compiler/runtime-classes.js';
+import { fileURLToPath } from 'node:url';
+
+// The ECMAScript runtime is only pulled in when this extension is used (never from the core).
+registerImplicitImport({ name: 'Reflect', from: fileURLToPath(new URL('../../src/compiler/plugins/ecmascript-base/reflect.tsn', import.meta.url)), when: 'used' });
+registerImplicitImport({ name: 'Proxy', from: fileURLToPath(new URL('../../src/compiler/plugins/ecmascript-base/proxy.tsn', import.meta.url)), when: 'used' });
+
 export const TypeScriptExtension: Extension<any> = {
     metadata: {
         name: 'typescript',
@@ -600,39 +605,7 @@ export const TypeScriptExtension: Extension<any> = {
                         rest: false
                     }
                 ],
-                replace(context, left)
-                {
-                    const type = context.getType(left)!;
-
-                    if (type)
-                    {
-                        switch (type.kind)
-                        {
-                            case 'union': {
-                                const newType = {
-                                    kind: 'union',
-                                    members: type.members.filter(t => !typesEqual(t, undefinedType) && !typesEqual(t, nullType))
-                                } satisfies UnionType<any>;
-                                if (newType.members.length === 1)
-                                    context.setType(left, newType.members[0]!);
-                                else
-                                    context.setType(left, newType);
-
-                                break;
-                            }
-                            default:
-                                debugger;
-                        }
-                    }
-                    return left;
-                },
-                returnType: {
-                    kind: 'conditional',
-                    checkType: { kind: 'typeRef', name: 'TIn' },
-                    extendsType: undefinedType,
-                    trueType: neverType,
-                    falseType: { kind: 'typeRef', name: 'TIn' }
-                }
+                returnType: booleanType
             },
             intersectionOperator,
             unionOperator,
@@ -693,6 +666,23 @@ export const TypeScriptExtension: Extension<any> = {
                 emit(context: unknown, value: unknown, operand: unknown)
                 {
                     return emitTypeofName(context as LLVMCodeGenContext, value as LLVMIRValue, operand);
+                },
+            },
+            {
+                // `delete o.x;` / `delete o[k];` (statement). Emitted by the unary emit plugin, which must not read the operand first
+                // (reading it would run a `__get` hook), so `emit` here only marks the operator as emittable.
+                kind: 'function',
+                tokenType: 'keyword',
+                operator: 'delete',
+                type: 'prefix',
+                associativity: 'right',
+                parsingModes: ['statements'],
+                precedence: 90,
+                parameters: [{ name: 'operand', type: anyType, parsingMode: 'expressions' }],
+                returnType: booleanType,
+                emit()
+                {
+                    return { error: "'delete' is only supported on a property of a plain object" } as unknown as LLVMIRValue;
                 },
             },
             {
@@ -784,8 +774,7 @@ export const TypeScriptExtension: Extension<any> = {
         // new PostDecrementOperatorPlugin(),
         // ECMAScript operators
         new TypeofOperatorPlugin(),
-        new VoidOperatorPlugin(),
-        new DeleteOperatorPlugin(),
+        // `void x` is a prefix operator declared as data (ecmascript-base/boolean.ts)
         // new OptionalChainingPlugin(),
         // // new MandatoryChainingPlugin(),
         // // new MandatoryPlugin(),

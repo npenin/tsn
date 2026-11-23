@@ -29,6 +29,17 @@ export class TypeInferenceNewExpressionWalkerPlugin
         {
             for (const initExpr of expression.init)
             {
+                // `{ [expr]: v }`: the computed key is an expression of its own
+                const key = initExpr.member as unknown as { name?: unknown; value?: unknown; type?: unknown } | undefined;
+                if (key && typeof key === 'object' && key.type !== undefined && typeof key.name !== 'string' && typeof key.value !== 'string')
+                {
+                    const inferredKey = walker.inferType(key as unknown as LocatedASTNode, context, walker);
+                    augmentResults(context, inferredKey);
+                    if (inferredKey.output && inferredKey.output !== (key as unknown))
+                        (initExpr as { member: unknown }).member = inferredKey.output;
+                    if (!context.success)
+                        return context;
+                }
                 const inferred = walker.inferType(initExpr.source as ExpressionLite as LocatedASTNode, context, walker);
                 augmentResults(context, inferred);
                 // operators with a `replace` hook (`as`, `??`, `x++`) hand back a new node
@@ -42,7 +53,21 @@ export class TypeInferenceNewExpressionWalkerPlugin
                 context.setType(expression, {
                     kind: 'object',
                     callSignatures: [],
-                    indexSignature: undefined,
+                    // `{ ...proxy }`: the copy holds what the property hook (`__get`) answers, so it keeps the index signature of the source class
+                    indexSignature: (() =>
+                    {
+                        for (const m of expression.init)
+                        {
+                            if ((m.source as { type?: string }).type !== 'spread')
+                                continue;
+                            let spread = context.getType(m.source);
+                            if (spread?.kind === 'typeRef')
+                                spread = resolveNamed(context, spread) ?? spread;
+                            if (spread?.kind === 'class' && spread.instanceType.kind === 'object' && spread.instanceType.indexSignature)
+                                return spread.instanceType.indexSignature;
+                        }
+                        return undefined;
+                    })(),
                     properties: (() =>
                     {
                         const properties = new Map<string | number | Symbol, { optional: boolean; type: Type<any>; readonly: boolean }>();
@@ -59,11 +84,16 @@ export class TypeInferenceNewExpressionWalkerPlugin
                                     spread = spread.instanceType;
                                 if (spread?.kind === 'object')
                                     for (const [name, descriptor] of spread.properties)
-                                        properties.set(name, descriptor);
+                                        // names starting with `__` belong to the runtime (property hooks, internal fields): not own properties
+                                        if (!(typeof name === 'string' && name.startsWith('__')))
+                                            properties.set(name, descriptor);
                                 continue;
                             }
                             if (!sourceType)
                                 context.reportRecoverableError('unable to determine type', (m.source as unknown as Located).loc);
+                            // a computed key names no static property
+                            if (typeof (m.member as ParameterExpression<any>).name !== 'string' && typeof (m.member as unknown as { value?: unknown }).value !== 'string')
+                                continue;
                             properties.set((m.member as ParameterExpression<any>).name, {
                                 optional: !!sourceType && isAssignableTo(sourceType, undefinedType),
                                 // `{ x: 1 }` has `x: number`, not the literal type 1

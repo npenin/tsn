@@ -35,8 +35,11 @@ export class TypeInferenceTernaryExpressionWalkerPlugin
 
             const facts = factsOf(context.getType(expression.first));
 
+            // the scope is keyed by the branch node that opened it: inference may replace the branch afterwards
+            const secondBranch = expression.second as LocatedASTNode;
+            const thirdBranch = expression.third as LocatedASTNode;
             if (facts.length)
-                applyFacts(context, expression.second as LocatedASTNode, facts, 'whenTrue');
+                applyFacts(context, secondBranch, facts, 'whenTrue');
             try
             {
                 const second = walker.inferType(expression.second as ExpressionLite as LocatedASTNode, context, walker);
@@ -47,10 +50,10 @@ export class TypeInferenceTernaryExpressionWalkerPlugin
             finally
             {
                 if (facts.length)
-                    context.exitScope(expression.second as LocatedASTNode);
+                    context.exitScope(secondBranch);
             }
             if (facts.length)
-                applyFacts(context, expression.third as LocatedASTNode, facts, 'whenFalse');
+                applyFacts(context, thirdBranch, facts, 'whenFalse');
             try
             {
                 const third = walker.inferType(expression.third as ExpressionLite as LocatedASTNode, context, walker);
@@ -61,7 +64,7 @@ export class TypeInferenceTernaryExpressionWalkerPlugin
             finally
             {
                 if (facts.length)
-                    context.exitScope(expression.third as LocatedASTNode);
+                    context.exitScope(thirdBranch);
             }
             let inferredType: Type<any> | undefined;
 

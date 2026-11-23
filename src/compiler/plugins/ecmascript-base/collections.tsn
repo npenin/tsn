@@ -195,4 +195,17 @@ export class Set<T>
             result.push(this.slots[i]);
         return result;
     }
+
+    // a new set: this set's values, then the other's that are not in it yet
+    union(other: Set<T>): Set<T>
+    {
+        const result = new Set<T>();
+        result.kind = this.kind;
+        for (let i = 0; i < this.size; i++)
+            result.add(this.slots[i] as T);
+        const others = other.values();
+        for (let i = 0; i < others.length; i++)
+            result.add(others[i] as T);
+        return result;
+    }
 }

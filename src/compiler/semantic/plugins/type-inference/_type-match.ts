@@ -972,6 +972,11 @@ function specializationKey<Kind>(typeArgs: Type<Kind>[]): string
  * by the time anyone actually reads its fields, the outer call has finished
  * populating them.
  */
+/** One shared object: specialization keys are by identity. */
+const erasedAny: Type<unknown> = { kind: 'primitive', name: 'any' };
+let specializationDepth = 0;
+const maxSpecializationDepth = 12;
+
 export function specializeClass<Kind>(
     classType: ClassType<Kind>,
     typeArgs: Type<Kind>[],
@@ -980,6 +985,11 @@ export function specializeClass<Kind>(
 {
     const typeParams = classType.typeParams ?? [];
     if (typeParams.length === 0) return classType; // non-generic, nothing to bind
+
+    // Polymorphic recursion (`A<T>` holds `B<A<T>>` ...) builds ever larger arguments, so the cache never hits.
+    // Like TypeScript's instantiation depth limit: past a nesting depth, arguments are erased to `any`.
+    if (specializationDepth > maxSpecializationDepth)
+        typeArgs = typeParams.map(() => erasedAny as Type<Kind>);
 
     const key = specializationKey(typeArgs);
     let cacheForClass = _classSpecializationCache.get(classType);
@@ -1003,6 +1013,7 @@ export function specializeClass<Kind>(
     const shell: ClassType<Kind> = { ...classType, typeParams: [], appliedTypeArgs: typeParams.map(param => env.get(param.name)!), genericOrigin: classType };
     cacheForClass.set(key, shell);
 
+    specializationDepth++;
     try
     {
         shell.superClass = classType.superClass
@@ -1020,6 +1031,10 @@ export function specializeClass<Kind>(
         // this broken one forever.
         cacheForClass.delete(key);
         throw e;
+    }
+    finally
+    {
+        specializationDepth--;
     }
 
     return shell;
@@ -1297,6 +1312,9 @@ function resolveNamedReference<K>(type: Type<K>): Type<K> | undefined
 
 function subst<Kind>(type: Type<Kind>, env: Map<string, Type<Kind>>): Type<Kind>
 {
+    // a declaration whose type is not known yet (an unannotated parameter): nothing to substitute
+    if (!type)
+        return type;
     switch (type.kind)
     {
 
@@ -1515,14 +1533,17 @@ function subst<Kind>(type: Type<Kind>, env: Map<string, Type<Kind>>): Type<Kind>
                 const bound = env.get(distributionParamName);
                 if (bound?.kind === "union")
                 {
-                    const branches = bound.members.map(member =>
+                    // a nested union (`type A = | B | C` inside another union) distributes member by member too
+                    const flatten = (union: UnionType<Kind>): Type<Kind>[] => union.members.flatMap(member => member.kind === 'union' ? flatten(member as UnionType<Kind>) : [member]);
+                    const branches = flatten(bound).map(member =>
                     {
                         const memberEnv = new Map(env);
                         memberEnv.set(distributionParamName, member);
                         return evalConditionalBranch(c, memberEnv);
                     });
                     const union = unionOf(branches);
-                    if (!typesEqual(union, bound))
+                    // every member was decided (`Exclude<number | string, null | undefined>` is its own argument): nothing is left to defer
+                    if (!typesEqual(union, bound) || branches.every(branch => branch.kind !== 'conditional'))
                         return union;
 
                     const checkType = subst(c.checkType, env);

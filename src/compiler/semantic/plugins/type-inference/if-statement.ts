@@ -36,24 +36,39 @@ export class TypeInferenceIfStatementWalkerPlugin
                 // ── then-branch: shadow narrowed types for its duration ────
                 if (facts.length)
                     applyFacts(context, statement.thenBranch, facts, 'whenTrue');
-                const thenResult = walker.inferType(statement.thenBranch, context, walker);
-                augmentResults(context, thenResult);
-                if (thenResult.success && thenResult.output)
-                    statement.thenBranch = thenResult.output as Located & Statement;
-                if (facts.length)
-                    context.exitScope(statement.thenBranch);
+                const thenNode = statement.thenBranch;
+                try
+                {
+                    const thenResult = walker.inferType(statement.thenBranch, context, walker);
+                    augmentResults(context, thenResult);
+                    if (thenResult.success && thenResult.output)
+                        statement.thenBranch = thenResult.output as Located & Statement;
+                }
+                finally
+                {
+                    // the scope was entered for the node as it was: a replaced node must not change which scope is left
+                    if (facts.length)
+                        context.exitScope(thenNode);
+                }
 
                 // ── else-branch, if present: same, with the complementary facts ──
                 if (statement.elseBranch)
                 {
                     if (facts.length)
                         applyFacts(context, statement.elseBranch, facts, 'whenFalse');
-                    const elseResult = walker.inferType(statement.elseBranch, context, walker);
-                    augmentResults(context, elseResult);
-                    if (elseResult.success && elseResult.output)
-                        statement.elseBranch = elseResult.output as Located & Statement;
-                    if (facts.length)
-                        context.exitScope(statement.elseBranch);
+                    const elseNode = statement.elseBranch;
+                    try
+                    {
+                        const elseResult = walker.inferType(statement.elseBranch, context, walker);
+                        augmentResults(context, elseResult);
+                        if (elseResult.success && elseResult.output)
+                            statement.elseBranch = elseResult.output as Located & Statement;
+                    }
+                    finally
+                    {
+                        if (facts.length)
+                            context.exitScope(elseNode);
+                    }
                 }
                 // No else, but the then-branch always returns/throws: the
                 // ONLY way execution reaches code after this if-statement is

@@ -23,6 +23,14 @@ export class JSObject
     keys: ptr[];
     slots: ptr[];
     count: number;
+    // exotic objects (`Proxy`): when set, reads / writes / `in` / `delete` of ordinary names go to these closures instead of the property table.
+    // Keys are C strings, values are tagged `Value` boxes (what an `unknown` property holds). Names starting with `__` are internal and never trapped.
+    onGet: (key: ptr) => ptr;
+    onSet: (key: ptr, value: ptr) => boolean;
+    onHas: (key: ptr) => boolean;
+    onDelete: (key: ptr) => boolean;
+    /** the own enumerable names, as an array of C strings (`ptr[]` seen as one pointer) */
+    onKeys: () => ptr;
 
     constructor(proto: JSObject)
     {
@@ -32,9 +40,39 @@ export class JSObject
         this.count = 0;
     }
 
+    /** makes `target` an exotic object: the four hooks of a `Proxy` */
+    static makeExotic(target: JSObject, onGet: (key: ptr) => ptr, onSet: (key: ptr, value: ptr) => boolean, onHas: (key: ptr) => boolean, onDelete: (key: ptr) => boolean, onKeys: () => ptr): void
+    {
+        target.onKeys = onKeys;
+        target.onGet = onGet;
+        target.onSet = onSet;
+        target.onHas = onHas;
+        target.onDelete = onDelete;
+    }
+
+    /** a name starting with `__` belongs to the runtime (hooks, internal fields): exotic objects never trap it */
+    private static isInternal(key: ptr): boolean
+    {
+        const first = 0 as u32;
+        const second = 1 as u32;
+        return key[first] === (95 as u8) && key[second] === (95 as u8);
+    }
+
     static create(proto: JSObject): JSObject
     {
         return new JSObject(proto);
+    }
+
+    /** the own property names as C strings: the table of an ordinary object, the `ownKeys` result of an exotic one */
+    ownKeyList(): ptr[]
+    {
+        const hook = this.onKeys;
+        if (hook)
+            return hook() as ptr[];
+        const names: ptr[] = [];
+        for (let i = 0; i < this.count; i++)
+            names.push(this.keys[i]);
+        return names;
     }
 
     /** `{ ...source }`: copies the own properties of `source` onto `target` */
@@ -42,6 +80,13 @@ export class JSObject
     {
         if (!source)
             return;
+        if (source.onKeys)
+        {
+            const names = source.ownKeyList();
+            for (let i = 0; i < names.length; i++)
+                target.set(names[i], source.get(names[i]));
+            return;
+        }
         for (let i = 0; i < source.count; i++)
             target.set(source.keys[i], source.slots[i]);
     }
@@ -74,6 +119,9 @@ export class JSObject
 
     has(key: ptr): boolean
     {
+        const hook = this.onHas;
+        if (hook && !JSObject.isInternal(key))
+            return hook(key);
         return this.owner(key) ? true : false;
     }
 
@@ -85,6 +133,9 @@ export class JSObject
     /** reads through the prototype chain; a missing property reads as the null slot */
     get(key: ptr): ptr
     {
+        const hook = this.onGet;
+        if (hook && !JSObject.isInternal(key))
+            return hook(key);
         const holder = this.owner(key);
         if (!holder)
             return undefined;
@@ -94,6 +145,12 @@ export class JSObject
     /** always defines / overwrites an own property */
     set(key: ptr, value: ptr): void
     {
+        const hook = this.onSet;
+        if (hook && !JSObject.isInternal(key))
+        {
+            hook(key, value);
+            return;
+        }
         const index = this.findOwn(key);
         if (index < 0)
         {
@@ -103,6 +160,26 @@ export class JSObject
         }
         else
             this.slots[index] = value;
+    }
+
+    /** `delete o.key`: removes an own property (true also when there is none, as in ECMAScript) */
+    remove(key: ptr): boolean
+    {
+        const hook = this.onDelete;
+        if (hook && !JSObject.isInternal(key))
+            return hook(key);
+        const index = this.findOwn(key);
+        if (index < 0)
+            return true;
+        for (let i = index; i < this.count - 1; i++)
+        {
+            this.keys[i] = this.keys[i + 1];
+            this.slots[i] = this.slots[i + 1];
+        }
+        this.keys.pop();
+        this.slots.pop();
+        this.count = this.count - 1;
+        return true;
     }
 
     /** `value instanceof C` where `prototype` is `C.prototype`; false for null */

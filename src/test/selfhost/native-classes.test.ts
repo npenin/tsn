@@ -94,6 +94,33 @@ function first<T>(x: T): T { return x; }`));
         assert.equal(out, 'hi\n7\n');
     });
 
+    it('generic class is monomorphized per type argument (members of T resolve)', () =>
+    {
+        const out = runProgram(program(`
+    const a: Box<number> = new Box<number>(4);
+    const b = new Holder<string>("hi");
+    const c = new Holder<Box<number>>(new Box<number>(9));
+    puts(a.show());
+    puts(b.get());
+    puts(c.get().show());
+    puts(a.twice().toString());`, `
+native class Box<T>
+{
+    v: T;
+    constructor(v: T) { this.v = v; }
+    get(): T { return this.v; }
+    show(): string { return this.v.toString(); }
+    twice(): number { return 2; }
+}
+native class Holder<T>
+{
+    v: T;
+    constructor(v: T) { this.v = v; }
+    get(): T { return this.v; }
+}`));
+        assert.equal(out, '4\nhi\n9\n2\n');
+    });
+
     it('static property write and this-calls dispatch virtually', () =>
     {
         const out = runProgram(program(`

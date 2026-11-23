@@ -21,7 +21,7 @@ describe('ECMAScriptString cstring conversion', () =>
             writeFileSync(sourcePath, `
 import { puts } from 'std:libc';
 import { ECMAScriptString } from '../src/compiler/plugins/ecmascript-base/string';
-import { Uint8Array } from '../src/compiler/plugins/ecmascript-base/uint8array';
+import { Uint8Array } from '../src/compiler/plugins/ecmascript-base/uint8array.js';
 
 function printMessage(message: ECMAScriptString): i32 {
     return puts(message);

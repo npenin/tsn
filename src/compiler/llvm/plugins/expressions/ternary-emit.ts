@@ -13,6 +13,8 @@ import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 import type { Statement } from '../../../../parser/statements/index.js';
 import { i1Type, isValue, type LLVMIRICmp, type LLVMIRSelect, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import { coerceNumeric } from '../../numeric-coerce.js';
+import { convertArgument } from '../erasure.js';
+import { boxingEnabled, isValuePointer } from '../value-emit.js';
 import type { Located } from '../../../../shared/extensions.js';
 import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
 
@@ -150,7 +152,10 @@ export class TernaryEmitPlugin extends LLVMEmitPlugin<Located & TernaryExpressio
                 return emitted;
             if (!isValue(emitted.output))
                 return context.reportRecoverableError('Ternary branch did not produce an LLVM value', branch.loc);
-            const value = emitted.output.type.kind !== resultType.kind ? coerceNumeric(emitted.output, resultType, context) ?? emitted.output : emitted.output;
+            // a branch of a ternary typed `unknown` / `any` (a tagged box) that is a concrete value: box it
+            const value = boxingEnabled(context) && isValuePointer(resultType) && !isValuePointer(emitted.output.type)
+                ? convertArgument(context, emitted.output, resultType)
+                : emitted.output.type.kind !== resultType.kind ? coerceNumeric(emitted.output, resultType, context) ?? emitted.output : emitted.output;
             instructions().push({ kind: 'store', value, ptr: slotValue }, { kind: 'br', label: endLabel });
             if (label === elseLabel)
                 instructions().push({ kind: 'label', text: elseLabel });

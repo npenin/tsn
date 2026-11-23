@@ -380,7 +380,8 @@ export class NewObjectPlugin<TNative = string> implements ParserPlugin<Located &
 
                             objectMembers.push(new MemberExpression({
                                 type: 'function-declaration',
-                                name: identifier!,
+                                // a method shorthand `{ m(x) { .. } }` is a function value like `m: (x) => ..` (an anonymous declaration, as the lambda parser makes)
+                                name: 'anonymous<' + crypto.randomUUID() + '>',
                                 isAsync,
                                 generic: signature.output?.typeParams,
                                 parameters: signature.output!.parameters,

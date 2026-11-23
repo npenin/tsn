@@ -1,10 +1,10 @@
 import type { LLVMCodeGenContext } from '../codeGenContext.js';
 import { f64Type, type LLVMIRType, type LLVMIRValue } from '../../../llvm-adapter/llvm-ir-ast.js';
 import type { Type } from '../../semantic/plugins/type-inference/_types.js';
-import { isTypeParamName } from '../../semantic/plugins/type-inference/_inheritance.js';
+import { isBoxedTypeParamName, isTypeParamName } from '../../semantic/plugins/type-inference/_inheritance.js';
 import { coerceNumeric } from '../numeric-coerce.js';
 import { boxingEnabled, isValuePointer } from './value-emit.js';
-import { fromSlot, toSlot } from './slots.js';
+import { cast, fromSlot, toSlot } from './slots.js';
 
 /**
  * Generic erasure. A value whose declared type is a type parameter (`T`) is stored and passed as a
@@ -23,12 +23,23 @@ export function isTypeParameter(type: Type<any> | undefined): boolean
     return type.kind === 'typeRef' && !type.base && !type.modulePath && !type.typeArgs?.length && isTypeParamName(type.name);
 }
 
+/** is the declared (semantic) type the type parameter of a plain generic (a tagged box)? */
+export function isBoxedTypeParameter(type: Type<any> | undefined): boolean
+{
+    return isTypeParameter(type) && isBoxedTypeParamName((type as { name?: string }).name);
+}
+
 /** converts `value` for passing as a parameter of type `parameter` (concrete -> slot, or numeric coercion) */
 export function convertArgument(context: LLVMCodeGenContext, value: LLVMIRValue, parameter: LLVMIRType): LLVMIRValue
 {
     // `any` / `unknown` boundary: box going in, unbox coming out (both are pointers, so the kind check below would pass them through)
     if (boxingEnabled(context) && isValuePointer(parameter) !== isValuePointer(value.type))
+    {
+        // a box stored in a plain slot (a property of a plain object, an erased `T`) stays a box
+        if (isValuePointer(value.type) && isSlotType(parameter))
+            return cast(context, 'bitcast', value, parameter);
         return coerceNumeric(value, parameter, context) ?? value;
+    }
     if (isSlotType(parameter))
     {
         if (isSlotType(value.type))
@@ -53,6 +64,9 @@ export function concreteForSlot(context: LLVMCodeGenContext, value: LLVMIRValue,
 /** a call returned a slot but the caller expects a concrete type */
 export function convertResult(context: LLVMCodeGenContext, value: LLVMIRValue, expected: LLVMIRType | undefined): LLVMIRValue
 {
+    // a plain generic returns a tagged box (`Value*`): the caller sees the concrete type
+    if (expected && isValuePointer(value.type) && !isValuePointer(expected) && !isSlotType(expected) && boxingEnabled(context))
+        return coerceNumeric(value, expected, context) ?? value;
     if (!expected || !isSlotType(value.type) || isSlotType(expected))
         return value;
     return fromSlot(context, value, expected) ?? value;

@@ -1,4 +1,5 @@
 
+import { declareValueTypeIfUsed } from '../value-emit.js';
 import { LLVMEmitPlugin, type CompilerResult, type LLVMTypeInferenceContext } from '../../emit-plugin.js';
 import type { Expression } from '../../../../parser/expressions/expression.js';
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
@@ -78,6 +79,7 @@ export class FunctionDeclarationEmitPlugin
         const stale = context.module.functions.findIndex(existing => existing.name === statement.name && existing.blocks.length === 0);
         if (stale >= 0)
             context.module.functions.splice(stale, 1);
+        declareValueTypeIfUsed(context, func);
         context.module.functions.push(func);
 
         context.enterScope(statement.body);
@@ -182,6 +184,7 @@ export class FunctionDeclarationEmitPlugin
         const lifted = { name, returnType: returnNative, parameters: [{ name: '__env', type: bytePointer }, ...parameters] };
         // `lambda.N` counts per module: it must not clash with another module's
         const func: LLVMIRFunction = { kind: 'function', ...lifted, blocks: [], linkage: 'internal' };
+        declareValueTypeIfUsed(context, func);
         context.module.functions.push(func);
 
         const outerBlock = context.currentBlock;

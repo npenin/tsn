@@ -22,6 +22,29 @@ export function declareClosureTypeIfReferenced(module: LLVMIRModule): void
 {
     if (module.globals.some(global => global.name === closureStruct.name))
         return;
-    if (module.functions.some(func => mentionsClosure(func.returnType) || func.parameters.some(parameter => mentionsClosure(parameter.type))))
+    // a struct with a function-valued field (`JSObject` holds the hooks of exotic objects) names the closure struct too
+    const structMentionsClosure = (type: LLVMIRType | undefined): boolean => type?.kind === 'struct' && type.name !== closureStruct.name && [...type.fields.values()].some(mentionsClosure);
+    if (module.globals.some(global => structMentionsClosure(global.type)))
         module.globals.push({ kind: 'global', name: closureStruct.name, type: closureStruct });
+    else if (module.functions.some(func => mentionsClosure(func.returnType) || func.parameters.some(parameter => mentionsClosure(parameter.type))))
+        module.globals.push({ kind: 'global', name: closureStruct.name, type: closureStruct });
+}
+
+/**
+ * What a closure returns, kept in the upper bits of `flags` (`kind << 8`) so a call whose callee is only known at run time (`o[k](x)`) can box
+ * the returned slot: 0 nothing, 1 boolean, 2 number, 3 string, 4 object, 5 function, 7 an `any` / `unknown` box (the tags of `Value`).
+ */
+export const returnKindShift = 256;
+export function returnKindOf(type: LLVMIRType): number
+{
+    switch (type.kind)
+    {
+        case 'void': return 0;
+        case 'i1': return 1;
+        case 'ptr':
+            if (type.to.kind === 'struct')
+                return type.to.name === 'class.ECMAScriptString' ? 3 : type.to.name === 'class.Closure' ? 5 : type.to.name === 'class.Value' ? 7 : 4;
+            return 4;
+        default: return 2;
+    }
 }

@@ -43,6 +43,13 @@ export function ensureValueType(context: LLVMCodeGenContext): void
         context.module.globals.push({ kind: 'global', name: valueStruct.name, type: valueStruct });
 }
 
+/** a function whose signature mentions `Value*` (a plain generic's `T`) needs the type declared in this module */
+export function declareValueTypeIfUsed(context: LLVMCodeGenContext, func: { returnType: LLVMIRType; parameters: { type: LLVMIRType }[] }): void
+{
+    if (isValuePointer(func.returnType) || func.parameters.some(parameter => isValuePointer(parameter.type)))
+        ensureValueType(context);
+}
+
 export function callValueFunction(context: LLVMCodeGenContext, name: string, args: LLVMIRValue[], returnType: LLVMIRType): LLVMIRValue
 {
     return callValue(context, name, args, returnType);

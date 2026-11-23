@@ -1,3 +1,4 @@
+import { expandFunctionAlias } from './call.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 
 import { type TypeExpression } from '../../../../parser/types.js';
@@ -7,8 +8,9 @@ import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { extendWalker } from '../../../../pipeline/types.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
 import { typesEqual } from './_type-match.js';
-import { registerTypeParams } from './_inheritance.js';
-import { undefinedType, unknownType, voidType, type Type } from './_types.js';
+import { declareFromAnyModule } from './_declare.js';
+import { isObjectConstraint, markBoxedGenerics, OBJECT_SUFFIX, registerObjectConstraints, registerTypeParams } from './_inheritance.js';
+import { anyType, undefinedType, unknownType, voidType, type Type } from './_types.js';
 
 export class TypeInferenceFunctionDeclarationWalkerPlugin
     extends extendWalker<'inferType', TypeInferenceContext<any>, LocatedASTNode, Located & FunctionDeclaration<any>, LocatedASTNode, LocatedASTNode, Located & ExpressionLite>('inferType',
@@ -23,7 +25,23 @@ export class TypeInferenceFunctionDeclarationWalkerPlugin
             walker
         )
         {
-            registerTypeParams((statement as { generic?: readonly { name?: unknown }[] }).generic);
+            const generic = (statement as { generic?: { name?: unknown; constraint?: unknown }[] }).generic;
+            // methods of a class are marked by the class (native ones keep raw slots)
+            if (!(statement as { genericOwnerIsClass?: boolean }).genericOwnerIsClass)
+            {
+                // a parameter constrained to an object type is a pointer already (see class.ts)
+                const resolveConstraint = (name: string): unknown =>
+                {
+                    const found = context.lookupVariable(name)?.type ?? declareFromAnyModule(context as never, name);
+                    // an imported name is a reference to the module that declares it
+                    return found?.kind === 'typeRef' && found.modulePath && found.name ? context.modules.get(found.modulePath)?.output?.exports[found.name] ?? found : found;
+                };
+                const objectParams = generic?.filter(param => isObjectConstraint(param.constraint, resolveConstraint)) ?? [];
+                markBoxedGenerics(statement, objectParams, '$' + statement.name.replace(/[^A-Za-z0-9_]/g, '_') + OBJECT_SUFFIX);
+                registerObjectConstraints(objectParams);
+                markBoxedGenerics(statement, generic);
+            }
+            registerTypeParams(generic);
             const functionStack = context.functionStack ??= [];
             functionStack.push({ name: statement.name, modifiers: { isAsync: statement.isAsync }, returnTypes: [statement.returnType] });
 
@@ -39,7 +57,28 @@ export class TypeInferenceFunctionDeclarationWalkerPlugin
                 {
                     if (param?.name)
                     {
-                        const paramType = param.declaredType;
+                        // an unannotated lambda parameter whose callee is not known (`xs.map(p => ..)` on an `any`) is `any`
+                        let paramType = param.declaredType ?? (typeof statement.name === 'string' && statement.name.startsWith('anonymous<') ? anyType : undefined);
+                        // `(hook: Hook)` with `type Hook = (x) => y`: the parameter is the function type itself (emit calls it through that signature)
+                        if (paramType?.kind === 'typeRef' && paramType.name && !paramType.base)
+                        {
+                            const expanded = expandFunctionAlias(context as never, { name: paramType.name, typeArgs: paramType.typeArgs ?? [] });
+                            if (expanded)
+                            {
+                                paramType = expanded;
+                                (param as { declaredType?: Type<any> }).declaredType = expanded;
+                            }
+                        }
+                        // `function f(depth = 0)`: the parameter takes the (widened) type of its default value
+                        if (!paramType && param.initializer)
+                        {
+                            const initialized = walker.inferType(param.initializer as unknown as LocatedASTNode, context, walker);
+                            augmentResults(context, initialized);
+                            if (initialized.output && initialized.output !== (param.initializer as unknown))
+                                (param as { initializer: unknown }).initializer = initialized.output;
+                            const initializerType = context.getType(param.initializer as never) as Type<any> | undefined;
+                            paramType = initializerType?.kind === 'literal' ? initializerType.parent as Type<any> : initializerType;
+                        }
                         if (typeof param.name !== 'string')
                             return context.reportUnrecoverableError('Destructured parameters are not yet supported')
                         context.registerVariable({
@@ -52,6 +91,9 @@ export class TypeInferenceFunctionDeclarationWalkerPlugin
                             isParameter: true,
                         });
                         context.setType(param, paramType!);
+                        // the emit phase lowers the declared type: an `any` parameter is a tagged box there too
+                        if (!param.declaredType && paramType)
+                            (param as { declaredType?: Type<any> }).declaredType = paramType;
                     }
                 }
 

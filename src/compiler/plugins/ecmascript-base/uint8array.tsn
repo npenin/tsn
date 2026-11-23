@@ -4,7 +4,7 @@
 
 import { calloc } from 'std:libc';
 
-export class Uint8Array
+export native class Uint8Array
 {
     public length: u32;
     private data: ptr;

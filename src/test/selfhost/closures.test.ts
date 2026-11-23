@@ -156,4 +156,21 @@ class Calc { add(a: number, b: number = 2): number { return a + b; } }`));
 function apply(f: (x: number) => number, v: number): number { return f(v); }`));
         assert.equal(out, '6\n2\n16\n5\n');
     });
+
+    it('object literal methods are function values', () =>
+    {
+        const out = runProgram(`
+import { puts } from 'std:libc';
+export function main(): i32
+{
+    const o = {
+        greet(name: string): string { return "hi " + name; },
+        twice(n: number): number { return n * 2; }
+    };
+    puts(o.greet("bob"));
+    puts(o.twice(4).toString());
+    return 0 as i32;
+}`);
+        assert.strictEqual(out.trim(), 'hi bob\n8');
+    });
 });

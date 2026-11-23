@@ -30,6 +30,7 @@ import
     ImportResolverAnalyzer,
     type NativeRuntime,
 } from './compiler/index.js';
+import { DynamicExtensionLoader } from './shared/extension-loader-node.js';
 
 import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
@@ -245,7 +246,7 @@ async function runPipeline(source: string, options: CLIOptions): Promise<void>
     console.log('Starting compilation...');
     console.log(`Target: ${options.target}`);
     console.log(`Extension preset: ${options.preset}`);
-    const loader = new ExtensionLoader();
+    const loader = new DynamicExtensionLoader();
 
     // Load extension preset
     loadExtensionPreset(options.preset, options.target, loader);

@@ -1,5 +1,6 @@
 import { dirname } from "node:path";
-import { ExtensionLoader, type CompilationOptions } from "./compiler/index.js";
+import { type CompilationOptions } from "./compiler/index.js";
+import { DynamicExtensionLoader } from "./shared/extension-loader-node.js";
 import { Parser, StringCursor, type ParseContext } from "./parser/parser.js";
 import { DefaultPipelineContext, PipelineRunner } from "./pipeline/index.js";
 import { OperatorRegistry } from "./shared/operator-registry.js";
@@ -79,7 +80,7 @@ export async function createLanguageService(configPath: string): Promise<Languag
   const create = async () =>
   {
     // console.log(configPath);
-    const loader = new ExtensionLoader<string>(baseDir);
+    const loader = new DynamicExtensionLoader<string>(baseDir);
     const loadResults = await loader.loadFromConfig(configPath);
 
     const options = {

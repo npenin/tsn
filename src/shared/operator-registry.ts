@@ -9,6 +9,12 @@ import type { CompilationOptions } from "../compiler/index.js";
 
 export type MatchingOperator<Kind, TOperator extends Operator<Kind> = Operator<Kind>> = { token: Token, follow?: RegExp | undefined, operators: TOperator[] }
 
+/** the `narrow` hook of an operator (see `BaseOperator.narrow`) */
+type NarrowHook = (leftType: Type<any>, rightType: Type<any> | undefined, leftKey: PropertyKey | undefined, rightKey: PropertyKey | undefined) => Type<any> | undefined;
+
+/** the `replace` hook of an operator: hands back the node that stands for the operation */
+type ReplaceHook = (context: TypeInferenceContext<any>, left: ExpressionLite, right: ExpressionLite) => ExpressionLite;
+
 export function operatorPlugin<Kind>(...operators: Operator<Kind>[]): CompilerExtension<Kind>
 {
     return {
@@ -110,8 +116,9 @@ export class OperatorRegistry<Kind>
                             ...op.returnType, trueType: op.returnType.falseType, falseType: op.returnType.trueType
                         }
 
-                    if (op.narrow)
-                        commutated.narrow = (rightType, leftType, rightKey, leftKey) => leftType && op.narrow!(leftType, rightType, leftKey, rightKey);
+                    const narrow = (op as { narrow?: NarrowHook }).narrow;
+                    if (narrow)
+                        commutated.narrow = (rightType, leftType, rightKey, leftKey) => leftType ? narrow(leftType, rightType, leftKey, rightKey) : undefined;
                 }
             }
         }
@@ -153,11 +160,12 @@ export class OperatorRegistry<Kind>
                 commutative: false,
                 replace(context: TypeInferenceContext<Type<Kind>>, left: ExpressionLite, right: ExpressionLite)
                 {
-                    if (op.replace)
+                    const replaceHook = (op as { replace?: ReplaceHook }).replace;
+                    if (replaceHook)
                         return {
                             type: ExpressionType.AssignmentExpression,
                             left,
-                            right: op.replace(context, left, right)
+                            right: replaceHook(context, left, right)
                         } as Located & AssignmentExpression;
                     else
                         return {

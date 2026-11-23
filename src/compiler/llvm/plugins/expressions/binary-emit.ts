@@ -608,7 +608,7 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
 
         const assignedValue = this.coerceValue(storedValue ?? rightResult.output, targetType, context);
         if (!assignedValue)
-            return context.reportRecoverableError(`Cannot assign ${rightResult.output.type.kind} to ${targetType.kind}`, expression.loc);
+            return context.reportRecoverableError(`Cannot assign ${rightResult.output.type.kind} to ${targetType.kind}`, expression.loc ?? expression.left.loc ?? expression.right.loc);
 
         context.currentBlock!.instructions.push({
             kind: 'store',

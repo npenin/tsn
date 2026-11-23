@@ -17,11 +17,18 @@ export class BraceBlockStatementEmitPlugin
     {
         context.enterScope(statement);
         const block = context.currentBlock!;
-        for (const stmt of statement.statements)
+        try
         {
-            augmentResults(context, walker?.emit(stmt, context, walker));
+            for (const stmt of statement.statements)
+            {
+                augmentResults(context, walker?.emit(stmt, context, walker));
+            }
         }
-        context.exitScope(statement);
+        finally
+        {
+            // an exception inside must not be hidden by a scope mismatch
+            context.exitScope(statement);
+        }
         return context.pass(block);
     }
 }

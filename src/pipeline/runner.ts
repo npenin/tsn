@@ -9,8 +9,9 @@ import
     type PipelineDiagnostic
 } from './types.js';
 import { ExtensionLoader } from '../shared/extension-loader.js';
+import type { CompilationOptions } from '../compiler/index.js';
 import type { StringCursor } from '../parser/parser.js';
-import { getModuleDependencies } from './module-registry.js';
+import { getModuleDependencies, type ModuleDependencies } from './module-registry.js';
 
 const PARSE_PHASE: PhaseName = 'parse';
 
@@ -99,7 +100,7 @@ export class PipelineRunner<TContextMap extends { [key in PhaseName]: PipelineCo
         source: unknown,
         context: PipelineContext<PhaseName>,
         phasePlan: PipelinePhaseConfig[],
-        dependencies: ReturnType<typeof getModuleDependencies>,
+        dependencies: ModuleDependencies | undefined,
         modulePath: string | undefined,
     ): PipelineRunResult<TOutput>
     {
@@ -107,7 +108,7 @@ export class PipelineRunner<TContextMap extends { [key in PhaseName]: PipelineCo
 
         for (const phase of phasePlan)
         {
-            const phaseName = phase.name;
+            const phaseName = phase.name as PhaseName;
             console.log('starting phase ' + phaseName + ' on ' + this.options.source)
             context.currentPhase = phaseName as any;
 
@@ -132,21 +133,22 @@ export class PipelineRunner<TContextMap extends { [key in PhaseName]: PipelineCo
             if (rootPlugins.size > 1)
                 return context.reportUnrecoverableError(`Multiple root plugins registered for phase '${phaseName}': ${Array.from(rootPlugins).map(p => p.constructor.name).join(', ')}`);
 
-            phase.root = rootPlugins.values().find(_ => true) as any;
+            phase.root = Array.from(rootPlugins)[0] as any;
 
             if (!phase.root)
                 return context.reportUnrecoverableError(`No root plugin registered for phase '${phaseName}'`);
 
             let phaseContext: PipelineContext<any> | undefined;
-            if (phase.root.createContext)
-                phaseContext = phase.root.createContext(context, this.loader, this.options);
+            const contextFactory = phase.root as unknown as { createContext?: (previous: PipelineContext<any>, loader: ExtensionLoader<any>, options: CompilationOptions<any>) => PipelineContext<any> };
+            if (contextFactory.createContext)
+                phaseContext = contextFactory.createContext!(context, this.loader, this.options);
             else
                 phaseContext = new DefaultPipelineContext(phaseName, context.executedPhases);
 
             if ('initialize' in phase.root && typeof phase.root.initialize == 'function')
                 phase.root.initialize(this.loader);
 
-            const result = (phase.root as any)[phaseName](currentArtifact, phaseContext, phase.root);
+            const result = (phase.root as any)[phaseName](currentArtifact, phaseContext, phase.root) as PipelineRunResult<any>;
 
             augmentResults(context, result);
 
@@ -156,7 +158,7 @@ export class PipelineRunner<TContextMap extends { [key in PhaseName]: PipelineCo
             if ('finalize' in phase.root && typeof phase.root.finalize == 'function')
                 phase.root.finalize(context);
 
-            context.executedPhases = { ...context.executedPhases, [phase.name]: phaseContext };
+            context.executedPhases = { ...context.executedPhases, [phaseName]: phaseContext };
             currentArtifact = result.output ?? currentArtifact;
         }
 

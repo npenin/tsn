@@ -376,6 +376,11 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                         if (currentType.instanceType.indexSignature)
                             switch (typeof member)
                             {
+                                // `o[key]` with a key only known at run time: the index signature of a string-keyed class answers
+                                case 'undefined':
+                                    if (isAssignableTo(currentType.instanceType.indexSignature.keyType, stringType))
+                                        return currentType.instanceType.indexSignature!.valueType;
+                                    break;
                                 case 'string':
                                     if (isAssignableTo(currentType.instanceType.indexSignature.keyType, StringClassType.instanceType)
                                         || isAssignableTo(currentType.instanceType.indexSignature.keyType, stringType))

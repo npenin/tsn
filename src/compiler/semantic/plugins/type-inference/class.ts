@@ -16,7 +16,7 @@ import type { ClassAccessor, ClassDeclaration, ClassMethod, ClassProperty, State
 import { extendWalker, type PipelineRunResult } from '../../../../pipeline/types.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
-import { numberType, stringType, undefinedType, voidType as semanticVoidType, type ClassType, type Type } from './_types.js';
+import { numberType, stringType, undefinedType, unknownType, voidType as semanticVoidType, type ClassType, type Type } from './_types.js';
 import { isAssignableTo, substituteTypeParams } from './_type-match.js';
 import { declareFromAnyModule } from './_declare.js';
 import { isBoxedTypeParamName, isObjectConstraint, OBJECT_SUFFIX, registerObjectConstraints, markBoxedGenerics, baseClassName, findClassDeclaration, registerTypeParams, registerClassType, resolveClassType } from './_inheritance.js';
@@ -257,6 +257,9 @@ export class TypeInferenceClassDeclarationPlugin
             // property hooks: a plain class that defines `__get(key: string)` answers `o[k]` / `o.name` for names it does not declare
             // (the language feature behind `Proxy`; the core knows no class name). `__set` / `__has` / `__delete` are used at emit time.
             const getHook = self.instanceType.kind === 'object' ? self.instanceType.properties.get('__get')?.type : undefined;
+            // a base made by a constructor function (`extends makeBase(..)`) has members that exist only at run time: any name reads as `unknown`
+            if (!isNative && (base?.type as { constructorValueBase?: boolean } | undefined)?.constructorValueBase && self.instanceType.kind === 'object' && !self.instanceType.indexSignature)
+                self.instanceType.indexSignature = { keyType: stringType, valueType: unknownType };
             if (!isNative && getHook?.kind === 'function' && self.instanceType.kind === 'object')
                 self.instanceType.indexSignature = { keyType: stringType, valueType: getHook.returnType };
 

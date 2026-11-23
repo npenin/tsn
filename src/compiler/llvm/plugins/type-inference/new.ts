@@ -26,6 +26,10 @@ export class TypeInferenceNewExpressionWalkerPlugin
             {
                 for (const initExpr of expression.init)
                 {
+                    // `{ [expr]: v }`: a computed key is an expression of its own
+                    const key = initExpr.member as unknown as { name?: unknown; value?: unknown; type?: unknown } | undefined;
+                    if (key && typeof key === 'object' && key.type !== undefined && typeof key.name !== 'string' && typeof key.value !== 'string')
+                        augmentResults(context, walker.llvmInferType(key as unknown as LocatedASTNode, context, walker));
                     augmentResults(context, walker.llvmInferType(initExpr.source as ExpressionLite as LocatedASTNode, context, walker));
                 }
             }

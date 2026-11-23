@@ -223,7 +223,7 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
     emit(expression: Located & (CallExpression<any, any>), context: LLVMCodeGenContext, walker: ILLVMEmitPlugin): CompilerResult
     {
         // `o[key](args)`: the callee is looked up by a name computed at run time (the runtime's dynamic call)
-        if (expression.source && !['const', 'param'].includes((expression.method as { type?: string }).type ?? '') && (expression.method as { type?: string }).type !== 'function-declaration')
+        if (expression.source && !['const'].includes((expression.method as { type?: string }).type ?? '') && (expression.method as { type?: string }).type !== 'function-declaration')
             return this.emitDynamicCall(expression, context, walker);
         if (expression.optional && (expression.source || (expression.method as { type?: string }).type === 'param'))
             return this.emitOptionalCall(expression, context, walker);

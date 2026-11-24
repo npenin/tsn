@@ -1,4 +1,4 @@
-// ════════════════════════════════════════════════════════════════════
+ // ════════════════════════════════════════════════════════════════════
 //  Narrowing
 //  Structurally, narrowing IS union filtering — the same operation
 //  Mandatory<T>/Excludes<T,U> already do, just expressed directly rather
@@ -53,7 +53,9 @@ function typeofTag(member: Type<any>, resolve?: (t: Type<any>) => Type<any> | un
         case 'primitive':
             return ['string', 'number', 'boolean', 'bigint', 'undefined'].includes(member.name) ? member.name : member.name === 'null' ? 'object' : undefined;
         case 'literal': return typeofTag(member.parent, resolve);
-        case 'object': case 'class': case 'tuple': return 'object';
+        // a declared `string` is the `String` class: it is still a string for `typeof`
+        case 'class': return member.name === 'String' ? 'string' : 'object';
+        case 'object': case 'tuple': return 'object';
         case 'function': return 'function';
         // a named type (`PhaseName`, `Config<X>`): the tag of what it stands for, when it is already resolved
         case 'typeRef': { const resolved = member.base ?? resolve?.(member); return resolved && resolved !== member ? typeofTag(resolved, resolve) : undefined; }

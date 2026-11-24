@@ -47,8 +47,12 @@ export class DefaultPipelineContext<TPhaseName extends PhaseName> implements Pip
         this.addDiag({ level: 'warning' as const, message, phase: this.currentPhase, span: span && 'start' in span ? span : span ? { start: span, end: span } : undefined });
         return this;
     }
+    /** the span given to a diagnostic that has none (the parser points it at the cursor) */
+    defaultSpan?: () => SourceSpan;
     addDiag(arg0: Omit<PipelineDiagnostic, 'stack'>)
     {
+        if (!arg0.span && this.defaultSpan)
+            arg0.span = this.defaultSpan();
         Error.captureStackTrace(arg0);
         const arg = arg0 as PipelineDiagnostic;
         arg.stack = arg.message + '\n' + arg.stack?.substring(arg.stack?.indexOf('\n', arg.stack?.indexOf('\n', arg.stack?.indexOf('\n', arg.stack?.indexOf('\n', arg.message.length + 1) + 1) + 1) + 1) + 1);

@@ -841,14 +841,8 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
         source.singleLineComment = new RegExp(`(?:${this.commentTokens.line.map(escapeRegex).join('|')})([^\\n]*)`);
         source.multiLineComment = new RegExp(this.commentTokens.block.map(([o, c]) => `${escapeRegex(o)}([\\s\\S]*?)${escapeRegex(c)}`).join('|'));
 
-        if (context instanceof DefaultPipelineContext && context.addDiag == DefaultPipelineContext.prototype.addDiag)
-        {
-            context.addDiag = function (diag)
-            {
-                diag.span ??= { start: source.getPosition(), end: source.getPosition() };
-                return DefaultPipelineContext.prototype.addDiag.call(this, diag);
-            }
-        }
+        if (context instanceof DefaultPipelineContext && !context.defaultSpan)
+            context.defaultSpan = () => ({ start: source.getPosition(), end: source.getPosition() });
 
         while (!source.eof)
         {
@@ -1084,9 +1078,9 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
         return typeof plugin === 'object' && plugin !== null && (plugin.isPostfix ?? false);
     }
 
-    private parser(source: StringCursor, context: ParseContext, walker: Parser<TNative>, previous?: MaybeLocated, minPrecedence?: number)
+    private parser(source: StringCursor, context: ParseContext, walker: Parser<TNative>, previous?: MaybeLocated, minPrecedence?: number): PipelineRunResult<any>
     {
-        const plugin = this.walker(source, context, walker, previous, minPrecedence);
+        const plugin = this.walker(source, context, walker, previous, minPrecedence) as PipelineRunResult<any>;
 
         // if (!plugin?.success || !plugin.output)
         // {

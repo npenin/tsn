@@ -297,9 +297,8 @@ export class TypeInferenceClassDeclarationPlugin
             // pass 1, above, before any of this runs.
             // ════════════════════════════════════════════════════════════
 
-            // an unannotated method gets its return type from its body, so the methods it calls must be walked first: annotated ones, then the
-            // others from the last declared to the first (helpers usually follow their callers)
-            const walkOrder = [...classDecl.methods.filter(method => method.returnType), ...classDecl.methods.filter(method => !method.returnType).reverse()];
+            // an unannotated method gets its return type from its body, so the methods it calls are walked before it
+            const walkOrder = orderByCalls(classDecl.methods);
             for (const method of walkOrder)
             {
                 if (!method.static)
@@ -615,4 +614,54 @@ function returnsAValue(node: unknown, seen = new Set<object>()): boolean
         if (returnsAValue(child, seen))
             return true;
     return false;
+}
+
+
+/** the methods with an unannotated return type come after the methods of the class their body mentions (callees first); the others keep their place */
+function orderByCalls<TMethod extends { name: string; returnType?: unknown; body?: unknown }>(methods: TMethod[]): TMethod[]
+{
+    const byName = new Map(methods.map(method => [method.name, method]));
+    const mentioned = (method: TMethod): TMethod[] =>
+    {
+        const found = new Set<TMethod>();
+        const seen = new Set<object>();
+        const visit = (node: unknown): void =>
+        {
+            if (typeof node === 'string')
+            {
+                const callee = byName.get(node);
+                if (callee && callee !== method)
+                    found.add(callee);
+                return;
+            }
+            if (typeof node !== 'object' || node === null || seen.has(node))
+                return;
+            seen.add(node);
+            for (const [key, value] of Object.entries(node))
+                if (key !== 'loc' && key !== 'parent')
+                    visit(value);
+        };
+        visit(method.body);
+        return [...found];
+    };
+    const ordered: TMethod[] = [];
+    const state = new Map<TMethod, 'visiting' | 'done'>();
+    const place = (method: TMethod): void =>
+    {
+        if (state.has(method))
+            return;
+        state.set(method, 'visiting');
+        if (!method.returnType)
+            for (const callee of mentioned(method))
+                if (!callee.returnType)
+                    place(callee);
+        ordered.push(method);
+        state.set(method, 'done');
+    };
+    // annotated methods first: their signatures are complete anyway, and unannotated callers can use them at once
+    for (const method of methods.filter(candidate => candidate.returnType))
+        place(method);
+    for (const method of methods)
+        place(method);
+    return ordered;
 }

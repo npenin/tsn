@@ -204,6 +204,8 @@ export class ClassMethodPlugin<TNative = string> implements ParserWalkerPlugin<L
             overloads.push(signature);
         }
 
+        // with overloads, the body belongs to the last signature (the implementation), whose parameters are the widest
+        const implementation = overloads.length ? overloads[overloads.length - 1]! : signature;
         let body: Located & BlockStatement | undefined;
         if (!source.read(';') && !modifiers.isAbstract)
         {
@@ -214,15 +216,15 @@ export class ClassMethodPlugin<TNative = string> implements ParserWalkerPlugin<L
                 return asFailure<ClassMethod<TNative>>(bodyResult);
 
             body = bodyResult.output as Located & BlockStatement;
-            prependDefaultParameterInit(signature.output!.parameters, body, start);
+            prependDefaultParameterInit(implementation.output!.parameters, body, start);
         }
         const statement: ClassMethod<TNative> | FunctionSignature<TNative> = {
             type: 'function-declaration',
             name,
             isAsync: modifiers.isAsync ?? false,
-            parameters: signature.output!.parameters,
-            returnType: signature.output!.returnType,
-            generic: signature.output?.typeParams,
+            parameters: implementation.output!.parameters,
+            returnType: implementation.output!.returnType,
+            generic: implementation.output?.typeParams,
             body: body,
             visibility: modifiers.visibility ?? 'public',
             static: modifiers.isStatic ?? false,

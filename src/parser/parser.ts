@@ -527,12 +527,12 @@ export function createDelimitedEventPattern(delimiter: string, pairs: ReadonlyMa
     }
     for (const token of delimiter.trim().split(/\s+/))
         tokens.add(escapeRegex(token));
-    const tokenPattern = [...tokens]
+    const tokenPattern = Array.from(tokens)
         .sort((left, right) => right.length - left.length)
         // .map(escapeRegex)
         .join('|');
     // const modePattern = modes.map(pattern => `(?:${pattern.source})`).join('|');
-    const source = String.raw`(?:\/\/[^\n]*|\/\*[\s\S]*?\*\/|${endOfStatement.source}|${tokenPattern})`;
+    const source = `(?:\\/\\/[^\\n]*|\\/\\*[\\s\\S]*?\\*\\/|${endOfStatement.source}|${tokenPattern})`;
     return new RegExp(source, 'g');
 }
 

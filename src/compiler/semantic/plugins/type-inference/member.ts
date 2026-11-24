@@ -425,6 +425,13 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                 // `'abc'.length`, `/a/.test(x)`: members come from the primitive the literal widens to
                 return TypeInferenceMemberExpressionWalkerPlugin.getMember(sourceType.parent as Type<any>, member, context, loc, isStaticAccess);
             case 'intersection': {
+                // `result[0]` on `string[] & { index: number }`: the element comes from the array part
+                if (typeof member === 'number')
+                {
+                    const arrayPart = sourceType.members.find(part => part.kind === 'typeRef' && part.base?.kind === 'class');
+                    if (arrayPart)
+                        return TypeInferenceMemberExpressionWalkerPlugin.getMember(arrayPart as Type<any>, member, context, loc, isStaticAccess);
+                }
                 // the first part that declares it (parts are looked up quietly: most of them will not)
                 const found = TypeInferenceMemberExpressionWalkerPlugin.findMemberQuietly(sourceType, member, context, 0);
                 return found ?? anyType;

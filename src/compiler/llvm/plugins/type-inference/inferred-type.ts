@@ -114,7 +114,7 @@ export function lowerSemanticType(
     // `A & { x: T }`: one object, represented like the object member (or the first member that is not a bare reference)
     if (type.kind === 'intersection')
     {
-        const representative = type.members.find(member => member.kind === 'object') ?? type.members.find(member => member.kind === 'class') ?? type.members[0];
+        const representative = type.members.find(member => member.kind === 'typeRef' && member.base?.kind === 'class') ?? type.members.find(member => member.kind === 'object') ?? type.members.find(member => member.kind === 'class') ?? type.members[0];
         return lowerSemanticType(representative, context);
     }
 
@@ -265,7 +265,7 @@ export function lowerSemanticType(
     // an alias resolved to `A & { x: T }`: one object, like its object member
     if (resolvedType.kind === 'intersection')
     {
-        const representative = resolvedType.members.find(member => member.kind === 'object') ?? resolvedType.members.find(member => member.kind === 'class') ?? resolvedType.members[0];
+        const representative = resolvedType.members.find(member => member.kind === 'typeRef' && member.base?.kind === 'class') ?? resolvedType.members.find(member => member.kind === 'object') ?? resolvedType.members.find(member => member.kind === 'class') ?? resolvedType.members[0];
         return lowerSemanticType(representative, context);
     }
     return { kind: 'native', native: typeToLLVM(resolvedType) };

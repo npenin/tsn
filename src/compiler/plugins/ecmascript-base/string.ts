@@ -110,6 +110,37 @@ export class ECMAScriptString
         return new Uint8Array(0);
     }
 
+    // the code point at character `index` (decoded from UTF-8); -1 when out of range (JS: undefined)
+    codePointAt(index: number): number
+    {
+        if (index < 0 || index >= this.strLength)
+            return 0 - 1;
+
+        let charCount = 0;
+        let i = 0 as u32;
+        while (i < this.buffer.length)
+        {
+            const lead = this.buffer[i] as u32;
+            let size = 1 as u32;
+            if (lead >= 240) size = 4 as u32;
+            else if (lead >= 224) size = 3 as u32;
+            else if (lead >= 192) size = 2 as u32;
+            if (charCount === index)
+            {
+                let value = lead as u32;
+                if (size === 2) value = (lead & 31) as u32;
+                else if (size === 3) value = (lead & 15) as u32;
+                else if (size === 4) value = (lead & 7) as u32;
+                for (let k = 1 as u32; k < size; k++)
+                    value = (value * 64 + ((this.buffer[i + k] as u32) & 63)) as u32;
+                return value as number;
+            }
+            charCount++;
+            i = (i + size) as u32;
+        }
+        return 0 - 1;
+    }
+
     slice(start: u32, end?: u32): ECMAScriptString
     {
         let s = start;

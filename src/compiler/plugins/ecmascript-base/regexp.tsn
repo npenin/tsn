@@ -5,6 +5,7 @@
 
 import { Uint8Array } from './uint8array.js';
 import { ECMAScriptString } from './string.js';
+import { ECMAScriptArray } from './ecmascript-array.js';
 
 // Runtime behind `RegExp` (literals `/x/g` become `new RegExp("x", "g")`).
 //
@@ -27,6 +28,12 @@ const OP_MATCH = 9;
 const OP_LOOK = 10;
 const OP_JMP = 11;
 const OP_LOOKEND = 12;
+
+// What `exec` returns: the groups (a real array) plus `index`, the offset of the match, like JS's `RegExpExecArray`.
+export class RegExpExecArray extends ECMAScriptArray<ECMAScriptString>
+{
+    index: number;
+}
 
 export class RegExp
 {
@@ -679,7 +686,7 @@ export class RegExp
     }
 
     // `exec`: the groups as strings (index 0 = whole match) or undefined. `matchIndex` = `result.index`.
-    exec(input: ECMAScriptString): ECMAScriptString[]
+    exec(input: ECMAScriptString): RegExpExecArray
     {
         this.subject = input.buffer;
         this.subjectLength = input.buffer.length as number;
@@ -692,7 +699,8 @@ export class RegExp
             const end = this.run(0, s);
             if (end >= 0)
             {
-                const result: ECMAScriptString[] = [];
+                const result = new RegExpExecArray();
+                result.index = s;
                 for (let g = 0; g <= this.groupCount; g++)
                 {
                     const a = this.caps[g * 2];

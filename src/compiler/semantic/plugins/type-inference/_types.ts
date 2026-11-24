@@ -447,6 +447,7 @@ export const StringClassType = {
                     includes: [[stringType, false]],
                     charAt: [[numberType, false]],
                     charCodeAt: [[numberType, false]],
+                    codePointAt: [[numberType, false]],
                     trim: [],
                     toLowerCase: [],
                     toUpperCase: [],
@@ -465,7 +466,7 @@ export const StringClassType = {
                         kind: "function" as const,
                         parameters: params.map(([type, optional], index) => ({ name: `arg${index}`, type, optional, rest: false })),
                         returnType: name === 'split' ? { kind: 'typeRef' as const, name: 'string[]', base: ArrayClassType as Type<PrimitiveKind>, typeArgs: [stringType] }
-                            : ['indexOf', 'lastIndexOf', 'charCodeAt'].includes(name) ? numberType
+                            : ['indexOf', 'lastIndexOf', 'charCodeAt', 'codePointAt'].includes(name) ? numberType
                                 : ['startsWith', 'endsWith', 'includes'].includes(name) ? booleanType
                                     : stringType
                     } as Type<PrimitiveKind>,
@@ -704,8 +705,10 @@ RegExpClassType.constructors.push({
 {
     const props = (RegExpClassType.instanceType as ObjectType<PrimitiveKind>).properties;
     const matchArray: Type<PrimitiveKind> = { kind: 'union', members: [{ kind: 'typeRef', name: 'string[]', base: ArrayClassType as Type<PrimitiveKind>, typeArgs: [stringType] }, undefinedType] };
+    // `exec` returns a `RegExpExecArray` (regexp.tsn): the groups plus the offset of the match
+    const execArray: Type<PrimitiveKind> = { kind: 'union', members: [{ kind: 'intersection', members: [{ kind: 'typeRef', name: 'string[]', base: ArrayClassType as Type<PrimitiveKind>, typeArgs: [stringType] }, { kind: 'object', properties: new Map([['index', { type: numberType, optional: false, readonly: false }]]), callSignatures: [], indexSignature: undefined }] }, undefinedType] };
     props.set('test', method([['input', stringType]], booleanType));
-    props.set('exec', method([['input', stringType]], matchArray));
+    props.set('exec', method([['input', stringType]], execArray));
     const stringArrays: Type<PrimitiveKind> = { kind: 'typeRef', name: 'string[][]', base: ArrayClassType as Type<PrimitiveKind>, typeArgs: [{ kind: 'typeRef', name: 'string[]', base: ArrayClassType as Type<PrimitiveKind>, typeArgs: [stringType] }] };
     props.set('matchAll', method([['input', stringType]], stringArrays));
     props.set('match', method([['input', stringType]], matchArray));

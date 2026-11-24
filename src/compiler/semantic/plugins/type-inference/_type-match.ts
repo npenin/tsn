@@ -1788,7 +1788,8 @@ function containsTypeParam<Kind>(type: Type<Kind>, seen: Set<object> = new Set()
         case "generic":
             return type.base && containsTypeParam(type.base, seen) || type.typeParams.some(a => containsTypeParam(a, seen));
         case "function":
-            return type.parameters.some(p => containsTypeParam(p.type, seen)) || containsTypeParam(type.returnType, seen);
+            // a method whose return type is not inferred yet has none
+            return type.parameters.some(p => p.type && containsTypeParam(p.type, seen)) || (!!type.returnType && containsTypeParam(type.returnType, seen));
         case "object":
             return [...type.properties.values()].some(p => containsTypeParam(p.type, seen))
                 || type.callSignatures.some(s => containsTypeParam(s, seen))

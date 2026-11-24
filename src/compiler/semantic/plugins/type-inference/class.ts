@@ -297,7 +297,10 @@ export class TypeInferenceClassDeclarationPlugin
             // pass 1, above, before any of this runs.
             // ════════════════════════════════════════════════════════════
 
-            for (const method of classDecl.methods)
+            // an unannotated method gets its return type from its body, so the methods it calls must be walked first: annotated ones, then the
+            // others from the last declared to the first (helpers usually follow their callers)
+            const walkOrder = [...classDecl.methods.filter(method => method.returnType), ...classDecl.methods.filter(method => !method.returnType).reverse()];
+            for (const method of walkOrder)
             {
                 if (!method.static)
                 {
@@ -313,6 +316,11 @@ export class TypeInferenceClassDeclarationPlugin
                     context.exitScope(method);
                 }
                 augmentResults(context, composer.inferType(method as Located & ClassMethod<Type<any>>, context, composer))
+                // no annotation: the signature registered in pass 1 gets the type the body returns, for the callers inferred after this class
+                const target = method.static ? self.staticType : self.instanceType;
+                const registered = target.kind === 'object' ? target.properties.get(method.name)?.type : undefined;
+                if (registered?.kind === 'function' && !registered.returnType && method.returnType)
+                    registered.returnType = method.returnType;
             }
 
             // accessor bodies were moved into the `__get_x` / `__set_x` methods (inferred above)

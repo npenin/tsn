@@ -18,7 +18,7 @@ import { widen } from './_narrowing.js';
 import { findClassDeclaration, resolveClassType, lookupTypeAliasParams, lookupRegisteredAlias } from './_inheritance.js';
 import { declareFromAnyModule } from './_declare.js';
 import { resolveDeclared } from './interface.js';
-import { anyType, ArrayClassType, stringType, unknownType, voidType } from './_types.js';
+import { anyType, ArrayClassType, booleanType, stringType, unknownType, voidType } from './_types.js';
 import type { ClassDeclaration } from '../../../../parser/statements/index.js';
 
 
@@ -113,6 +113,13 @@ export class TypeInferenceCallExpressionWalkerPlugin
             {
                 expression.source = undefined as any;
                 expression.method = Object.assign(new ParameterExpression('parseInt'), { loc: expression.loc }) as any;
+            }
+            // `Array.isArray(x)`: a boolean (answered from the static type, or from the tag of a boxed value, at emit time)
+            if (arraySourceName(expression) && (expression.method as { value?: unknown }).value === 'isArray' && expression.arguments.length === 1)
+            {
+                augmentResults(context, walker.inferType(expression.arguments[0] as ASTNode as LocatedASTNode, context, walker));
+                context.setType(expression, booleanType);
+                return context;
             }
             // `Array.from(x)` / `Array.from(x, fn)`: a copy of the array, the values of a Set, the entries of a Map (optionally mapped)
             const arraySource = expression.source as { type?: string; name?: unknown } | undefined;
@@ -733,4 +740,10 @@ function isArrayLike(type: Type<any>): boolean
         return type.members.length > 0 && type.members.every(member => isArrayLike(member));
     return (type.kind === 'typeRef' && (type.name === 'Array' || !!type.name?.startsWith('Array<') || !!type.name?.endsWith('[]')))
         || (type.kind === 'class' && type.name === 'Array');
+}
+
+function arraySourceName(expression: { source?: unknown }): boolean
+{
+    const source = expression.source as { type?: string; name?: unknown } | undefined;
+    return source?.type === ExpressionType.ParameterExpression && source.name === 'Array';
 }

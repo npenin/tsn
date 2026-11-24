@@ -56,6 +56,14 @@ export class TypeInferenceCallExpressionWalkerPlugin
         {
             const inferredType = getInferredLLVMType(context, expression);
             let returnType: Type<LLVMIRType> | undefined = inferredType;
+            // `Array.isArray(x)`: `Array` is not a value; the answer is a boolean
+            if ((expression.source as { name?: unknown } | undefined)?.name === 'Array' && walker.getFunctionName(expression.method) === 'isArray')
+            {
+                for (const arg of expression.arguments)
+                    augmentResults(context, walker.llvmInferType(arg as ASTNode as LocatedASTNode, context, walker));
+                context.setType(expression, { kind: 'native', native: { kind: 'i1' } });
+                return context;
+            }
             if (expression.source)
             {
                 augmentResults(context, walker.llvmInferType(expression.source as ASTNode as LocatedASTNode, context, walker));

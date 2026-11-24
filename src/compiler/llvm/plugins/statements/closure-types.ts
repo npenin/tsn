@@ -32,7 +32,7 @@ export function declareClosureTypeIfReferenced(module: LLVMIRModule): void
 
 /**
  * What a closure returns, kept in the upper bits of `flags` (`kind << 8`) so a call whose callee is only known at run time (`o[k](x)`) can box
- * the returned slot: 0 nothing, 1 boolean, 2 number, 3 string, 4 object, 5 function, 7 an `any` / `unknown` box (the tags of `Value`).
+ * the returned slot: 0 nothing, 1 boolean, 2 number, 3 string, 4 object, 5 function, 7 an `any` / `unknown` box, 8 an array (the tags of `Value`).
  */
 export const returnKindShift = 256;
 export function returnKindOf(type: LLVMIRType): number
@@ -43,7 +43,7 @@ export function returnKindOf(type: LLVMIRType): number
         case 'i1': return 1;
         case 'ptr':
             if (type.to.kind === 'struct')
-                return type.to.name === 'class.ECMAScriptString' ? 3 : type.to.name === 'class.Closure' ? 5 : type.to.name === 'class.Value' ? 7 : 4;
+                return type.to.name === 'class.ECMAScriptString' ? 3 : type.to.name === 'class.Closure' ? 5 : type.to.name === 'class.Value' ? 7 : type.to.name.startsWith('class.ECMAScriptArray') ? 8 : 4;
             return 4;
         default: return 2;
     }

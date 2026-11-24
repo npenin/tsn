@@ -244,6 +244,12 @@ export const ArrayClassType = {
         indexSignature: undefined
     }
 } satisfies ClassType<LLVMIRType>;
+// `Array.isArray(x)`: answered from the static type, or from the tag of a boxed `any`
+ArrayClassType.staticType.properties.set('isArray', {
+    optional: false,
+    readonly: true,
+    type: { kind: 'function', parameters: [{ name: 'value', optional: false, rest: false, type: anyType }], returnType: booleanType },
+});
 ArrayClassType.constructors.push({
     kind: 'function',
     parameters: [{ name: 'length', optional: true, rest: false, type: numberType }],

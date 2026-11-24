@@ -10,7 +10,7 @@ import { NumberRuntime } from './number-string.js';
 // Runtime behind `any` / `unknown`: a boxed, tagged value. The null pointer is `undefined` (and `null`).
 //
 // tag: 1 boolean (num = 0 / 1), 2 number (num), 3 string (ref = ECMAScriptString), 4 object (ref = JSObject, array...),
-//      5 function (ref = closure), 6 other pointer.
+//      5 function (ref = closure), 6 other pointer, 8 array (ref = ECMAScriptArray).
 // The compiler boxes at every point where a typed value flows into an `any` / `unknown` slot (value-emit.ts) and
 // unboxes where one flows back into a typed slot (after `typeof` / `instanceof` narrowing or an `as`).
 
@@ -56,11 +56,16 @@ export class Value
             return Value.fromBoolean(flag);
         if (kind === 2)
             return Value.fromNumber(num);
-        if (kind === 3 || kind === 4 || kind === 5)
+        if (kind === 3 || kind === 4 || kind === 5 || kind === 8)
             return Value.fromPointer(kind, slot);
         if (kind === 7)
             return slot as Value;
         return undefined as Value;
+    }
+
+    static isArray(value: Value): boolean
+    {
+        return Value.tagOf(value) === 8;
     }
 
     static tagOf(value: Value): number
@@ -125,7 +130,7 @@ export class Value
             return value.ref as string;
         if (tag === 5)
             return "function";
-        if (tag === 4)
+        if (tag === 4 || tag === 8)
             return "[object Object]";
         return "undefined";
     }

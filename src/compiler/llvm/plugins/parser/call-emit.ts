@@ -84,6 +84,19 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         return context.pass({ kind: 'ssa', name: result, type: runtime.returnType });
     }
 
+    /** `Array.isArray(x)`: a boxed `any` carries an array tag; a typed pointer is an array when its struct is the array class */
+    private emitArrayIsArray(expression: Located & (CallExpression<any, any>), context: LLVMCodeGenContext, walker: ILLVMEmitPlugin): CompilerResult
+    {
+        const emitted = walker.emit(expression.arguments[0] as ASTNode as LocatedASTNode, context, walker);
+        if (!emitted.success || !isValue(emitted.output))
+            return emitted.success ? context.reportRecoverableError('Array.isArray argument did not produce a value', expression.loc) : emitted;
+        const value = emitted.output;
+        if (boxingEnabled(context) && isValuePointer(value.type))
+            return context.pass(callValueFunction(context, 'isArray', [value], { kind: 'i1' }));
+        const isArray = value.type.kind === 'ptr' && value.type.to.kind === 'struct' && value.type.to.name.startsWith('class.ECMAScriptArray');
+        return context.pass({ kind: 'const-int', value: isArray ? 1 : 0, type: { kind: 'i1' } } as LLVMIRValue);
+    }
+
     /** `Object.assign(target, ...sources)`: `JSObject.assign(target, source)` for each source; the value is `target` */
     private emitObjectAssign(expression: Located & (CallExpression<any, any>), context: LLVMCodeGenContext, walker: ILLVMEmitPlugin): CompilerResult
     {
@@ -265,6 +278,9 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             return this.emitSuperCall(expression, superTarget, context, walker);
         if (superTarget && (expression.source as { name?: unknown } | undefined)?.name === 'super')
             return this.emitSuperMethodCall(expression, methodName, superTarget, context, walker);
+
+        if (sourceName === 'Array' && methodName === 'isArray' && expression.arguments.length === 1)
+            return this.emitArrayIsArray(expression, context, walker);
 
         if (sourceName === 'Object' && methodName === 'assign' && expression.arguments.length >= 1)
             return this.emitObjectAssign(expression, context, walker);

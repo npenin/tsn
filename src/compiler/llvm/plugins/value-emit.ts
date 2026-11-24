@@ -22,6 +22,7 @@ const TAG_STRING = 3;
 const TAG_OBJECT = 4;
 const TAG_FUNCTION = 5;
 const TAG_OTHER = 6;
+const TAG_ARRAY = 8;
 
 function pointerTag(type: LLVMIRType): number
 {
@@ -31,6 +32,8 @@ function pointerTag(type: LLVMIRType): number
             return TAG_STRING;
         if (type.to.name === 'class.Closure')
             return TAG_FUNCTION;
+        if (type.to.name.startsWith('class.ECMAScriptArray'))
+            return TAG_ARRAY;
         return TAG_OBJECT;
     }
     return TAG_OTHER;

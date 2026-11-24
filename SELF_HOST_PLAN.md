@@ -32,8 +32,10 @@ Direction (user decisions, replace older "write the whole runtime by hand" ideas
 - Do not delete root build artifacts (`out.ll`, `*.o`, `a.out`, `src_*.ll`): AGENTS.md rule 12.
 Probe: `node dist/cli.js src/parser/parser.ts -o /dev/null 2>&1 | grep -E "^[A-Za-z].* /Users/.*\([0-9]+\)$"` (after `pnpm build`).
 Walls left in that probe (about 11 distinct; many may be cascades: a module with its own error exports nothing, so every importer fails with "Unable to infer return type"; fix ROOTS first):
-1. `semantic/plugins/type-inference/_type-match.ts:108` "cannot access length on Map": member lookup on a UNION (`LLVMIRType`) picks the first member (`fields` of the Map variant), and `as` casts to inline object types do not retype.
-   NEXT STEP: make member lookup on a union produce the union of the members' types (or discriminate by `kind`), in `semantic/.../member.ts`. Probably clears `variable-declaration.ts:79` (typesEqual) and `_monomorphize.ts:178` (isInstantiated).
+1. DONE 2026-11-24 (HEAD c77aed6): `_type-match.ts:108` (a guard-clause narrowing leaked from one `switch` case into the next: every case body is now its own scope), `Partial/Required/Readonly<X>` in an interface `extends` (pass-through in `interface.ts` and `_declare.ts`),
+   `operator-registry.ts:93` (the infix operator lookup cache was reused with another precedence: `p(b = a === 1 || c === 2)` grouped `a === (1 || c === 2)`; fixed in `infix-plugin.ts`, test in `precedence.test.ts`).
+   NEW ROOT: `_type-match.ts:1009:46` (`typeParams[i]!.default` in `specializeClass`): `typeParams` (= `classType.typeParams ?? []`) reads as `never` there. Compiling `_type-match.ts` alone reproduces it; small repros (same code, `ClassType<K>` imported) do NOT.
+   `setType`/`registerVariable`/`if-statement` guard-clause instrumentation did not catch who gives `never`: look at how `ParameterExpression` reads `typeParams` (lookupVariable / lazy declaration) and at `X ?? []` typing. It is probably the root of `variable-declaration.ts:79` (typesEqual) and `_monomorphize.ts:178` (isInstantiated): a module with its own error exports nothing.
 2. `llvm/plugins/stdlib-handler.ts:245` `stdlib[functionName as keyof typeof stdlib]` (computed key on an object).
 3. `serialize/member.ts:15` `composer.serialize(...)` result `.success` typed boolean.
 4. `type-alias.ts:48` "No constructor signature found for 'Closure'"; `enum.ts:25` `.map` on an array literal with a typed callback.
@@ -43,7 +45,7 @@ Known compiler quirks: `switch` on a double fails in LLVM ("switch condition mus
 Not yet tested: real `extendWalker` plugin users natively; the base function's constructor body does not run on `new`.
 Library gaps: `flatMap`, `JSON`, `Symbol`, `Object.keys` on class instances, `Buffer`, process APIs, `readdirSync/statSync/mkdirSync`, float parse.
 Before each commit: `pnpm build` (zero `error TS`), `pnpm test`; end commit messages with `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>`.
-Lesson: failures of an imported function are usually cascades; instrument `dist` only with braces, and restore from git, not `/tmp/*.bak`.
+Lesson: `rm -rf dist tsconfig.tsbuildinfo` before trusting a probe after hand-patching `dist` (a patched `dist` file that is not rebuilt gives phantom regressions; an unbraced `if` + instrumentation changes behavior). Failures of an imported function are usually cascades; instrument `dist` only with braces, and restore from git, not `/tmp/*.bak`.
 
 ## Pending: rung 9 probe walls (older notes; the START HERE list is current)
 Probes: `parser/parser.ts` (also `compiler/llvm/codeGenContext.ts`, `pipeline/context.ts`, `pipeline/plugin-registry.ts`). Run from the repo root:

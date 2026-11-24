@@ -132,8 +132,11 @@ function declareExportUnguarded(program: Program, name: string, depth: number, i
         const properties = new Map<string | number | Symbol, any>();
         let indexSignature: ObjectType<any>['indexSignature'];
         // inherited members first (`interface B extends A`), the base declared here or imported
-        for (const base of (declaration as unknown as { extends?: { name?: string; base?: { name?: string } }[] }).extends ?? [])
+        for (let base of (declaration as unknown as { extends?: { name?: string; base?: { name?: string }; typeArgs?: { name?: string; base?: { name?: string } }[] }[] }).extends ?? [])
         {
+            // `Partial<B<X>>` / `Required<..>` / `Readonly<..>` keep the members of their argument
+            while (['Partial', 'Required', 'Readonly'].includes((base.name ?? base.base?.name)!) && base.typeArgs?.length === 1)
+                base = base.typeArgs[0]!;
             // `B<X>` is a reference whose `base` is the reference to `B`
             const baseName = base.name ?? base.base?.name;
             const resolved = baseName ? declareExport(program, baseName, depth + 1, imported) ?? imported?.(baseName) : undefined;

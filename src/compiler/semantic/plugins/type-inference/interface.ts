@@ -5,7 +5,7 @@ import { extendWalker } from '../../../../pipeline/types.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { registerTypeAliasParams } from './_inheritance.js';
 import { StringClassType, type ObjectType, type PropertyDescriptor, type Type } from './_types.js';
-import { setNamedTypeResolver } from './_type-match.js';
+import { setNamedTypeResolver, substituteTypeParams } from './_type-match.js';
 
 /**
  * `interface Point { x: number; move(dx: number): void }` is a structural object type. It is registered under
@@ -29,7 +29,13 @@ export class TypeInferenceInterfaceDeclarationPlugin
             // inherited members first (`interface B extends A`)
             for (const base of statement.extends ?? [])
             {
-                const resolved = resolveDeclared(context, base);
+                let resolved = resolveDeclared(context, base);
+                // `extends Partial<G>`: a generic alias applied to its arguments
+                if (resolved?.kind === 'generic' && resolved.base && base.kind === 'typeRef' && base.typeArgs?.length)
+                {
+                    const typeArgs = base.typeArgs;
+                    resolved = resolveDeclared(context, substituteTypeParams(resolved.base, new Map(resolved.typeParams.map((param, i) => [(param as { name: string }).name, typeArgs[i]!] as const))));
+                }
                 if (resolved?.kind === 'object')
                 {
                     for (const [name, descriptor] of resolved.properties)

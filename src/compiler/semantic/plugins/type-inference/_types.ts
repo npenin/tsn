@@ -840,6 +840,10 @@ export const BuiltInTypes = {
         },
         typeParams: [{ kind: 'typeParam', name: 'TIn' }, { kind: 'typeParam', name: 'TExtract' }]
     },
+    // `Partial<T>` / `Required<T>` / `Readonly<T>`: absence is not tracked (non-strict null) and readonly is not enforced, so they are `T`
+    Partial: { kind: 'generic', name: 'Partial', base: { kind: 'typeRef', name: 'T' }, typeParams: [{ kind: 'typeParam', name: 'T' }] },
+    Required: { kind: 'generic', name: 'Required', base: { kind: 'typeRef', name: 'T' }, typeParams: [{ kind: 'typeParam', name: 'T' }] },
+    Readonly: { kind: 'generic', name: 'Readonly', base: { kind: 'typeRef', name: 'T' }, typeParams: [{ kind: 'typeParam', name: 'T' }] },
     '##Mandatory': MandatoryType,
     Uint8Array: Uint8ArrayClassType,
     Error: ErrorClassType,

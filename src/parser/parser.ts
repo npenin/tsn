@@ -94,7 +94,7 @@ export function asStatement<TExpression extends MaybeLocated & ExpressionLite, T
         return unwrapped as unknown as PipelineRunResult<TStatement>;
 
     if (!('statementKind' in unwrapped.output))
-        return context.reportUnrecoverableError("Expression is not a statement: \n" + JSON.stringify(statement), unwrapped.output.loc);
+        return context.reportUnrecoverableError("Expression is not a statement", unwrapped.output.loc);
 
     return unwrapped as PipelineRunResult<TStatement>;
 }
@@ -118,12 +118,12 @@ export class StringCursor implements Cursor
         let line: number | undefined;
         let column: number | undefined;
         let offset = 0;
-        if (Number.isNaN(Number(anchors)))
+        if (Number.isNaN(parseInt(anchors[0]!, 10)))
             file = anchors[offset++]!;
         if (offset < anchors.length)
-            line = Number(anchors[offset++]);
+            line = parseInt(anchors[offset++]!, 10);
         if (offset < anchors.length)
-            column = Number(anchors[offset++]);
+            column = parseInt(anchors[offset++]!, 10);
 
         if (file && !this.source?.endsWith(file))
             return false;

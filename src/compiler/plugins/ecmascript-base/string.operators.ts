@@ -161,6 +161,46 @@ export const operators: Operator<any, ExpressionLite>[] = [
             } as CallExpression<any, any>;
         }
     })),
+    // `1 + "x"` / `line + ':'`: a number on the left of a string is converted first (`String(left)`), then concatenated
+    ...[{ kind: 'primitive', name: 'string' } as Type<any>, StringClassType as Type<any>].map((rightType): Operator<any, ExpressionLite> => ({
+        ...binaryStringFunction,
+        parameters: [
+            { name: 'left', rest: false, optional: false, type: { kind: 'primitive', name: 'number' } },
+            { name: 'right', rest: false, optional: false, type: rightType },
+        ],
+        tokenType: 'operator',
+        operator: '+',
+        follow: /(?!\+)/,
+        type: 'infix',
+        associative: true,
+        commutative: false,
+        distributive: false,
+        precedence: 60,
+        associativity: 'left',
+        parsingModes: ['expressions'],
+        assignable: true,
+        replace(_context, left: ExpressionLite, right: ExpressionLite)
+        {
+            const literal = left as { type?: string; value?: unknown; loc?: unknown };
+            const converted = literal.type === ExpressionType.ConstantExpression && typeof literal.value === 'number'
+                ? Object.assign(Object.create(Object.getPrototypeOf(literal)), literal, { value: String(literal.value) }) as ExpressionLite
+                : {
+                    type: ExpressionType.CallExpression,
+                    arguments: [left],
+                    optional: false,
+                    loc: literal.loc,
+                    method: { type: ExpressionType.ParameterExpression, name: 'String', loc: literal.loc },
+                } as unknown as ExpressionLite;
+            return {
+                type: ExpressionType.CallExpression,
+                arguments: [converted, right],
+                optional: false,
+                loc: literal.loc,
+                source: { type: ExpressionType.ConstantExpression, value: ECMAScriptString },
+                method: { type: ExpressionType.ConstantExpression, value: 'concat' },
+            } as CallExpression<any, any>;
+        }
+    })),
     {
         // ECMAScriptString instance -> cstring (same runtime representation as `string`)
         kind: 'function',

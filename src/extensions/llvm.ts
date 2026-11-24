@@ -139,6 +139,7 @@ registerRuntimeModule('ECMAScriptString', runtimeSource('string.ts'));
 registerRuntimeModule('Uint8Array', runtimeSource('uint8array.tsn'));
 registerRuntimeModule('ECMAScriptArray', runtimeSource('ecmascript-array.tsn'));
 registerRuntimeModule('Math', runtimeSource('number.tsn'));
+registerRuntimeModule('Number', runtimeSource('number.tsn'));
 configureArrayClass('ECMAScriptArray');
 // `Map` / `Set` (collections.tsn) compare string keys by content: their constructor takes a trailing `kind` (1 = string keys)
 const stringKeyKind = (typeArguments: readonly unknown[]): number[] =>
@@ -154,6 +155,7 @@ const stringKeyKind = (typeArguments: readonly unknown[]): number[] =>
 registerHiddenConstructorArguments('Map', stringKeyKind);
 registerHiddenConstructorArguments('Set', stringKeyKind);
 registerImplicitImport({ name: 'Math', from: runtimeSource('number.tsn'), when: 'used' });
+registerImplicitImport({ name: 'Number', from: runtimeSource('number.tsn'), when: 'used' });
 // weak collections hold their keys strongly (nothing is ever freed anyway): the same runtime classes
 registerImplicitImport({ name: 'WeakMap', exportName: 'Map', from: runtimeSource('collections.tsn'), when: 'used' });
 registerImplicitImport({ name: 'WeakSet', exportName: 'Set', from: runtimeSource('collections.tsn'), when: 'used' });

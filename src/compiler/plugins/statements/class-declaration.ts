@@ -255,7 +255,7 @@ export class ClassDeclarationPlugin<TNative> implements ParserWalkerPlugin<Locat
                     parser.tryReadEndOfStatement(source);
                     break;
                 case 'function-declaration':
-                    if (member.output!.name === 'constructor' && member.output!.visibility === 'public' && !member.output!.static)
+                    if (member.output!.name === 'constructor' && !member.output!.static)
                         constructor = member.output as Located & ClassMethod<TNative>;
                     else
                         methods.push(member.output as Located & ClassMethod<TNative>);

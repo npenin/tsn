@@ -84,8 +84,10 @@ function nativeTypesEqual(left: unknown, right: unknown, seen = new WeakMap<obje
         case 'struct':
             if (a.name !== b.name || !(a.fields instanceof Map) || !(b.fields instanceof Map) || a.fields.size !== b.fields.size)
                 return false;
-            return [...a.fields].every(([name, type]) =>
-                b.fields instanceof Map && b.fields.has(name) && nativeTypesEqual(type, b.fields.get(name), seen));
+            for (const name of Array.from(a.fields.keys()))
+                if (!b.fields.has(name) || !nativeTypesEqual(a.fields.get(name), b.fields.get(name), seen))
+                    return false;
+            return true;
         case 'function':
             {
                 const aParameters = a.parameters;
@@ -101,12 +103,14 @@ function nativeTypesEqual(left: unknown, right: unknown, seen = new WeakMap<obje
             }
         case 'type':
             {
-                const aFields = a.fields;
-                const bFields = b.fields;
-                return Array.isArray(aFields)
-                    && Array.isArray(bFields)
-                    && aFields.length === bFields.length
-                    && aFields.every((type, index) => nativeTypesEqual(type, bFields[index], seen));
+                const aFields = (a as { fields?: unknown[] }).fields;
+                const bFields = (b as { fields?: unknown[] }).fields;
+                if (!aFields || !bFields || aFields.length !== bFields.length)
+                    return false;
+                for (let index = 0; index < aFields.length; index++)
+                    if (!nativeTypesEqual(aFields[index], bFields[index], seen))
+                        return false;
+                return true;
             }
         default:
             return true;

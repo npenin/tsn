@@ -186,6 +186,13 @@ export class TypeInferenceCallExpressionWalkerPlugin
             // if (functionName)
             //     returnType = context.functionReturnTypes.get(functionName);
 
+            // a call of an imported generic function: what semantic inference found, lowered
+            if (!returnType)
+            {
+                const semanticCall = getSemanticType(context, expression);
+                returnType = semanticCall ? lowerSemanticType(semanticCall, context) : undefined;
+            }
+
             if (!returnType)
                 return context.reportRecoverableError(`Unable to infer return type for call expression ${functionName}`, expression.loc);
 

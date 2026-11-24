@@ -14,7 +14,8 @@ import { TernaryOperator } from '../../../../parser/expressions/ternary-operator
 import { formatType, typesEqual, returnTypeOf, specializeFunction, substituteTypeParams } from './_type-match.js';
 import { convertToIterable, insertImplicitCast } from './_implicit-casts.js';
 import { NumberRuntimeMarker, numberRuntimeType } from '../../../plugins/ecmascript-base/number-runtime.js';
-import { widen } from './_narrowing.js';
+import { widen, wrapNarrow } from './_narrowing.js';
+import { narrowKeyOf } from '../../../plugins/serialize/index.js';
 import { findClassDeclaration, resolveClassType, lookupTypeAliasParams, lookupRegisteredAlias } from './_inheritance.js';
 import { declareFromAnyModule } from './_declare.js';
 import { resolveDeclared } from './interface.js';
@@ -119,7 +120,17 @@ export class TypeInferenceCallExpressionWalkerPlugin
             if (arraySourceName(expression) && (expression.method as { value?: unknown }).value === 'isArray' && expression.arguments.length === 1)
             {
                 augmentResults(context, walker.inferType(expression.arguments[0] as ASTNode as LocatedASTNode, context, walker));
-                context.setType(expression, booleanType);
+                // `x` (a name or a member chain) narrows to its array members when true, to the others when false
+                const subject = expression.arguments[0] as ExpressionLite;
+                const key = narrowKeyOf(subject);
+                const subjectType = widen(context.getType(subject));
+                const members = subjectType?.kind === 'union' ? subjectType.members : subjectType ? [subjectType] : [];
+                const arrays = members.filter(isArrayLike);
+                const others = members.filter(member => !isArrayLike(member));
+                const pick = (list: Type<any>[]): Type<any> => list.length === 1 ? list[0]! : { kind: 'union', members: list };
+                context.setType(expression, key && arrays.length && others.length
+                    ? wrapNarrow<any>(booleanType, [{ key, whenTrue: pick(arrays), whenFalse: pick(others) }])!
+                    : booleanType);
                 return context;
             }
             // `Array.from(x)` / `Array.from(x, fn)`: a copy of the array, the values of a Set, the entries of a Map (optionally mapped)

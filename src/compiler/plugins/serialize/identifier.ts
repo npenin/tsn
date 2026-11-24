@@ -8,7 +8,7 @@ export class NarrowKeyIdentifierPlugin
     extends extendWalker<'serialize', PipelineContext<'serialize'>, LocatedASTNode, IdentifierExpression, string[], string[], ExpressionLite, SerializePlugin<LocatedASTNode>>(
         'serialize',
         (expr): expr is IdentifierExpression => 'type' in expr && expr.type === ExpressionType.ParameterExpression,
-        (expr, context, composer) =>
+        (expr: IdentifierExpression, context: PipelineContext<'serialize'>, composer: SerializePlugin<LocatedASTNode>) =>
         {
             return context.pass([expr.name]);
         }

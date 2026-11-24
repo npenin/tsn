@@ -90,6 +90,21 @@ export class SwitchStatementEmitPlugin extends LLVMEmitPlugin<Located & SwitchSt
     private emitBodies(statement: Located & SwitchStatement, context: LLVMCodeGenContext, walker: LLVMEmitPlugin,
         caseLabels: string[], defaultLabel: string, endLabel: string): CompilerResult
     {
+        // `break` leaves the switch; `continue` still belongs to the enclosing loop
+        context.pushLoopLabels(endLabel, context.currentLoopLabels?.continueLabel ?? endLabel);
+        try
+        {
+            return this.emitBodiesInner(statement, context, walker, caseLabels, defaultLabel, endLabel);
+        }
+        finally
+        {
+            context.popLoopLabels();
+        }
+    }
+
+    private emitBodiesInner(statement: Located & SwitchStatement, context: LLVMCodeGenContext, walker: LLVMEmitPlugin,
+        caseLabels: string[], defaultLabel: string, endLabel: string): CompilerResult
+    {
         const block = context.currentBlock!;
         for (let i = 0; i < statement.cases.length; i++)
         {

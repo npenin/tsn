@@ -8,7 +8,7 @@ export class NarrowKeyMemberPlugin
     extends extendWalker<'serialize', PipelineContext<'serialize'>, LocatedASTNode, MemberExpression, string[], string[], Located & ExpressionLite, SerializePlugin<LocatedASTNode>>(
         'serialize',
         (expr): expr is MemberExpression => 'type' in expr && expr.type === 'member',
-        (expr, context, composer) =>
+        (expr: MemberExpression, context: PipelineContext<'serialize'>, composer: SerializePlugin<LocatedASTNode>) =>
         {
             const objectKey = composer.serialize(expr.source, context, composer);
             augmentResults(context, objectKey);

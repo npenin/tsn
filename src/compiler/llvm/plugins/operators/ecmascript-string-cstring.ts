@@ -85,7 +85,8 @@ export function emitECMAScriptStringToCString(
 
     // Use the real struct type instead of rebuilding a partial copy of it
     const stringStructType = stringPointerType.to;
-    if (stringStructType.name.replace(/^%?class\./, '') !== 'ECMAScriptString')
+    const structName = stringStructType.name;
+    if (structName !== 'class.ECMAScriptString' && structName !== '%class.ECMAScriptString' && structName !== 'ECMAScriptString')
         return unexpectedType;
 
     // A 'var' is a stack slot holding the string pointer and must be loaded;

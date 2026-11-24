@@ -670,3 +670,7 @@ Completed work moved out of `SELF_HOST_PLAN.md` on 2026-11-16, verbatim and in o
   module with that module's imports; a module's lazy declaration lookup no longer resumes its pipeline when it is already known; `Extract<T, U>` builtin, a named argument of a generic alias is resolved before the conditional is evaluated,
   nested unions distribute, `never` / unevaluated conditionals read as `any` (members) or a JSObject (lowering); an object type without the member (`'type' in node`) reads as `any`; plain-class abstract methods have no prototype entry;
   every `JSObject.*` call self-declares the runtime. The instruction render plugins (`Extract<LLVMIRInstruction, {kind: ..}>`) compile.
+- 2026-11-24 rung 9 (cont. 6; 455 tests, commits ede78b5..64c1798): `Number` dialect class (`isNaN/isFinite/isInteger`), `number + string`, `RegExpExecArray extends ECMAScriptArray<string>` with `index`,
+  `String.codePointAt`, overload implementations provide params/body/return type, callee-first class walk order (`orderByCalls`), `typeof x === 'string'` on `String`, `Context.defaultSpan` (replaces prototype patching of `addDiag`),
+  `Array.isArray` (typed, boxed with new tag 8 `array`, and narrowing of unions), `private constructor`, `extends extendWalker<..>(..)` through imports (`resolveImportedFunction`), `break` inside `switch`,
+  contextual lambda typing with explicit type arguments and aliased callback types (function types keep `typeParams`), walker parameters annotated in ~19 plugin files, `_type-match.ts` avoids spread of a Map.

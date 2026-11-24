@@ -23,7 +23,29 @@ Design rule: the core knows no runtime types; behavior = config + dialect (`.tsn
 - Dynamic typing in the compiler (`any`, `in`, WeakMap keyed by object) needs runtime tags.
 - Node API surface; keep the shim list small.
 
-## Pending: rung 9 probe walls (next first)
+## START HERE (handoff 2026-11-24, branch `self-host-llvm`, HEAD 64c1798, 455 tests pass, 0 `error TS`)
+Direction (user decisions, replace older "write the whole runtime by hand" ideas):
+- The compiler must still self-compile. No V8/Bun/QuickJS, no AssemblyScript replacement. REUSE existing classes/libraries instead of re-inventing them.
+- Order: (1) clear probe walls by source edits / small compiler fixes; (2) a generic extern-library mechanism: PCRE2 behind `regexp.tsn`, libc / Ryu for number formatting;
+  (3) generics audit (native generics PARTIAL, see item 10 below); (4) maybe reuse AssemblyScript collections.
+- Only NON-native (plain) classes get prototype-style bases (decided; implemented for `extends call(...)` bases through imports).
+- Do not delete root build artifacts (`out.ll`, `*.o`, `a.out`, `src_*.ll`): AGENTS.md rule 12.
+Probe: `node dist/cli.js src/parser/parser.ts -o /dev/null 2>&1 | grep -E "^[A-Za-z].* /Users/.*\([0-9]+\)$"` (after `pnpm build`).
+Walls left in that probe (about 11 distinct; many may be cascades: a module with its own error exports nothing, so every importer fails with "Unable to infer return type"; fix ROOTS first):
+1. `semantic/plugins/type-inference/_type-match.ts:108` "cannot access length on Map": member lookup on a UNION (`LLVMIRType`) picks the first member (`fields` of the Map variant), and `as` casts to inline object types do not retype.
+   NEXT STEP: make member lookup on a union produce the union of the members' types (or discriminate by `kind`), in `semantic/.../member.ts`. Probably clears `variable-declaration.ts:79` (typesEqual) and `_monomorphize.ts:178` (isInstantiated).
+2. `llvm/plugins/stdlib-handler.ts:245` `stdlib[functionName as keyof typeof stdlib]` (computed key on an object).
+3. `serialize/member.ts:15` `composer.serialize(...)` result `.success` typed boolean.
+4. `type-alias.ts:48` "No constructor signature found for 'Closure'"; `enum.ts:25` `.map` on an array literal with a typed callback.
+5. `module-scheduler.ts:46:71` static `[]` field initialiser: fails only in the full compile (small repro works), maybe a cascade.
+Older walls a-d (Proxy `lazyExports`, dynamic call by key, async `fs.readFile`, object-literal methods) are partly done: see "ECMAScript runtime" below.
+Known compiler quirks: `switch` on a double fails in LLVM ("switch condition must have integer type", not fixed); no switch-based narrowing; template literals lower to `ECMAScriptString.concat`.
+Not yet tested: real `extendWalker` plugin users natively; the base function's constructor body does not run on `new`.
+Library gaps: `flatMap`, `JSON`, `Symbol`, `Object.keys` on class instances, `Buffer`, process APIs, `readdirSync/statSync/mkdirSync`, float parse.
+Before each commit: `pnpm build` (zero `error TS`), `pnpm test`; end commit messages with `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>`.
+Lesson: failures of an imported function are usually cascades; instrument `dist` only with braces, and restore from git, not `/tmp/*.bak`.
+
+## Pending: rung 9 probe walls (older notes; the START HERE list is current)
 Probes: `parser/parser.ts` (also `compiler/llvm/codeGenContext.ts`, `pipeline/context.ts`, `pipeline/plugin-registry.ts`). Run from the repo root:
 `node dist/cli.js src/parser/parser.ts -o /dev/null 2>&1 | grep -iv "^Loaded\|^Starting\|^Target\|^Extension\|starting phase\|^    at "` (writes `src_*.ll` into the cwd: ignored junk).
 Open errors as of 2026-11-16 (third pass; import cycles are mostly solved: lazy exports now cover enums, annotated consts, class shells that are usable while being declared; a base class of another module is not

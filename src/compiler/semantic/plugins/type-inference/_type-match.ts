@@ -987,7 +987,7 @@ export function specializeClass<Kind>(
     env: Map<string, Type<Kind>> = new Map(),
 ): ClassType<Kind>
 {
-    const typeParams = classType.typeParams ?? [];
+    const typeParams = (classType.typeParams ?? []) as TypeParam<Kind>[];
     if (typeParams.length === 0) return classType; // non-generic, nothing to bind
 
     // Polymorphic recursion (`A<T>` holds `B<A<T>>` ...) builds ever larger arguments, so the cache never hits.
@@ -1096,7 +1096,7 @@ export function specializeFunction<Kind>(
     env: Map<string, Type<Kind>> = new Map(),
 ): FunctionType<Kind>
 {
-    const typeParams = fnType.typeParams ?? [];
+    const typeParams = (fnType.typeParams ?? []) as TypeParam<Kind>[];
     if (typeParams.length === 0) return fnType; // non-generic, nothing to bind
 
     const key = specializationKey(typeArgs);

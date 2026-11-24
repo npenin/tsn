@@ -23,7 +23,7 @@ export class TypeInferenceInstantiateExpressionWalkerPlugin
         function (
             expression: Located & InstantiateExpression,
             context: LLVMTypeInferenceContext,
-            walker
+            walker: TypeInferenceAnalyzer
         )
         {
             augmentResults(context, walker.llvmInferType(expression.callExpression as ExpressionLite as Located & ExpressionLite, context, walker));

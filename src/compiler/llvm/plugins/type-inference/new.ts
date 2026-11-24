@@ -19,7 +19,7 @@ export class TypeInferenceNewExpressionWalkerPlugin
         function (
             expression: Located & NewExpression<any>,
             context: LLVMTypeInferenceContext,
-            walker
+            walker: TypeInferenceAnalyzer
         )
         {
             if ('init' in expression)

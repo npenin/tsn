@@ -22,7 +22,7 @@ export class TypeInferenceUnaryExpressionWalkerPlugin
         function (
             expression: Located & UnaryExpression & { overloads?: Operator<any>[] },
             context: TypeInferenceContext<any>,
-            walker
+            walker: TypeInferenceAnalyzer<any>
         )
         {
             const isResolvedImplicitCast = expression.operator === '<>'

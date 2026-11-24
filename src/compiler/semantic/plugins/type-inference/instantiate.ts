@@ -24,7 +24,7 @@ export class TypeInferenceInstantiateExpressionWalkerPlugin
         function (
             expression: Located & InstantiateExpression,
             context: TypeInferenceContext<any>,
-            walker
+            walker: TypeInferenceAnalyzer<any>
         )
         {
             // augmentResults(context, walker.inferType(expression.callExpression as ExpressionLite as Located & ExpressionLite, context, walker));

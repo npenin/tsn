@@ -670,16 +670,20 @@ function orderByCalls<TMethod extends { name: string; returnType?: unknown; body
 /** a name that stands for a function: declared here, or an import of a module that exports one (followed through re-exports) */
 function isFunctionValue(context: TypeInferenceContext<any>, type: Type<any> | undefined): boolean
 {
+    return resolveImportedFunction(context, type)?.kind === 'function';
+}
+
+/** the function type a name stands for: itself, or the export of the module it is imported from (followed through re-exports); otherwise what it was */
+export function resolveImportedFunction(context: TypeInferenceContext<any>, type: Type<any> | undefined): Type<any> | undefined
+{
     for (let depth = 0; type && depth < 8; depth++)
     {
-        if (type.kind === 'function')
-            return true;
         if (type.kind !== 'typeRef' || !type.modulePath || !type.name)
-            return false;
+            return type;
         const next: Type<any> | undefined = context.modules.get(type.modulePath)?.output?.exports[type.name];
         if (!next || next === type)
-            return false;
+            return type;
         type = next;
     }
-    return false;
+    return type;
 }

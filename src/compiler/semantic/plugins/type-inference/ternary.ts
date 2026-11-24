@@ -24,7 +24,7 @@ export class TypeInferenceTernaryExpressionWalkerPlugin
         function (
             expression: Located & TernaryExpression,
             context: TypeInferenceContext<any>,
-            walker
+            walker: TypeInferenceAnalyzer<any>
         )
         {
             const condition = walker.inferType(expression.first as ExpressionLite as LocatedASTNode, context, walker);

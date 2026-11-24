@@ -22,7 +22,7 @@ export class TypeInferenceLambdaExpressionWalkerPlugin
         function (
             expression: Located & LambdaExpression,
             context: LLVMTypeInferenceContext,
-            walker
+            walker: TypeInferenceAnalyzer
         )
         {
             if ('body' in expression)

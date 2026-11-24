@@ -19,7 +19,7 @@ export class TypeInferenceTernaryExpressionWalkerPlugin
         function (
             expression: Located & TernaryExpression,
             context: LLVMTypeInferenceContext,
-            walker
+            walker: TypeInferenceAnalyzer
         )
         {
             augmentResults(context, walker.llvmInferType(expression.first as ExpressionLite as LocatedASTNode, context, walker));

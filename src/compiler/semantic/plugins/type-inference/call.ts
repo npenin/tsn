@@ -18,6 +18,7 @@ import { widen } from './_narrowing.js';
 import { findClassDeclaration, resolveClassType, lookupTypeAliasParams, lookupRegisteredAlias } from './_inheritance.js';
 import { declareFromAnyModule } from './_declare.js';
 import { resolveDeclared } from './interface.js';
+import { resolveImportedFunction } from './class.js';
 import { anyType, ArrayClassType, booleanType, stringType, unknownType, voidType } from './_types.js';
 import type { ClassDeclaration } from '../../../../parser/statements/index.js';
 
@@ -351,9 +352,23 @@ export class TypeInferenceCallExpressionWalkerPlugin
                                 bindings.set(param.name, receiverType.typeArgs![index]!);
                         });
                 }
+                // `f<A, B>(...)`: the explicit type arguments bind the callee's type parameters
+                (callee?.typeParams ?? []).forEach((param, index) =>
+                {
+                    const given = expression.typeArgs?.[index] as Type<any> | undefined;
+                    if (given && !bindings.has(param.name))
+                        bindings.set(param.name, given);
+                });
                 for (const i of contextual)
                 {
-                    const callback = callee?.parameters[i]?.type;
+                    let callback = callee?.parameters[i]?.type;
+                    // a callback typed by a generic alias of a function type (`SupportedWalk<TPhase, ...>`): the alias expanded with its arguments
+                    if (callback?.kind === 'typeRef' && callback.name)
+                    {
+                        const expanded = expandFunctionAlias(context, { name: callback.name, typeArgs: (callback.typeArgs ?? []).map(arg => bindings.size ? substituteTypeParams(arg, bindings) : arg) });
+                        if (expanded)
+                            callback = expanded;
+                    }
                     const lambda = expression.arguments[i] as unknown as { parameters: { declaredType?: Type<any> }[] };
                     if (callback?.kind === 'function')
                         lambda.parameters.forEach((parameter, j) =>
@@ -719,7 +734,7 @@ function calleeSignature(expression: CallExpression<any, any>, context: TypeInfe
     if (!expression.source)
     {
         const name = (expression.method as { name?: unknown }).name;
-        const type = typeof name === 'string' ? context.lookupVariable(name)?.type : undefined;
+        const type = typeof name === 'string' ? resolveImportedFunction(context, context.lookupVariable(name)?.type) : undefined;
         return type?.kind === 'function' ? type : undefined;
     }
     const sourceType = previous ? context.getType(previous) : undefined;

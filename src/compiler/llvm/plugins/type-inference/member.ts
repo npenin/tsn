@@ -24,7 +24,7 @@ export class TypeInferenceMemberExpressionWalkerPlugin
         function (
             expression: MemberExpression<any, any, any>,
             context: LLVMTypeInferenceContext,
-            walker
+            walker: TypeInferenceAnalyzer
         )
         {
             if (expression.source)

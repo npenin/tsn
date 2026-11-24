@@ -1,3 +1,4 @@
+import type { TypeInferenceAnalyzer } from '../type-inference.js';
 import { expandFunctionAlias } from './call.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 
@@ -13,7 +14,7 @@ import { isObjectConstraint, markBoxedGenerics, OBJECT_SUFFIX, registerObjectCon
 import { anyType, undefinedType, unknownType, voidType, type Type } from './_types.js';
 
 export class TypeInferenceFunctionDeclarationWalkerPlugin
-    extends extendWalker<'inferType', TypeInferenceContext<any>, LocatedASTNode, Located & FunctionDeclaration<any>, LocatedASTNode, LocatedASTNode, Located & ExpressionLite>('inferType',
+    extends extendWalker<'inferType', TypeInferenceContext<any>, LocatedASTNode, Located & FunctionDeclaration<any>, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, TypeInferenceAnalyzer<any>>('inferType',
         function (expression: LocatedASTNode): expression is Located & FunctionDeclaration<any>
         {
             return 'type' in expression && expression.type === 'function-declaration';
@@ -22,7 +23,7 @@ export class TypeInferenceFunctionDeclarationWalkerPlugin
         function (
             statement: Located & FunctionDeclaration<Type<any>>,
             context,
-            walker
+            walker: TypeInferenceAnalyzer<any>
         )
         {
             const generic = (statement as { generic?: { name?: unknown; constraint?: unknown }[] }).generic;

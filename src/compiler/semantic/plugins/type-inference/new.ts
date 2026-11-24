@@ -24,7 +24,7 @@ export class TypeInferenceNewExpressionWalkerPlugin
         function (
             expression: Located & NewExpression<any>,
             context: TypeInferenceContext<any>,
-            walker
+            walker: TypeInferenceAnalyzer<any>
         )
         {
             for (const initExpr of expression.init)

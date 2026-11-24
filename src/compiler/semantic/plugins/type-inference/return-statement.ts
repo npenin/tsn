@@ -1,3 +1,4 @@
+import type { TypeInferenceAnalyzer } from '../type-inference.js';
 import type { ReturnStatement } from '../../../../parser/statements/index.js';
 import type { TypeInferenceContext } from '../type-inference.js';
 import { extendWalker } from '../../../../pipeline/types.js';
@@ -8,7 +9,7 @@ import type { ExpressionLite } from '../../../../parser/expressions/index.js';
 
 export class TypeInferenceReturnStatementWalkerPlugin
 
-    extends extendWalker<'inferType', TypeInferenceContext<any>, LocatedASTNode, Located & ReturnStatement, LocatedASTNode, LocatedASTNode, Located & ExpressionLite>('inferType',
+    extends extendWalker<'inferType', TypeInferenceContext<any>, LocatedASTNode, Located & ReturnStatement, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, TypeInferenceAnalyzer<any>>('inferType',
         function (expression: LocatedASTNode): expression is Located & ReturnStatement
         {
             return 'statementKind' in expression && expression.statementKind === 'return';
@@ -17,7 +18,7 @@ export class TypeInferenceReturnStatementWalkerPlugin
         function (
             statement: Located & ReturnStatement,
             context: TypeInferenceContext<any>,
-            walker
+            walker: TypeInferenceAnalyzer<any>
         )
         {
             const currentFunction = context.functionStack?.at(-1) as ({

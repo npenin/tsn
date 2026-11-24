@@ -32,7 +32,7 @@ export class TypeInferenceMemberExpressionWalkerPlugin
         function (
             expression: Located & MemberExpression<any, any, any>,
             context: TypeInferenceContext<Type<any>>,
-            walker
+            walker: TypeInferenceAnalyzer<any>
         ): PipelineRunResult<Located & MemberExpression<any, any, any>>
         {
             let previous = expression.source as ExpressionLite as Located & ExpressionLite | undefined;

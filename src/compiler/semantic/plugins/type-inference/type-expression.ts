@@ -16,7 +16,7 @@ export class TypeInferenceTypeExpressionWalkerPlugin extends extendWalker<'infer
     function (
         statement: Located & TypeExpression<Type<any>>,
         context: TypeInferenceContext<any>,
-        walker
+        walker: TypeInferenceAnalyzer<any>
     )
     {
         if (statement.internalType)
@@ -37,7 +37,7 @@ export class TypeInferenceOperatorWalkerPlugin extends extendWalker<'inferType',
     function (
         statement: Located & Operator<any>,
         context: TypeInferenceContext<any>,
-        walker
+        walker: TypeInferenceAnalyzer<any>
     )
     {
         context.setType(statement, statement);

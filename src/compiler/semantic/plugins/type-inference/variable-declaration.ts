@@ -1,3 +1,4 @@
+import type { TypeInferenceAnalyzer } from '../type-inference.js';
 import type { VariableDeclaration } from '../../../../parser/statements/index.js';
 import type { TypeInferenceContext } from '../type-inference.js';
 import { extendWalker } from '../../../../pipeline/types.js';
@@ -12,7 +13,7 @@ import { typesEqual } from './_type-match.js';
 export const BaseFactory = function <TNative>()
 {
 
-    return extendWalker<'inferType', TypeInferenceContext<TNative>, LocatedASTNode, Located & VariableDeclaration<TNative>, LocatedASTNode, LocatedASTNode, Located & ExpressionLite>('inferType',
+    return extendWalker<'inferType', TypeInferenceContext<TNative>, LocatedASTNode, Located & VariableDeclaration<TNative>, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, TypeInferenceAnalyzer<any>>('inferType',
         function (expression: LocatedASTNode): expression is Located & VariableDeclaration<any>
         {
             return 'statementKind' in expression && expression.statementKind === 'variable-declaration';
@@ -20,7 +21,7 @@ export const BaseFactory = function <TNative>()
         function (
             statement: Located & VariableDeclaration<TNative>,
             context: TypeInferenceContext<TNative>,
-            walker
+            walker: TypeInferenceAnalyzer<any>
         )
         {
             // already inferred on demand by an earlier use (module-level variable referenced before its declaration)

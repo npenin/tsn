@@ -21,7 +21,7 @@ export class TypeInferenceUnaryExpressionWalkerPlugin
         function (
             expression: Located & UnaryExpression,
             context: LLVMTypeInferenceContext,
-            walker
+            walker: TypeInferenceAnalyzer
         )
         {
             augmentResults(context, walker.llvmInferType(expression.operand as LocatedASTNode, context, walker));

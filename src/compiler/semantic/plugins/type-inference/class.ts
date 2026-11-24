@@ -440,7 +440,7 @@ function inheritFromBase(classDecl: Located & ClassDeclaration<Type<any>>, conte
 
     // `class D extends makeBase(..)`: the base is a constructor FUNCTION made at run time (plain classes only; `extendWalker`)
     const extendsNode = classDecl.extends as unknown as (Located & { type?: string }) | undefined;
-    if (!isNative && extendsNode?.type === ExpressionType.CallExpression && context.lookupVariable(baseName)?.type.kind === 'function')
+    if (!isNative && extendsNode?.type === ExpressionType.CallExpression && isFunctionValue(context, context.lookupVariable(baseName)?.type))
         return inheritFromConstructorValue(classDecl, extendsNode, context, composer);
 
     const variable = context.lookupVariable(baseName);
@@ -664,4 +664,22 @@ function orderByCalls<TMethod extends { name: string; returnType?: unknown; body
     for (const method of methods)
         place(method);
     return ordered;
+}
+
+
+/** a name that stands for a function: declared here, or an import of a module that exports one (followed through re-exports) */
+function isFunctionValue(context: TypeInferenceContext<any>, type: Type<any> | undefined): boolean
+{
+    for (let depth = 0; type && depth < 8; depth++)
+    {
+        if (type.kind === 'function')
+            return true;
+        if (type.kind !== 'typeRef' || !type.modulePath || !type.name)
+            return false;
+        const next: Type<any> | undefined = context.modules.get(type.modulePath)?.output?.exports[type.name];
+        if (!next || next === type)
+            return false;
+        type = next;
+    }
+    return false;
 }

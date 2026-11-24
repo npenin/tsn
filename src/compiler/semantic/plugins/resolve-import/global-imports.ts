@@ -40,8 +40,12 @@ export function injectHostGlobalImports(program: Located & Program, sourcePath: 
             // `WeakMap` is the runtime `Map`: every mention (value or type) is renamed
             if (exportName && candidate.name === name && (candidate.type === 'param' || candidate.kind === 'typeRef'))
                 renamed.push(candidate);
-            for (const child of Array.isArray(value) ? value : Object.values(value))
-                scan(child);
+            if (Array.isArray(value))
+                for (const child of value as unknown[])
+                    scan(child);
+            else
+                for (const child of Object.values(value))
+                    scan(child);
         };
         for (const statement of program.statements)
             if (statement.statementKind !== 'import-declaration')

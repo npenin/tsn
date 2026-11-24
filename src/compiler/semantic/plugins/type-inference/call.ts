@@ -363,9 +363,10 @@ export class TypeInferenceCallExpressionWalkerPlugin
                 {
                     let callback = callee?.parameters[i]?.type;
                     // a callback typed by a generic alias of a function type (`SupportedWalk<TPhase, ...>`): the alias expanded with its arguments
-                    if (callback?.kind === 'typeRef' && callback.name)
+                    const aliasName = callback?.kind === 'typeRef' ? callback.name ?? (callback.base?.kind === 'typeRef' ? callback.base.name : undefined) : undefined;
+                    if (callback?.kind === 'typeRef' && aliasName)
                     {
-                        const expanded = expandFunctionAlias(context, { name: callback.name, typeArgs: (callback.typeArgs ?? []).map(arg => bindings.size ? substituteTypeParams(arg, bindings) : arg) });
+                        const expanded = expandFunctionAlias(context, { name: aliasName, typeArgs: (callback.typeArgs ?? []).map(arg => bindings.size ? substituteTypeParams(arg, bindings) : arg) });
                         if (expanded)
                             callback = expanded;
                     }

@@ -125,7 +125,8 @@ export class TypeInferenceFunctionDeclarationWalkerPlugin
                         ...parameter,
                         type: parameter.declaredType ?? unknownType
                     })),
-                    returnType: statement.returnType ?? voidType
+                    returnType: statement.returnType ?? voidType,
+                    ...(generic?.length ? { typeParams: generic as never } : {}),
                 });
 
             return context;

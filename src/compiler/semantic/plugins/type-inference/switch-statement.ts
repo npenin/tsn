@@ -63,20 +63,33 @@ export class TypeInferenceSwitchStatementPlugin
                         ? discriminantFact(baseKey, TypeInferenceMemberExpressionWalkerPlugin.lookupKeyType(baseKey, context), key.slice(dot + 1), lit, t => resolveDeclared(context, t), false)
                         : undefined;
                     // an empty body falls through to the next case: the narrowing would be wrong there
-                    if (fact && clause.body.length)
-                        applyFacts(context, clause as never, [fact], 'whenTrue');
+                    // every body has its own scope: a guard-clause narrowing in one case must not leak into the next
+                    const scoped = clause.body.length > 0;
+                    if (scoped)
+                        applyFacts(context, clause as never, fact ? [fact] : [], 'whenTrue');
                     try
                     {
                         inferBody(clause.body);
                     }
                     finally
                     {
-                        if (fact && clause.body.length)
+                        if (scoped)
                             context.exitScope(clause as never);
                     }
                 }
                 if (statement.defaultCase)
-                    inferBody(statement.defaultCase);
+                {
+                    const defaultScope = statement.defaultCase as never;
+                    context.enterScope(defaultScope);
+                    try
+                    {
+                        inferBody(statement.defaultCase);
+                    }
+                    finally
+                    {
+                        context.exitScope(defaultScope);
+                    }
+                }
                 return context;
             }
         )

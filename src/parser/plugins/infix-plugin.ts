@@ -64,8 +64,8 @@ export class InfixPlugin<TExpression extends ExpressionLite = BinaryExpression, 
         if (!previous) return false; // Binary operator must have a left operand
         // if (context.currentMode !== 'expressions') return false;
 
-        if (this.getMatches(context.sourceFileName, source.offset, context.currentMode))
-            return true;
+        // a cached lookup was filtered with the precedence of ITS caller: a later one (the right operand of a tighter operator) may not reuse it
+        // (`a === b || c` would otherwise hand `b || c` to `===`)
 
         const view = source.freeze();
         view.skipWhitespaceAndComments(context.tokens);

@@ -195,6 +195,19 @@ describe('Operator Precedence', () =>
             assert.ok(ast.right instanceof BinaryExpression);
             assert.strictEqual((ast.right as BinaryExpression).operator, '&&');
         });
+
+        it('should parse a call argument `b = x === 1 || y === 2` with || above ===', () =>
+        {
+            // a lookup at the `||` made while parsing the right operand of `===` must not be reused with the lower precedence of the assignment
+            const cursor = new StringCursor('p(b = x === 1 || y === 2)');
+            const result = parser.parseExpression(cursor, createExpressionParseContext());
+            if (!result.success)
+                assert.fail(result.diagnostics.map(x => formatAnalysisError(x)).join('\n'));
+            const call = result.output as unknown as { parameters?: unknown[]; arguments?: unknown[] };
+            const assignment = (call.parameters ?? call.arguments)![0] as { right: BinaryExpression };
+            assert.ok(assignment.right instanceof BinaryExpression);
+            assert.strictEqual(assignment.right.operator, '||');
+        });
     });
 
     describe('Complex Expressions', () =>

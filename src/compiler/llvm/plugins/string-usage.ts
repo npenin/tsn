@@ -572,14 +572,18 @@ class StringUsageStatementWalkerPlugin<TType>
                     composer.markStringType(context.stringUsage);
                 }
             }
-            for (const stmt in fn.body?.statements ?? [])
+            const bodyStatements = fn.body?.statements;
+            if (bodyStatements)
             {
-                const newStmt = composer.walk(fn.body.statements[stmt] as Located & Statement, context, composer);
-                if (newStmt.output && newStmt.output !== fn.body.statements[stmt] as any)
+                for (let stmt = 0; stmt < bodyStatements.length; stmt++)
                 {
-                    fn.body.statements[stmt] = newStmt.output as any;
+                    const newStmt = composer.walk(bodyStatements[stmt] as Located & Statement, context, composer);
+                    if (newStmt.output && newStmt.output !== bodyStatements[stmt] as any)
+                    {
+                        bodyStatements[stmt] = newStmt.output as any;
+                    }
+                    augmentResults(context, newStmt);
                 }
-                augmentResults(context, newStmt);
             }
             return context;
         }

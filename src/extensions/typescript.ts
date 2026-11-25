@@ -628,7 +628,11 @@ export const TypeScriptExtension: Extension<any> = {
                 {
                     // `a?.name`: the name is a constant, like after a plain `.`
                     const name = right as unknown as { type?: string; name?: string };
-                    const member = name.type === 'param' && typeof name.name === 'string' ? Object.assign(new ConstantExpression(name.name), { loc: (right as any).loc }) : right;
+                    // `a?.[i]`: the bracket is an index, not an array literal
+                    const bracket = right as unknown as { type?: string; newType?: string; init?: { source: unknown }[] };
+                    const member = bracket.type === 'new' && bracket.newType === '[' && bracket.init?.length === 1
+                        ? bracket.init[0]!.source
+                        : name.type === 'param' && typeof name.name === 'string' ? Object.assign(new ConstantExpression(name.name), { loc: (right as any).loc }) : right;
                     return new MemberExpression(left as any, member as any, true) as any;
                 },
                 precedence: 100,

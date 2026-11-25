@@ -11,7 +11,7 @@ import { coerceNumeric } from '../../numeric-coerce.js';
 import { castArrayValue, emitCall, ensureArrayType } from './array-emit.js';
 import type { ASTNode } from '../../../../shared/extensions.js';
 import { emitNewObject, isPlainClass } from '../statements/plain-class.js';
-import { concreteForSlot, convertArgument, isSlotType } from '../erasure.js';
+import { concreteForSlot, convertArgument, isSlotType, padArguments } from '../erasure.js';
 import { isValuePointer } from '../value-emit.js';
 import { ensureFunctionDeclared, semanticClass } from '../statements/vtable.js';
 import { getSemanticType } from '../type-inference/inferred-type.js';
@@ -215,6 +215,9 @@ export class InstantiateEmitPlugin implements ILLVMEmitPlugin<Located & Instanti
 
         const constructorName = `${className}.constructor`;
         const hiddenArguments = hiddenConstructorArgumentsOf(className);
+        // omitted optional / defaulted parameters are passed as `undefined` (the constructor body fills in the defaults)
+        if (!hiddenArguments && declaredConstructor && declaredConstructor.parameters.length > argValues.length)
+            argValues.push(...padArguments([], declaredConstructor.parameters.slice(argValues.length)));
         if (hiddenArguments)
         {
             ensureArrayType(context);

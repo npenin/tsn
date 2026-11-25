@@ -595,7 +595,11 @@ function desugarParameterProperties(classDecl: Located & ClassDeclaration<Type<a
         const assign = Object.assign(new BinaryExpression(target as any, '=', Object.assign(new ParameterExpression(parameter.name), { loc }) as any), { loc, overloads: context.operators.getAllForSymbol('=') });
         assignments.push({ statementKind: 'expression', expression: assign, loc });
     }
-    constructor.body.statements.unshift(...assignments as never[]);
+    // after the defaults of the parameters (`constructor(public n = 7)` stores the defaulted `n`)
+    let at = 0;
+    while ((constructor.body.statements[at] as { isParameterInit?: boolean } | undefined)?.isParameterInit)
+        at++;
+    constructor.body.statements.splice(at, 0, ...assignments as never[]);
 }
 
 

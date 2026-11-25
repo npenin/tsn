@@ -64,7 +64,8 @@ export class NewPlugin<TType = string> implements ParserPlugin<Located & Instant
 
 
 
-        const call = parser.parseWithPostfix(source, context, 1)
+        // member access and calls only (`new A().n + 1` must not take `+ 1` into the callee)
+        const call = parser.parseWithPostfix(source, context, 99)
         // const call = FunctionDeclarationPlugin.parseFunctionSignature(source, context, parser )
         if (!call.success || !call.output)
         {

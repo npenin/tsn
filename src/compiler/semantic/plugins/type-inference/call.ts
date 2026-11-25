@@ -81,6 +81,8 @@ export class TypeInferenceCallExpressionWalkerPlugin
                 expression.source = arg as any;
                 expression.method = Object.assign(new ConstantExpression('toString'), { loc: expression.loc }) as any;
                 (expression.arguments as unknown[]).length = 0;
+                // the argument was inferred just above: walking it again could trip over what the first walk rewrote (`new B().n`)
+                (expression as { sourceInferred?: boolean }).sourceInferred = argResult.success;
             }
             // `Boolean(x)` -> `!!x`; `Number(x)`: identity on numbers, `parseInt(x)` on strings
             if (!expression.source && expression.method.type === ExpressionType.ParameterExpression

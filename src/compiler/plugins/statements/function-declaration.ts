@@ -355,7 +355,8 @@ export function prependDefaultParameterInit(parameters: ParameterDeclaration<any
                 } as Located & AssignmentExpression<Located & ExpressionLite>,
                 loc: (param.initializer)?.loc
             } as Located & ExpressionStatement,
-            loc: (param.initializer)?.loc
+            loc: (param.initializer)?.loc,
+            isParameterInit: true,
         } as Located & IfStatement)
     }
 }

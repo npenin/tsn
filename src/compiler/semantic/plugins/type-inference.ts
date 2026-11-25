@@ -248,10 +248,10 @@ export class TypeInferenceAnalyzer<TNative>
             {
                 try
                 {
-                    activateNamedTypes(result as TypeInferenceContext<any>);
+                    activateNamedTypes(base as unknown as TypeInferenceContext<any>);
                     const argumentTypes: Type<TNative>[] = [];
                     for (const argument of args)
-                        argumentTypes.push(result.getType(argument)!);
+                        argumentTypes.push(base.getType(argument)!);
                     return findOverloadFor(funcs, argumentTypes);
                 }
                 catch (e)
@@ -269,8 +269,8 @@ export class TypeInferenceAnalyzer<TNative>
                 try
                 {
                     // another module's inference may have run since this context was created: names resolve in THIS module's scope
-                    activateNamedTypes(result as TypeInferenceContext<any>);
-                    return findOverload(funcs, ...args.map(a => result.getType(a)!));
+                    activateNamedTypes(base as unknown as TypeInferenceContext<any>);
+                    return findOverload(funcs, ...args.map(a => base.getType(a)!));
                 }
                 catch (e)
                 {
@@ -299,7 +299,7 @@ export class TypeInferenceAnalyzer<TNative>
             operators: options.operators!,
             resolveGenericOf<TType1 extends Type<TNative>>(func: TType1, args: ExpressionLite[] | Type<TNative>[]): TType1
             {
-                const resolver = result.resolveGeneric as (func: TType1, ...rest: unknown[]) => TType1;
+                const resolver = (base as any).resolveGeneric as (func: TType1, ...rest: unknown[]) => TType1;
                 if (args.length === 0)
                     return resolver(func);
                 if (args.length === 1)
@@ -313,14 +313,14 @@ export class TypeInferenceAnalyzer<TNative>
                 switch (func.kind)
                 {
                     case "function":
-                        return specializeFunction(func, args.map(a => 'kind' in a ? a : result.getType(a)!)) as TType1;
+                        return specializeFunction(func, args.map(a => 'kind' in a ? a : base.getType(a)!)) as TType1;
                     case "generic":
                         // a generic alias applied to its arguments (`Record<string, V>`)
                         if (func.base && args.length)
                         {
                             // a named argument (`Extract<Alias, ..>`) is replaced by what it stands for, so a conditional can be evaluated on it
                             const resolveArgument = (argument: Type<TNative> | undefined): Type<TNative> | undefined =>
-                                argument?.kind === 'typeRef' && !argument.base ? (resolveDeclared(result as never, argument as never) as Type<TNative> | undefined) ?? argument : argument;
+                                argument?.kind === 'typeRef' && !argument.base ? (resolveDeclared(base as never, argument as never) as Type<TNative> | undefined) ?? argument : argument;
                             return substituteTypeParams(func.base, new Map(func.typeParams.map((param, i) => [(param as TypeParam<TNative>).name, resolveArgument(args[i] as Type<TNative> | undefined) ?? ({ kind: 'primitive', name: 'any' } as Type<TNative>)] as const))) as TType1;
                         }
                         return func;

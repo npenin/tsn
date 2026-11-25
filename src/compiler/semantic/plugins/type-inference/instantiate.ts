@@ -51,7 +51,10 @@ export class TypeInferenceInstantiateExpressionWalkerPlugin
                 return literal.init.some(member => member.source?.type === 'function-declaration' && typeof member.source.name === 'string' && member.source.name.startsWith('anonymous<')
                     && member.source.parameters?.some(parameter => !parameter.declaredType)) ? literal as never : undefined;
             };
-            const lateArguments = expression.callExpression.arguments.map((argument, index) => functionMembersNeedingContext(argument) ? index : -1).filter(index => index >= 0);
+            const lateArguments: number[] = [];
+            for (let argumentIndex = 0; argumentIndex < expression.callExpression.arguments.length; argumentIndex++)
+                if (functionMembersNeedingContext(expression.callExpression.arguments[argumentIndex]!))
+                    lateArguments.push(argumentIndex);
             for (let i = 0; i < expression.callExpression.arguments.length; i++)
             {
                 if (lateArguments.includes(i))

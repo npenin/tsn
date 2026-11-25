@@ -56,7 +56,9 @@ export class TypeInferenceFunctionDeclarationWalkerPlugin
                         hoistedFunction.type = { ...hoistedFunction.type, returnType: declared };
                 }
             }
-            const functionStack = context.functionStack ??= [];
+            if (!context.functionStack)
+                context.functionStack = [];
+            const functionStack = context.functionStack;
             functionStack.push({ name: statement.name, modifiers: { isAsync: statement.isAsync }, returnTypes: [statement.returnType] });
 
             // if (statement.returnType?.internalType)
@@ -132,8 +134,10 @@ export class TypeInferenceFunctionDeclarationWalkerPlugin
                 }
 
                 // `const g = () => h(); const h = (x: A): R => ..`: an arrow with a written-out signature may be called before its declaration
-                for (const stmt of statement.body?.statements ?? [])
+                const hoistable = statement.body ? statement.body.statements : undefined;
+                for (let hoistIndex = 0; hoistable && hoistIndex < hoistable.length; hoistIndex++)
                 {
+                    const stmt = hoistable[hoistIndex]!;
                     const declaration = stmt as unknown as { statementKind?: string; name?: unknown; mutable?: boolean; initializer?: { type?: string; parameters?: { declaredType?: Type<any> }[]; returnType?: Type<any> } };
                     const arrow = declaration.initializer;
                     if (declaration.statementKind === 'variable-declaration' && typeof declaration.name === 'string' && arrow?.type === 'function-declaration' && arrow.returnType && arrow.parameters?.every(parameter => parameter.declaredType))
@@ -144,8 +148,10 @@ export class TypeInferenceFunctionDeclarationWalkerPlugin
                             exported: false,
                         });
                 }
-                for (const stmt of statement.body?.statements ?? [])
+                const bodyStatements = statement.body ? statement.body.statements : undefined;
+                for (let bodyIndex = 0; bodyStatements && bodyIndex < bodyStatements.length; bodyIndex++)
                 {
+                    const stmt = bodyStatements[bodyIndex]!;
                     augmentResults(context, walker.inferType(stmt as LocatedASTNode, context, walker));
                 }
 

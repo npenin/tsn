@@ -208,7 +208,17 @@ export class ECMAScriptString
         let totalBytes = 0 as u32;
         let totalLength = 0 as u32;
 
+        // an absent operand (`"x" + undefined`) reads as the text `undefined`, like in JavaScript
+        const parts: ECMAScriptString[] = [];
         for (const other of others)
+        {
+            if (other === undefined)
+                parts.push("undefined" as unknown as ECMAScriptString);
+            else
+                parts.push(other);
+        }
+
+        for (const other of parts)
         {
             totalBytes = totalBytes + other.buffer.length as u32;
             totalLength = totalLength + other.strLength as u32;
@@ -217,7 +227,7 @@ export class ECMAScriptString
         const result = new Uint8Array(totalBytes);
         let writeIndex = 0 as u32;
 
-        for (const value of others)
+        for (const value of parts)
         {
             ECMAScriptString.copyInto(result, writeIndex, value.buffer);
             writeIndex = writeIndex + value.buffer.length as u32;

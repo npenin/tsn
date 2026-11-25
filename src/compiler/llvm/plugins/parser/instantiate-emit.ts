@@ -228,7 +228,8 @@ export class InstantiateEmitPlugin implements ILLVMEmitPlugin<Located & Instanti
             let semanticTypeArguments: Type<any>[] = [];
             if (semantic && semantic.kind === 'typeRef' && semantic.typeArgs)
                 semanticTypeArguments = semantic.typeArgs as Type<any>[];
-            const hidden = hiddenArguments(semanticTypeArguments);
+            const hiddenFactory = hiddenArguments as (typeArguments: Type<any>[]) => number[];
+            const hidden = hiddenFactory(semanticTypeArguments);
             for (const hiddenValue of hidden)
                 argValues.push({ kind: 'const-float' as const, value: hiddenValue, type: f64Type });
             const existing = context.module.functions.find(func => func.name === constructorName);

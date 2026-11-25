@@ -145,10 +145,9 @@ export class ImportDeclarationEmitPlugin
             if (!context.module.globals.some(global => global.name === structName))
                 context.module.globals.push(struct);
             const classFields: { name: string; type: any }[] = [];
-            (struct.type as unknown as { fields: Map<string, any> }).fields.forEach((fieldType, fieldName) =>
-            {
-                classFields.push({ name: fieldName, type: fieldType });
-            });
+            const structFields = (struct.type as unknown as { fields: Map<string, any> }).fields;
+            for (const fieldName of structFields.keys())
+                classFields.push({ name: fieldName, type: structFields.get(fieldName) });
             context.registerClassFields(name, classFields);
             // a struct is only usable with the structs its fields point to (`ptr[]` fields need the array struct)
             for (const fieldType of struct.type.fields.values())

@@ -848,6 +848,10 @@ export const BuiltInTypes = {
     Partial: { kind: 'generic', name: 'Partial', base: { kind: 'typeRef', name: 'T' }, typeParams: [{ kind: 'typeParam', name: 'T' }] },
     Required: { kind: 'generic', name: 'Required', base: { kind: 'typeRef', name: 'T' }, typeParams: [{ kind: 'typeParam', name: 'T' }] },
     Readonly: { kind: 'generic', name: 'Readonly', base: { kind: 'typeRef', name: 'T' }, typeParams: [{ kind: 'typeParam', name: 'T' }] },
+    // read-only views are the collection itself (readonly is not enforced)
+    ReadonlyMap: MapClassType,
+    ReadonlySet: SetClassType,
+    ReadonlyArray: ArrayClassType,
     '##Mandatory': MandatoryType,
     Uint8Array: Uint8ArrayClassType,
     Error: ErrorClassType,

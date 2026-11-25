@@ -92,7 +92,7 @@ export class ClassAccessorPlugin<TNative = string> implements ParserWalkerPlugin
             kind,
             isAbstract: modifiers.isAbstract,
             name: funcDecl.name,
-            type: funcDecl.returnType || funcDecl.parameters[0]?.declaredType!,
+            type: (funcDecl.returnType || (funcDecl.parameters[0] as { declaredType?: Type<TNative> } | undefined)?.declaredType) as Type<TNative>,
             visibility: modifiers.visibility ?? 'public',
             static: modifiers.isStatic ?? false,
             body: funcDecl.body,

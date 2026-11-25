@@ -494,7 +494,7 @@ function computeVirtualSlots(classDecl: Located & ClassDeclaration<Type<any>>, b
     const ownMethods = classDecl.methods.filter(method => !method.static).map(method => method.name);
     if (base)
     {
-        const slots = [...(base.virtualSlots ?? [])];
+        const slots: string[] = base.virtualSlots ? [...base.virtualSlots] : [];
         for (const name of ownMethods)
             if (!slots.includes(name))
                 slots.push(name);

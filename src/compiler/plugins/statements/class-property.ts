@@ -87,7 +87,12 @@ export class ClassPropertyPlugin<TNative = string> implements ParserWalkerPlugin
             return context.reportRecoverableError(`Expected property name`, source.getPosition());
         }
         if (modifiers.isReadonly)
-            context.tokens.push({ start: source.offset - name.length, end: source.offset, type: 'variable', modifiers: ['declaration', ...toTokenModifiers(modifiers)] })
+        {
+            const tokenModifiers: string[] = ['declaration'];
+            for (const tokenModifier of toTokenModifiers(modifiers))
+                tokenModifiers.push(tokenModifier);
+            context.tokens.push({ start: source.offset - name.length, end: source.offset, type: 'variable', modifiers: tokenModifiers });
+        }
 
         const optional = source.read('?');
 

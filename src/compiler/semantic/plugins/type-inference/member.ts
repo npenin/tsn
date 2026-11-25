@@ -107,9 +107,8 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                         context.setType(expression, element.type as Type<any>);
                         break;
                     }
-                    const sourceName = 'name' in expression.source && typeof expression.source.name === 'string'
-                        ? expression.source.name
-                        : undefined;
+                    const sourceNameValue = (expression.source as { name?: unknown }).name;
+                    const sourceName = typeof sourceNameValue === 'string' ? sourceNameValue : undefined;
                     const className = sourceType.kind === 'class' || sourceType.kind === 'typeRef'
                         ? sourceType.name
                         : undefined;

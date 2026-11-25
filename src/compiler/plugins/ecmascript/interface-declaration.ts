@@ -305,7 +305,7 @@ export class InterfaceDeclarationPlugin<TNative> implements ParserWalkerPlugin<L
 
         const statement: Located & InterfaceDeclaration<TNative> = {
             statementKind: 'interface-declaration',
-            name: nameResult.output?.name!,
+            name: (nameResult.output as { name: string }).name,
             properties,
             extends: extensions,
             methods,

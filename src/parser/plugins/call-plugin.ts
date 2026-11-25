@@ -46,12 +46,14 @@ export const callOperator: Operator<any> = {
             if (previous.loc)
                 parseContext.tokens.push({ start: previous.loc.start.offset, end: previous.loc.end.offset, type: 'method' });
 
+            const argumentList = args as unknown as MaybeLocated[];
+            const lastArgumentLoc = argumentList.length > 0 ? argumentList[argumentList.length - 1]!.loc : undefined;
             return Object.assign(new CallExpression<any, any>(
                 (previous as MemberExpression<any, any, any>).source,
                 (previous as MemberExpression<any, any, any>).member,
                 args as unknown as StrictExpressions[],
                 !!(previous as MemberExpression<any, any, any>).optional
-            ), { loc: { start: ((previous as MemberExpression<any, any, any>).member as MaybeLocated).loc?.start, end: (args as any)[(args as any).length - 1]?.loc?.end } }) as any;
+            ), { loc: { start: ((previous as MemberExpression<any, any, any>).member as MaybeLocated).loc?.start, end: lastArgumentLoc?.end } }) as any;
         }
 
         if (previous.loc)

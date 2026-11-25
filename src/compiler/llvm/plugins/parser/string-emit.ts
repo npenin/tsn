@@ -192,7 +192,7 @@ export function emitECMAScriptStringLiteral(expression: ConstantExpression<strin
         },
         {
             kind: 'store',
-            value: { kind: 'const-int', value: Array.from(expression.value.split('\0')[0]!).length, type: i32Type },
+            value: { kind: 'const-int', value: Array.from((expression.value as string).split('\0')[0]!).length, type: i32Type },
             ptr: emitFieldPointer(context, allocatedString, ecmascriptStringStruct, 1, i32Type),
         },
     );

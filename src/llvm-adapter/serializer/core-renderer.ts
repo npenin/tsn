@@ -33,7 +33,7 @@ export class LLVMNodeRenderEngine extends PhaseHolder<LLVMIRType, 'llvm-serializ
         if (type.kind === 'struct')
             return type.name
                 ? (type.name.startsWith('%') ? type.name : `%${type.name}`)
-                : `{ ${[...type.fields?.values() ?? []].map(field => this.renderType(field)).join(', ') || ''} }`;
+                : `{ ${(type.fields ? [...type.fields.values()] : []).map(field => this.renderType(field)).join(', ') || ''} }`;
         if (type.kind === 'type')
             return `{ ${type.fields?.map(field => this.renderType(field)).join(', ') || ''} }`;
         if (type.kind === 'function')

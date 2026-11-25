@@ -56,8 +56,17 @@ function resolveModulePath(fromFile: string, importSpec: string): string
 
 function collectImportSpecifiers(source: string): string[]
 {
-    const matches = source.matchAll(/import\s+(?:[^'";]+?\s+from\s+)?['"]([^'"]+)['"]/g);
-    return Array.from(matches, match => match[1] ?? '').filter(Boolean);
+    const pattern = /import\s+(?:[^'";]+?\s+from\s+)?['"]([^'"]+)['"]/g;
+    const specifiers: string[] = [];
+    let found = pattern.exec(source);
+    while (found)
+    {
+        const specifier = found[1] ?? '';
+        if (specifier)
+            specifiers.push(specifier);
+        found = pattern.exec(source);
+    }
+    return specifiers;
 }
 
 function canonicalCycle(cycle: string[]): string[]

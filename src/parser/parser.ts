@@ -616,7 +616,7 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
             {
                 const offset = source.offset;
                 source.skipWhitespaceAndComments(tokens);
-                return offset === source.offset && id || undefined;
+                return offset === source.offset ? id : undefined;
             }
             return id;
         }

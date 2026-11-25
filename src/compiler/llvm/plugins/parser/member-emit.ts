@@ -456,6 +456,16 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
             return context.pass(convertResult(context, { kind: 'ssa', name: loaded, type: f64Type }, context.getType(expression) ?? f64Type));
         }
         const fieldIndex = context.getFieldIndex ? context.getFieldIndex(structType, memberName) : 0;
+        // a named member of a boxed value (`plugin.name` on a union of a class and its instance): read from the object the box holds
+        if (fieldIndex < 0 && structType.name === 'class.Value')
+        {
+            const boxed = asPlainObject(context, sourceResult.output);
+            if (boxed)
+            {
+                const expected = context.getType(expression) ?? valuePointer;
+                return context.pass(convertResult(context, readProperty(context, boxed, memberName, valuePointer), expected));
+            }
+        }
 
         const gepResult = context.nextSSA();
         context.currentBlock!.instructions.push({

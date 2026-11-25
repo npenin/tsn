@@ -26,6 +26,7 @@ import { anyType, type FunctionType, type Type } from '../../../semantic/plugins
 import { Uint8ArrayClassType } from '../../../semantic/plugins/type-inference/_types.js';
 import type { TypeInferenceContext } from '../../../semantic/plugins/type-inference.js';
 import { expandFunctionAlias } from '../../../semantic/plugins/type-inference/call.js';
+import { typesEqual } from '../../../semantic/plugins/type-inference/_type-match.js';
 import { getActiveSemanticVariableType, getSemanticType, lowerSemanticType, resolveTypeReference } from '../type-inference/inferred-type.js';
 import { arrayElementType, emitArrayValues } from './array-emit.js';
 
@@ -994,6 +995,7 @@ function calleeSignature(context: LLVMTypeInferenceContext, callee: Type<any> | 
         return dynamic();
     if (callee?.kind !== 'union')
         return undefined;
+    const functions: FunctionType<any>[] = [];
     for (const member of callee.members)
     {
         let resolved = member.kind === 'typeRef' ? resolveTypeReference(context, member) : member;
@@ -1006,9 +1008,13 @@ function calleeSignature(context: LLVMTypeInferenceContext, callee: Type<any> | 
                 resolved = expandFunctionAlias(semantic, { name, typeArgs: member.typeArgs as Type<any>[] | undefined }) ?? resolved;
         }
         if (resolved?.kind === 'function')
-            return resolved;
+            functions.push(resolved);
     }
-    if (callee.members.some(member => member.kind === 'primitive' && (member.name === 'any' || member.name === 'unknown')))
+    // the receivers agree on what they return: one of them describes the call
+    const present = callee.members.filter(member => !(member.kind === 'primitive' && (member.name === 'undefined' || member.name === 'null')));
+    if (functions.length && functions.length === present.length && functions.every(candidate => typesEqual(candidate.returnType, functions[0]!.returnType)))
+        return functions[0];
+    if (functions.length || present.some(member => member.kind === 'primitive' && (member.name === 'any' || member.name === 'unknown')))
         return dynamic();
     return undefined;
 }

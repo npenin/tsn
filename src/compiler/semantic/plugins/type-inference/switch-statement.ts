@@ -28,7 +28,8 @@ export class TypeInferenceSwitchStatementPlugin
                     (statement as { expression: ExpressionLite }).expression = subject.output as ExpressionLite;
 
                 // a string subject cannot go to an LLVM `switch`: emit tests `subject === pattern` one after the other
-                const conditionCases = isStringy(widen(context.getType(statement.expression)), context);
+                const subjectType = widen(context.getType(statement.expression));
+                const conditionCases = isStringy(subjectType, context) || isBoxed(subjectType);
                 (statement as { conditionCases?: boolean }).conditionCases = conditionCases;
                 const key = narrowKeyOf(statement.expression);
                 const dot = key?.lastIndexOf('.') ?? -1;
@@ -54,10 +55,11 @@ export class TypeInferenceSwitchStatementPlugin
                     const lit = widen(context.getType(clause.pattern));
                     if (conditionCases)
                     {
-                        const test = walker.inferType(Object.assign(new BinaryExpression(statement.expression as never, '===', clause.pattern as never), { loc: clause.pattern.loc }) as never, context, walker);
+                        const comparison = Object.assign(new BinaryExpression(statement.expression as never, '===', clause.pattern as never), { loc: clause.pattern.loc });
+                        const test = walker.inferType(comparison as never, context, walker);
                         augmentResults(context, test);
-                        if (test.success && test.output)
-                            (clause as { pattern: ExpressionLite }).pattern = test.output as ExpressionLite;
+                        if (test.success)
+                            (clause as { pattern: ExpressionLite }).pattern = (test.output ?? comparison) as ExpressionLite;
                     }
                     const baseKey = key?.slice(0, dot) ?? '';
                     const fact = key && dot > 0 && lit
@@ -95,6 +97,17 @@ export class TypeInferenceSwitchStatementPlugin
             }
         )
 {
+}
+
+/** `any` / `unknown` and unions that mix kinds are tagged boxes at run time: no LLVM `switch` on a pointer */
+function isBoxed(type: Type<any> | undefined): boolean
+{
+    if (type?.kind === 'primitive')
+        return type.name === 'any' || type.name === 'unknown';
+    if (type?.kind === 'union')
+        return type.members.some(m => m.kind === 'primitive' && (m.name === 'any' || m.name === 'unknown' || m.name === 'string'))
+            || type.members.some(m => m.kind === 'class' || m.kind === 'typeRef');
+    return false;
 }
 
 function isStringy(type: Type<any> | undefined, context: TypeInferenceContext<any>, depth = 0): boolean

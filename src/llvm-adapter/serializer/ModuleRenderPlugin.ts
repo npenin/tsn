@@ -32,13 +32,28 @@ export class ModuleRenderPlugin extends LLVMRenderPlugin<LLVMIRModule>
                 if (node.constructors?.length)
                 {
                     const entry = '{ i32, void ()*, i8* }';
-                    const entries = node.constructors.map(constructor => `${entry} { i32 ${constructor.priority}, void ()* @${constructor.name}, i8* null }`).join(', ');
+                    let entries = '';
+                for (let constructorIndex = 0; constructorIndex < node.constructors.length; constructorIndex++)
+                {
+                    const constructor = node.constructors[constructorIndex]!;
+                    if (constructorIndex > 0)
+                        entries += ', ';
+                    entries += `${entry} { i32 ${constructor.priority}, void ()* @${constructor.name}, i8* null }`;
+                }
                     result += `@llvm.global_ctors = appending global [${node.constructors.length} x ${entry}] [${entries}]\n`;
                 }
                 // a class named in a signature or an unused padding value (`%class.RegExp* null`) that this module never defines is opaque here
-                const defined = new Set((result.match(/^%class\.[A-Za-z0-9_$.\-]+ = type/gm) ?? []).map(match => match.slice(0, match.length - ' = type'.length)));
-                const referenced = new Set(result.match(/%class\.[A-Za-z0-9_$.\-]+/g) ?? []);
-                const opaque = [...referenced].filter(name => !defined.has(name)).map(name => `${name} = type opaque\n`).join('');
+                const definedClasses: string[] = [];
+                for (const definition of result.match(/^%class\.[A-Za-z0-9_$.\-]+ = type/gm) ?? [])
+                    definedClasses.push(definition.slice(0, definition.length - ' = type'.length));
+                const referencedClasses: string[] = [];
+                for (const reference of result.match(/%class\.[A-Za-z0-9_$.\-]+/g) ?? [])
+                    if (referencedClasses.indexOf(reference) < 0)
+                        referencedClasses.push(reference);
+                let opaque = '';
+                for (const className of referencedClasses)
+                    if (definedClasses.indexOf(className) < 0)
+                        opaque += `${className} = type opaque\n`;
                 return context.pass(opaque + result);
             });
     }

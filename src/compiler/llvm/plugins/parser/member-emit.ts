@@ -229,7 +229,7 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
         // `o[key]` on a boxed value (`unknown` narrowed to an object by a type guard) with a string key: the box holds a plain object
         const keyType = isIndexAccess ? context.getType(expression.member) : undefined;
         const boxedObject = isIndexAccess && plainSource && plainSource.type.kind === 'ptr' && plainSource.type.to.kind === 'struct' && plainSource.type.to.name === 'class.Value'
-            && keyType?.kind === 'ptr' && keyType.to.kind === 'struct' && keyType.to.name === 'class.ECMAScriptString'
+            && keyType?.kind === 'ptr' && keyType.to.kind === 'struct' && (keyType.to.name === 'class.ECMAScriptString' || keyType.to.name === 'class.Value')
             ? asPlainObject(context, plainSource) : undefined;
         const objectSource = boxedObject ?? plainSource;
         // `o[key]` on a plain object with a runtime (string) key
@@ -240,7 +240,11 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
             if (!keyResult.success || !isValue(keyResult.output))
                 return keyResult.success ? context.reportRecoverableError('The property key did not produce a value', expression.loc) : keyResult;
             const expected = context.getType(expression) ?? i32Type;
-            const key = emitDynamicKey(context, keyResult.output);
+            // a key held in a box (`phase: TPhase`) is read as the string it holds
+            const keyValue = keyResult.output.type.kind === 'ptr' && keyResult.output.type.to.kind === 'struct' && keyResult.output.type.to.name === 'class.Value'
+                ? convertResult(context, keyResult.output, { kind: 'ptr', to: { kind: 'struct', name: 'class.ECMAScriptString', fields: new Map() } })
+                : keyResult.output;
+            const key = emitDynamicKey(context, keyValue);
             if (this.readsBoxedSlot(expression, context))
                 return context.pass(convertResult(context, readPropertyByKey(context, objectSource, key, valuePointer), expected));
             return context.pass(readPropertyByKey(context, objectSource, key, expected));

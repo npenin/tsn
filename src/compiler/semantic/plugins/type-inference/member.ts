@@ -24,6 +24,16 @@ function declaredElsewhere(context: TypeInferenceContext<any>, name: string): Ty
     return declareFromAnyModule(context as never, name);
 }
 
+/** the value type an index signature gives a member: a mapped type over `can_${P}` only covers the names that start with `can_` */
+function indexedValue(signature: { valueType: Type<any>; keyPrefix?: string } | undefined, member: string | number | symbol | Symbol): Type<any> | undefined
+{
+    if (!signature)
+        return undefined;
+    if (signature.keyPrefix !== undefined && !(typeof member === 'string' && member.startsWith(signature.keyPrefix)))
+        return undefined;
+    return signature.valueType;
+}
+
 export class TypeInferenceMemberExpressionWalkerPlugin
     extends extendWalker<'inferType', TypeInferenceContext<Type<any>>, LocatedASTNode, Located & MemberExpression<any, any, any>, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, TypeInferenceAnalyzer<any>>('inferType',
         function (expression: ExpressionLite | Statement): expression is Located & MemberExpression<any, any, any>
@@ -266,7 +276,7 @@ export class TypeInferenceMemberExpressionWalkerPlugin
         switch (type.kind)
         {
             case 'object':
-                return type.properties.get(member as string)?.type ?? (explicitOnly ? undefined : type.indexSignature?.valueType);
+                return type.properties.get(member as string)?.type ?? (explicitOnly ? undefined : indexedValue(type.indexSignature, member));
             case 'class':
                 for (let current: Type<any> | undefined = type; current?.kind === 'class'; current = current.superClass as Type<any> | undefined)
                 {
@@ -329,7 +339,7 @@ export class TypeInferenceMemberExpressionWalkerPlugin
         switch (sourceType.kind)
         {
             case 'object':
-                result = sourceType.properties.get(member)?.type ?? sourceType.indexSignature?.valueType;
+                result = sourceType.properties.get(member)?.type ?? indexedValue(sourceType.indexSignature, member);
                 break;
 
             case 'native':

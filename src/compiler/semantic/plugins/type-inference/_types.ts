@@ -55,7 +55,7 @@ export interface ObjectType<NativeKind>
     kind: "object";
     properties: Map<string | number | Symbol, PropertyDescriptor<NativeKind>>;
     callSignatures: FunctionType<NativeKind>[];
-    indexSignature?: { keyType: Type<NativeKind>; valueType: Type<NativeKind> } | undefined;
+    indexSignature?: { keyType: Type<NativeKind>; valueType: Type<NativeKind>; keyPrefix?: string } | undefined;
 }
 
 export interface PropertyDescriptor<NativeKind>

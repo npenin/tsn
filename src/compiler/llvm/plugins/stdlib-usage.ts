@@ -116,7 +116,7 @@ export class LLVMStdlibUsageAnalyzer
                         for (const spec of importDecl.imports)
                         {
                             const localName = spec.alias || spec.name;
-                            const funcDef = stdlib?.[spec.name as keyof typeof stdlib] as { parameters: readonly string[] } | undefined;
+                            const funcDef = stdlib ? (stdlib as unknown as Record<string, { parameters: readonly string[] }>)[spec.name] : undefined;
                             const parameters = funcDef?.parameters ?? [];
                             importMap.set(localName, { module: importDecl.from, name: spec.name, parameters });
                         }

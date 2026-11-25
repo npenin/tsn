@@ -204,7 +204,7 @@ export class ModuleScheduler<TNative = any> implements ModuleDependencies
         }
         catch (e)
         {
-            if (e && typeof e === 'object' && 'code' in e && e.code === 'ENOENT')
+            if ((e as { code?: unknown } | undefined)?.code === 'ENOENT')
             {
                 context.reportRecoverableErrorWithCode(modulePath, 'No such module could be found named ' + modulePath);
                 return;

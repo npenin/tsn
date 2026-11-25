@@ -233,10 +233,14 @@ export class NewObjectPlugin<TNative = string> implements ParserPlugin<Located &
                 source.skipWhitespaceAndComments(context.tokens);
                 source.read('in');
                 source.skipWhitespaceAndComments(context.tokens);
+                const keyStart = source.offset;
                 const keyType = parser.parseType(source, context);
                 augmentResults(context, keyType);
                 if (!keyType.success || !keyType.output)
                     return context;
+                // `[key in `can_${P}`]`: the literal text before the first substitution tells which names the entry covers
+                const keyText = source.string.slice(keyStart, source.offset).trim();
+                const keyPrefix = keyText.startsWith('`') && keyText.includes('${') ? keyText.slice(1, keyText.indexOf('${')) : undefined;
                 source.skipWhitespaceAndComments(context.tokens);
                 if (!newArrayEndToken.parse(source))
                     return context.reportUnrecoverableError(`Expected ']' after mapped type key`, source.getPosition());
@@ -250,7 +254,7 @@ export class NewObjectPlugin<TNative = string> implements ParserPlugin<Located &
                 augmentResults(context, valueType);
                 if (!valueType.success || !valueType.output)
                     return context;
-                indexSignature = { keyType: stringType as Type<TNative>, valueType: valueType.output as Type<TNative> };
+                indexSignature = { keyType: stringType as Type<TNative>, valueType: valueType.output as Type<TNative>, ...(keyPrefix !== undefined ? { keyPrefix } : {}) };
             }
             else if (readMode === 'type' && /^\[\s*[A-Za-z_$][\w$]*\s*:/.test(source.string.slice(source.offset)))
             {

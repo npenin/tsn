@@ -4,7 +4,7 @@ import type { TypeInferenceContext } from '../type-inference.js';
 import { extendWalker } from '../../../../pipeline/types.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
-import { numberType, type Type } from './_types.js';
+import { anyType, numberType, type Type } from './_types.js';
 import type { LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { ConstantExpression, ExpressionLite, NewExpression, ParameterExpression } from '../../../../parser/expressions/index.js';
 import { stat } from 'fs';
@@ -46,7 +46,9 @@ export const BaseFactory = function <TNative>()
 
             const declaredType = statement.declaredType;
             let inferredType = declaredType
-                ?? (statement.initializer ? context.getType(statement.initializer) : undefined);
+                ?? (statement.initializer ? context.getType(statement.initializer) : undefined)
+                // `let x;` (no annotation, no value): whatever is assigned later
+                ?? (!statement.initializer && typeof statement.name === 'string' ? anyType as Type<TNative> : undefined);
             // `let x = 1` is a mutable `number`, not the literal type `1`
             if (!declaredType && !statement.isConst && inferredType?.kind === 'literal')
                 inferredType = inferredType.parent;

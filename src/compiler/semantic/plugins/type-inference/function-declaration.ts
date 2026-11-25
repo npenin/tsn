@@ -44,6 +44,18 @@ export class TypeInferenceFunctionDeclarationWalkerPlugin
                 markBoxedGenerics(statement, generic);
             }
             registerTypeParams(generic);
+            // `function f(): Color` with `enum Color`: the enum itself, also in the signature calls read (the scopes that resolve the name are gone when the backend lowers it)
+            if (statement.returnType?.kind === 'typeRef' && statement.returnType.name && !statement.returnType.base && !statement.returnType.modulePath)
+            {
+                const declared = context.lookupVariable(statement.returnType.name)?.type;
+                if (declared?.kind === 'enum')
+                {
+                    statement.returnType = declared;
+                    const hoistedFunction = typeof statement.name === 'string' ? context.lookupVariable(statement.name) : undefined;
+                    if (hoistedFunction?.type.kind === 'function')
+                        hoistedFunction.type = { ...hoistedFunction.type, returnType: declared };
+                }
+            }
             const functionStack = context.functionStack ??= [];
             functionStack.push({ name: statement.name, modifiers: { isAsync: statement.isAsync }, returnTypes: [statement.returnType] });
 

@@ -32,7 +32,7 @@ export class MemberPlugin implements ParserPlugin<Located & MemberExpression<any
     can_parse(source: StringCursor, context: ParseContext, parser: Parser, previous?: ExpressionLite, minPrecedence?: number): boolean
     {
         // the operand of an operator that binds as tightly as `.` (`a?.b.c` is `(a?.b).c`) is not extended by it
-        if (minPrecedence !== undefined && minPrecedence >= this.precedence)
+        if ((minPrecedence ?? 0) >= this.precedence)
             return false;
         // Only match in expression mode when we see `.`
         return (context.currentMode === 'expressions' || context.currentMode === 'type') && previous !== undefined && dot.can_parse(source);

@@ -82,12 +82,15 @@ function nativeTypesEqual(left: unknown, right: unknown, seen = new WeakMap<obje
         case 'array':
             return a.count === b.count && nativeTypesEqual(a.elementType, b.elementType, seen);
         case 'struct':
-            if (a.name !== b.name || !(a.fields instanceof Map) || !(b.fields instanceof Map) || a.fields.size !== b.fields.size)
+        {
+            const aFields = a.fields as Map<string, unknown> | undefined, bFields = b.fields as Map<string, unknown> | undefined;
+            if (a.name !== b.name || !aFields || !bFields || aFields.size !== bFields.size)
                 return false;
-            for (const name of Array.from(a.fields.keys()))
-                if (!b.fields.has(name) || !nativeTypesEqual(a.fields.get(name), b.fields.get(name), seen))
+            for (const name of Array.from(aFields.keys()))
+                if (!bFields.has(name) || !nativeTypesEqual(aFields.get(name), bFields.get(name), seen))
                     return false;
             return true;
+        }
         case 'function':
             {
                 const aParameters = a.parameters;

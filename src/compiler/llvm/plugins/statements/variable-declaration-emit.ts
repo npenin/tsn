@@ -98,6 +98,8 @@ export class VariableDeclarationEmitPlugin
                 type,
                 value: needsInitialiser ? zero : initial ?? zero,
                 internal: !decl.exported,
+                // a module-private variable must not clash with the same name in another module at link time
+                ...(decl.exported ? {} : { linkage: 'internal' as const }),
             } as any);
             if (needsInitialiser && initial)
             {

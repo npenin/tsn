@@ -74,6 +74,8 @@ export class FunctionDeclarationEmitPlugin
             returnType: returnNative,
             parameters: statement.parameters.map((param, index) => ({ name: param.name as string, type: parameterTypes[index]! })),
             blocks: [],
+            // a module-private function must not clash with the same name in another module at link time
+            ...(statement.exported || statement.name === 'main' ? {} : { linkage: 'internal' as const }),
         };
         // a call emitted before this definition (function declared later in the module) left a `declare`: replace it
         const stale = context.module.functions.findIndex(existing => existing.name === statement.name && existing.blocks.length === 0);

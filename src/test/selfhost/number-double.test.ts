@@ -68,7 +68,7 @@ describe('number is double', () =>
     it('x++ yields the old value and a `let` number stays a double global', () =>
     {
         const ir = compile('let id = 1;\nexport function next(): number { return id++; }');
-        assert.match(ir, /@id = global double 1\.0/);
+        assert.match(ir, /@id = internal global double 1\.0/);
         assert.match(ir, /%(\d+) = load double, double\* @id[\s\S]*store double %\d+, double\* @id[\s\S]*ret double %\1\b/);
     });
 

@@ -133,14 +133,19 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
      * type), the result comes back as a slot that the closure's own return kind boxes (`Value.fromDynamic`): the call is an `unknown` value.
      * A missing callee reads as `undefined`.
      */
-    private emitDynamicCall(expression: Located & CallExpression<any, any>, context: LLVMCodeGenContext, walker: ILLVMEmitPlugin): CompilerResult
+    private emitDynamicCall(expression: Located & CallExpression<any, any>, context: LLVMCodeGenContext, walker: ILLVMEmitPlugin, emittedObject?: LLVMIRValue): CompilerResult
     {
         ensureJSObjectRuntime(context);
         const typeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext | undefined;
-        const objectResult = walker.emit(expression.source as ASTNode as LocatedASTNode, context, walker);
-        if (!objectResult?.success || !objectResult.output || !isValue(objectResult.output))
-            return objectResult ?? context.reportRecoverableError('Failed to emit the object of a dynamic call', expression.loc);
-        const object = asPlainObject(context, objectResult.output);
+        let objectValue: LLVMIRValue | undefined = emittedObject;
+        if (!objectValue)
+        {
+            const objectResult = walker.emit(expression.source as ASTNode as LocatedASTNode, context, walker);
+            if (!objectResult?.success || !objectResult.output || !isValue(objectResult.output))
+                return objectResult ?? context.reportRecoverableError('Failed to emit the object of a dynamic call', expression.loc);
+            objectValue = objectResult.output;
+        }
+        const object = asPlainObject(context, objectValue);
         if (!object)
             return context.reportRecoverableError('A call through a computed name is only supported on plain objects', expression.loc);
         const keyResult = walker.emit(expression.method as ASTNode as LocatedASTNode, context, walker);
@@ -374,6 +379,9 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             const callee = typeContext ? calleeSignature(typeContext, getSemanticType(typeContext, expression.method), expression.arguments as ExpressionLite[]) : undefined;
             if (callee?.kind === 'function' && typeContext)
                 return this.emitObjectFunctionCall(expression, methodName, callee, sourceValue, context, walker);
+            // a method of a plain object whose signature the inference could not name (an interface-typed `walker.llvmInferType(..)`): looked up by name at run time
+            if (!callee && (expression.method as unknown as { type: unknown }).type === 'const' && !isRuntimeObjectMethod(methodName))
+                return this.emitDynamicCall(expression, context, walker, sourceValue);
         }
         if (plainClass && sourceValue && plainMember?.type.kind === 'function')
             return this.emitPlainMethodCall(expression, methodName, plainMember.type, sourceValue, context, walker);
@@ -1028,4 +1036,10 @@ function calleeSignature(context: LLVMTypeInferenceContext, callee: Type<any> | 
     if (functions.length || present.some(member => member.kind === 'primitive' && (member.name === 'any' || member.name === 'unknown')))
         return dynamic();
     return undefined;
+}
+
+/** the methods `JSObject` itself defines (`JSObject.get`, ...): a call of one of those is a direct call, any other name is looked up on the object */
+function isRuntimeObjectMethod(methodName: string): boolean
+{
+    return methodName === 'get' || methodName === 'set' || methodName === 'has' || methodName === 'remove' || methodName === 'assign' || methodName === 'create' || methodName === 'keys' || methodName === 'values' || methodName === 'entries';
 }

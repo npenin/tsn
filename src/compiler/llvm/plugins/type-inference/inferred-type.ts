@@ -163,10 +163,15 @@ export function lowerSemanticType(
             && context.modules.get(resolvedType.modulePath)?.output?.exports[resolvedType.name])
             resolvedType = context.modules.get(resolvedType.modulePath)!.output!.exports[resolvedType.name]!;
         else if (context && resolvedType.name)
-            resolvedType = getActiveSemanticVariableType(context, resolvedType.name)
-                ?? getActiveSemanticVariableType(context, `#${resolvedType.name}`)
-                ?? (isTypeParamName(resolvedType.name) ? undefined : exportedByName(context, resolvedType.name))
-                ?? resolvedType;
+        {
+            const referenceName = resolvedType.name;
+            let found: Type<LLVMIRType> | undefined = getActiveSemanticVariableType(context, referenceName);
+            if (!found)
+                found = getActiveSemanticVariableType(context, `#${referenceName}`);
+            if (!found && !isTypeParamName(referenceName))
+                found = exportedByName(context, referenceName);
+            resolvedType = found ?? resolvedType;
+        }
         else
             break;
     }

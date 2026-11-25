@@ -498,7 +498,7 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                     return TypeInferenceMemberExpressionWalkerPlugin.getMember(boundByName, member, context, loc, isStaticAccess);
                 if (sourceType.base)
                 {
-                    const resolvedType = context.resolveGeneric!(sourceType.base!, ...(sourceType.typeArgs ?? []));
+                    const resolvedType = resolveGenericOf(context, sourceType.base!, sourceType.typeArgs);
                     return TypeInferenceMemberExpressionWalkerPlugin.getMember(resolvedType, member, context, loc, isStaticAccess);
                 }
 

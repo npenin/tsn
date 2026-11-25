@@ -330,12 +330,15 @@ export class ImportResolverAnalyzer
                             }
                             break;
                         case 'enum-declaration':
-                            context.options.compiledModules!.get(context.options.source!)!.output!.exports[(declaration as EnumDeclaration).name] = {
-                                kind: 'enum',
-                                name: (declaration as EnumDeclaration).name,
-                                members: new Map((declaration as EnumDeclaration).members.map(member => [member.name, member.value ?? 0]))
-                            };
+                        {
+                            const enumDeclaration = declaration as EnumDeclaration;
+                            const enumMembers = new Map<string, number | string>();
+                            for (const member of enumDeclaration.members)
+                                enumMembers.set(member.name, member.value ?? 0);
+                            const moduleExports = context.options.compiledModules!.get(context.options.source!)!.output!.exports as Record<string, any>;
+                            moduleExports[enumDeclaration.name] = { kind: 'enum', name: enumDeclaration.name, members: enumMembers };
                             break;
+                        }
                         case 'interface-declaration':
                         case 'class-declaration':
                             {

@@ -18,7 +18,7 @@ import { ensureFunctionDeclared, emitMethodCallOn } from '../statements/vtable.j
 import { lookupRegisteredClass } from '../../../semantic/plugins/type-inference/_inheritance.js';
 import { emitTruthiness } from '../../truthiness.js';
 import { coerceNumeric } from '../../numeric-coerce.js';
-import { fromSlot, slotType } from '../slots.js';
+import { cast, fromSlot, slotType } from '../slots.js';
 import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
 import { emitArrayFieldPointer, isLLVMArrayType, loadElement } from './array-emit.js';
 
@@ -291,8 +291,9 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
                 // the element is a box; where its static type is a concrete object / string the box is unwrapped
                 const expectedElement = context.getType(expression);
                 const boxedElement: LLVMIRValue = { kind: 'ssa', name: result, type: indexAt.returnType };
+                // (an array that was typed before it was boxed holds the concrete values themselves: reinterpret, do not unbox)
                 if (expectedElement && !isValuePointer(expectedElement) && expectedElement.kind === 'ptr')
-                    return context.pass(convertResult(context, boxedElement, expectedElement));
+                    return context.pass(cast(context, 'bitcast', boxedElement, expectedElement));
                 return context.pass(boxedElement);
             }
         }

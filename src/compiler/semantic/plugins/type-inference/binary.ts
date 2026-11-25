@@ -152,13 +152,17 @@ export class TypeInferenceBinaryExpressionWalkerPlugin
                     // an operand the operator wrapped in a conversion (`"x" + 1` -> `concat("x", String(1))`) is typed like any call
                     const replacedArguments = (newExp as { arguments?: unknown[] }).arguments;
                     // (`1 + "x"` -> `concat(String(1), "x")`: the left one too)
-                    for (const [index, operand] of [[0, expression.left], [1, expression.right]] as const)
-                        if (replacedArguments?.[index] && replacedArguments[index] !== operand)
+                    const operands: unknown[] = [expression.left, expression.right];
+                    for (let index = 0; index < 2; index++)
+                    {
+                        const operand = operands[index];
+                        if (replacedArguments && replacedArguments[index] && replacedArguments[index] !== operand)
                         {
                             const converted = walker.inferType(replacedArguments[index] as LocatedASTNode, context, walker);
                             augmentResults(context, converted);
                             replacedArguments[index] = converted.output ?? replacedArguments[index];
                         }
+                    }
                     if (!context.getType(newExp))
                         context.setType(newExp, wrapNarrow(inferredType.returnType ?? inferredType, allFacts) ?? inferredType.returnType);
                     // a tree walked again by another inference context types this call from here

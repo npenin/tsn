@@ -1,6 +1,5 @@
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
-import type { CallExpression } from '../../../../parser/expressions/call-expression.js';
 import type { TypeInferenceContext } from '../type-inference.js';
 import type { TypeInferenceAnalyzer } from '../type-inference.js';
 import { extendWalker, type PipelineRunResult } from '../../../../pipeline/types.js';
@@ -9,7 +8,7 @@ import { augmentResults } from '../../../../pipeline/runner.js';
 import type { ClassType, FunctionType, Type, TypeReference } from './_types.js';
 import { unionOf } from './_type-match.js';
 import { memberTypeOf, namespaceMember } from './member.js';
-import { UnaryExpression, ParameterExpression, ConstantExpression, BinaryExpression, TernaryExpression, MemberExpression, CallExpression as CallNode } from '../../../../parser/expressions/index.js';
+import { UnaryExpression, ParameterExpression, ConstantExpression, BinaryExpression, TernaryExpression, MemberExpression, CallExpression } from '../../../../parser/expressions/index.js';
 import { TernaryOperator } from '../../../../parser/expressions/ternary-operator.js';
 import { formatType, typesEqual, returnTypeOf, specializeFunction, substituteTypeParams } from './_type-match.js';
 import { convertToIterable, insertImplicitCast } from './_implicit-casts.js';
@@ -160,10 +159,10 @@ export class TypeInferenceCallExpressionWalkerPlugin
                 const collectionName = rawType?.kind === 'class' ? rawType.name
                     : rawType?.kind === 'typeRef' ? (rawType.base?.kind === 'class' ? rawType.base.name : rawType.name) : undefined;
                 const copyMethod = collectionName === 'Map' ? 'entries' : collectionName === 'Set' ? 'values' : 'slice';
-                let copy = at(new CallNode(iterable as never, at(new ConstantExpression(copyMethod)) as never, [], false));
+                let copy = at(new CallExpression(iterable as never, at(new ConstantExpression(copyMethod)) as never, [], false));
                 (copy as { sourceInferred?: boolean }).sourceInferred = true;
                 if (expression.arguments.length === 2)
-                    copy = at(new CallNode(copy as never, at(new ConstantExpression('map')) as never, [expression.arguments[1]!] as never, false));
+                    copy = at(new CallExpression(copy as never, at(new ConstantExpression('map')) as never, [expression.arguments[1]!] as never, false));
                 const rewritten = walker.inferType(copy as unknown as LocatedASTNode, context, walker);
                 augmentResults(context, rewritten);
                 return context.pass((rewritten.output ?? copy) as any) as any;
@@ -239,7 +238,7 @@ export class TypeInferenceCallExpressionWalkerPlugin
                     if (isRegex)
                     {
                         const loc = expression.loc;
-                        const rewritten = Object.assign(new CallNode(pattern as never, Object.assign(new ConstantExpression(regexMethod === 'replaceAll' ? 'replace' : regexMethod), { loc }) as never,
+                        const rewritten = Object.assign(new CallExpression(pattern as never, Object.assign(new ConstantExpression(regexMethod === 'replaceAll' ? 'replace' : regexMethod), { loc }) as never,
                             [previous, ...(expression.arguments as unknown[]).slice(1)] as never, false), { loc });
                         const rewrittenResult = walker.inferType(rewritten as unknown as LocatedASTNode, context, walker);
                         augmentResults(context, rewrittenResult);
@@ -310,7 +309,7 @@ export class TypeInferenceCallExpressionWalkerPlugin
                     const loc = expression.loc;
                     const at = <T extends object>(node: T): T => Object.assign(node, { loc });
                     const identifier = (id: string) => at(new ParameterExpression(id)) as ExpressionLite;
-                    const index = at(new CallNode(identifier('$a') as any, at(new ConstantExpression('findIndex')) as any, [expression.arguments[0]! as never], false));
+                    const index = at(new CallExpression(identifier('$a') as any, at(new ConstantExpression('findIndex')) as any, [expression.arguments[0]! as never], false));
                     const lambda = {
                         type: 'function-declaration', name: 'anonymous<' + crypto.randomUUID() + '>', isAsync: false, returnType: undefined,
                         parameters: [{ name: '$a', type: 'parameter-declaration', declaredType: arrayish, mutable: true, optional: false, exported: false, rest: false, initializer: undefined, loc }],

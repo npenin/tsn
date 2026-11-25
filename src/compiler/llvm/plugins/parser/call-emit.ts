@@ -347,7 +347,20 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         }
 
         const plainClass = sourceValue && !staticClassName ? plainClassOf(context, expression.source) : undefined;
-        const plainMember = plainClass?.instanceType.kind === 'object' ? plainClass.instanceType.properties.get(methodName) : undefined;
+        // (declared by the class itself or by one of its base classes: methods are found on the prototype chain at run time)
+        let plainMember: { type: Type<any> } | undefined = undefined;
+        let searchedClass: Type<any> | undefined = plainClass;
+        for (let depth = 0; searchedClass && depth < 12 && !plainMember; depth++)
+        {
+            let searched = searchedClass;
+            if (searched.kind === 'typeRef' && searched.base)
+                searched = searched.base;
+            if (searched.kind !== 'class')
+                break;
+            if (searched.instanceType.kind === 'object')
+                plainMember = searched.instanceType.properties.get(methodName);
+            searchedClass = searched.superClass as Type<any> | undefined;
+        }
         // `x.m()` on a union of plain classes that all declare `m` (`TypedExpression<T>`): looked up on the object's prototype chain at run time
         const unionMethod = sourceValue && expression.source && !staticClassName && !plainClass && sourceValue.type.kind === 'ptr' && sourceValue.type.to.kind === 'struct' && sourceValue.type.to.name === 'class.JSObject'
             ? unionPlainMethod(context, expression.source, methodName) : undefined;

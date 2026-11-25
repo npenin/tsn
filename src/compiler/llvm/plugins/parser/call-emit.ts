@@ -961,10 +961,12 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
                 value = this.coerceIntegerArgument(value, parameterType, context) ?? value;
             args.push(value);
         }
+        // missing trailing arguments are `undefined` (an optional parameter of the base constructor)
+        const padded = padArguments(args, constructor.parameters);
         context.currentBlock!.instructions.push({
             kind: 'call',
             func: { kind: 'var', name: constructorName, type: { kind: 'function', returnType: constructor.returnType, parameters: constructor.parameters } },
-            args,
+            args: padded,
             type: constructor.returnType,
         });
         return context.pass({ kind: 'const-int', value: 0, type: i32Type });

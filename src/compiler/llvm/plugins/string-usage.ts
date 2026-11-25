@@ -633,7 +633,8 @@ class StringUsageExpressionWalkerPlugin<TType>
                 case 'type-expression':
                     {
                         const e = expression as Located & TypeExpression<Type<unknown>>;
-                        if (e.internalType.kind === 'primitive' && e.internalType.name === 'string')
+                        const internal = (e as unknown as { internalType: Type<any> }).internalType;
+                        if (internal.kind === 'primitive' && internal.name === 'string')
                         {
                             context.stringUsage.usesStringType = true;
                         }

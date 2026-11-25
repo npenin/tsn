@@ -12,7 +12,8 @@ import { bindTypeParams } from './call.js';
 import { resolveTypeReference } from './_implicit-casts.js';
 import { substituteTypeParams } from './_type-match.js';
 import { findClassDeclaration, lookupTypeAliasParams } from './_inheritance.js';
-import type { ConstantExpression } from '../../../../parser/expressions/index.js';
+import { ConstantExpression, MemberExpression } from '../../../../parser/expressions/index.js';
+import { widen } from './_narrowing.js';
 
 export class TypeInferenceInstantiateExpressionWalkerPlugin
     extends extendWalker<'inferType', TypeInferenceContext<any>, LocatedASTNode, Located & InstantiateExpression, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, TypeInferenceAnalyzer<any>>('inferType',
@@ -59,6 +60,22 @@ export class TypeInferenceInstantiateExpressionWalkerPlugin
                 augmentResults(context, newArg);
                 if (newArg.output)
                     expression.callExpression.arguments[i] = newArg.output as any;
+            }
+            // `new RegExp(re, flags)` copies the pattern of an existing expression: `new RegExp(re.source, flags)`
+            if (!expression.callExpression.source && walker.getFunctionName(expression.callExpression.method) === 'RegExp' && expression.callExpression.arguments.length >= 1)
+            {
+                const first = expression.callExpression.arguments[0] as ExpressionLite;
+                const firstType = widen(context.getType(first));
+                const isRegExp = firstType?.kind === 'class' && firstType.name === 'RegExp'
+                    || firstType?.kind === 'typeRef' && (firstType.name === 'RegExp' || firstType.base?.kind === 'class' && firstType.base.name === 'RegExp');
+                if (isRegExp)
+                {
+                    const loc = (first as { loc?: unknown }).loc;
+                    const source = Object.assign(new MemberExpression(first as never, Object.assign(new ConstantExpression('source'), { loc }) as never, false), { loc }) as unknown as LocatedASTNode;
+                    const inferred = walker.inferType(source, context, walker);
+                    augmentResults(context, inferred);
+                    expression.callExpression.arguments[0] = (inferred.output ?? source) as never;
+                }
             }
             if (lateArguments.length)
             {

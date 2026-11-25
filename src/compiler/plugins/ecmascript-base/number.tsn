@@ -6,6 +6,9 @@ import { sqrt, pow, sin, cos, tan, atan, atan2, asin, acos, log, exp, floor, cei
 
 // The `Math` global, written in the language itself (also used by the string runtime). A program that mentions `Math` gets `import { Math } from <this file>` (an implicit import,
 // registered by the llvm extension); `Math.round(x)` is then an ordinary static call.
+export const Infinity: number = 1 / 0;
+export const NaN: number = 0 / 0;
+
 export class Math
 {
     static PI: number = 3.141592653589793;

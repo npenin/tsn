@@ -157,6 +157,8 @@ registerHiddenConstructorArguments('Map', stringKeyKind);
 registerHiddenConstructorArguments('Set', stringKeyKind);
 registerImplicitImport({ name: 'Math', from: runtimeSource('number.tsn'), when: 'used' });
 registerImplicitImport({ name: 'Number', from: runtimeSource('number.tsn'), when: 'used' });
+registerImplicitImport({ name: 'Infinity', from: runtimeSource('number.tsn'), when: 'used' });
+registerImplicitImport({ name: 'NaN', from: runtimeSource('number.tsn'), when: 'used' });
 registerImplicitImport({ name: 'JSON', from: runtimeSource('json.tsn'), when: 'used' });
 // weak collections hold their keys strongly (nothing is ever freed anyway): the same runtime classes
 registerImplicitImport({ name: 'WeakMap', exportName: 'Map', from: runtimeSource('collections.tsn'), when: 'used' });

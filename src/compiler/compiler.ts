@@ -72,7 +72,7 @@ export class Compiler<Kind, TOutput>
 
         if (!this.options.phases.length)
         {
-            const extensionPhases = Array.from(this.options.loader?.loadedExtensions.values().map(e => e.phases));
+            const extensionPhases = Array.from(this.options.loader?.loadedExtensions.values() ?? []).map(e => e.phases);
             if (!extensionPhases.length)
                 this.options.phases = ['parse', 'resolveImport', 'inferType', 'emit'];
             else

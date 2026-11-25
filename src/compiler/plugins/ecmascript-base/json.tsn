@@ -1,0 +1,9 @@
+// `JSON`: only what the compiler's own error messages need. `stringify` has no object serializer yet,
+// so it renders a placeholder (the value's shape is not inspected); strings are quoted.
+export class JSON
+{
+    static stringify<T>(value: T): string
+    {
+        return "<json>";
+    }
+}

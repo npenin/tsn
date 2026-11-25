@@ -208,6 +208,18 @@ describe('Operator Precedence', () =>
             assert.ok(assignment.right instanceof BinaryExpression);
             assert.strictEqual(assignment.right.operator, '||');
         });
+
+        it('should parse `a?.b.c` as `(a?.b).c`', () =>
+        {
+            const cursor = new StringCursor('a?.b.c');
+            const result = parser.parseExpression(cursor, createExpressionParseContext());
+            if (!result.success)
+                assert.fail(result.diagnostics.map(x => formatAnalysisError(x)).join('\n'));
+            const outer = result.output as unknown as { source: { optional?: boolean; source: { name?: string } }; optional?: boolean };
+            assert.strictEqual(outer.optional, false);
+            assert.strictEqual(outer.source.optional, true);
+            assert.strictEqual(outer.source.source.name, 'a');
+        });
     });
 
     describe('Complex Expressions', () =>

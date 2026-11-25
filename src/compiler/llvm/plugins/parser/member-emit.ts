@@ -368,7 +368,11 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
             }
             else if (sourceType.to.kind === 'struct')
             {
-                return context.reportRecoverableError(`Indexed access is not supported on ${sourceType.to.name}`, expression.loc);
+            {
+                const typeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext | undefined;
+                const semantic = typeContext ? getSemanticType(typeContext, expression.source as unknown as LocatedASTNode) : undefined;
+                return context.reportRecoverableError(`Indexed access is not supported on ${sourceType.to.name} (semantic type: ${semantic?.kind}${(semantic as { name?: string } | undefined)?.name ? ' ' + (semantic as { name?: string }).name : ''})`, expression.loc);
+            }
             }
 
             const elementPointer = context.nextSSA();

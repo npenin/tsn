@@ -56,6 +56,7 @@ import { TypeInferenceTryStatementPlugin } from './type-inference/try.js';
 import { TypeInferenceInterfaceDeclarationPlugin, activateNamedTypes, resolveDeclared } from './type-inference/interface.js';
 import { TypeInferenceTypeAliasDeclarationPlugin } from './type-inference/type-alias.js';
 import { lookupTypeAliasParams } from "./type-inference/_inheritance.js";
+import { declareFromAnyModule } from './type-inference/_declare.js';
 import { findOverload, setLookupCastOperators, specializeClass, specializeFunction, specializeTypeRef, substituteTypeParams } from "./type-inference/_type-match.js";
 import type { CompiledModuleInfo, ImportResolverContext } from "./resolve-import/root.js";
 import type { CompilationOptions } from "../../index.js";
@@ -316,7 +317,8 @@ export class TypeInferenceAnalyzer<TNative>
                         // a generic class named inside its own declaration (`Box<T>` in `Box`): bind it to this use's arguments
                         if (!func.base && func.name)
                         {
-                            const named = result.lookupVariable(func.name)?.type;
+                            // a name this module does not import (an interface reached through another module's signature) is read from the module that declares it
+                            const named = result.lookupVariable(func.name)?.type ?? (lookupTypeAliasParams(func.name)?.length ? declareFromAnyModule(result as never, func.name) : undefined);
                             const typeArgs = args.length ? args as Type<TNative>[] : func.typeArgs;
                             if (named?.kind === 'class' && named.typeParams?.length && typeArgs?.length)
                                 return specializeClass(named, typeArgs) as TType1;

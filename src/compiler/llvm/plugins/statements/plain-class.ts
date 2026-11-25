@@ -181,7 +181,7 @@ export function emitDynamicKey(context: LLVMCodeGenContext, key: LLVMIRValue): L
         return key;
     const converted = emitECMAScriptStringToCString(key, context, key.kind === 'var');
     if ('error' in converted)
-        throw new Error(`${converted.error}: ${JSON.stringify(key, (_name, value) => value instanceof Map ? [...value.keys()] : value)?.slice(0, 240)}`);
+        throw new Error(converted.error);
     return converted;
 }
 

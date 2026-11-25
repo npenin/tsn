@@ -673,9 +673,10 @@ export const TypeScriptExtension: Extension<any> = {
                     }
                     if (left.kind === 'object')
                     {
-                        if (left.properties.has(rightKey!))
+                        const knownProperties = left.properties as Map<string | number | Symbol, { type: Type<any> }>;
+                        if (knownProperties.has(rightKey!))
                         {
-                            return left.properties.get(rightKey!)?.type!;
+                            return knownProperties.get(rightKey!)!.type;
                         }
                     }
                     return neverType;

@@ -75,7 +75,7 @@ export class IdentifierEmitPlugin implements ILLVMEmitPlugin<Located & Parameter
 
     private emitIdentifier<T>(expression: ParameterExpression<T>, context: LLVMCodeGenContext): CompilerResult
     {
-        if (expression.type !== 'param')
+        if ((expression as { type: unknown }).type !== 'param')
         {
             return context.reportRecoverableError('Expression is not a parameter expression');
         }

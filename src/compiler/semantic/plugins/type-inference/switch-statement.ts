@@ -11,6 +11,7 @@ import { BinaryExpression } from '../../../../parser/expressions/binary-expressi
 import type { Type } from './_types.js';
 import { applyFacts, discriminantFact, widen } from './_narrowing.js';
 import { resolveDeclared } from './interface.js';
+import { declareFromAnyModule } from './_declare.js';
 
 /** `switch (x.kind) { case 'a': ... }`: inside a case body `x` is narrowed to the members whose `kind` can be 'a'. */
 export class TypeInferenceSwitchStatementPlugin
@@ -27,7 +28,7 @@ export class TypeInferenceSwitchStatementPlugin
                     (statement as { expression: ExpressionLite }).expression = subject.output as ExpressionLite;
 
                 // a string subject cannot go to an LLVM `switch`: emit tests `subject === pattern` one after the other
-                const conditionCases = isStringy(widen(context.getType(statement.expression)));
+                const conditionCases = isStringy(widen(context.getType(statement.expression)), context);
                 (statement as { conditionCases?: boolean }).conditionCases = conditionCases;
                 const key = narrowKeyOf(statement.expression);
                 const dot = key?.lastIndexOf('.') ?? -1;
@@ -96,15 +97,20 @@ export class TypeInferenceSwitchStatementPlugin
 {
 }
 
-function isStringy(type: Type<any> | undefined): boolean
+function isStringy(type: Type<any> | undefined, context: TypeInferenceContext<any>, depth = 0): boolean
 {
     switch (type?.kind)
     {
         case 'primitive': return type.name === 'string';
         case 'class': return type.name === 'String';
-        case 'literal': return isStringy(type.parent as Type<any>);
-        case 'union': return type.members.every(m => isStringy(m) || (m.kind === 'primitive' && (m.name === 'undefined' || m.name === 'null')));
+        case 'literal': return isStringy(type.parent as Type<any>, context, depth);
+        case 'union': return type.members.every(m => isStringy(m, context, depth) || (m.kind === 'primitive' && (m.name === 'undefined' || m.name === 'null')));
+        // `name: PrimitiveKind` with `type PrimitiveKind = 'a' | 'b'`: what the alias stands for
+        case 'typeRef':
+        {
+            const resolved = depth < 4 ? resolveDeclared(context, type) ?? declareFromAnyModule(context as never, type.name ?? '') : undefined;
+            return !!resolved && resolved !== type && isStringy(resolved, context, depth + 1);
+        }
         default: return false;
     }
 }
-

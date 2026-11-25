@@ -76,11 +76,12 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         const emitted = walker.emit(expression.arguments[0] as ASTNode as LocatedASTNode, context, walker);
         if (!emitted.success || !isValue(emitted.output))
             return emitted.success ? context.reportRecoverableError(`Object.${methodName} argument did not produce a value`, expression.loc) : emitted;
+        const argument = asPointer(context, emitted.output, runtime.parameters[0]!.type);
         const result = context.nextSSA();
         context.currentBlock!.instructions.push({
             kind: 'call', result,
             func: { kind: 'var', name, type: { kind: 'function', returnType: runtime.returnType, parameters: runtime.parameters } },
-            args: [asPointer(context, emitted.output, runtime.parameters[0]!.type)],
+            args: [argument],
             type: runtime.returnType,
         });
         return context.pass({ kind: 'ssa', name: result, type: runtime.returnType });

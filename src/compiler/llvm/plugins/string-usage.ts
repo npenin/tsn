@@ -803,10 +803,12 @@ class StringUsageExpressionWalkerPlugin<TType>
                 case ExpressionType.NewExpression:
                     {
                         const newExpr = expression as any;
-                        for (const initExpr of newExpr.init ?? [])
-                        {
-                            augmentResults(context, composer.walk(initExpr as ExpressionLite as Located & ExpressionLite, context, composer));
-                        }
+                        const initializers: unknown[] | undefined = newExpr.init;
+                        if (initializers)
+                            for (const initExpr of initializers)
+                            {
+                                augmentResults(context, composer.walk(initExpr as ExpressionLite as Located & ExpressionLite, context, composer));
+                            }
                         break;
                     }
                 default:

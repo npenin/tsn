@@ -56,7 +56,7 @@ export class ProgramSerializePlugin<TNative> extends PhaseHolder<
     }
 }
 
-export const serializer = new ProgramSerializePlugin();
+export const serializer: ProgramSerializePlugin<any> = new ProgramSerializePlugin<any>();
 
 export function narrowKeyOf(expr: ExpressionLite)
 {

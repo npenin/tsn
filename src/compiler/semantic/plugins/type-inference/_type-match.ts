@@ -259,8 +259,11 @@ function collectTypeParamBindings<Kind>(
         && paramType.typeArgs?.length && paramType.name === argType.name
         && paramType.typeArgs.length === (argType.typeArgs?.length ?? 0))
     {
-        const paramTypeArgs = paramType.typeArgs;
-        const argTypeArgs: Type<any>[] = argType.typeArgs!;
+        const paramTypeArgs = (paramType as TypeReference<Kind>).typeArgs!;
+        const argReference = argType as TypeReference<Kind>;
+        const argTypeArgs = argReference.typeArgs;
+        if (!argTypeArgs)
+            return;
         for (let i = 0; i < paramTypeArgs.length; i++)
         {
             collectTypeParamBindings(paramTypeArgs[i]!, argTypeArgs[i]!, typeParams, out);

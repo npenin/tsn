@@ -250,7 +250,14 @@ export class TypeInferenceCallExpressionWalkerPlugin
             if (previous && expression.method.type === ExpressionType.ConstantExpression && expression.arguments.length <= 1
                 && (expression.method as ConstantExpression<string>).value === 'join')
             {
-                const arrayish = widen(context.getType(previous as ExpressionLite) ?? unknownType) as Type<any>;
+                let arrayish = widen(context.getType(previous as ExpressionLite) ?? unknownType) as Type<any>;
+                // `xs?.join(sep)`: the array of `T[] | undefined`
+                if (arrayish.kind === 'union')
+                {
+                    const present = arrayish.members.filter(member => !(member.kind === 'primitive' && (member.name === 'undefined' || member.name === 'null')));
+                    if (present.length === 1)
+                        arrayish = present[0] as Type<any>;
+                }
                 const isArray = isArrayLike(arrayish);
                 if (isArray)
                 {
@@ -555,7 +562,7 @@ export class TypeInferenceCallExpressionWalkerPlugin
                 }
                 if (!returnType)
                     //     returnType = returnTypeOf()
-                    return context.reportRecoverableError(`Unable to infer return type for call expression ${formatType(member)}`, expression.loc);
+                    return context.reportRecoverableError(`Unable to infer return type for call expression ${formatType(member)} (method '${String((expression.method as ConstantExpression<string>).value)}' on ${sourceType ? formatType(sourceType) : 'an unknown source'})`, expression.loc);
 
                 // `Object.values(o)` / `Object.entries(o)`: the element type is the common type of the properties
                 const methodName = (expression.method as ConstantExpression<string>).value;

@@ -92,11 +92,12 @@ export class VariableDeclarationPlugin<TNative> implements ParserWalkerPlugin<Lo
 
             if ((patternResult.output as ExpressionLite).type === 'binary')
             {
-                const binExp = patternResult.output as unknown as BinaryExpression<ExpressionLite>;
+                const binExp = patternResult.output as unknown as { operator: string; left: ExpressionLite; right: ExpressionLite };
                 if (binExp.operator == '=')
                 {
-                    if (binExp.left.type === 'new')
-                        name = binExp.left as NewExpression<any>;
+                    const patternLeft: ExpressionLite = binExp.left;
+                    if (patternLeft.type === 'new')
+                        name = patternLeft as unknown as NewExpression<any>;
                     else
                         return context.reportRecoverableError(`Expected variable name or destructuring pattern`, source.getPosition());
                     initializer = binExp.right;

@@ -685,6 +685,11 @@ export class RegExp
             this.caps[i] = 0 - 1;
     }
 
+    toString(): ECMAScriptString
+    {
+        return "/" + this.source + "/" + this.flags;
+    }
+
     // `exec`: the groups as strings (index 0 = whole match) or undefined. `matchIndex` = `result.index`.
     exec(input: ECMAScriptString): RegExpExecArray
     {

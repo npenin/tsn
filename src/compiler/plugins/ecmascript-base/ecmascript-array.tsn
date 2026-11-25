@@ -272,6 +272,15 @@ export class ECMAScriptArray<T>
         return 0 - 1;
     }
 
+    find(fn: (value: T, index: number) => boolean): T
+    {
+        const slots = this as ptr as ptr[];
+        for (let i = 0; i < slots.length; i++)
+            if (fn(slots[i] as T, i))
+                return slots[i] as T;
+        return undefined as T;
+    }
+
     reduce<U>(fn: (acc: U, value: T, index: number) => U, initial: U): U
     {
         const slots = this as ptr as ptr[];

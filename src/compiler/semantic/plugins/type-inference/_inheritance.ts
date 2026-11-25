@@ -133,22 +133,31 @@ export function registerTypeParams(params: readonly { name?: unknown }[] | undef
  * plain class or function (`T` -> `T$box`) and every reference to them inside it, once, before it is inferred.
  */
 export const BOXED_SUFFIX = '$box';
-export const isBoxedTypeParamName = (name: string | undefined): boolean => !!name?.endsWith(BOXED_SUFFIX);
+export function isBoxedTypeParamName(name: string | undefined): boolean
+{
+    return !!name?.endsWith(BOXED_SUFFIX);
+}
 
 /** a type parameter constrained to a plain object type (`T extends Record<..>`): its values are `JSObject` pointers, not boxes (renamed `T` -> `T$obj`) */
 export const OBJECT_SUFFIX = '$obj';
 /** the constraint of each renamed object parameter (`TContext` + `$PluginRegistry` + the suffix -> `PipelineContext<TPhase>`): member access on the parameter follows it */
 const objectConstraints = new Map<string, unknown>();
-export const registerObjectConstraints = (params: { name?: unknown; constraint?: unknown }[]): void =>
+export function registerObjectConstraints(params: { name?: unknown; constraint?: unknown }[]): void
 {
     for (const param of params)
         if (typeof param.name === 'string' && param.name.endsWith(OBJECT_SUFFIX) && param.constraint)
             objectConstraints.set(param.name, param.constraint);
-};
-export const lookupObjectConstraint = (name: string | undefined): never | undefined => (name ? objectConstraints.get(name) : undefined) as never;
+}
+export function lookupObjectConstraint(name: string | undefined): never | undefined
+{
+    return (name ? objectConstraints.get(name) : undefined) as never;
+}
 
-export const isObjectTypeParamName = (name: string | undefined): boolean => !!name?.endsWith(OBJECT_SUFFIX);
-export const isObjectConstraint = (constraint: unknown, resolve?: (name: string) => unknown, depth: number = 0): boolean =>
+export function isObjectTypeParamName(name: string | undefined): boolean
+{
+    return !!name?.endsWith(OBJECT_SUFFIX);
+}
+export function isObjectConstraint(constraint: unknown, resolve?: (name: string) => unknown, depth: number = 0): boolean
 {
     const type = constraint as { kind?: string; name?: string; base?: unknown; native?: boolean; members?: unknown[] } | undefined;
     if (!type || depth > 4)
@@ -170,7 +179,7 @@ export const isObjectConstraint = (constraint: unknown, resolve?: (name: string)
         return !!declared && declared !== constraint && isObjectConstraint(declared, resolve, depth + 1);
     }
     return false;
-};
+}
 
 export function markBoxedGenerics(root: unknown, params: { name?: unknown }[] | undefined, suffix: string = BOXED_SUFFIX): void
 {

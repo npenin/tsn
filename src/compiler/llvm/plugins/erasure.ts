@@ -11,7 +11,10 @@ import { cast, fromSlot, toSlot } from './slots.js';
  * pointer-sized slot (`i8*`). Where it meets a concrete type (`Box<number>` -> `number`) it is converted:
  * `toSlot` / `fromSlot` (double <-> bits, integers <-> pointer-sized, pointers <-> bitcast).
  */
-export const isSlotType = (type: LLVMIRType | undefined): boolean => type?.kind === 'ptr' && type.to.kind === 'i8';
+export function isSlotType(type: LLVMIRType | undefined): boolean
+{
+    return type?.kind === 'ptr' && type.to.kind === 'i8';
+}
 
 /** is the declared (semantic) type a type parameter? */
 export function isTypeParameter(type: Type<any> | undefined): boolean

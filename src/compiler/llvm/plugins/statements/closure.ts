@@ -139,7 +139,10 @@ export function loadCapture(context: LLVMCodeGenContext, env: LLVMIRValue, index
     return isSlotType(type) ? slotValue : fromSlot(context, slotValue, type) ?? slotValue;
 }
 
-export const captureSlot = (context: LLVMCodeGenContext, value: LLVMIRValue): LLVMIRValue => toSlot(context, value) ?? value;
+export function captureSlot(context: LLVMCodeGenContext, value: LLVMIRValue): LLVMIRValue
+{
+    return toSlot(context, value) ?? value;
+}
 
 /** `closure(args)`: load `fn` and `env`, call `fn(env, args...)` (slots in, slot out: see `emitSlotEntry`) */
 export function callClosure(context: LLVMCodeGenContext, closure: LLVMIRValue, returnType: LLVMIRType, parameters: { name: string; type: LLVMIRType }[], args: LLVMIRValue[], receiver?: LLVMIRValue): LLVMIRValue | undefined

@@ -690,7 +690,8 @@ function inferSuperCall(expression: Located & CallExpression<any, any>, context:
             lambda.parameters?.forEach((parameter, j) =>
             {
                 const expected = callback.parameters[j]?.type;
-                if (!parameter.declaredType && expected)
+                // a parameter the base signature leaves as nothing (`never` / `void`) stays unannotated: it is then an `any`
+                if (!parameter.declaredType && expected && !(expected.kind === 'primitive' && (expected.name === 'void' || expected.name === 'never')))
                     parameter.declaredType = expected;
             });
         const inferred = walker.inferType(expression.arguments[i] as ASTNode as LocatedASTNode, context, walker);

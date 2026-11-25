@@ -49,7 +49,7 @@ export class ImportDeclarationEmitPlugin
             this.importClassLayout(spec.name, context);
             this.importGlobal(spec.name, localName, statement.from, context);
             const variable = context.lookupVariable(localName);
-            if (variable?.type.kind === 'function')
+            if (variable?.type.kind === 'function' && !context.module.functions.some(existing => existing.name === mangledName))
             {
                 context.module.functions.push({
                     blocks: [],
@@ -89,6 +89,23 @@ export class ImportDeclarationEmitPlugin
                     this.importClassLayout(target.name.replace(/^class\./, ''), context);
             }
             return;
+        }
+        // the exporting module has not been emitted yet (an import cycle): its `export const name` is a global of the type the import was lowered to
+        if (variable && variable.ssa === undefined)
+        {
+            const declared = [...(context.options.compiledModules?.values() ?? [])].some(mdule => mdule.output?.exports?.[name]?.kind !== 'function' && (mdule.output?.program?.statements ?? []).some(statement =>
+            {
+                const candidate = (statement as { statementKind?: string; declaration?: { statementKind?: string; name?: unknown; isConst?: boolean } }).statementKind === 'export-declaration'
+                    ? (statement as { declaration?: { statementKind?: string; name?: unknown } }).declaration : undefined;
+                return candidate?.statementKind === 'variable-declaration' && candidate.name === name;
+            }));
+            const native = (variable as { type?: { kind?: string; native?: unknown } }).type;
+            if (declared && native?.kind === 'native' && native.native)
+            {
+                if (!context.module.globals.some(existing => existing.name === name))
+                    context.module.globals.push({ kind: 'global', name, type: native.native as LLVMIRModule['globals'][number]['type'], external: true });
+                Object.assign(variable, { isGlobal: true, ssa: name });
+            }
         }
     }
 

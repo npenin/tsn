@@ -386,6 +386,11 @@ export class ECMAScriptString
     }
 
     // Pure algorithmic trim - compilable to LLVM
+    toString(): ECMAScriptString
+    {
+        return this;
+    }
+
     trim(): ECMAScriptString
     {
         return this.trimStart().trimEnd();

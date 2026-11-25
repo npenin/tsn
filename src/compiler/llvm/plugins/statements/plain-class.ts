@@ -31,7 +31,10 @@ export const jsObjectStruct = { kind: 'struct' as const, name: 'class.JSObject',
 export const jsObjectPointer: LLVMIRType = { kind: 'ptr', to: jsObjectStruct };
 const bytePointer: LLVMIRType = { kind: 'ptr', to: i8Type };
 
-export const isPlainClass = (cls: ClassType<any> | undefined): cls is ClassType<any> => cls?.native === false;
+export function isPlainClass(cls: ClassType<any> | undefined): cls is ClassType<any>
+{
+    return cls?.native === false;
+}
 
 /** The `JSObject` runtime is usable in this module: its struct and entry points are declared. */
 export function ensureJSObjectRuntime(context: LLVMCodeGenContext): void
@@ -100,14 +103,14 @@ export function call(context: LLVMCodeGenContext, name: string, args: LLVMIRValu
     return result ? { kind: 'ssa', name: result, type } : undefined;
 }
 
-export const asPointer = (context: LLVMCodeGenContext, value: LLVMIRValue, target: LLVMIRType): LLVMIRValue =>
+export function asPointer(context: LLVMCodeGenContext, value: LLVMIRValue, target: LLVMIRType): LLVMIRValue
 {
     if (value.type.kind === 'ptr' && target.kind === 'ptr' && JSON.stringify(value.type.to) === JSON.stringify(target.to))
         return value;
     const result = context.nextSSA();
     context.currentBlock!.instructions.push({ kind: 'cast', op: 'bitcast', result, value, toType: target });
     return { kind: 'ssa', name: result, type: target };
-};
+}
 
 /** is `node` a function value (a closure)? Its properties live in a bag created on demand. */
 export function isFunctionValue(context: LLVMCodeGenContext, node: unknown): boolean

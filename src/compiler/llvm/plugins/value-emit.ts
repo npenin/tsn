@@ -11,11 +11,16 @@ import { declareRuntimeFunction } from './runtime-declare.js';
 export const valueStruct = { kind: 'struct' as const, name: 'class.Value', fields: new Map<string, LLVMIRType>([['tag', f64Type], ['num', f64Type], ['ref', slotType]]) };
 export const valuePointer: LLVMIRType = { kind: 'ptr', to: valueStruct };
 
-export const isValuePointer = (type: LLVMIRType | undefined): boolean =>
-    type?.kind === 'ptr' && type.to.kind === 'struct' && type.to.name === 'class.Value';
+export function isValuePointer(type: LLVMIRType | undefined): boolean
+{
+    return type?.kind === 'ptr' && type.to.kind === 'struct' && type.to.name === 'class.Value';
+}
 
 /** inside value.tsn itself `Value*` is the runtime class, not an `any` box: nothing is boxed or unboxed there */
-export const boxingEnabled = (context: LLVMCodeGenContext): boolean => !context.options.source?.endsWith('/ecmascript-base/value.tsn');
+export function boxingEnabled(context: LLVMCodeGenContext): boolean
+{
+    return !context.options.source?.endsWith('/ecmascript-base/value.tsn');
+}
 
 /** tags understood by `Value` (keep in sync with value.tsn) */
 const TAG_STRING = 3;

@@ -1,4 +1,5 @@
 import type { CompilerResult, ILLVMEmitPlugin, LLVMEmitPlugin } from '../../emit-plugin.js';
+import { bytePointer } from '../statements/closure-types.js';
 import { ConstantExpression } from '../../../../parser/expressions/constant-expression.js';
 import { emitECMAScriptStringLiteral } from './string-emit.js';
 import { boxingEnabled, callValueFunction, isValuePointer } from '../value-emit.js';
@@ -776,7 +777,8 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             return lowered?.kind === 'native' ? lowered.native : undefined;
         };
         const returnType = lowerPart(callee.returnType);
-        const parameters = callee.parameters.map(parameter => ({ name: String(parameter.name), type: lowerPart(parameter.type) }));
+        // a parameter the signature types as nothing (`void` / `never`: an alias argument left unbound) is passed as an erased slot
+        const parameters = callee.parameters.map(parameter => { const lowered = lowerPart(parameter.type); return { name: String(parameter.name), type: lowered?.kind === 'void' ? bytePointer : lowered }; });
         if (!returnType || parameters.some(parameter => !parameter.type))
             return context.reportRecoverableError(`Unable to lower the signature of '${name}'`, expression.loc);
         const closure = readProperty(context, object, name, closurePointer);

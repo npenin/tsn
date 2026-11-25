@@ -501,7 +501,8 @@ export const TypeScriptExtension: Extension<any> = {
                     } as Located & TernaryExpression<Located & ExpressionLite>;
                     // `Exclude<any, null | undefined>` would read as `never`: what an `any` holds minus nothing is still `any`
                     const setType = (context as { setType?: (node: unknown, type: Type<any>) => void }).setType;
-                    if (leftType?.kind === 'primitive' && (leftType.name === 'any' || leftType.name === 'unknown'))
+                    const isAny = (type: Type<any> | undefined): boolean => type?.kind === 'primitive' && (type.name === 'any' || type.name === 'unknown') || type?.kind === 'union' && type.members.some(isAny);
+                    if (isAny(leftType))
                         setType?.call(context, coalesced, anyType);
                     else if (leftType && (leftType.kind === 'typeParam' || leftType.kind === 'union' && leftType.members.some(member => member.kind === 'typeParam' || member.kind === 'typeRef' && !member.base && isTypeParamName(member.name))))
                     {

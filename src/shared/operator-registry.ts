@@ -17,6 +17,12 @@ type ReplaceHook = (context: TypeInferenceContext<any>, left: ExpressionLite, ri
 
 export function operatorPlugin<Kind>(...operators: Operator<Kind>[]): CompilerExtension<Kind>
 {
+    return operatorPluginOf(operators);
+}
+
+/** `operatorPlugin` for an array of operators (no call spread in the natively compiled dialect) */
+export function operatorPluginOf<Kind>(operators: Operator<Kind>[]): CompilerExtension<Kind>
+{
     return {
         initializeOptions(options: CompilationOptions<Kind>)
         {

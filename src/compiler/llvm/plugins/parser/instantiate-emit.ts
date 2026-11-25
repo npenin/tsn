@@ -73,11 +73,12 @@ export class InstantiateEmitPlugin implements ILLVMEmitPlugin<Located & Instanti
             return context.reportRecoverableError('Only simple class instantiation is supported: new ClassName(...)')
         }
 
-        const className = callExpr.method.type === ExpressionType.ConstantExpression
-            ? String(callExpr.method.value)
-            : callExpr.method.type === ExpressionType.ParameterExpression
-                ? String(callExpr.method.name)
-                : undefined;
+        const constructorMethod = callExpr.method as unknown as { type: unknown; value?: unknown; name?: unknown };
+        let className: string | undefined = undefined;
+        if (constructorMethod.type === ExpressionType.ConstantExpression)
+            className = String(constructorMethod.value);
+        else if (constructorMethod.type === ExpressionType.ParameterExpression)
+            className = String(constructorMethod.name);
         if (!className)
         {
             return context.reportRecoverableError(`Only constant constructor calls can be emitted directly, got ${callExpr.method.type}`)

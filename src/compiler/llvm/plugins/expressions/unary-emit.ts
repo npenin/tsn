@@ -61,7 +61,8 @@ export class UnaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & UnaryExp
         // Emitting an identifier already loads it from its stack slot, so only a
         // `var` value (not yet loaded) still refers to the variable's storage.
         const isVariableReference = operandResult.output.kind === 'var';
-        const emitted = operator.emit(context, operandResult.output, expression.operand, { isVariableReference });
+        const emitHook = operator.emit as unknown as (context: unknown, operand: unknown, expression: unknown, options: { isVariableReference: boolean }) => unknown;
+        const emitted = emitHook(context, operandResult.output, expression.operand, { isVariableReference });
         if (!isLLVMIRValue(emitted))
         {
             if (typeof emitted === 'object'

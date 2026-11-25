@@ -248,10 +248,8 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         if (expression.optional && (expression.source || (expression.method as { type?: string }).type === 'param'))
             return this.emitOptionalCall(expression, context, walker);
         const typeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext | undefined;
-        const sourceName = expression.source && 'name' in expression.source
-            && typeof expression.source.name === 'string'
-            ? expression.source.name
-            : undefined;
+        const sourceNameValue = expression.source ? (expression.source as { name?: unknown }).name : undefined;
+        const sourceName = typeof sourceNameValue === 'string' ? sourceNameValue : undefined;
         let sourceSemanticType = expression.source && typeContext
             ? getSemanticType(typeContext, expression.source)
             : undefined;

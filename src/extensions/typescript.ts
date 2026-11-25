@@ -91,7 +91,7 @@ import { ImportResolverAnalyzer, TypeInferenceAnalyzer } from '../compiler/index
 import { TypeGenericPlugin } from '../parser/plugins/type/generic-plugin.js';
 // import { TypeIntersectionPlugin } from '../parser/plugins/type/intersection-plugin.js';
 import { TypeNewObjectPlugin } from '../parser/plugins/type/json-plugin.js';
-import { operatorPlugin } from '../shared/operator-registry.js';
+import { operatorPlugin, operatorPluginOf } from '../shared/operator-registry.js';
 import { AsExpression } from '../parser/plugins/as-operator-plugin.js';
 import { ExpressionType, MemberExpression, TernaryExpression, UnaryExpression, type ExpressionLite, type TypedExpression } from '../parser/expressions/index.js';
 import type { Located, MaybeLocated } from '../shared/extensions.js';
@@ -146,8 +146,8 @@ export const TypeScriptExtension: Extension<any> = {
         new SpreadWalkerPlugin(),
         new ImportResolverAnalyzer(),
         new RegexPlugin(),
-        operatorPlugin(...stringOperators),
-        operatorPlugin(...booleanOperators),
+        operatorPluginOf(stringOperators),
+        operatorPluginOf(booleanOperators),
         // Member access and calls
         new MemberPlugin(),
         // new IndexerPlugin(),
@@ -500,10 +500,10 @@ export const TypeScriptExtension: Extension<any> = {
                         loc: { start: left.loc.start, end: right.loc.end }
                     } as Located & TernaryExpression<Located & ExpressionLite>;
                     // `Exclude<any, null | undefined>` would read as `never`: what an `any` holds minus nothing is still `any`
-                    const setType = (context as { setType?: (node: unknown, type: Type<any>) => void }).setType;
+                    const typedContext = context as unknown as { setType(node: unknown, type: Type<any>): void };
                     const isAny = (type: Type<any> | undefined): boolean => type?.kind === 'primitive' && (type.name === 'any' || type.name === 'unknown') || type?.kind === 'union' && type.members.some(isAny);
                     if (isAny(leftType))
-                        setType?.call(context, coalesced, anyType);
+                        typedContext.setType(coalesced, anyType);
                     else if (leftType && (leftType.kind === 'typeParam' || leftType.kind === 'union' && leftType.members.some(member => member.kind === 'typeParam' || member.kind === 'typeRef' && !member.base && isTypeParamName(member.name))))
                     {
                         // `a ?? b` is `a` without its absent members, or `b`
@@ -512,7 +512,7 @@ export const TypeScriptExtension: Extension<any> = {
                             ? unionOf(leftType.members.filter(member => !(member.kind === 'primitive' && (member.name === 'undefined' || member.name === 'null'))))
                             : leftType;
                         if (rightType && present.kind !== 'typeParam' && present.kind !== 'conditional')
-                            setType?.call(context, coalesced, typesEqual(present, rightType) || isAssignableTo(rightType, present) || (right as { type?: string; newType?: string; init?: unknown[] }).type === 'new' && (right as { newType?: string }).newType === '[' && !(right as { init?: unknown[] }).init?.length ? present : unionOf([present, rightType]));
+                            typedContext.setType(coalesced, typesEqual(present, rightType) || isAssignableTo(rightType, present) || (right as { type?: string; newType?: string; init?: unknown[] }).type === 'new' && (right as { newType?: string }).newType === '[' && !(right as { init?: unknown[] }).init?.length ? present : unionOf([present, rightType]));
                     }
                     return coalesced;
                 }

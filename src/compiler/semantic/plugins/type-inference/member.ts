@@ -158,6 +158,14 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                     }
                     if (sourceType.kind == 'typeRef' && sourceType.base)
                     {
+                        // an application of a generic alias to an object type (`Record<string, V>`, as the return type of a function without annotation): the object with its parameters bound
+                        const applied = (sourceType.typeArgs?.length ? sourceType.typeArgs : (sourceType as { typeParams?: Type<any>[] }).typeParams) as Type<any>[] | undefined;
+                        const genericBase = sourceType.base;
+                        if (genericBase?.kind === 'generic' && genericBase.base?.kind === 'object' && applied?.length)
+                            sourceType = substituteTypeParams(genericBase.base, new Map(genericBase.typeParams.map((param, i) => [(param as { name: string }).name, applied[i] ?? anyType] as const)));
+                    }
+                    if (sourceType.kind == 'typeRef' && sourceType.base)
+                    {
                         const typeArgs = sourceType.typeArgs;
                         sourceType = context.resolveGeneric!(sourceType.base!, ...(typeArgs ?? []));
                         // the specialization of `Array` remembers its element type

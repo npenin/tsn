@@ -118,6 +118,11 @@ export class TypeInferenceFunctionDeclarationWalkerPlugin
                 functionStack.pop();
             }
 
+            // the hoisted binding of a top-level function without annotation was registered as returning `void`: it returns what its body returned
+            const hoisted = typeof statement.name === 'string' ? context.lookupVariable(statement.name) : undefined;
+            if (hoisted?.type.kind === 'function' && hoisted.type.returnType.kind === 'primitive' && hoisted.type.returnType.name === 'void' && statement.returnType)
+                hoisted.type = { ...hoisted.type, returnType: statement.returnType };
+
             if (context.currentPhase === 'inferType')
                 context.setType(statement, {
                     kind: 'function',

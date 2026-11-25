@@ -9,6 +9,7 @@ import { i32Type, isLLVMType, typeToLLVM, type LLVMIRType } from '../../../../ll
 import type { TypeInferenceContext } from '../../../semantic/plugins/type-inference.js';
 import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
 import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
+import { substituteTypeParams } from '../../../semantic/plugins/type-inference/_type-match.js';
 
 type InferenceNode = ExpressionLite | Statement;
 
@@ -148,6 +149,13 @@ export function lowerSemanticType(
             if (!property)
                 break;
             resolvedType = property as Type<LLVMIRType>;
+        }
+        // `Partial<Options<T>>`: a generic alias applied to its arguments is what the alias stands for, with the parameters bound
+        else if (resolvedType.base?.kind === 'generic' && resolvedType.base.base && resolvedType.typeArgs?.length && resolvedType.base.base.kind === 'typeRef')
+        {
+            const generic = resolvedType.base as Extract<Type<LLVMIRType>, { kind: 'generic' }>;
+            const args = resolvedType.typeArgs as Type<LLVMIRType>[];
+            resolvedType = substituteTypeParams(generic.base!, new Map(generic.typeParams.map((param, index) => [(param as { name: string }).name, args[index]!] as const)));
         }
         else if (resolvedType.base)
             resolvedType = resolvedType.base;

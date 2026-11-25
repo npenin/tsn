@@ -511,7 +511,8 @@ export function canReadDelimitedToken(source: StringCursor, delimiter: string): 
 
 export function createDelimitedEventPattern(delimiter: string, pairs: ReadonlyMap<string, { end: string, exclusive: boolean }>, endOfStatement: RegExp): RegExp
 {
-    const tokens = new Set([escapeRegex(delimiter)]);
+    const tokens = new Set<string>();
+    tokens.add(escapeRegex(delimiter));
 
     for (const e of pairs.entries())
     {

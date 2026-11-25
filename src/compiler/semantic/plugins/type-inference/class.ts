@@ -35,10 +35,12 @@ export class TypeInferenceClassDeclarationPlugin
             composer: TypeInferenceAnalyzer<any>
         )
         {
-            const flagged = classDecl as { inferenceStarted?: boolean };
-            if (flagged.inferenceStarted)
+            // once per inference run: a module inferred again by another context (an import cycle) needs its own types
+            const flagged = classDecl as { inferenceStarted?: boolean; inferenceContext?: unknown };
+            if (flagged.inferenceStarted && flagged.inferenceContext === context)
                 return context;
             flagged.inferenceStarted = true;
+            flagged.inferenceContext = context;
 
             desugarParameterProperties(classDecl, context);
             desugarFieldInitializers(classDecl, context);

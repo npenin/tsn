@@ -1,4 +1,4 @@
-import { stringType, type InfixOperator, type Operator, type Type, type TypeReference } from "../../compiler/semantic/plugins/type-inference/_types.js";
+import { stringType, type ParamDescriptor, type InfixOperator, type Operator, type Type, type TypeReference } from "../../compiler/semantic/plugins/type-inference/_types.js";
 import { formatType } from "../../compiler/semantic/plugins/type-inference/_type-match.js";
 import type { LLVMIRType } from "../../llvm-adapter/llvm-ir-ast.js";
 import { augmentResults } from "../../pipeline/index.js";
@@ -133,8 +133,9 @@ export class InfixPlugin<TExpression extends ExpressionLite = BinaryExpression, 
 
         context.tokens.push({ start: start.offset, end: source.offset, type: tokenType as keyof typeof TokenType })
 
-        let rightTokenType = matchingOperator!.operators[0]!.parameters[1]!.tokenType;
-        if (matchingOperator!.operators.some(o => o.type === 'infix' && o.parameters[1]!.tokenType !== rightTokenType))
+        const rightParameterOf = (o: unknown): ParamDescriptor<any> => (o as { parameters: ParamDescriptor<any>[] }).parameters[1]!;
+        let rightTokenType = rightParameterOf(matchingOperator!.operators[0]!).tokenType;
+        if (matchingOperator!.operators.some(o => o.type === 'infix' && rightParameterOf(o).tokenType !== rightTokenType))
             return context.reportUnrecoverableError('Mixed operator tokenType for same symbol');
 
         // can_parse uses a strict precedence comparison: left-associative operators

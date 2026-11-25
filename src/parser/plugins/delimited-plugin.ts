@@ -98,7 +98,7 @@ export class DelimitedPlugin<TNative = string> extends CachedParserPlugin<Matchi
         if (!operator?.parse)
             return context.reportUnrecoverableError(`Delimited operators ${matchingOperator.operators.map(o => o.operator).join(', ')} require a combine implementation`, source.getPosition());
 
-        const parameters = operator.parameters.slice(1);
+        const parameters: ParamDescriptor<any>[] = (operator.parameters as ParamDescriptor<any>[]).slice(1);
         const delimiters = delimitedOperatorDelimiters(operator.operator, parameters.length);
         if (!delimiters)
             return context.reportUnrecoverableError(`Invalid delimited operator '${operator.operator}'`, source.getPosition());

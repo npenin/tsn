@@ -1,4 +1,4 @@
-import type { InfixOperator, Operator, PrefixOperator, Type } from "../../compiler/semantic/plugins/type-inference/_types.js";
+import type { InfixOperator, Operator, ParamDescriptor, PrefixOperator, Type } from "../../compiler/semantic/plugins/type-inference/_types.js";
 import type { LLVMIRType } from "../../llvm-adapter/llvm-ir-ast.js";
 import type { NoPhaseSupport, PipelineContext, PipelineRunResult } from "../../pipeline/types.js";
 import type { Located } from "../../shared/extensions.js";
@@ -117,7 +117,7 @@ export class PrefixPlugin<TExpression extends Located & ExpressionLite = Located
             ? precedence - 1
             : precedence;
 
-        const rightMode = matchingOperator!.operators.reduce((previous, current, i) => i === 0 || previous === current.parameters[0]!.parsingMode ? current.parameters[0]!.parsingMode : undefined, undefined as string | undefined);
+        const rightMode = matchingOperator!.operators.reduce((previous, current, i) => { const mode = (current as unknown as { parameters: ParamDescriptor<any>[] }).parameters[0]!.parsingMode; return i === 0 || previous === mode ? mode : undefined; }, undefined as string | undefined);
 
         if (rightMode)
             context.enterMode(rightMode);

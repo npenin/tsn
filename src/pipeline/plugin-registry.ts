@@ -82,6 +82,15 @@ No plugin handled the input (${source.char}) at phase ${this.phase}`, position);
             this.roots.add(plugin as any);
     }
 
+    /** the registered plugins as an array (a `Set` read through a loosely typed registry has no shape the native dialect can iterate) */
+    public pluginList(): object[]
+    {
+        const list: object[] = [];
+        for (const plugin of this.plugins)
+            list.push(plugin);
+        return list;
+    }
+
     public registerPlugins(plugins: Iterable<PhaseSupport<TPhase, TContext, TAnyInput, TAnyInput, TAnyOutput, TOutput, TPrevious, TRoot>> | undefined): void
     {
         if (plugins)

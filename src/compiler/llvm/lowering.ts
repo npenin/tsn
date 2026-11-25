@@ -118,13 +118,14 @@ export class LLVMLoweringAnalyzer
     protected firstTimeInitialize(loader: ExtensionLoader<LLVMIRType>): void
     {
         super.firstTimeInitialize(loader);
-        const phasePlugins = loader.phasedRegistries['llvm-lower']?.plugins;
-        if (phasePlugins)
+        const phaseRegistry = loader.phasedRegistries['llvm-lower'];
+        if (phaseRegistry)
         {
             const lowering: LoweringPlugin[] = [];
-            for (const plugin of phasePlugins as Set<object>)
-                if ('can_llvm-lower' in plugin)
-                    lowering.push(plugin as unknown as LoweringPlugin);
+            const phasePlugins = phaseRegistry.pluginList();
+            for (let pluginIndex = 0; pluginIndex < phasePlugins.length; pluginIndex++)
+                if ('can_llvm-lower' in phasePlugins[pluginIndex]!)
+                    lowering.push(phasePlugins[pluginIndex] as unknown as LoweringPlugin);
             this.pluginOverrideRegistry.registerPlugins(lowering);
         }
     }

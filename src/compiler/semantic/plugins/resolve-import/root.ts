@@ -155,8 +155,8 @@ export class ImportResolverWalkPlugin implements PhaseSupport<'resolveImport', I
                 for (let typeArgIndex = 0; typeArgIndex < candidate.typeArgs.length; typeArgIndex++)
                     children.push(candidate.typeArgs[typeArgIndex]);
             if (candidate.typeParams)
-                for (const typeParam of candidate.typeParams)
-                    children.push(typeParam);
+                for (let typeParamIndex = 0; typeParamIndex < candidate.typeParams.length; typeParamIndex++)
+                    children.push(candidate.typeParams[typeParamIndex]);
             for (const child of children)
                 if (child && typeof child === 'object' && child.kind === 'typeRef')
                     augmentResults(context, composer.walk(child, context, composer));

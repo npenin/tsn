@@ -183,12 +183,7 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                     if (sourceType.kind == 'typeRef' && sourceType.base)
                     {
                         const typeArgs = sourceType.typeArgs;
-                        const genericArguments = typeArgs ?? [];
-                        // (no call spread in the natively compiled dialect yet)
-                        sourceType = genericArguments.length === 0 ? context.resolveGeneric!(sourceType.base!)
-                            : genericArguments.length === 1 ? context.resolveGeneric!(sourceType.base!, genericArguments[0]!)
-                                : genericArguments.length === 2 ? context.resolveGeneric!(sourceType.base!, genericArguments[0]!, genericArguments[1]!)
-                                    : context.resolveGeneric!(sourceType.base!, genericArguments[0]!, genericArguments[1]!, genericArguments[2]!);
+                        sourceType = resolveGenericOf(context, sourceType.base!, typeArgs);
                         // the specialization of `Array` remembers its element type
                         if (sourceType.kind === 'class' && sourceType.name === 'Array' && (sourceType.appliedTypeArgs?.length ?? typeArgs?.length) === 1)
                         {
@@ -439,7 +434,7 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                         currentType = currentType.superClass;
                         if (currentType?.kind === 'typeRef')
                         {
-                            currentType = context.resolveGeneric!(currentType.base!, ...(currentType.typeArgs ?? [])) as any;
+                            currentType = resolveGenericOf(context, currentType.base!, currentType.typeArgs) as any;
                         }
                     }
                     while (currentType?.kind === 'class');
@@ -597,4 +592,18 @@ export function namespaceMember(source: ExpressionLite | undefined, member: Expr
 function memberTypeOf(sourceType: Type<any> | undefined, member: string | number | Symbol, context: TypeInferenceContext<Type<any>>, loc: SourceSpan, isStaticAccess: boolean): Type<any> | undefined
 {
     return TypeInferenceMemberExpressionWalkerPlugin.getMember(sourceType, member, context, loc, isStaticAccess);
+}
+
+/** `context.resolveGeneric(base, ...typeArgs)` (no call spread in the natively compiled dialect yet: up to three arguments) */
+function resolveGenericOf(context: TypeInferenceContext<Type<any>>, base: Type<any>, typeArgs: Type<any>[] | undefined): Type<any>
+{
+    const args = typeArgs ?? [];
+    const resolveGeneric = context.resolveGeneric!;
+    if (args.length === 0)
+        return resolveGeneric(base) as Type<any>;
+    if (args.length === 1)
+        return resolveGeneric(base, args[0]!) as Type<any>;
+    if (args.length === 2)
+        return resolveGeneric(base, args[0]!, args[1]!) as Type<any>;
+    return resolveGeneric(base, args[0]!, args[1]!, args[2]!) as Type<any>;
 }

@@ -234,7 +234,9 @@ export class InfixPlugin<TExpression extends ExpressionLite = BinaryExpression, 
         const claims = matches.filter(match => match.operators.length).map(match =>
         {
             const first = match.operators[0]!;
-            return `'${match.token.value}' with ${match.operators.length} overload(s) e.g. ${formatType(first)} (precedence ${first.precedence}, ${first.associativity}-associative, modes [${first.parsingModes.join(', ')}]${minPrecedence !== undefined ? `, minPrecedence ${minPrecedence}` : ''})`;
+            const details = first as { precedence?: unknown; associativity?: unknown; parsingModes: string[] };
+            const minimum = minPrecedence !== undefined ? `, minPrecedence ${minPrecedence}` : '';
+            return `'${match.token.value}' with ${match.operators.length} overload(s) e.g. ${formatType(first)} (precedence ${String(details.precedence)}, ${String(details.associativity)}-associative, modes [${details.parsingModes.join(', ')}]${minimum})`;
         }).join('; ') || '<cached groups are all empty>';
         return `${origin}: ${claims}`;
     }

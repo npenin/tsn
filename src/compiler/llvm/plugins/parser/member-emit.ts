@@ -250,7 +250,10 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
             return context.pass(readPropertyByKey(context, objectSource, key, expected));
         }
 
-        const sourceType = context.getType(expression.source);
+        // a string literal is typed `i64` while inferring and becomes an `ECMAScriptString` when emitted (`'abc'.length`): the emitted value decides
+        const inferredSourceType = context.getType(expression.source);
+        const sourceType = expression.source.type === ExpressionType.ConstantExpression && typeof (expression.source as ConstantExpression<unknown>).value === 'string'
+            && isValue(sourceResult.output) && sourceResult.output.type.kind === 'ptr' ? sourceResult.output.type : inferredSourceType;
         // `s[i]` on a string: `s.charAt(i)`
         if (isIndexAccess && sourceType?.kind === 'ptr' && sourceType.to.kind === 'struct' && sourceType.to.name === 'class.ECMAScriptString' && isValue(sourceResult.output))
         {

@@ -483,8 +483,12 @@ export const TypeScriptExtension: Extension<any> = {
                         { kind: 'union', members: [nullType, undefinedType] },
                     ]
                 },
-                replace(_context, left: Located & ExpressionLite, right: Located & ExpressionLite): Located & ExpressionLite
+                replace(context, left: Located & ExpressionLite, right: Located & ExpressionLite): Located & ExpressionLite
                 {
+                    // a left operand that can never hold a value (`never` / `undefined`, as `output` of a context that has none) always falls through to the right one
+                    const leftType = (context as { getType?: (node: ExpressionLite) => Type<any> | undefined }).getType?.(left);
+                    if (leftType?.kind === 'primitive' && (leftType.name === 'never' || leftType.name === 'undefined' || leftType.name === 'null'))
+                        return right;
                     return {
                         type: ExpressionType.TernaryExpression,
                         operator: '?:',

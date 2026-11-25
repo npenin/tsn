@@ -290,7 +290,7 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                 const resolved: Type<any> | undefined = type.base ?? (type.modulePath
                     ? context.modules.get(type.modulePath)?.output?.exports[type.name!]
                     : type.name ? context.lookupVariable(type.name)?.type : undefined);
-                return resolved && resolved !== type ? TypeInferenceMemberExpressionWalkerPlugin.findMemberQuietly(resolved, member, context, depth + 1) : undefined;
+                return resolved && resolved !== type ? TypeInferenceMemberExpressionWalkerPlugin.findMemberQuietly(resolved, member, context, depth + 1, explicitOnly) : undefined;
             }
             case 'intersection':
             case 'union':

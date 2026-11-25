@@ -160,7 +160,11 @@ export class TypeInferenceBinaryExpressionWalkerPlugin
                     return context.pass(newExp);
                 }
                 else
-                    context.setType(expression, wrapNarrow(inferredType.returnType, allFacts) ?? inferredType.returnType);
+                {
+                    // `x && f(x)` / `x || y` with an operand that is not a boolean: the value of one of the operands (what `x && f(x)` holds when `x` is falsy is its absence)
+                    const valueType = (expression.operator === '&&' || expression.operator === '||') ? logicalValueType(expression.operator, context.getType(expression.left), context.getType(expression.right)) : undefined;
+                    context.setType(expression, wrapNarrow(valueType ?? inferredType.returnType, allFacts) ?? valueType ?? inferredType.returnType);
+                }
 
                 return context;
             })
@@ -202,4 +206,36 @@ function combineShortCircuitFacts(left: NarrowingFact<any>[], right: NarrowingFa
             result.set(fact.key, declaredType ? { ...fact, [either]: declaredType } : fact);
         }
     return [...result.values()];
+}
+
+/** a type that only ever holds `true` / `false` (comparisons, `!x`, the boolean type itself), possibly carrying narrowing facts */
+function isBooleanish(type: Type<any> | undefined): boolean
+{
+    if (!type)
+        return true;
+    switch (type.kind)
+    {
+        case 'primitive': return type.name === 'boolean';
+        case 'literal': return isBooleanish(type.parent as Type<any>);
+        case 'narrow': return isBooleanish(type.of as Type<any>);
+        case 'predicate': return true;
+        case 'native': return (type.native as { kind?: string }).kind === 'i1';
+        default: return false;
+    }
+}
+
+/**
+ * The type of `a && b` / `a || b` when the operands are not booleans: `a && b` is `b` or a falsy `a` (absent), `a || b` is a truthy `a` or `b`.
+ * Undefined when both are booleans (the result is then the boolean the operator is declared with).
+ */
+function logicalValueType(operator: string, left: Type<any> | undefined, right: Type<any> | undefined): Type<any> | undefined
+{
+    const leftPlain = widen(left), rightPlain = widen(right);
+    if (!leftPlain || !rightPlain || isBooleanish(leftPlain) && isBooleanish(rightPlain))
+        return undefined;
+    const absent = { kind: 'primitive', name: 'undefined', tokenType: 'constant' } as Type<any>;
+    const present = (type: Type<any>): Type<any> => type.kind === 'union'
+        ? unionOf(type.members.filter(member => !(member.kind === 'primitive' && (member.name === 'undefined' || member.name === 'null'))))
+        : type;
+    return operator === '&&' ? unionOf([rightPlain, absent]) : unionOf([present(leftPlain), rightPlain]);
 }

@@ -11,6 +11,7 @@ import type { ExpressionLite } from '../../../../parser/expressions/expression.j
 import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
 import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
 import type { ClassType } from '../../../semantic/plugins/type-inference/_types.js';
+import { convertResult } from '../erasure.js';
 import { functionProps, isFunctionValue, emitInstanceOf, asPlainObject, emitHasProperty, callMethod, classOf, callAccessor, emitDynamicKey, emitSingletonAccessor, plainClassOf, writeProperty, writePropertyByKey } from '../statements/plain-class.js';
 import { concreteForSlot, convertArgument, isTypeParameter, isBoxedTypeParameter } from '../erasure.js';
 import { erasedSlotType } from '../type-inference/inferred-type.js';
@@ -291,6 +292,32 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
     }
 
     /** `a && b` / `a || b` on any operands (JS truthiness); `b` is only evaluated when `a` does not decide */
+    /** `a && b` is `b` when `a` is truthy, else the absent value; `a || b` is `a` when truthy, else `b`: the value lives in a slot of the result type */
+    private emitShortCircuitValue(expression: BinaryExpression<ExpressionLite>, left: LLVMIRValue, leftTruth: LLVMIRValue, resultType: LLVMIRType, context: LLVMCodeGenContext, walker: LLVMEmitPlugin): CompilerResult
+    {
+        const instructions = () => context.currentBlock!.instructions;
+        const slot = context.nextSSA();
+        instructions().push({ kind: 'alloca', result: slot, type: resultType });
+        const slotValue: LLVMIRValue = { kind: 'ssa', name: slot, type: { kind: 'ptr', to: resultType } };
+        const absent: LLVMIRValue = resultType.kind === 'ptr' ? { kind: 'const-null', type: resultType } : resultType.kind === 'double' || resultType.kind === 'float' ? { kind: 'const-float', value: 0, type: resultType } : { kind: 'const-int', value: 0, type: resultType } as LLVMIRValue;
+        const isAnd = expression.operator === '&&';
+        // the `undefined` literal is the absent value of a pointer result
+        const toResult = (value: LLVMIRValue): LLVMIRValue => value.kind === 'const-int' && resultType.kind === 'ptr' ? { kind: 'const-null', type: resultType } : convertResult(context, value, resultType);
+        // the operand kept as the result when the test decides: `a` for `||`, the absent value for `&&`
+        instructions().push({ kind: 'store', value: isAnd ? absent : toResult(left), ptr: slotValue });
+        const rightLabel = context.nextLabel('sc_right'), endLabel = context.nextLabel('sc_end');
+        instructions().push(isAnd
+            ? { kind: 'condbr', condition: leftTruth, thenLabel: rightLabel, elseLabel: endLabel }
+            : { kind: 'condbr', condition: leftTruth, thenLabel: endLabel, elseLabel: rightLabel }, { kind: 'label', text: rightLabel });
+        const right = walker.emit(expression.right, context, walker);
+        if (!right.success || !isValue(right.output))
+            return right.success ? context.reportRecoverableError(`Right operand of '${expression.operator}' did not produce a value`, expression.loc) : right;
+        instructions().push({ kind: 'store', value: toResult(right.output), ptr: slotValue }, { kind: 'br', label: endLabel }, { kind: 'label', text: endLabel });
+        const result = context.nextSSA();
+        instructions().push({ kind: 'load', result, type: resultType, ptr: slotValue });
+        return context.pass({ kind: 'ssa', name: result, type: resultType });
+    }
+
     private emitShortCircuit(expression: BinaryExpression<ExpressionLite>, context: LLVMCodeGenContext, walker: LLVMEmitPlugin): CompilerResult
     {
         const left = walker.emit(expression.left, context, walker);
@@ -300,6 +327,10 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
         if (!leftTruth)
             return context.reportRecoverableError(`Left operand of '${expression.operator}' cannot be used as a condition`, expression.loc);
         const instructions = () => context.currentBlock!.instructions;
+        // `x && f(x)` / `x || y` on operands that are not booleans: the result is the value of one operand
+        const resultType = context.getType(expression) as LLVMIRType | undefined;
+        if (resultType && resultType.kind !== 'i1' && resultType.kind !== 'void' && resultType.kind !== 'opaque')
+            return this.emitShortCircuitValue(expression, left.output, leftTruth, resultType, context, walker);
         const slot = context.nextSSA();
         instructions().push({ kind: 'alloca', result: slot, type: i1Type });
         const slotValue: LLVMIRValue = { kind: 'ssa', name: slot, type: { kind: 'ptr', to: i1Type } };

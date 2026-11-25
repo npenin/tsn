@@ -489,14 +489,18 @@ export const TypeScriptExtension: Extension<any> = {
                     const leftType = (context as { getType?: (node: ExpressionLite) => Type<any> | undefined }).getType?.(left);
                     if (leftType?.kind === 'primitive' && (leftType.name === 'never' || leftType.name === 'undefined' || leftType.name === 'null'))
                         return right;
-                    return {
+                    const coalesced = {
                         type: ExpressionType.TernaryExpression,
                         operator: '?:',
                         first: left,
                         second: left,
                         third: right,
                         loc: { start: left.loc.start, end: right.loc.end }
-                    } as Located & TernaryExpression<Located & ExpressionLite>
+                    } as Located & TernaryExpression<Located & ExpressionLite>;
+                    // `Exclude<any, null | undefined>` would read as `never`: what an `any` holds minus nothing is still `any`
+                    if (leftType?.kind === 'primitive' && (leftType.name === 'any' || leftType.name === 'unknown'))
+                        (context as { setType?: (node: unknown, type: Type<any>) => void }).setType?.(coalesced, anyType);
+                    return coalesced;
                 }
             },
             {
@@ -646,6 +650,9 @@ export const TypeScriptExtension: Extension<any> = {
                 {
                     if (right !== unknownType)
                         return right;
+                    // nothing is known about the members of an `any`
+                    if (left.kind === 'primitive' && (left.name === 'any' || left.name === 'unknown'))
+                        return anyType;
                     if (left.kind === 'class')
                     {
                         left = left.instanceType;

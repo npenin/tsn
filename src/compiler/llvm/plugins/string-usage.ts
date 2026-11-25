@@ -1,4 +1,5 @@
 import { Expression, type ExpressionLite } from '../../../parser/expressions/expression.js';
+import { runtimeDirectory as runtimeSourceDirectory, runtimeFile, runtimeUrl } from '../../../shared/source-root.js';
 import { ExpressionType } from '../../../parser/expressions/expression-type.js';
 import { CallExpression } from '../../../parser/expressions/call-expression.js';
 import { ConstantExpression } from '../../../parser/expressions/constant-expression.js';
@@ -138,7 +139,7 @@ export class LLVMStringUsageAnalyzer
     /** `new Map(...)` / `new Set(...)` pull in the collections runtime (`collections.tsn`), which uses strings. */
     private injectCollectionsIfNeeded(node: Located & Program<Located & Statement>, context: StringAnalysisContext): void
     {
-        const collectionsPath = import.meta.resolve('../../../../src/compiler/plugins/ecmascript-base/collections.tsn');
+        const collectionsPath = runtimeUrl('collections.tsn');
         const sourceFileName = (context.executedPhases.parse as { sourceFileName?: string } | undefined)?.sourceFileName;
         const currentModulePath = sourceFileName?.startsWith('file://') ? fileURLToPath(sourceFileName) : sourceFileName;
         if (currentModulePath === fileURLToPath(collectionsPath))
@@ -168,16 +169,16 @@ export class LLVMStringUsageAnalyzer
         for (const statement of node.statements)
             if ((statement as { statementKind?: string }).statementKind !== 'import-declaration')
                 scan(statement);
-            else if (!currentModulePath?.startsWith(fileURLToPath(import.meta.resolve('../../../../src/compiler/plugins/ecmascript-base/')))
+            else if (!currentModulePath?.startsWith(runtimeSourceDirectory())
                 && /^\.{1,2}\//.test(String((statement as Located & ImportDeclaration).from)))
             {
                 // another module may hand us Maps / Sets (fields of its classes): their runtime must be known here
                 used.add('Map');
                 used.add('Set');
             }
-        if (usedRegExp && currentModulePath !== fileURLToPath(import.meta.resolve('../../../../src/compiler/plugins/ecmascript-base/regexp.tsn')))
+        if (usedRegExp && currentModulePath !== runtimeFile('regexp.tsn'))
         {
-            const regexpPath = import.meta.resolve('../../../../src/compiler/plugins/ecmascript-base/regexp.tsn');
+            const regexpPath = runtimeUrl('regexp.tsn');
             context.stringUsage.usesStringType = true;
             if (!node.statements.some(st => st.statementKind === 'import-declaration' && (st as Located & ImportDeclaration).from === regexpPath))
                 node.statements.unshift({
@@ -206,13 +207,13 @@ export class LLVMStringUsageAnalyzer
      */
     private injectJSObjectIfNeeded(node: Located & Program<Located & Statement>, context: StringAnalysisContext): void
     {
-        const runtimeDirectory = fileURLToPath(import.meta.resolve('../../../../src/compiler/plugins/ecmascript-base/'));
+        const runtimeDirectory = runtimeSourceDirectory();
         const sourceFileName = (context.executedPhases.parse as { sourceFileName?: string } | undefined)?.sourceFileName;
         const currentModulePath = sourceFileName?.startsWith('file://') ? fileURLToPath(sourceFileName) : sourceFileName;
         if (currentModulePath?.startsWith(runtimeDirectory) && !isHostShim(currentModulePath))
             return;
 
-        const jsObjectPath = import.meta.resolve('../../../../src/compiler/plugins/ecmascript-base/js-object.tsn');
+        const jsObjectPath = runtimeUrl('js-object.tsn');
         let needed = false;
         const seen = new Set<object>();
         const scan = (value: unknown): void =>
@@ -257,7 +258,7 @@ export class LLVMStringUsageAnalyzer
     /** a module that mentions `any` / `unknown` pulls in the `Value` runtime (tagged boxes), imported early so the emit order stays valid */
     private injectValueIfNeeded(node: Located & Program<Located & Statement>, context: StringAnalysisContext): void
     {
-        const runtimeDirectory = fileURLToPath(import.meta.resolve('../../../../src/compiler/plugins/ecmascript-base/'));
+        const runtimeDirectory = runtimeSourceDirectory();
         const sourceFileName = (context.executedPhases.parse as { sourceFileName?: string } | undefined)?.sourceFileName;
         const currentModulePath = sourceFileName?.startsWith('file://') ? fileURLToPath(sourceFileName) : sourceFileName;
         if (currentModulePath?.startsWith(runtimeDirectory) && !isHostShim(currentModulePath))
@@ -282,7 +283,7 @@ export class LLVMStringUsageAnalyzer
         for (const statement of node.statements)
             if ((statement as { statementKind?: string }).statementKind !== 'import-declaration')
                 scan(statement);
-        const valuePath = import.meta.resolve('../../../../src/compiler/plugins/ecmascript-base/value.tsn');
+        const valuePath = runtimeUrl('value.tsn');
         if (needed && !node.statements.some(st => st.statementKind === 'import-declaration' && (st as Located & ImportDeclaration).from === valuePath))
         {
             context.stringUsage.usesStringType = true;
@@ -293,7 +294,7 @@ export class LLVMStringUsageAnalyzer
     /** `try` / `throw` / `Error` pull in the exception runtime and the standard `Error` class */
     private injectExceptionsIfNeeded(node: Located & Program<Located & Statement>, context: StringAnalysisContext): void
     {
-        const runtimeDirectory = fileURLToPath(import.meta.resolve('../../../../src/compiler/plugins/ecmascript-base/'));
+        const runtimeDirectory = runtimeSourceDirectory();
         const sourceFileName = (context.executedPhases.parse as { sourceFileName?: string } | undefined)?.sourceFileName;
         const currentModulePath = sourceFileName?.startsWith('file://') ? fileURLToPath(sourceFileName) : sourceFileName;
         // host shims (`node:fs`, ...) live in the runtime directory but are written like user code: they may throw
@@ -323,8 +324,8 @@ export class LLVMStringUsageAnalyzer
         if (!usesExceptions && !usesError)
             return;
 
-        const exceptionsPath = import.meta.resolve('../../../../src/compiler/plugins/ecmascript-base/exceptions.tsn');
-        const errorPath = import.meta.resolve('../../../../src/compiler/plugins/ecmascript-base/error.tsn');
+        const exceptionsPath = runtimeUrl('exceptions.tsn');
+        const errorPath = runtimeUrl('error.tsn');
         const imports = (from: string): boolean => node.statements.some(st => st.statementKind === 'import-declaration' && (st as Located & ImportDeclaration).from === from);
         context.stringUsage.usesStringType = true;
         if (!imports(errorPath))
@@ -351,7 +352,7 @@ export class LLVMStringUsageAnalyzer
                 && declaration.statementKind === 'class-declaration'
                 && (declaration as Located & ClassDeclaration<any>).name === name;
         });
-        const stringModulePath = import.meta.resolve('../../../../src/compiler/plugins/ecmascript-base/string.ts');
+        const stringModulePath = runtimeUrl('string.ts');
         const sourceFileName = (context.executedPhases.parse as { sourceFileName?: string } | undefined)?.sourceFileName;
         const currentModulePath = sourceFileName?.startsWith('file://')
             ? fileURLToPath(sourceFileName)
@@ -384,7 +385,7 @@ export class LLVMStringUsageAnalyzer
 
         if (summary.usesNumberRuntime)
         {
-            const numberRuntimePath = import.meta.resolve('../../../../src/compiler/plugins/ecmascript-base/number-string.tsn');
+            const numberRuntimePath = runtimeUrl('number-string.tsn');
             const hasIt = node.statements.some(st => st.statementKind === 'import-declaration'
                 && (st as Located & ImportDeclaration).from === numberRuntimePath);
             if (!hasIt)
@@ -395,7 +396,7 @@ export class LLVMStringUsageAnalyzer
                 } as Located & ImportDeclaration);
         }
 
-        const uint8ArrayModulePath = import.meta.resolve('../../../../src/compiler/plugins/ecmascript-base/uint8array.tsn');
+        const uint8ArrayModulePath = runtimeUrl('uint8array.tsn');
         const alreadyImportsUint8Array = node.statements.some((statement) =>
             statement.statementKind === 'import-declaration'
             && (statement as Located & ImportDeclaration).from === uint8ArrayModulePath);

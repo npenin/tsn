@@ -1,4 +1,5 @@
 import { fileURLToPath } from 'node:url';
+import '../shared/source-root-node.js';
 import { LLVMCodeGenerator } from '../compiler/llvm/codeGenerator.js';
 import { LLVMLoweringAnalyzer, LLVMGenericLoweringWalker, LLVMStdlibCStringLoweringPlugin } from '../compiler/llvm/lowering.js';
 import { withPresets, type ExtensionPreset } from './presets.js';

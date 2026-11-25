@@ -6,6 +6,7 @@ import { declareExport, importedDeclarationResolver, setImportedDeclarationLoade
  * The actual file loading and compilation is done in the compiler's compile method.
  */
 
+import { runtimeDirectory, runtimeFile, runtimeUrl } from '../../../../shared/source-root.js';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -171,18 +172,18 @@ export class ImportResolverWalkPlugin implements PhaseSupport<'resolveImport', I
 
 /** host modules implemented in the language itself (shims): the import resolves to a source file */
 const shimModules: Record<string, string> = {
-    'node:path': '../../../../../src/compiler/plugins/ecmascript-base/node-path.tsn',
-    'node:fs': '../../../../../src/compiler/plugins/ecmascript-base/node-fs.tsn',
-    'node:process': '../../../../../src/compiler/plugins/ecmascript-base/node-process.tsn',
-    'node:console': '../../../../../src/compiler/plugins/ecmascript-base/node-console.tsn',
-    'fs': '../../../../../src/compiler/plugins/ecmascript-base/node-fs.tsn',
+    'node:path': 'node-path.tsn',
+    'node:fs': 'node-fs.tsn',
+    'node:process': 'node-process.tsn',
+    'node:console': 'node-console.tsn',
+    'fs': 'node-fs.tsn',
 };
 
 export function resolveImportPath(importPath: string, baseDir: string): string
 {
     const shim = shimModules[importPath];
     if (shim)
-        return fileURLToPath(import.meta.resolve(shim));
+        return runtimeFile(shim);
 
     if (isStandardLibrary(importPath))
     {
@@ -397,7 +398,7 @@ export class ImportResolverAnalyzer
             context.baseDir = context.options.source ? path.dirname(context.options.source) : process.cwd();
         }
 
-        injectHostGlobalImports(node, context.options.source, fileURLToPath(import.meta.resolve('../../../../../src/compiler/plugins/ecmascript-base/')), !!context.options.compiledModules?.get(context.options.source!)?.output);
+        injectHostGlobalImports(node, context.options.source, runtimeDirectory(), !!context.options.compiledModules?.get(context.options.source!)?.output);
         for (const statement of node.statements)
         {
             augmentResults(context, this.walk(statement, context, this));

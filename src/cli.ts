@@ -31,6 +31,7 @@ import
     type NativeRuntime,
 } from './compiler/index.js';
 import { DynamicExtensionLoader } from './shared/extension-loader-node.js';
+import './shared/source-root-node.js';
 
 import fs from 'node:fs/promises';
 import fsSync from 'node:fs';

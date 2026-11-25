@@ -22,6 +22,20 @@ export function main(): i32
         assert.strictEqual(out.trim(), 'one arg\nnamed');
     });
 
+    it('cwd returns a non-empty path', () =>
+    {
+        const out = runProgram(`
+import { puts } from 'std:libc';
+import { process } from 'node:process';
+export function main(): i32
+{
+    if (process.cwd().length > 0) puts("cwd");
+    return 0 as i32;
+}
+`);
+        assert.strictEqual(out.trim(), 'cwd');
+    });
+
     it('global process needs no import', () =>
     {
         const out = runProgram(`

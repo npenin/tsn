@@ -178,6 +178,8 @@ export const StandardLibraries = {
         __process_argc: { returnType: { kind: 'i32' }, parameters: [], name: '__process_argc' },
         __process_argv_at: { returnType: { kind: 'cstring' }, parameters: [{ name: 'index', type: { kind: 'i32' } }], name: '__process_argv_at' },
 
+        getcwd: { returnType: { kind: 'cstring' }, parameters: [{ name: 'buffer', type: { kind: 'ptr', to: { kind: 'i8' } } }, { name: 'size', type: { kind: 'i32' } }], name: 'getcwd' },
+
         // Process Control
         longjmp: { returnType: { kind: 'void' }, parameters: [{ name: 'env', type: { kind: 'ptr', to: { kind: 'i8' } } }, { name: 'value', type: { kind: 'i32' } }], name: 'longjmp' },
         exit: { returnType: { kind: 'void' }, parameters: [{ name: 'status', type: { kind: 'i32' } }], name: 'exit' },

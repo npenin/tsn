@@ -93,7 +93,7 @@ function typeofNarrowFact(negated: boolean, key: PropertyKey | undefined, tag: T
     return negated ? { key: operandKey, whenTrue: whenFalse, whenFalse: whenTrue } : { key: operandKey, whenTrue, whenFalse };
 }
 
-export const operators = [
+export const narrowingOperators = [
     {
         operator: 'keyof',
         tokenType: 'keyword',

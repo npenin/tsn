@@ -28,11 +28,11 @@ import { ternaryConditionOperator, TernaryPlugin } from '../parser/plugins/terna
 import { NewPlugin } from '../parser/plugins/new-plugin.js';
 // import { AsOperatorPlugin } from '../parser/plugins/as-operator-plugin.js';
 import { NonNullAssertionPlugin } from '../parser/plugins/non-null-assertion-plugin.js';
-import { operators as stringOperators } from '../compiler/plugins/ecmascript-base/string.operators.js'
-import { operators as booleanOperators } from "../compiler/plugins/ecmascript-base/boolean.js";
-import { operator as intersectionOperator } from "../parser/plugins/type/intersection-plugin.js";
-import { operator as unionOperator, prefix as prefixUnionOperator } from "../parser/plugins/type/union-plugin.js";
-import { operators as narrowingOperators } from '../compiler/semantic/plugins/type-inference/_narrowing.js'
+import { stringOperators as stringOperators } from '../compiler/plugins/ecmascript-base/string.operators.js'
+import { booleanOperators as booleanOperators } from "../compiler/plugins/ecmascript-base/boolean.js";
+import { intersectionOperator } from "../parser/plugins/type/intersection-plugin.js";
+import { unionOperator, prefix as prefixUnionOperator } from "../parser/plugins/type/union-plugin.js";
+import { narrowingOperators as narrowingOperators } from '../compiler/semantic/plugins/type-inference/_narrowing.js'
 
 // Bitwise operators
 // import { BitwiseAndOperatorPlugin } from '../compiler/plugins/operators/bitwise-and.js';

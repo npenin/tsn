@@ -1309,7 +1309,7 @@ export function parametersOf<K>(checkType: Type<K>): ConditionalType<K>
  * unset, typeRef substitution falls back to rebuilding the reference with
  * substituted type args (no specialization) — same behavior as before.
  */
-export let resolveTypeReference: (<K>(ref: TypeReference<K>) => Type<K> | undefined) | undefined = undefined;
+export let typeReferenceHook: (<K>(ref: TypeReference<K>) => Type<K> | undefined) | undefined = undefined;
 
 /** Resolves a bare named reference (`Point`) to the interface / class / alias it names (set while inferring). */
 let namedTypeResolver: (<K>(ref: TypeReference<K>) => Type<K> | undefined) | undefined;
@@ -1498,7 +1498,7 @@ function subst<Kind>(type: Type<Kind>, env: Map<string, Type<Kind>>): Type<Kind>
                 // is wired and returns undefined for a name-less ref, that
                 // accidental path stops firing and `.base` never gets
                 // specialized at all.)
-                const resolved = type.base ?? resolveTypeReference?.(type);
+                const resolved = type.base ?? typeReferenceHook?.(type);
 
                 if (resolved?.kind === "class")
                 {

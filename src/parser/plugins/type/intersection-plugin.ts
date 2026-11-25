@@ -10,7 +10,7 @@ import { isType, type InfixOperator, type IntersectionType, type Type } from "..
 import type { PipelineContext } from "../../../pipeline/index.js";
 import type { ExpressionLite } from "../../expressions/index.js";
 
-export const operator: InfixOperator<any, ExpressionLite> = {
+export const intersectionOperator: InfixOperator<any, ExpressionLite> = {
     kind: 'function',
     operator: '&',
     tokenType: 'operator',

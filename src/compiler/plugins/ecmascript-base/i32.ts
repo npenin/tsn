@@ -26,7 +26,7 @@ const comparison = (operator: string, precedence: number, commutative: boolean) 
 });
 
 /** Signed 32-bit integer operators (`i32` values, e.g. libc results and `as i32` casts). */
-export const operators = [
+export const i32Operators = [
     arithmetic('+', 60, true, /(?!\+)/),
     arithmetic('-', 60, false, /(?!-)/),
     arithmetic('*', 70, true),

@@ -14,7 +14,7 @@ const comparisonFunction = {
 } satisfies FunctionType<LLVMIRType>;
 
 /** Pointer identity comparison (`a === b`), used by the runtime (Map / Set keys). */
-export const operators = ['===', '==', '!==', '!='].map(operator => ({
+export const ptrOperators = ['===', '==', '!==', '!='].map(operator => ({
     ...comparisonFunction,
     operator,
     tokenType: 'operator',

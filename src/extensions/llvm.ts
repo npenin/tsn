@@ -118,11 +118,11 @@ import { SwitchRenderPlugin } from '../llvm-adapter/serializer/SwitchRenderPlugi
 import type { LLVMRenderPlugin } from '../llvm-adapter/serializer/types.js';
 import { UnreachableRenderPlugin } from '../llvm-adapter/serializer/UnreachableRenderPlugin.js';
 import { LLVMNodeRenderEngine } from '../llvm-adapter/serializer/core-renderer.js';
-import { operators as u32Operators } from "../compiler/plugins/ecmascript-base/u32.operators.js";
-import { operators as i1Operators } from "../compiler/plugins/ecmascript-base/i1.js";
-import { operators as u8Operators } from "../compiler/plugins/ecmascript-base/u8.operators.js";
-import { operators as i32Operators } from "../compiler/plugins/ecmascript-base/i32.js";
-import { operators as ptrOperators, identityOperators } from "../compiler/plugins/ecmascript-base/ptr.js";
+import { u32Operators as u32Operators } from "../compiler/plugins/ecmascript-base/u32.operators.js";
+import { i1Operators as i1Operators } from "../compiler/plugins/ecmascript-base/i1.js";
+import { u8Operators as u8Operators } from "../compiler/plugins/ecmascript-base/u8.operators.js";
+import { i32Operators as i32Operators } from "../compiler/plugins/ecmascript-base/i32.js";
+import { ptrOperators as ptrOperators, identityOperators } from "../compiler/plugins/ecmascript-base/ptr.js";
 import { operatorPlugin } from '../shared/operator-registry.js';
 
 import { configureArrayClass, registerHiddenConstructorArguments, registerImplicitImport, registerRuntimeModule } from '../compiler/runtime-classes.js';

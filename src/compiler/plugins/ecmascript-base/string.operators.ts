@@ -100,7 +100,7 @@ const stringEquality = (operator: string, runtimeMethod: 'equals' | 'notEquals',
     },
 });
 
-export const operators: Operator<any, ExpressionLite>[] = [
+export const stringOperators: Operator<any, ExpressionLite>[] = [
     // a declared `string` is the `String` class; a literal is the primitive
     ...[{ kind: 'primitive', name: 'string' } as Type<any>, StringClassType as Type<any>].flatMap(leftType =>
         [{ kind: 'primitive', name: 'string' } as Type<any>, StringClassType as Type<any>].flatMap(rightType => [

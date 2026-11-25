@@ -1,0 +1,17 @@
+///<reference path="../../../llvm.d.ts" />
+
+// The `crypto` global (subset) written in the language itself: `randomUUID()` hands out names that are unique within one run
+// (they only label generated functions, they are not random).
+class Crypto
+{
+    counter: number = 0;
+
+    randomUUID(): string
+    {
+        this.counter = this.counter + 1;
+        const digits: string = this.counter.toString();
+        return "00000000-0000-4000-8000-" + digits;
+    }
+}
+
+export const crypto = new Crypto();

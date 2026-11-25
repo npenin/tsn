@@ -36,6 +36,22 @@ export function main(): i32
         assert.strictEqual(out.trim(), 'cwd');
     });
 
+    it('crypto.randomUUID gives distinct names', () =>
+    {
+        const out = runProgram(`
+import { puts } from 'std:libc';
+export function main(): i32
+{
+    const a = crypto.randomUUID();
+    const b = crypto.randomUUID();
+    if (a !== b) puts("distinct");
+    if (a.length === b.length) puts("same length");
+    return 0 as i32;
+}
+`);
+        assert.strictEqual(out.trim(), 'distinct\nsame length');
+    });
+
     it('global process needs no import', () =>
     {
         const out = runProgram(`

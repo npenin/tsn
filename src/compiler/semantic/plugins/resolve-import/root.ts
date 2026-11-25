@@ -183,6 +183,7 @@ const shimModules: Record<string, string> = {
     'node:fs': 'node-fs.tsn',
     'node:process': 'node-process.tsn',
     'node:console': 'node-console.tsn',
+    'node:crypto': 'node-crypto.tsn',
     'fs': 'node-fs.tsn',
 };
 

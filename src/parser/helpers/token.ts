@@ -50,8 +50,14 @@ export class Token
     {
         if (this.aliases.length === 0)
         {
-            if (source.read(this.value) && (!follow || source.exec(follow)))
-                return this.value;
+            const startOffset = source.offset;
+            if (source.read(this.value))
+            {
+                if (!follow || source.exec(follow))
+                    return this.value;
+                // the keyword is only the start of a longer name (`staticTarget`): leave the cursor where it was
+                source.offset = startOffset;
+            }
             return undefined;
         }
         return consume(source, [this.value, ...this.aliases], follow);

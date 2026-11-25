@@ -212,10 +212,10 @@ export class ClassDeclarationEmitPlugin
             } as any);
         }
 
-        context.registerClassFields(classDecl.name, instanceProperties.map(prop => ({
-            name: prop.name,
-            type: (prop.type as NativeType<LLVMIRType>)!.native
-        })));
+        const instanceFields: { name: string; type: LLVMIRType }[] = [];
+        for (const prop of instanceProperties)
+            instanceFields.push({ name: prop.name as string, type: (prop.type as NativeType<LLVMIRType>).native });
+        context.registerClassFields(classDecl.name, instanceFields);
 
         }
 

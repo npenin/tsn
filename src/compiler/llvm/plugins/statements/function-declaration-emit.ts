@@ -3,7 +3,7 @@ import { declareValueTypeIfUsed } from '../value-emit.js';
 import { LLVMEmitPlugin, type CompilerResult, type LLVMTypeInferenceContext } from '../../emit-plugin.js';
 import type { Expression } from '../../../../parser/expressions/expression.js';
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
-import { i32Type, isValue, type LLVMIRType, type LLVMIRValue, type LLVMIRFunction, type LLVMIRBasicBlock, voidType } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { i32Type, isValue, type LLVMIRType, type LLVMIRValue, type LLVMIRFunction, type LLVMIRBasicBlock, llvmVoidType } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { BlockStatement, FunctionDeclaration, Statement } from '../../../../parser/statements/index.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import type { NativeType, Type } from '../../../semantic/plugins/type-inference/_types.js';
@@ -100,7 +100,7 @@ export class FunctionDeclarationEmitPlugin
 
         // Ensure function ends with a return
         const lastInstr = context.currentBlock!.instructions.at(-1);
-        const isVoid = returnNative === voidType;
+        const isVoid = returnNative === llvmVoidType;
         if (lastInstr?.kind !== 'ret')
         {
             if (isVoid)

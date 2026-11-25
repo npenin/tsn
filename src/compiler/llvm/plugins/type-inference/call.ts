@@ -5,7 +5,7 @@ import type { CallExpression } from '../../../../parser/expressions/call-express
 import type { TypeInferenceContext } from '../../../semantic/plugins/type-inference.js';
 import type { TypeInferenceAnalyzer } from '../type-inference.js';
 import type { Statement } from '../../../../parser/statements/index.js';
-import { voidType, type LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { llvmVoidType, type LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import { extendWalker, type PipelineRunResult } from '../../../../pipeline/types.js';
 import type { ASTNode, Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
@@ -97,7 +97,7 @@ export class TypeInferenceCallExpressionWalkerPlugin
                 {
                     const loweredReturnType = memberType.returnType
                         ? lowerSemanticType(memberType.returnType, context)
-                        : { kind: 'native', native: voidType } as const;
+                        : { kind: 'native', native: llvmVoidType } as const;
                     const parameters: { name: string; type: LLVMIRType }[] = [];
                     let parametersLowered = true;
                     for (const parameter of memberType.parameters)

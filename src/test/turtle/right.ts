@@ -9,7 +9,7 @@
 
 import type { ExpressionLite } from '../../parser/expressions/expression.js';
 import { asExpression, asFailure, ParseContext, Parser, StringCursor } from '../../parser/parser.js';
-import { f32Type, isValue, voidType, type LLVMIRType } from '../../llvm-adapter/llvm-ir-ast.js';
+import { f32Type, isValue, llvmVoidType, type LLVMIRType } from '../../llvm-adapter/llvm-ir-ast.js';
 import { Token } from '../../parser/helpers/token.js';
 import type { Statement } from '../../parser/statements/index.js';
 import type { StatementPlugin } from '../../shared/statement-plugin.js';
@@ -95,10 +95,10 @@ export class RightCommandPlugin implements StatementPlugin<Located & RightStatem
 
         context.currentBlock?.instructions.push({
             kind: 'call',
-            type: voidType,
+            type: llvmVoidType,
             func: {
                 kind: 'var', name: 'turtle_right', type: {
-                    kind: 'function', returnType: voidType, parameters: [
+                    kind: 'function', returnType: llvmVoidType, parameters: [
                         { name: 'angle', type: f32Type }
                     ]
                 }

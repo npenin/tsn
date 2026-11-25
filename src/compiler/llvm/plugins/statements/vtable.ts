@@ -1,5 +1,5 @@
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
-import { i32Type, i8Type, voidType, type LLVMIRFunction, type LLVMIRModule, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { i32Type, i8Type, llvmVoidType, type LLVMIRFunction, type LLVMIRModule, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { ClassType } from '../../../semantic/plugins/type-inference/_types.js';
 import { classModulePath, definingRegisteredClass, lookupRegisteredClass } from '../../../semantic/plugins/type-inference/_inheritance.js';
 import { runtimeModulePath } from '../../../runtime-classes.js';
@@ -87,7 +87,7 @@ export function emitVtableInit(context: LLVMCodeGenContext, className: string, c
     const fn: LLVMIRFunction = {
         kind: 'function',
         name,
-        returnType: voidType,
+        returnType: llvmVoidType,
         parameters: [{ name: 'this', type: thisType }],
         blocks: [{ kind: 'block', label: `${name}_entry`, instructions: [] }],
     };

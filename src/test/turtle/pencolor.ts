@@ -8,7 +8,7 @@
 
 import type { ExpressionLite } from '../../parser/expressions/expression.js';
 import { ParseContext, Parser, StringCursor } from '../../parser/parser.js';
-import { i32Type, voidType, type LLVMIRType } from '../../llvm-adapter/llvm-ir-ast.js';
+import { i32Type, llvmVoidType, type LLVMIRType } from '../../llvm-adapter/llvm-ir-ast.js';
 import { Token } from '../../parser/helpers/token.js';
 import type { StatementPlugin } from '../../shared/statement-plugin.js';
 import type { LLVMCodeGenContext } from '../../compiler/llvm/codeGenContext.js';
@@ -90,10 +90,10 @@ export class PenColorCommandPlugin implements StatementPlugin<Located & PenColor
 
         context.currentBlock?.instructions.push({
             kind: 'call',
-            type: voidType,
+            type: llvmVoidType,
             func: {
                 kind: 'var', name: 'turtle_pencolor', type: {
-                    kind: 'function', returnType: voidType, parameters: [
+                    kind: 'function', returnType: llvmVoidType, parameters: [
                         { name: 'color', type: i32Type }
                     ]
                 }

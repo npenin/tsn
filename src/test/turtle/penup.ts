@@ -9,7 +9,7 @@
 
 import type { ExpressionLite } from '../../parser/expressions/expression.js';
 import { ParseContext, Parser, StringCursor } from '../../parser/parser.js';
-import { voidType, type LLVMIRType } from '../../llvm-adapter/llvm-ir-ast.js';
+import { llvmVoidType, type LLVMIRType } from '../../llvm-adapter/llvm-ir-ast.js';
 import { Token } from '../../parser/helpers/token.js';
 import type { StatementPlugin } from '../../shared/statement-plugin.js';
 import type { Statement } from '../../parser/statements/index.js';
@@ -76,10 +76,10 @@ export class PenUpCommandPlugin implements StatementPlugin<Located & PenUpStatem
 
         context.currentBlock?.instructions.push({
             kind: 'call',
-            type: voidType,
+            type: llvmVoidType,
             func: {
                 kind: 'var', name: 'turtle_penup', type: {
-                    kind: 'function', returnType: voidType, parameters: [
+                    kind: 'function', returnType: llvmVoidType, parameters: [
                     ]
                 }
             },

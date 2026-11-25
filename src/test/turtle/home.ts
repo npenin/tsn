@@ -8,7 +8,7 @@
 
 import type { ExpressionLite } from '../../parser/expressions/expression.js';
 import { ParseContext, Parser, StringCursor } from '../../parser/parser.js';
-import { voidType, type LLVMIRType } from '../../llvm-adapter/llvm-ir-ast.js';
+import { llvmVoidType, type LLVMIRType } from '../../llvm-adapter/llvm-ir-ast.js';
 import { Token } from '../../parser/helpers/token.js';
 import type { StatementPlugin } from '../../shared/statement-plugin.js';
 import type { Statement } from '../../parser/statements/index.js';
@@ -74,8 +74,8 @@ export class HomeCommandPlugin implements StatementPlugin<Located & HomeStatemen
 
         context.currentBlock?.instructions.push({
             kind: 'call',
-            type: voidType,
-            func: { kind: 'var', name: 'turtle_home', type: { kind: 'function', returnType: voidType, parameters: [] } },
+            type: llvmVoidType,
+            func: { kind: 'var', name: 'turtle_home', type: { kind: 'function', returnType: llvmVoidType, parameters: [] } },
             args: []
         });
         // !.emit('call void @turtle_home()');

@@ -8,7 +8,7 @@
 
 import type { ExpressionLite } from '../../parser/expressions/expression.js';
 import { asExpression, asFailure, ParseContext, Parser, StringCursor } from '../../parser/parser.js';
-import { isValue, voidType, type LLVMIRType } from '../../llvm-adapter/llvm-ir-ast.js';
+import { isValue, llvmVoidType, type LLVMIRType } from '../../llvm-adapter/llvm-ir-ast.js';
 import { Token } from '../../parser/helpers/token.js';
 import type { StatementPlugin } from '../../shared/statement-plugin.js';
 import type { Statement } from '../../parser/statements/index.js';
@@ -92,10 +92,10 @@ export class BackwardCommandPlugin implements StatementPlugin<Located & Backward
 
         context.currentBlock?.instructions.push({
             kind: 'call',
-            type: voidType,
+            type: llvmVoidType,
             func: {
                 kind: 'var', name: 'turtle_backward', type: {
-                    kind: 'function', returnType: voidType, parameters: [
+                    kind: 'function', returnType: llvmVoidType, parameters: [
                         { name: 'dist', type: distVal.type }
                     ]
                 }

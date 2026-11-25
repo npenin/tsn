@@ -6,7 +6,7 @@ import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 import type { InstantiateExpression } from '../../../../parser/expressions/instantiate-expression.js';
 import type { TypeExpression } from '../../../../parser/types.js';
 import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
-import { f64Type, i32Type, i8Type, isValue, type LLVMIRType, type LLVMIRValue, voidType } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { f64Type, i32Type, i8Type, isValue, type LLVMIRType, type LLVMIRValue, llvmVoidType } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import { coerceNumeric } from '../../numeric-coerce.js';
 import { castArrayValue, emitCall, ensureArrayType } from './array-emit.js';
 import type { ASTNode } from '../../../../shared/extensions.js';
@@ -182,12 +182,12 @@ export class InstantiateEmitPlugin implements ILLVMEmitPlugin<Located & Instanti
         {
             const initName = `${className}.__initvt`;
             if (!ensureFunctionDeclared(context, initName))
-                context.module.functions.unshift({ kind: 'function', name: initName, returnType: voidType, parameters: [{ name: 'this', type: structPtrType }], blocks: [], linkage: 'external' });
+                context.module.functions.unshift({ kind: 'function', name: initName, returnType: llvmVoidType, parameters: [{ name: 'this', type: structPtrType }], blocks: [], linkage: 'external' });
             context.currentBlock!.instructions.push({
                 kind: 'call',
-                func: { kind: 'var', name: initName, type: { kind: 'function', returnType: voidType, parameters: [{ name: 'this', type: structPtrType }] } },
+                func: { kind: 'var', name: initName, type: { kind: 'function', returnType: llvmVoidType, parameters: [{ name: 'this', type: structPtrType }] } },
                 args: [instanceValue],
-                type: voidType,
+                type: llvmVoidType,
             });
         }
 
@@ -230,12 +230,12 @@ export class InstantiateEmitPlugin implements ILLVMEmitPlugin<Located & Instanti
             else if (existing)
                 existing.parameters = parameters;
             else
-                context.module.functions.unshift({ kind: 'function', name: constructorName, returnType: voidType, parameters, blocks: [], linkage: 'external' });
+                context.module.functions.unshift({ kind: 'function', name: constructorName, returnType: llvmVoidType, parameters, blocks: [], linkage: 'external' });
             context.currentBlock!.instructions.push({
                 kind: 'call',
-                func: { kind: 'var', name: constructorName, type: { kind: 'function', returnType: voidType, parameters } },
+                func: { kind: 'var', name: constructorName, type: { kind: 'function', returnType: llvmVoidType, parameters } },
                 args: argValues,
-                type: voidType,
+                type: llvmVoidType,
             });
             return context.pass(instanceValue);
         }
@@ -245,7 +245,7 @@ export class InstantiateEmitPlugin implements ILLVMEmitPlugin<Located & Instanti
             context.module.functions.unshift({
                 kind: 'function',
                 name: constructorName,
-                returnType: voidType,
+                returnType: llvmVoidType,
                 parameters: argValues.map((arg, i) => ({ name: i === 0 ? 'this' : `arg${i}`, type: arg.type })),
                 blocks: [],
                 linkage: 'external',
@@ -253,9 +253,9 @@ export class InstantiateEmitPlugin implements ILLVMEmitPlugin<Located & Instanti
         }
         context.currentBlock!.instructions.push({
             kind: 'call',
-            func: { kind: 'var', name: constructorName, type: { kind: 'function', returnType: voidType, parameters: argValues.map((arg, i) => ({ name: `arg${i}`, type: arg.type })) } },
+            func: { kind: 'var', name: constructorName, type: { kind: 'function', returnType: llvmVoidType, parameters: argValues.map((arg, i) => ({ name: `arg${i}`, type: arg.type })) } },
             args: argValues,
-            type: voidType
+            type: llvmVoidType
         });
 
         return context.pass(instanceValue);

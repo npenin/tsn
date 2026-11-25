@@ -2,7 +2,7 @@ import { LLVMEmitPlugin, type CompilerResult } from '../../emit-plugin.js';
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 import type { BlockStatement, TryStatement } from '../../../../parser/statements/index.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
-import { i1Type, i32Type, voidType, type LLVMIRBasicBlock, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { i1Type, i32Type, llvmVoidType, type LLVMIRBasicBlock, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import { emitCall } from '../parser/array-emit.js';
 import { fromSlot } from '../slots.js';
 import { ensureFunctionDeclared } from './vtable.js';
@@ -13,7 +13,7 @@ import type { NativeType } from '../../../semantic/plugins/type-inference/_types
 export function callExceptionRuntime(context: LLVMCodeGenContext, name: 'push' | 'pop' | 'raise' | 'current', args: LLVMIRValue[]): LLVMIRValue | undefined
 {
     const fn = ensureFunctionDeclared(context, `ExceptionRuntime.${name}`);
-    const type = fn?.returnType ?? (name === 'current' ? bytePointer : voidType);
+    const type = fn?.returnType ?? (name === 'current' ? bytePointer : llvmVoidType);
     const result = type.kind === 'void' ? undefined : context.nextSSA();
     context.currentBlock!.instructions.push({
         kind: 'call', ...(result ? { result } : {}),

@@ -1,6 +1,6 @@
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 import { declareValueTypeIfUsed } from '../value-emit.js';
-import { i32Type, i8Type, voidType, type LLVMIRBasicBlock, type LLVMIRFunction, type LLVMIRModule, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { i32Type, i8Type, llvmVoidType, type LLVMIRBasicBlock, type LLVMIRFunction, type LLVMIRModule, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { ClassType } from '../../../semantic/plugins/type-inference/_types.js';
 import { lookupRegisteredAlias, lookupRegisteredClass } from '../../../semantic/plugins/type-inference/_inheritance.js';
 import { concreteForSlot, convertArgument, convertResult, isSlotType } from '../erasure.js';
@@ -93,7 +93,7 @@ export function call(context: LLVMCodeGenContext, name: string, args: LLVMIRValu
         if (!fn)
             throw new Error(`The JSObject runtime is not available in ${context.options.source} (${name})`);
     }
-    const type = fn?.returnType ?? returnType ?? voidType;
+    const type = fn?.returnType ?? returnType ?? llvmVoidType;
     const result = type.kind === 'void' ? undefined : context.nextSSA();
     context.currentBlock!.instructions.push({
         kind: 'call', ...(result ? { result } : {}),

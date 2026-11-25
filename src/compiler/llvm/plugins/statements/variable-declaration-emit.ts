@@ -1,7 +1,7 @@
 import { LLVMEmitPlugin, type CompilerResult } from '../../emit-plugin.js';
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 import type { VariableDeclaration } from '../../../../parser/statements/index.js';
-import { i32Type, isValue, voidType, type LLVMIRBasicBlock, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { i32Type, isValue, llvmVoidType, type LLVMIRBasicBlock, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { coerceNumeric } from '../../numeric-coerce.js';
 import { lowerSemanticType } from '../type-inference/inferred-type.js';
@@ -106,7 +106,7 @@ export class VariableDeclarationEmitPlugin
                 {
                     const name = `__module_init.${context.module.functions.length}.${context.module.globals.length}`;
                     const block: LLVMIRBasicBlock = { kind: 'block', label: `${name}_entry`, instructions: [] };
-                    context.module.functions.push({ kind: 'function', name, returnType: voidType, parameters: [], blocks: [block], linkage: 'internal' });
+                    context.module.functions.push({ kind: 'function', name, returnType: llvmVoidType, parameters: [], blocks: [block], linkage: 'internal' });
                     context.moduleInitBlock = block;
                     (context.module.constructors ??= []).push({ priority: nextConstructorPriority++, name });
                 }

@@ -11,7 +11,7 @@ import { BinaryExpression } from '../../../../parser/expressions/binary-expressi
 
 import type { TypeInferenceContext } from '../type-inference.js';
 import type { TypeInferenceAnalyzer } from '../type-inference.js';
-import { i32Type, voidType, type LLVMIRFunction, type LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { i32Type, llvmVoidType, type LLVMIRFunction, type LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { ClassAccessor, ClassDeclaration, ClassMethod, ClassProperty, Statement } from '../../../../parser/statements/index.js';
 import { extendWalker, type PipelineRunResult } from '../../../../pipeline/types.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';

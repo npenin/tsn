@@ -5,7 +5,7 @@ import type { ParameterExpression } from '../../../../parser/expressions/paramet
 
 import type { TypeInferenceContext } from '../../../semantic/plugins/type-inference.js';
 import type { TypeInferenceAnalyzer } from '../type-inference.js';
-import { voidType, type LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { llvmVoidType, type LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { ClassDeclaration, ClassMethod, ClassProperty, Statement } from '../../../../parser/statements/index.js';
 import { extendWalker, type PipelineRunResult } from '../../../../pipeline/types.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';

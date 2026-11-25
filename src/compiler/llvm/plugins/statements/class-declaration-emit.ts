@@ -2,7 +2,7 @@ import { arrayClassName } from '../../../runtime-classes.js';
 import { LLVMEmitPlugin, type CompilerResult } from '../../emit-plugin.js';
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 import type { BlockStatement, ClassDeclaration, Statement } from '../../../../parser/statements/index.js';
-import { isValue, voidType, type LLVMIRFunction, type LLVMIRModule, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { isValue, llvmVoidType, type LLVMIRFunction, type LLVMIRModule, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import type { PipelineContext } from '../../../../pipeline/types.js';
 import type { NativeType } from '../../../semantic/plugins/type-inference/_types.js';
@@ -225,7 +225,7 @@ export class ClassDeclarationEmitPlugin
             const constructorFn: LLVMIRFunction = {
                 kind: 'function',
                 name: constructorName,
-                returnType: voidType,
+                returnType: llvmVoidType,
                 parameters: [
                     { name: 'this', type: thisType },
                     ...classDecl.constructor.parameters.map((p, index) => ({ name: p.name as string, type: constructorParameterTypes[index]!.native }))
@@ -254,7 +254,7 @@ export class ClassDeclarationEmitPlugin
             }
 
             const outerReturnType = context.currentReturnType;
-            context.currentReturnType = voidType;
+            context.currentReturnType = llvmVoidType;
             const result = walker.emit(classDecl.constructor.body as Located & BlockStatement<Located & Statement>, context, walker);
             context.currentReturnType = outerReturnType;
 
@@ -342,7 +342,7 @@ export class ClassDeclarationEmitPlugin
             const lastInstr = context.currentBlock!.instructions.at(-1);
             if (lastInstr?.kind !== 'ret')
             {
-                if (returnType.native === voidType)
+                if (returnType.native === llvmVoidType)
                 {
                     context.currentBlock!.instructions.push({
                         kind: 'ret',

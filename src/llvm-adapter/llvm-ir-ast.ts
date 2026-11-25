@@ -16,7 +16,7 @@ export const i32Type: LLVMIRI32Type = { kind: 'i32' };
 export type LLVMIRI1Type = { kind: 'i1' };
 export const i1Type: LLVMIRI1Type = { kind: 'i1' };
 export type LLVMIRVoidType = { kind: 'void' };
-export const voidType: LLVMIRVoidType = { kind: 'void' };
+export const llvmVoidType: LLVMIRVoidType = { kind: 'void' };
 export type LLVMIRF32Type = { kind: 'float' };
 export const f32Type: LLVMIRF32Type = { kind: 'float' };
 export type LLVMIRF64Type = { kind: 'double' };
@@ -626,13 +626,13 @@ export function typeToLLVM(type: Type<LLVMIRType>): LLVMIRType
                 case "boolean":
                     return i1Type;
                 case "void":
-                    return voidType;
+                    return llvmVoidType;
                 case "undefined":
-                    return voidType;
+                    return llvmVoidType;
                 case "null":
                     return { kind: 'opaque' };
                 case "never":
-                    return voidType;
+                    return llvmVoidType;
                 case "unknown":
                 case 'regex':
                 case "any":

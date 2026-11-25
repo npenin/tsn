@@ -8,7 +8,7 @@
 
 import type { ExpressionLite } from '../../parser/expressions/expression.js';
 import { asExpression, asFailure, ParseContext, Parser, StringCursor } from '../../parser/parser.js';
-import { f32Type, isValue, voidType, type LLVMIRType } from '../../llvm-adapter/llvm-ir-ast.js';
+import { f32Type, isValue, llvmVoidType, type LLVMIRType } from '../../llvm-adapter/llvm-ir-ast.js';
 import { Token } from '../../parser/helpers/token.js';
 import type { StatementPlugin } from '../../shared/statement-plugin.js';
 import type { Statement } from '../../parser/statements/index.js';
@@ -91,8 +91,8 @@ export class LeftCommandPlugin implements StatementPlugin<Located & LeftStatemen
 
         context.currentBlock?.instructions.push({
             kind: 'call',
-            type: voidType,
-            func: { kind: 'var', name: 'turtle_left', type: { kind: 'function', returnType: voidType, parameters: [{ name: 'angle', type: f32Type }] } },
+            type: llvmVoidType,
+            func: { kind: 'var', name: 'turtle_left', type: { kind: 'function', returnType: llvmVoidType, parameters: [{ name: 'angle', type: f32Type }] } },
             args: [angleVal]
         });
         // context.currentBlock!.emit(`call void @turtle_left(double ${angleVal})`);

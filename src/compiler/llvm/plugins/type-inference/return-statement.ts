@@ -1,5 +1,5 @@
 import type { ReturnStatement } from '../../../../parser/statements/index.js';
-import { voidType } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { llvmVoidType } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import { extendWalker } from '../../../../pipeline/types.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
@@ -32,7 +32,7 @@ export class TypeInferenceReturnStatementWalkerPlugin
 
             const inferredType = statement.value
                 ? getInferredLLVMType(context, statement.value)
-                : { kind: 'native', native: voidType } as const;
+                : { kind: 'native', native: llvmVoidType } as const;
             if (!inferredType)
                 return context.reportRecoverableError('Could not infer type for return value', statement.loc);
 

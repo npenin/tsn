@@ -71,6 +71,16 @@ export class TypeInferenceFunctionDeclarationWalkerPlugin
                                 (param as { declaredType?: Type<any> }).declaredType = target;
                             }
                         }
+                        // `(s: Color)` with `enum Color`: the enum itself (the scopes that resolve the name are gone when the backend lowers the parameter)
+                        if (paramType?.kind === 'typeRef' && paramType.name && !paramType.base && !paramType.modulePath)
+                        {
+                            const declared = context.lookupVariable(paramType.name)?.type;
+                            if (declared?.kind === 'enum')
+                            {
+                                paramType = declared;
+                                (param as { declaredType?: Type<any> }).declaredType = declared;
+                            }
+                        }
                         // `(hook: Hook)` with `type Hook = (x) => y`: the parameter is the function type itself (emit calls it through that signature)
                         if (paramType?.kind === 'typeRef' && paramType.name && !paramType.base)
                         {

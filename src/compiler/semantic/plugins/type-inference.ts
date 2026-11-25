@@ -243,16 +243,18 @@ export class TypeInferenceAnalyzer<TNative>
             {
                 try
                 {
+                    // another module's inference may have run since this context was created: names resolve in THIS module's scope
+                    activateNamedTypes(result as TypeInferenceContext<any>);
                     return findOverload(funcs, ...args.map(a => result.getType(a)!));
                 }
                 catch (e)
                 {
                     if (e instanceof Error)
                     {
-                        e.message = 'Failed to find overload at ' + formatPosition(loc.loc.start, true) + '\n' + e.message;
+                        e.message = 'Failed to find overload at ' + (loc.loc ? formatPosition(loc.loc.start, true) : `<synthesized ${(loc as { operator?: string }).operator ?? ''} expression>`) + '\n' + e.message;
                         throw e;
                     }
-                    throw new Error('Failed to find overload at ' + formatPosition(loc.loc.start, true) + '\n' + e, { cause: e });
+                    throw new Error('Failed to find overload at ' + (loc.loc ? formatPosition(loc.loc.start, true) : `<synthesized ${(loc as { operator?: string }).operator ?? ''} expression>`) + '\n' + e, { cause: e });
                 }
             },
             registerVariable(variable: Omit<VariableInfo<TNative>, 'lifetime' | 'ownership' | 'borrowCount' | 'mutableBorrowed'>): void

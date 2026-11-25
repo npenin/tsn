@@ -829,6 +829,9 @@ export function findCastOperator<Kind>(
 
 export function isImplicitlyConvertible<Kind>(source: Type<Kind>, target: Type<Kind>): boolean
 {
+    // a bare name (`MatchScore`) stands for what it declares
+    const namedSource = resolveNamedReference(source);
+    if (namedSource && namedSource !== source) return isImplicitlyConvertible(namedSource, target);
 
     // User-defined cast operator: e.g. `operator<>(this: string): cstring`.
     // Treated the same as a built-in coercion — codegen inserts a call to
@@ -2044,7 +2047,7 @@ export function formatType(t: Type<any> | TypeParam<any> | undefined): string
         case "literal":
             return formatType(t.parent) + '=' + t.value;
         case "object":
-            return `{${Array.from(t.properties.entries().map(([k, p]) => k + ':' + formatType(p.type))).join(', ')}}`
+            return `{${Array.from(t.properties.entries().map(([k, p]) => `${String(k)}:${formatType(p.type)}`)).join(', ')}}`
         case "primitive":
             return t.name;
         case "tuple":

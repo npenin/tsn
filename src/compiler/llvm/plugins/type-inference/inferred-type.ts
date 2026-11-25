@@ -238,6 +238,10 @@ export function lowerSemanticType(
     if (resolvedType.kind === 'enum' && resolvedType.members.size > 0 && [...resolvedType.members.values()].every(value => typeof value === 'string'))
         return lowerSemanticType({ kind: 'primitive', name: 'string' }, context);
 
+    // a value of a numeric enum is a number
+    if (resolvedType.kind === 'enum' && resolvedType.members.size > 0 && [...resolvedType.members.values()].every(value => typeof value === 'number'))
+        return lowerSemanticType({ kind: 'primitive', name: 'number' }, context);
+
     // `new () => T` (an anonymous constructor type) is a constructor FUNCTION: a closure object like any other function value
     const anonymousConstructor = resolvedType as unknown as { statementKind?: string; constructors?: unknown[]; properties?: unknown[]; methods?: unknown[] };
     if (anonymousConstructor.statementKind === 'interface-declaration' && anonymousConstructor.constructors?.length

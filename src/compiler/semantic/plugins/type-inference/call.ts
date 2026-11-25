@@ -454,7 +454,7 @@ export class TypeInferenceCallExpressionWalkerPlugin
                         if (type)
                         {
                             if ((f?.type as TypeReference<any>).typeArgs?.length)
-                                f!.type = context.resolveGeneric!(type, ...(f?.type as TypeReference<any>).typeArgs!);
+                                f!.type = context.resolveGenericOf!(type, (f?.type as TypeReference<any>).typeArgs!);
                             else
                                 f!.type = type;
 
@@ -621,7 +621,7 @@ export class TypeInferenceCallExpressionWalkerPlugin
                     // `Record<string, V>` (an alias applied to its arguments)
                     else if (objectType?.kind === 'typeRef' && objectType.base && objectType.typeArgs?.length)
                     {
-                        const applied = context.resolveGeneric!(objectType.base, ...objectType.typeArgs) as Type<any>;
+                        const applied = context.resolveGenericOf!(objectType.base, objectType.typeArgs) as Type<any>;
                         if (applied.kind === 'object')
                             valueType = applied.indexSignature?.valueType;
                     }

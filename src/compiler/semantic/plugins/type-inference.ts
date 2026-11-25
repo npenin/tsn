@@ -7,6 +7,8 @@ import type { ISemanticContext } from "../../../shared/ISemanticContext.js";
 export interface TypeInferenceContext<TNative, TPhase extends PhaseName = 'inferType'> extends ISemanticContext<TNative, TPhase>
 {
     resolveGeneric?<TType1 extends Type<TNative>>(func: TType1, ...args: (ExpressionLite)[] | Type<TNative>[]): TType1;
+    /** `resolveGeneric` with the arguments as an array (no rest parameter: what the natively compiled dialect calls) */
+    resolveGenericOf?<TType1 extends Type<TNative>>(func: TType1, args: (ExpressionLite)[] | Type<TNative>[]): TType1;
     findOverload?(loc: MaybeLocated, functions: { parameters: { type: Type<TNative> }[] }[], ...args: ExpressionLite[]): { returnType: Type<TNative> };
     /** `findOverload` with the arguments as an array (no rest parameter: what the natively compiled dialect calls) */
     findOverloadOf?(loc: MaybeLocated, functions: { parameters: { type: Type<TNative> }[] }[], args: ExpressionLite[]): { returnType: Type<TNative> };
@@ -295,6 +297,17 @@ export class TypeInferenceAnalyzer<TNative>
                 }
             },
             operators: options.operators!,
+            resolveGenericOf<TType1 extends Type<TNative>>(func: TType1, args: ExpressionLite[] | Type<TNative>[]): TType1
+            {
+                const resolver = result.resolveGeneric as (func: TType1, ...rest: unknown[]) => TType1;
+                if (args.length === 0)
+                    return resolver(func);
+                if (args.length === 1)
+                    return resolver(func, args[0]);
+                if (args.length === 2)
+                    return resolver(func, args[0], args[1]);
+                return resolver(func, args[0], args[1], args[2]);
+            },
             resolveGeneric<TType1 extends Type<TNative>>(func: TType1, ...args: ExpressionLite[] | Type<TNative>[]): TType1
             {
                 switch (func.kind)

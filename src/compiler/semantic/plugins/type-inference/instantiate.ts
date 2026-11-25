@@ -163,7 +163,7 @@ export class TypeInferenceInstantiateExpressionWalkerPlugin
                         if (type)
                         {
                             if ((f?.type as TypeReference<any>).typeArgs?.length)
-                                f!.type = context.resolveGeneric!(type, ...(f?.type as TypeReference<any>).typeArgs!);
+                                f!.type = context.resolveGenericOf!(type, (f?.type as TypeReference<any>).typeArgs!);
                             else
                                 f!.type = type;
 

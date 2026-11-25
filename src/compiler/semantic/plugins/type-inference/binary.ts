@@ -95,7 +95,7 @@ export class TypeInferenceBinaryExpressionWalkerPlugin
 
                 let inferredType = context.findOverloadOf!(expression, operators, [expression.left, expression.right]) as Operator<any, ExpressionLite>;
 
-                inferredType = context.resolveGeneric!(inferredType, expression.left, expression.right);
+                inferredType = context.resolveGenericOf!(inferredType, [expression.left, expression.right]);
                 // `'a' + n` with a number operand: stringify it first (`NumberRuntime.toString(n)`)
                 const leftParam = inferredType.parameters[0]?.type;
                 const rightPlain = widen(context.getType(expression.right));

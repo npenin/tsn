@@ -50,7 +50,7 @@ export class TypeInferenceUnaryExpressionWalkerPlugin
             if (!operator)
                 return context.reportRecoverableError(`No operator could be found for ${expression.operator} ${JSON.stringify(operandType)}`, expression.loc)
 
-            operator = context.resolveGeneric!(operator, expression.operand);
+            operator = context.resolveGenericOf!(operator, [expression.operand]);
             const convertedOperand = insertImplicitCast(
                 expression.operand,
                 operandType,

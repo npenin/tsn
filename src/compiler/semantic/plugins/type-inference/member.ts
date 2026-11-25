@@ -531,7 +531,7 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                             if (classType2)
                             {
                                 if (classType.typeArgs?.length)
-                                    classType = context.resolveGeneric!(classType2, ...classType.typeArgs!);
+                                    classType = context.resolveGenericOf!(classType2, classType.typeArgs!);
                                 else
                                     classType = classType2;
 
@@ -557,7 +557,7 @@ export class TypeInferenceMemberExpressionWalkerPlugin
 
                 // `Array<number>` named without a base: bind the class's type parameters to the reference's arguments
                 if (classType?.kind === 'class' && classType.typeParams?.length && sourceType.typeArgs?.length)
-                    classType = context.resolveGeneric!(classType, ...sourceType.typeArgs);
+                    classType = context.resolveGenericOf!(classType, sourceType.typeArgs);
 
                 return TypeInferenceMemberExpressionWalkerPlugin.getMember(classType, member, context, loc, isStaticAccess);
             }
@@ -606,16 +606,8 @@ function memberTypeOf(sourceType: Type<any> | undefined, member: string | number
     return TypeInferenceMemberExpressionWalkerPlugin.getMember(sourceType, member, context, loc, isStaticAccess);
 }
 
-/** `context.resolveGeneric(base, ...typeArgs)` (no call spread in the natively compiled dialect yet: up to three arguments) */
+/** `context.resolveGeneric(base, ...typeArgs)` as a call without spread */
 function resolveGenericOf(context: TypeInferenceContext<Type<any>>, base: Type<any>, typeArgs: Type<any>[] | undefined): Type<any>
 {
-    const args = typeArgs ?? [];
-    const resolveGeneric = context.resolveGeneric!;
-    if (args.length === 0)
-        return resolveGeneric(base) as Type<any>;
-    if (args.length === 1)
-        return resolveGeneric(base, args[0]!) as Type<any>;
-    if (args.length === 2)
-        return resolveGeneric(base, args[0]!, args[1]!) as Type<any>;
-    return resolveGeneric(base, args[0]!, args[1]!, args[2]!) as Type<any>;
+    return context.resolveGenericOf!(base, typeArgs ?? []) as Type<any>;
 }

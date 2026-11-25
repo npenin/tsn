@@ -1,4 +1,5 @@
 import { LLVMEmitPlugin, type CompilerResult } from '../../emit-plugin.js';
+import { emitTruthiness } from '../../truthiness.js';
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 
 import type { ForStatement, TraditionalForStatement, ForInStatement, ForOfStatement } from '../../../../parser/statements/index.js';
@@ -69,7 +70,11 @@ export class ForStatementEmitPlugin extends LLVMEmitPlugin<Located & ForStatemen
             {
                 return augmentResults(context.reportRecoverableError('Failed to emit for condition expression'), condValue);
             }
-            block.instructions.push({ kind: 'condbr', condition: condValue.output, thenLabel: bodyLabel, elseLabel: endLabel });
+            // any value is a condition (`for (let c = cls; c; c = c.parent)`)
+            const truth = emitTruthiness(condValue.output, context);
+            if (!truth)
+                return context.reportRecoverableError('For condition cannot be used as a condition');
+            block.instructions.push({ kind: 'condbr', condition: truth, thenLabel: bodyLabel, elseLabel: endLabel });
         }
         else
         {

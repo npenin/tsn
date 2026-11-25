@@ -16,6 +16,8 @@
  */
 
 // String plugins
+import { isTypeParamName } from '../compiler/semantic/plugins/type-inference/_inheritance.js';
+import { widen } from '../compiler/semantic/plugins/type-inference/_narrowing.js';
 import { SingleQuotedStringPlugin, BacktickStringPlugin, DoubleQuotedTypeStringPlugin, SingleQuotedTypeStringPlugin, BacktickTypeStringPlugin, DoubleQuotedTypeDefinitionStringPlugin, SingleQuotedTypeDefinitionStringPlugin, BacktickTypeDefinitionStringPlugin } from '../parser/plugins/string-plugin.js';
 
 // Member access and call expressions
@@ -94,7 +96,7 @@ import { AsExpression } from '../parser/plugins/as-operator-plugin.js';
 import { ExpressionType, MemberExpression, TernaryExpression, UnaryExpression, type ExpressionLite, type TypedExpression } from '../parser/expressions/index.js';
 import type { Located, MaybeLocated } from '../shared/extensions.js';
 import { anyType, booleanType, BuiltInTypes, MandatoryType, neverType, nullType, numberType, stringType, undefinedType, unknownType, voidType, type DelimitedOperator, type Operator, type Type, type UnionType } from '../compiler/semantic/plugins/type-inference/_types.js';
-import { typesEqual } from '../compiler/semantic/plugins/type-inference/_type-match.js';
+import { isAssignableTo, typesEqual, unionOf } from '../compiler/semantic/plugins/type-inference/_type-match.js';
 import { LambdaPlugin } from '../compiler/plugins/ecmascript/lambda.js';
 import { TypeDefinitionGenericPlugin } from '../parser/plugins/type-definition/generic-plugin.js';
 import { TypeDefinitionNamePlugin } from '../parser/plugins/type-definition/named-type-plugin.js';
@@ -498,8 +500,19 @@ export const TypeScriptExtension: Extension<any> = {
                         loc: { start: left.loc.start, end: right.loc.end }
                     } as Located & TernaryExpression<Located & ExpressionLite>;
                     // `Exclude<any, null | undefined>` would read as `never`: what an `any` holds minus nothing is still `any`
+                    const setType = (context as { setType?: (node: unknown, type: Type<any>) => void }).setType;
                     if (leftType?.kind === 'primitive' && (leftType.name === 'any' || leftType.name === 'unknown'))
-                        (context as { setType?: (node: unknown, type: Type<any>) => void }).setType?.(coalesced, anyType);
+                        setType?.call(context, coalesced, anyType);
+                    else if (leftType && (leftType.kind === 'typeParam' || leftType.kind === 'union' && leftType.members.some(member => member.kind === 'typeParam' || member.kind === 'typeRef' && !member.base && isTypeParamName(member.name))))
+                    {
+                        // `a ?? b` is `a` without its absent members, or `b`
+                        const rightType = widen((context as { getType?: (node: ExpressionLite) => Type<any> | undefined }).getType?.(right));
+                        const present = leftType.kind === 'union'
+                            ? unionOf(leftType.members.filter(member => !(member.kind === 'primitive' && (member.name === 'undefined' || member.name === 'null'))))
+                            : leftType;
+                        if (rightType && present.kind !== 'typeParam' && present.kind !== 'conditional')
+                            setType?.call(context, coalesced, typesEqual(present, rightType) || isAssignableTo(rightType, present) || (right as { type?: string; newType?: string; init?: unknown[] }).type === 'new' && (right as { newType?: string }).newType === '[' && !(right as { init?: unknown[] }).init?.length ? present : unionOf([present, rightType]));
+                    }
                     return coalesced;
                 }
             },

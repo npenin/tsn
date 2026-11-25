@@ -292,8 +292,11 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
                 const expectedElement = context.getType(expression);
                 const boxedElement: LLVMIRValue = { kind: 'ssa', name: result, type: indexAt.returnType };
                 // (an array that was typed before it was boxed holds the concrete values themselves: reinterpret, do not unbox)
+                const indexTypeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext | undefined;
+                const indexedSemantic = indexTypeContext ? getSemanticType(indexTypeContext, expression.source as unknown as LocatedASTNode) : undefined;
+                const holdsBoxes = indexedSemantic?.kind === 'primitive' && (indexedSemantic.name === 'any' || indexedSemantic.name === 'unknown');
                 if (expectedElement && !isValuePointer(expectedElement) && expectedElement.kind === 'ptr')
-                    return context.pass(cast(context, 'bitcast', boxedElement, expectedElement));
+                    return context.pass(holdsBoxes ? convertResult(context, boxedElement, expectedElement) : cast(context, 'bitcast', boxedElement, expectedElement));
                 return context.pass(boxedElement);
             }
         }

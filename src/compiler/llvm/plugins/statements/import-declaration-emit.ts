@@ -78,7 +78,8 @@ export class ImportDeclarationEmitPlugin
         if (!variable?.isExternal)
             return;
         // an imported FUNCTION is called by name: a global of the same name in another module (a closure cell) is that module's own
-        if ((variable as { type?: { kind?: string } }).type?.kind === 'function')
+        const variableType = (variable as { type?: { kind?: string; native?: { kind?: string; to?: { name?: string } } } }).type;
+        if (variableType?.kind === 'function' || (variableType?.kind === 'native' && variableType.native?.kind === 'ptr' && variableType.native.to?.name === 'class.Closure'))
             return;
         for (const mdule of context.options.compiledModules?.values() ?? [])
         {

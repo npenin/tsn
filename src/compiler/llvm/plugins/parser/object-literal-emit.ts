@@ -3,7 +3,7 @@ import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 import type { NewExpression } from '../../../../parser/expressions/new-expression.js';
 import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
 import type { ASTNode, Located, LocatedASTNode } from '../../../../shared/extensions.js';
-import { isValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { isValue, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
 import { boxValue, isValuePointer } from '../value-emit.js';
 import { cast, slotType } from '../slots.js';
@@ -81,7 +81,10 @@ export class ObjectLiteralEmitPlugin extends LLVMEmitPlugin<Located & NewExpress
             const declaredProperty = declared?.kind === 'object' ? declared.properties.get(key)?.type : undefined;
             const declaredLowered = declaredProperty ? lowerSemanticType(declaredProperty, typeContext) : undefined;
             const boxed = declaredLowered?.kind === 'native' && isValuePointer(declaredLowered.native) ? boxValue(context, valueResult.output) : undefined;
-            writeProperty(context, object, key, boxed ? cast(context, 'bitcast', boxed, slotType) : valueResult.output, boxed ? undefined : semantic);
+            let storedValue: LLVMIRValue = valueResult.output;
+            if (boxed)
+                storedValue = cast(context, 'bitcast', boxed, slotType);
+            writeProperty(context, object, key, storedValue, boxed ? undefined : semantic);
         }
         return context.pass(object);
     }

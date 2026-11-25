@@ -21,7 +21,7 @@ import { MemberExpression } from '../../../../parser/expressions/member-expressi
 import { ParameterExpression } from '../../../../parser/expressions/parameter-expression.js';
 import type { Statement } from '../../../../parser/statements/index.js';
 import type { ASTNode, Located, LocatedASTNode } from '../../../../shared/extensions.js';
-import { i1Type, isValue, type LLVMIRBinaryOp, type LLVMIRFCmp, type LLVMIRICmp, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { f64Type, i1Type, isValue, type LLVMIRBinaryOp, type LLVMIRFCmp, type LLVMIRICmp, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { PipelineContext } from '../../../../pipeline/types.js';
 import { LLVMEmitPlugin, type CompilerResult } from '../../emit-plugin.js';
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
@@ -570,11 +570,14 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
                 }
                 else if (sourceType.to.kind === 'struct')
                 {
-                    return context.reportRecoverableError(`Indexed assignment is not supported on ${sourceType.to.name}`, expression.left.loc);
+                    return context.reportRecoverableError(`Indexed assignment is not supported on this value`, expression.left.loc);
                 }
-                const assignIndex = indexResult.output.type.kind === 'double' || indexResult.output.type.kind === 'float'
-                    ? coerceNumeric(indexResult.output, { kind: 'i32' }, context) ?? indexResult.output
+                const rawAssignIndex = boxingEnabled(context) && isValuePointer(indexResult.output.type)
+                    ? callValueFunction(context, 'toNumber', [indexResult.output], f64Type)
                     : indexResult.output;
+                const assignIndex = rawAssignIndex.type.kind === 'double' || rawAssignIndex.type.kind === 'float'
+                    ? coerceNumeric(rawAssignIndex, { kind: 'i32' }, context) ?? rawAssignIndex
+                    : rawAssignIndex;
                 targetType = elementType;
                 if (slotStorage)
                     pointer = slotAddress(context, dataPointer, assignIndex);
@@ -644,7 +647,7 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
 
         const assignedValue = this.coerceValue(storedValue ?? rightResult.output, targetType, context);
         if (!assignedValue)
-            return context.reportRecoverableError(`Cannot assign ${rightResult.output.type.kind} to ${targetType.kind}`, expression.loc ?? expression.left.loc ?? expression.right.loc);
+            return context.reportRecoverableError(`Cannot assign this value to the assignment target`, expression.loc);
 
         context.currentBlock!.instructions.push({
             kind: 'store',

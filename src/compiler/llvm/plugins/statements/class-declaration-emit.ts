@@ -379,8 +379,10 @@ export class ClassDeclarationEmitPlugin
                 });
             }
             const assignedInMethod = assignedNames(method.body);
-            for (const param of method.parameters)
+            const methodParameters = method.parameters;
+            for (let methodParameterIndex = 0; methodParameterIndex < methodParameters.length; methodParameterIndex++)
             {
+                const param = methodParameters[methodParameterIndex]!;
                 const name = String(param.name);
                 const type = getParameterNativeType(context, method, name);
                 if (!type)

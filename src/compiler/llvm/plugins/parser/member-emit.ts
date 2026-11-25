@@ -12,7 +12,7 @@ import { augmentResults } from '../../../../pipeline/runner.js';
 import type { ExpressionLite } from '../../../../parser/expressions/index.js';
 import { functionProps, isFunctionValue, classOf, callMethod, callAccessor, emitDynamicKey, asPlainObject, asPointer, emitSingletonAccessor, plainClassOf, readProperty, readPropertyByKey } from '../statements/plain-class.js';
 import { undefinedFor, convertResult, isTypeParameter, isBoxedTypeParameter } from '../erasure.js';
-import { boxingEnabled, valuePointer } from '../value-emit.js';
+import { boxingEnabled, callValueFunction, isValuePointer, valuePointer } from '../value-emit.js';
 import { erasedSlotType, getSemanticType } from '../type-inference/inferred-type.js';
 import { ensureFunctionDeclared, emitMethodCallOn } from '../statements/vtable.js';
 import { lookupRegisteredClass } from '../../../semantic/plugins/type-inference/_inheritance.js';
@@ -301,9 +301,13 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
                 return indexResult ?? context.reportRecoverableError('Failed to emit array index', expression.loc);
 
             // `a[i]` with a `number` (double) index: the gep needs an integer
-            const indexValue = indexResult.output.type.kind === 'double' || indexResult.output.type.kind === 'float'
-                ? coerceNumeric(indexResult.output, i32Type, context) ?? indexResult.output
+            // an index typed `any` / `unknown` is a tagged box: its number
+            const rawIndex = boxingEnabled(context) && isValuePointer(indexResult.output.type)
+                ? callValueFunction(context, 'toNumber', [indexResult.output], f64Type)
                 : indexResult.output;
+            const indexValue = rawIndex.type.kind === 'double' || rawIndex.type.kind === 'float'
+                ? coerceNumeric(rawIndex, i32Type, context) ?? rawIndex
+                : rawIndex;
 
             let dataPointer = sourceResult.output;
             let elementType = sourceType.to;

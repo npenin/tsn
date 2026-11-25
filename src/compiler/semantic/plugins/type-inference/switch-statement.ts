@@ -104,8 +104,17 @@ export class TypeInferenceSwitchStatementPlugin
 /** `any` / `unknown` and unions that mix kinds are tagged boxes at run time: no LLVM `switch` on a pointer */
 function isBoxed(type: Type<any> | undefined): boolean
 {
+    // a `number` is a double: an LLVM `switch` needs an integer
     if (type?.kind === 'primitive')
-        return type.name === 'any' || type.name === 'unknown';
+        return type.name === 'any' || type.name === 'unknown' || type.name === 'number';
+    // an enum with string members compares strings
+    if (type?.kind === 'enum')
+    {
+        for (const value of (type as unknown as { members: Map<string, number | string> }).members.values() as unknown as (number | string)[])
+            if (typeof value === 'string')
+                return true;
+        return false;
+    }
     if (type?.kind === 'union')
         return type.members.some(m => m.kind === 'primitive' && (m.name === 'any' || m.name === 'unknown' || m.name === 'string'))
             || type.members.some(m => m.kind === 'class' || m.kind === 'typeRef');

@@ -984,6 +984,14 @@ function calleeSignature(context: LLVMTypeInferenceContext, callee: Type<any> | 
 {
     if (callee?.kind === 'function')
         return callee;
+    const dynamic = (): FunctionType<any> => ({
+        kind: 'function',
+        parameters: args.map((argument, index) => ({ name: `arg${index}`, optional: false, rest: false, type: getSemanticType(context, argument) ?? anyType })),
+        returnType: anyType,
+    } as FunctionType<any>);
+    // an `any` member: a dynamic call, the arguments describe the signature and the result is `any`
+    if (callee?.kind === 'primitive' && (callee.name === 'any' || callee.name === 'unknown'))
+        return dynamic();
     if (callee?.kind !== 'union')
         return undefined;
     for (const member of callee.members)
@@ -1000,12 +1008,7 @@ function calleeSignature(context: LLVMTypeInferenceContext, callee: Type<any> | 
         if (resolved?.kind === 'function')
             return resolved;
     }
-    // a member some of whose types are only `any`: a dynamic call, the arguments describe the signature and the result is `any`
     if (callee.members.some(member => member.kind === 'primitive' && (member.name === 'any' || member.name === 'unknown')))
-        return {
-            kind: 'function',
-            parameters: args.map((argument, index) => ({ name: `arg${index}`, optional: false, rest: false, type: getSemanticType(context, argument) ?? anyType })),
-            returnType: anyType,
-        } as FunctionType<any>;
+        return dynamic();
     return undefined;
 }

@@ -26,7 +26,11 @@ const exportToken = new Token('export');
 
 export function toTokenModifiers<T extends string>(modifiers: Modifiers<T>)
 {
-    return Object.entries(modifiers).filter(m => m[0].startsWith('is') && m[1]).map(e => { const key: string = e[0]; return key[2]!.toLowerCase() + key.substring(3); })
+    const names: string[] = [];
+    for (const [key, flag] of Object.entries(modifiers))
+        if (key.startsWith('is') && flag)
+            names.push(key.charAt(2).toLowerCase() + key.substring(3));
+    return names;
 }
 
 export class VariableDeclarationPlugin<TNative> implements ParserWalkerPlugin<Located & Statement, TNative, VariableDeclaration<TNative>>

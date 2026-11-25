@@ -114,7 +114,7 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                         : undefined;
                     const isStaticAccess = sourceName !== undefined
                         && (sourceName === className || sourceName === `#${className}`);
-                    const expMemberType = TypeInferenceMemberExpressionWalkerPlugin.getMember(
+                    const expMemberType = memberTypeOf(
                         sourceType,
                         (expression.member as ConstantExpression<string>).value,
                         context,
@@ -583,3 +583,8 @@ export function namespaceMember(source: ExpressionLite | undefined, member: Expr
     return typeof property === 'string' ? `${name}.${property}` : undefined;
 }
 
+/** `getMember` for the walker callback above: the class is not defined yet where that callback is written, so it goes through a function */
+function memberTypeOf(sourceType: Type<any> | undefined, member: string | number | Symbol, context: TypeInferenceContext<Type<any>>, loc: SourceSpan, isStaticAccess: boolean): Type<any> | undefined
+{
+    return TypeInferenceMemberExpressionWalkerPlugin.getMember(sourceType, member, context, loc, isStaticAccess);
+}

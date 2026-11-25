@@ -15,21 +15,20 @@ export class TypeInferenceEnumDeclarationPlugin
         function (node: Located & (EnumDeclaration | ExportDeclaration), context: TypeInferenceContext<any>): PipelineRunResult<LocatedASTNode>
         {
             const declaration = node.statementKind === 'enum-declaration' ? node : (node as ExportDeclaration).declaration as EnumDeclaration;
+            // members without an initializer count up from the previous numeric one
+            const members = new Map<string, number | string>();
+            let next = 0;
+            for (const member of declaration.members)
+            {
+                const value = member.value ?? next;
+                if (typeof value === 'number')
+                    next = value + 1;
+                members.set(member.name, value);
+            }
             const type: EnumType = {
                 kind: 'enum',
                 name: declaration.name,
-                members: new Map((() =>
-                {
-                    // members without an initializer count up from the previous numeric one
-                    let next = 0;
-                    return declaration.members.map((member): [string, number | string] =>
-                    {
-                        const value = member.value ?? next;
-                        if (typeof value === 'number')
-                            next = value + 1;
-                        return [member.name, value];
-                    });
-                })())
+                members
             };
 
             context.registerVariable({

@@ -85,7 +85,7 @@ export class TypeInferenceNewExpressionWalkerPlugin
                                 if (spread?.kind === 'object')
                                     for (const [name, descriptor] of spread.properties)
                                         // names starting with `__` belong to the runtime (property hooks, internal fields): not own properties
-                                        if (!(typeof name === 'string' && name.startsWith('__')))
+                                        if (!(typeof name === 'string' && String(name).startsWith('__')))
                                             properties.set(name, descriptor);
                                 continue;
                             }

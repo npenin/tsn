@@ -106,13 +106,13 @@ export class TypeInferenceTernaryExpressionWalkerPlugin
                     secondType,
                     inferredType,
                     context,
-                ) as typeof expression.second;
+                ) as never;
                 expression.third = insertImplicitCast(
                     expression.third,
                     thirdType,
                     inferredType,
                     context,
-                ) as typeof expression.third;
+                ) as never;
                 context.setType(expression, inferredType);
             }
             return context;

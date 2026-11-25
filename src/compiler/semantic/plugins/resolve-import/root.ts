@@ -143,8 +143,10 @@ export class ImportResolverWalkPlugin implements PhaseSupport<'resolveImport', I
 
         if (candidate.type === ExpressionType.CallExpression)
         {
-            for (const argument of candidate.arguments ?? [])
-                augmentResults(context, composer.walk(argument, context, composer));
+            const callArguments = candidate.arguments;
+            if (callArguments)
+                for (const argument of callArguments)
+                    augmentResults(context, composer.walk(argument, context, composer));
         }
         else if (candidate.kind === 'typeRef')
         {

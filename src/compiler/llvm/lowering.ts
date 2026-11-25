@@ -121,9 +121,11 @@ export class LLVMLoweringAnalyzer
         const phasePlugins = loader.phasedRegistries['llvm-lower']?.plugins;
         if (phasePlugins)
         {
-            this.pluginOverrideRegistry.registerPlugins(
-                Array.from(phasePlugins).filter(plugin => 'can_llvm-lower' in plugin) as unknown as LoweringPlugin[]
-            );
+            const lowering: LoweringPlugin[] = [];
+            for (const plugin of phasePlugins)
+                if ('can_llvm-lower' in plugin)
+                    lowering.push(plugin as unknown as LoweringPlugin);
+            this.pluginOverrideRegistry.registerPlugins(lowering);
         }
     }
 

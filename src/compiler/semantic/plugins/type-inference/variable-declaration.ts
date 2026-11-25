@@ -7,7 +7,6 @@ import { augmentResults } from '../../../../pipeline/runner.js';
 import { anyType, numberType, type Type } from './_types.js';
 import type { LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { ConstantExpression, ExpressionLite, NewExpression, ParameterExpression } from '../../../../parser/expressions/index.js';
-import { stat } from 'fs';
 import { typesEqual } from './_type-match.js';
 
 export const BaseFactory = function <TNative>()

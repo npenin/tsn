@@ -45,7 +45,13 @@ function bindMemberReferences(type: Type<any>, selfName: string, context: TypeIn
 {
     // names of this module: in scope when declared above, else declared from the module's own program (the alias may come before them)
     const program = (context as unknown as { moduleProgram?: Program }).moduleProgram;
-    const resolve = (targetName: string): Type<any> | undefined => context.lookupVariable(targetName)?.type ?? (program ? declareExport(program, targetName, 1) : undefined);
+    const resolve = (targetName: string): Type<any> | undefined =>
+    {
+        const known = context.lookupVariable(targetName)?.type;
+        if (known)
+            return known;
+        return program ? declareExport(program, targetName, 1) : undefined;
+    };
     if (type.kind === 'typeRef')
         return bindAliasTarget(type, selfName, resolve);
     return bindUnionMembers(type, selfName, resolve);

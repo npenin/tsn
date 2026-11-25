@@ -1,3 +1,4 @@
+import type { Type } from './_types.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
 import { UnaryExpression } from '../../../../parser/expressions/unary-expression.js';
@@ -83,8 +84,9 @@ export class TypeInferenceUnaryExpressionWalkerPlugin
             // narrow. That's deliberate: `!` needs to SEE the operand's own
             // facts (via factsOf) to invert them, whereas an infix comparison
             // like === expects a plain value type to compare against.
-            const narrowed = operator.narrow
-                ? operator.narrow(context.getType(inferredExpression.operand)!, undefined, narrowKeyOf(inferredExpression.operand), undefined)
+            const narrowHook = (operator as { narrow?: (leftType: Type<any>, rightType: Type<any> | undefined, leftKey: PropertyKey | undefined, rightKey: PropertyKey | undefined) => Type<any> | undefined }).narrow;
+            const narrowed = narrowHook
+                ? narrowHook(context.getType(inferredExpression.operand)!, undefined, narrowKeyOf(inferredExpression.operand), undefined)
                 : undefined;
 
             context.setType(inferredExpression, narrowed ?? (operator.returnType ?? operator));

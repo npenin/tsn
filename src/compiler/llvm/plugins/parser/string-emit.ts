@@ -1,4 +1,5 @@
 import { LLVMEmitPlugin, type CompilerResult } from '../../emit-plugin.js';
+import { utf8Bytes } from '../../../../shared/utf8.js';
 import type { Expression, ExpressionLite } from '../../../../parser/expressions/expression.js';
 
 import { ConstantExpression } from '../../../../parser/expressions/constant-expression.js';
@@ -129,7 +130,7 @@ export function emitECMAScriptStringLiteral(expression: ConstantExpression<strin
         }
     }
 
-    const bytes = new TextEncoder().encode(expression.value);
+    const bytes = utf8Bytes(expression.value);
     const globalName = context.nextLabel('ecmascript_string_data');
     const arrayType: LLVMIRType = { kind: 'array', elementType: i8Type, count: Math.max(bytes.length, 1) };
     context.module.globals.push({
@@ -217,7 +218,7 @@ export class StringLiteralEmitPlugin extends LLVMEmitPlugin<Located & ConstantEx
         const strValue = expression.value;
         if ((expression as ConstantExpression<string> & { llvmCString?: boolean }).llvmCString)
         {
-            const bytes = new TextEncoder().encode(`${strValue}\0`);
+            const bytes = utf8Bytes(`${strValue}\0`);
             const arrayType = { kind: 'array' as const, elementType: i8Type, count: bytes.length };
             const cStringValue = `${strValue}\0`;
             context.module.globals.push({

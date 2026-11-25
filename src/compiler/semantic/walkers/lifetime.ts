@@ -28,10 +28,10 @@ export class LifetimeAnalyzer<TType> implements SemanticAnalyzer<TType, ISemanti
         return context.currentPhase == 'lifetime' && 'statementKind' in node && node.statementKind === 'program';
     }
 
-    public walk = (node: ASTNode, context: ISemanticContext<TType>): AnalysisResult =>
+    public walk(node: ASTNode, context: ISemanticContext<TType>): AnalysisResult
     {
         return this.analyzeProgram(node as Program, context);
-    };
+    }
     readonly priority = 90; // Run after ownership analyzer
 
     private scopeStack: Scope<TType>[] = [];

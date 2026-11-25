@@ -1,4 +1,5 @@
 import { PhaseHolder, type PipelineContext, type PipelineRunResult } from '../../pipeline/types.js';
+import { utf8Bytes } from '../../shared/utf8.js';
 import type {
     LLVMIRType,
     LLVMIRValue
@@ -55,7 +56,7 @@ export class LLVMNodeRenderEngine extends PhaseHolder<LLVMIRType, 'llvm-serializ
         switch (value.kind)
         {
             case 'const-string':
-                return `c"${Array.from(new TextEncoder().encode(value.value), byte =>
+                return `c"${Array.from(utf8Bytes(value.value), byte =>
                     byte >= 0x20 && byte <= 0x7e && byte !== 0x22 && byte !== 0x5c
                         ? String.fromCharCode(byte)
                         : `\\${byte.toString(16).padStart(2, '0').toUpperCase()}`).join('')}"`;
@@ -68,7 +69,7 @@ export class LLVMNodeRenderEngine extends PhaseHolder<LLVMIRType, 'llvm-serializ
                     return '0x7FF8000000000000';
                 if (!Number.isFinite(value.value))
                     return value.value > 0 ? '0x7FF0000000000000' : '0xFFF0000000000000';
-                return Number.isInteger(value.value) ? value.value.toFixed(1) : String(value.value);
+                return Number.isInteger(value.value) ? String(value.value) + '.0' : String(value.value);
             case 'const-bool':
                 return value.value ? 'true' : 'false';
             case 'const-null':

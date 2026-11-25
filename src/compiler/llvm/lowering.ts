@@ -19,7 +19,6 @@ export interface LLVMLoweringContext extends PipelineContext<'llvm-lower'>
 
 type AstNode = LocatedASTNode & Record<string, unknown>;
 
-type LLVMLoweringRoot = LLVMLoweringAnalyzer;
 type LoweringPlugin = PhaseSupport<
     'llvm-lower',
     LLVMLoweringContext,
@@ -28,7 +27,7 @@ type LoweringPlugin = PhaseSupport<
     LocatedASTNode,
     LocatedASTNode,
     Located & ExpressionLite,
-    LLVMLoweringRoot
+    LLVMLoweringAnalyzer
 >;
 
 function isAstNode(value: unknown): value is AstNode
@@ -43,7 +42,7 @@ function isAstNode(value: unknown): value is AstNode
 function transformChildren(
     node: AstNode,
     context: LLVMLoweringContext,
-    root: LLVMLoweringRoot,
+    root: LLVMLoweringAnalyzer,
     keysToSkip: ReadonlySet<string> = new Set()
 ): PipelineRunResult<LocatedASTNode>
 {
@@ -107,7 +106,7 @@ function getCStandardLibraryFunctions(program: Program): Set<string>
 }
 
 export class LLVMLoweringAnalyzer
-    extends PhaseHolder<LLVMIRType, 'llvm-lower', LLVMLoweringContext, LocatedASTNode, LocatedASTNode, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, LLVMLoweringRoot>
+    extends PhaseHolder<LLVMIRType, 'llvm-lower', LLVMLoweringContext, LocatedASTNode, LocatedASTNode, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, LLVMLoweringAnalyzer>
 {
     readonly phaseRoot = 'llvm-lower';
 
@@ -144,7 +143,7 @@ export class LLVMLoweringAnalyzer
         return 'statementKind' in node && node.statementKind === 'program';
     }
 
-    ['llvm-lower'](node: LocatedASTNode, context: LLVMLoweringContext, root: LLVMLoweringRoot): PipelineRunResult<LocatedASTNode>
+    ['llvm-lower'](node: LocatedASTNode, context: LLVMLoweringContext, root: LLVMLoweringAnalyzer): PipelineRunResult<LocatedASTNode>
     {
         if (!('statementKind' in node) || node.statementKind !== 'program')
             return context.reportUnrecoverableError('LLVM lowering expects a program node');
@@ -155,7 +154,7 @@ export class LLVMLoweringAnalyzer
 }
 
 export class LLVMGenericLoweringWalker
-    extends extendWalker<'llvm-lower', LLVMLoweringContext, LocatedASTNode, AstNode, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, LLVMLoweringRoot>(
+    extends extendWalker<'llvm-lower', LLVMLoweringContext, LocatedASTNode, AstNode, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, LLVMLoweringAnalyzer>(
         'llvm-lower',
         (node): node is AstNode => isAstNode(node),
         (node, context, root) => transformChildren(node, context, root),
@@ -165,7 +164,7 @@ export class LLVMGenericLoweringWalker
 }
 
 export class LLVMAsExpressionLoweringPlugin
-    extends extendWalker<'llvm-lower', LLVMLoweringContext, LocatedASTNode, AstNode & { type: ExpressionType.BinaryExpression; operator: string; left: AstNode }, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, LLVMLoweringRoot>(
+    extends extendWalker<'llvm-lower', LLVMLoweringContext, LocatedASTNode, AstNode & { type: ExpressionType.BinaryExpression; operator: string; left: AstNode }, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, LLVMLoweringAnalyzer>(
         'llvm-lower',
         (node): node is AstNode & { type: ExpressionType.BinaryExpression; operator: string; left: AstNode } =>
         {
@@ -180,7 +179,7 @@ export class LLVMAsExpressionLoweringPlugin
 }
 
 export class LLVMStdlibCStringLoweringPlugin
-    extends extendWalker<'llvm-lower', LLVMLoweringContext, LocatedASTNode, AstNode & { type: ExpressionType.CallExpression }, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, LLVMLoweringRoot>(
+    extends extendWalker<'llvm-lower', LLVMLoweringContext, LocatedASTNode, AstNode & { type: ExpressionType.CallExpression }, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, LLVMLoweringAnalyzer>(
         'llvm-lower',
         (node): node is AstNode & { type: ExpressionType.CallExpression } =>
             isAstNode(node) && node.type === ExpressionType.CallExpression,
@@ -220,7 +219,7 @@ export class LLVMStdlibCStringLoweringPlugin
 }
 
 export class LLVMStringConcatLoweringPlugin
-    extends extendWalker<'llvm-lower', LLVMLoweringContext, LocatedASTNode, AstNode & { type: ExpressionType.CallExpression }, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, LLVMLoweringRoot>(
+    extends extendWalker<'llvm-lower', LLVMLoweringContext, LocatedASTNode, AstNode & { type: ExpressionType.CallExpression }, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, LLVMLoweringAnalyzer>(
         'llvm-lower',
         (node): node is AstNode & { type: ExpressionType.CallExpression } =>
         {

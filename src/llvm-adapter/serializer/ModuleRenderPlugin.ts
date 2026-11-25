@@ -36,7 +36,7 @@ export class ModuleRenderPlugin extends LLVMRenderPlugin<LLVMIRModule>
                     result += `@llvm.global_ctors = appending global [${node.constructors.length} x ${entry}] [${entries}]\n`;
                 }
                 // a class named in a signature or an unused padding value (`%class.RegExp* null`) that this module never defines is opaque here
-                const defined = new Set([...result.matchAll(/^(%class\.[A-Za-z0-9_$.\-]+) = type/gm)].map(match => match[1]!));
+                const defined = new Set((result.match(/^%class\.[A-Za-z0-9_$.\-]+ = type/gm) ?? []).map(match => match.slice(0, match.length - ' = type'.length)));
                 const referenced = new Set(result.match(/%class\.[A-Za-z0-9_$.\-]+/g) ?? []);
                 const opaque = [...referenced].filter(name => !defined.has(name)).map(name => `${name} = type opaque\n`).join('');
                 return context.pass(opaque + result);

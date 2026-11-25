@@ -145,8 +145,12 @@ export class TernaryEmitPlugin extends LLVMEmitPlugin<Located & TernaryExpressio
         const slotValue: LLVMIRValue = { kind: 'ssa', name: slot, type: { kind: 'ptr', to: resultType } };
         const thenLabel = context.nextLabel('tern_then'), elseLabel = context.nextLabel('tern_else'), endLabel = context.nextLabel('tern_end');
         instructions().push({ kind: 'condbr', condition, thenLabel, elseLabel }, { kind: 'label', text: thenLabel });
-        for (const [branch, label] of [[expression.second, elseLabel], [expression.third, endLabel]] as const)
+        const branches = [expression.second, expression.third];
+        const nextLabels = [elseLabel, endLabel];
+        for (let branchIndex = 0; branchIndex < branches.length; branchIndex++)
         {
+            const branch = branches[branchIndex]!;
+            const label = nextLabels[branchIndex]!;
             const emitted = walker.emit(branch, context, walker);
             if (!emitted.success)
                 return emitted;

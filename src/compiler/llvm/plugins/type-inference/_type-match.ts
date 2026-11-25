@@ -101,8 +101,11 @@ export function typesEqual(a: LLVMIRType, b: LLVMIRType, seen: Seen = mkSeen()):
             return a.count === (b as any).count
                 && typesEqual(a.elementType, (b as any).elementType, seen);
         case 'type':
-            return a.fields.length === (b as any).fields.length
-                && a.fields.every((field, index) => typesEqual(field, (b as any).fields[index], seen));
+        {
+            const aFields = (a as any).fields as LLVMIRType[], bFields = (b as any).fields as LLVMIRType[];
+            return aFields.length === bFields.length
+                && aFields.every((field, index) => typesEqual(field, bFields[index]!, seen));
+        }
         case 'struct':
             return a.name === (b as any).name
                 && a.fields.size === (b as any).fields.size

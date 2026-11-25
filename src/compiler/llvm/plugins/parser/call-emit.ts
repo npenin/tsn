@@ -266,11 +266,12 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             if (present.length === 1)
                 sourceSemanticType = typeContext ? resolveTypeReference(typeContext, present[0]) : present[0];
         }
-        const methodName = expression.method.type === 'const'
-            ? String(expression.method.value)
-            : expression.method.type === 'param'
-                ? expression.method.name
-                : undefined;
+        const calledMethod = expression.method as unknown as { type: unknown; value?: unknown; name?: string };
+        let methodName: string | undefined = undefined;
+        if (calledMethod.type === 'const')
+            methodName = String(calledMethod.value);
+        else if (calledMethod.type === 'param')
+            methodName = calledMethod.name;
         // a lambda called where it is written: the callee expression is the closure itself
         if (!methodName && !expression.source && (expression.method as { type?: unknown }).type === 'function-declaration')
             return this.emitClosureCall(expression, 'lambda', context, walker);

@@ -125,9 +125,10 @@ export class InstantiateEmitPlugin implements ILLVMEmitPlugin<Located & Instanti
             return context.reportRecoverableError(`Only constant constructor calls can be emitted directly, got ${callExpr.method.type}`)
         }
 
-        const className = callExpr.method.type === ExpressionType.ConstantExpression
-            ? String(callExpr.method.value)
-            : String(callExpr.method.name);
+        const calledClass = callExpr.method as unknown as { type: unknown; value?: unknown; name?: unknown };
+        const className = calledClass.type === ExpressionType.ConstantExpression
+            ? String(calledClass.value)
+            : String(calledClass.name);
         const structType = { kind: 'struct', name: classStructName(className), fields: new Map<string, LLVMIRType>() } as const;
         const structPtrType = { kind: 'ptr', to: structType } as const;
 

@@ -228,9 +228,10 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
 
         // `o[key]` on a boxed value (`unknown` narrowed to an object by a type guard) with a string key: the box holds a plain object
         const keyType = isIndexAccess ? context.getType(expression.member) : undefined;
-        const boxedObject = isIndexAccess && plainSource && plainSource.type.kind === 'ptr' && plainSource.type.to.kind === 'struct' && plainSource.type.to.name === 'class.Value'
-            && keyType?.kind === 'ptr' && keyType.to.kind === 'struct' && (keyType.to.name === 'class.ECMAScriptString' || keyType.to.name === 'class.Value')
-            ? asPlainObject(context, plainSource) : undefined;
+        let boxedObject: LLVMIRValue | undefined = undefined;
+        if (isIndexAccess && plainSource && plainSource.type.kind === 'ptr' && plainSource.type.to.kind === 'struct' && plainSource.type.to.name === 'class.Value'
+            && keyType?.kind === 'ptr' && keyType.to.kind === 'struct' && (keyType.to.name === 'class.ECMAScriptString' || keyType.to.name === 'class.Value'))
+            boxedObject = asPlainObject(context, plainSource);
         const objectSource = boxedObject ?? plainSource;
         // `o[key]` on a plain object with a runtime (string) key
         if (isIndexAccess && objectSource && objectSource.type.kind === 'ptr' && objectSource.type.to.kind === 'struct' && objectSource.type.to.name === 'class.JSObject'

@@ -74,12 +74,22 @@ export class ClassDeclarationEmitPlugin
                 ensureArrayType(context);
                 continue;
             }
-            const importedModule = [...(context.options.compiledModules?.values() ?? [])]
-                .find(module => (module.output?.ir as LLVMIRModule | undefined)?.globals.some(global =>
-                    global.name === `class.${referencedClass}` && global.type.kind === 'struct'));
-            const importedIR = importedModule?.output?.ir as LLVMIRModule | undefined;
-            const importedStruct = importedIR?.globals.find(global =>
-                global.name === `class.${referencedClass}` && global.type.kind === 'struct');
+            let importedStruct: LLVMIRModule['globals'][number] | undefined = undefined;
+            let importedIR: LLVMIRModule | undefined = undefined;
+            const knownModules = context.options.compiledModules;
+            if (knownModules)
+                for (const knownModule of knownModules.values())
+                {
+                    const knownIR = knownModule.output?.ir as LLVMIRModule | undefined;
+                    if (!knownIR || importedStruct)
+                        continue;
+                    for (const global of knownIR.globals)
+                        if (!importedStruct && global.name === `class.${referencedClass}` && global.type.kind === 'struct')
+                        {
+                            importedStruct = global;
+                            importedIR = knownIR;
+                        }
+                }
             if (importedStruct?.type.kind === 'struct')
             {
                 if (!context.module?.globals.some(global => global.name === importedStruct.name))
@@ -88,33 +98,58 @@ export class ClassDeclarationEmitPlugin
                 for (const [fieldName, fieldType] of (importedStruct.type as unknown as { fields: Map<string, any> }).fields)
                     importedFields.push({ name: fieldName, type: fieldType });
                 context.registerClassFields(referencedClass, importedFields);
-                for (const importedFunction of importedIR!.functions.filter(func => func.name.startsWith(`${referencedClass}.`)))
+                const classPrefix = `${referencedClass}.`;
+                for (const importedFunction of importedIR!.functions)
                 {
-                    if (!context.module?.functions.some(func => func.name === importedFunction.name))
+                    if (!importedFunction.name.startsWith(classPrefix))
+                        continue;
+                    let alreadyDeclared = false;
+                    for (const existing of context.module!.functions)
+                        if (existing.name === importedFunction.name)
+                            alreadyDeclared = true;
+                    if (!alreadyDeclared)
                         context.module?.functions.push({ ...importedFunction, blocks: [] });
                 }
                 continue;
             }
 
-            const importedClass = [...(context.options.compiledModules?.values() ?? [])]
-                .map(module => module.output?.program.statements.find(statement =>
-                    'statementKind' in statement
-                    && statement.statementKind === 'class-declaration'
-                    && 'name' in statement
-                    && statement.name === referencedClass))
-                .find(statement => statement !== undefined) as (Located & ClassDeclaration<LLVMIRType>) | undefined;
-            const importedFields = importedClass?.properties.filter(prop => !prop.static).map(prop => prop.type);
-            if (importedClass && importedFields?.every((type): type is NativeType<LLVMIRType> => type?.kind === 'native'))
+            let importedClass: (Located & ClassDeclaration<LLVMIRType>) | undefined = undefined;
+            if (knownModules)
+                for (const knownModule of knownModules.values())
+                {
+                    const knownStatements = knownModule.output?.program.statements;
+                    if (importedClass || !knownStatements)
+                        continue;
+                    for (const statement of knownStatements)
+                        if (!importedClass && 'statementKind' in statement && statement.statementKind === 'class-declaration' && 'name' in statement && statement.name === referencedClass)
+                            importedClass = statement as unknown as Located & ClassDeclaration<LLVMIRType>;
+                }
+            const nativeFields: [string, LLVMIRType][] = [];
+            let allFieldsNative = importedClass !== undefined;
+            if (importedClass)
+                for (const prop of importedClass.properties)
+                {
+                    if (prop.static)
+                        continue;
+                    const propType = prop.type as { kind?: string; native?: LLVMIRType } | undefined;
+                    if (propType?.kind === 'native' && propType.native)
+                        nativeFields.push([prop.name as string, propType.native]);
+                    else
+                        allFieldsNative = false;
+                }
+            if (importedClass && allFieldsNative)
             {
-                const fields = importedClass.properties.filter(prop => !prop.static).map((prop, index) => [prop.name, importedFields[index]!.native] as const);
                 const globalName = `class.${referencedClass}`;
                 if (!context.module?.globals.some(global => global.name === globalName))
                     context.module?.globals.push({
                         kind: 'global',
                         name: globalName,
-                        type: { kind: 'struct', name: globalName, fields: new Map(fields) },
+                        type: { kind: 'struct', name: globalName, fields: new Map(nativeFields) },
                     });
-                context.registerClassFields(referencedClass, fields.map(([name, type]) => ({ name, type })));
+                const registeredFields: { name: string; type: LLVMIRType }[] = [];
+                for (const [fieldName, fieldType] of nativeFields)
+                    registeredFields.push({ name: fieldName, type: fieldType });
+                context.registerClassFields(referencedClass, registeredFields);
             }
             else
             {

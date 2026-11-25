@@ -29,7 +29,7 @@ export class TypeInferenceSwitchStatementPlugin
 
                 // a string subject cannot go to an LLVM `switch`: emit tests `subject === pattern` one after the other
                 const subjectType = widen(context.getType(statement.expression));
-                const conditionCases = isStringy(subjectType, context) || isBoxed(subjectType);
+                const conditionCases = isStringy(subjectType, context) || isBoxed(subjectType, context);
                 (statement as { conditionCases?: boolean }).conditionCases = conditionCases;
                 const key = narrowKeyOf(statement.expression);
                 const dot = key?.lastIndexOf('.') ?? -1;
@@ -102,8 +102,13 @@ export class TypeInferenceSwitchStatementPlugin
 }
 
 /** `any` / `unknown` and unions that mix kinds are tagged boxes at run time: no LLVM `switch` on a pointer */
-function isBoxed(type: Type<any> | undefined): boolean
+function isBoxed(type: Type<any> | undefined, context: TypeInferenceContext<any>, depth = 0): boolean
 {
+    if (type?.kind === 'typeRef' && depth < 4)
+    {
+        const resolved = resolveDeclared(context, type) ?? declareFromAnyModule(context as never, type.name ?? '');
+        return !!resolved && resolved !== type && isBoxed(resolved, context, depth + 1);
+    }
     // a `number` is a double: an LLVM `switch` needs an integer
     if (type?.kind === 'primitive')
         return type.name === 'any' || type.name === 'unknown' || type.name === 'number';
@@ -121,7 +126,7 @@ function isBoxed(type: Type<any> | undefined): boolean
         {
             if (m.kind === 'class' || m.kind === 'typeRef' || (m.kind === 'primitive' && m.name === 'string'))
                 return true;
-            if (isBoxed(m))
+            if (isBoxed(m, context, depth + 1))
                 return true;
         }
         return false;

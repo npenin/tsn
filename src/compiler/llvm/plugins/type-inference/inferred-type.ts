@@ -419,3 +419,14 @@ export function resolveTypeReference(
     }
     return type;
 }
+
+/** the declared type of property `name` of an object type (`undefined` for anything that has no property table) */
+export function lookupProperty(container: unknown, name: string | number): Type<LLVMIRType> | undefined
+{
+    const properties = (container as { properties?: Map<string | number | Symbol, { type: Type<LLVMIRType> }> } | undefined)?.properties;
+    if (!properties)
+        return undefined;
+    const found = properties.get(name);
+    return found ? found.type : undefined;
+}
+

@@ -11,7 +11,7 @@ import type { ASTNode, Located, LocatedASTNode } from '../../../../shared/extens
 import { augmentResults } from '../../../../pipeline/runner.js';
 import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
 import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
-import { getActiveSemanticVariableType, getInferredLLVMType, getSemanticType, lowerSemanticType, registerSemanticIndexType, resolveTypeReference } from './inferred-type.js';
+import { getActiveSemanticVariableType, getInferredLLVMType, getSemanticType, lookupProperty, lowerSemanticType, registerSemanticIndexType, resolveTypeReference } from './inferred-type.js';
 import { BuiltInTypes } from '../../../semantic/plugins/type-inference/_types.js';
 
 function classConstructorType(
@@ -78,15 +78,13 @@ export class TypeInferenceCallExpressionWalkerPlugin
                 const isStaticAccess = sourceName !== undefined
                     && sourceType?.kind === 'class'
                     && (sourceName === sourceType.name || sourceName === `#${sourceType.name}`);
-                const structuralMemberType = methodName && sourceType?.kind === 'class' && sourceType.instanceType.kind === 'object'
-                    ? (isStaticAccess
-                        ? sourceType.staticType.properties.get(methodName)?.type
-                        : sourceType.instanceType.properties.get(methodName)?.type)
-                    : methodName && sourceType?.kind === 'object'
-                        ? sourceType.properties.get(methodName)?.type
-                        : methodName && sourceType?.kind === 'native'
-                            ? (sourceType.native as any).members?.get(methodName)?.type
-                            : undefined;
+                let structuralMemberType: Type<LLVMIRType> | undefined = undefined;
+                if (methodName && sourceType?.kind === 'class' && sourceType.instanceType.kind === 'object')
+                    structuralMemberType = lookupProperty(isStaticAccess ? sourceType.staticType : sourceType.instanceType, methodName);
+                else if (methodName && sourceType?.kind === 'object')
+                    structuralMemberType = lookupProperty(sourceType, methodName);
+                else if (methodName && sourceType?.kind === 'native')
+                    structuralMemberType = (sourceType.native as any).members?.get(methodName)?.type;
                 // Fall back to the callee type computed by semantic inference
                 // (it already resolved members of imported classes).
                 const semanticMethodType = getSemanticType(context, expression.method);

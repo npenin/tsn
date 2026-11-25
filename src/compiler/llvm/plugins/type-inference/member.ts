@@ -12,7 +12,7 @@ import { augmentResults } from '../../../../pipeline/runner.js';
 import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
 import type { ConstantExpression } from '../../../../parser/expressions/constant-expression.js';
 import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
-import { getActiveSemanticVariableType, getInferredLLVMType, getSemanticType, lowerSemanticType } from './inferred-type.js';
+import { getActiveSemanticVariableType, getInferredLLVMType, getSemanticType, lookupProperty, lowerSemanticType } from './inferred-type.js';
 
 export class TypeInferenceMemberExpressionWalkerPlugin
 
@@ -104,10 +104,14 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                         {
                             const classInfo = context.scopeStack[i]!.types.get(sourceClassName);
                             if (classInfo?.type.kind === 'object')
-                                semanticMemberType = (typeof memberName === 'string'
-                                    ? classInfo.type.properties.get(memberName)?.type
-                                    : undefined)
-                                    ?? (isIndexAccess ? classInfo.type.indexSignature?.valueType : undefined);
+                            {
+                                let declared: Type<LLVMIRType> | undefined = undefined;
+                                if (typeof memberName === 'string')
+                                    declared = lookupProperty(classInfo.type, memberName);
+                                if (!declared && isIndexAccess)
+                                    declared = classInfo.type.indexSignature?.valueType;
+                                semanticMemberType = declared;
+                            }
                         }
 
                     }

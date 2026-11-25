@@ -67,7 +67,8 @@ export class TypeInferenceBinaryExpressionWalkerPlugin
                     semanticOperator = semanticContext.findOverloadOf(expression, semanticOperators, [expression.left, expression.right]) as Operator<LLVMIRType, ExpressionLite>;
                 if (semanticOperator?.llvmInferType)
                 {
-                    const replacement = semanticOperator.llvmInferType(context, expression.left, expression.right) as LocatedASTNode;
+                    const inferHook = semanticOperator.llvmInferType as unknown as (context: unknown, left: unknown, right: unknown) => unknown;
+                    const replacement = inferHook(context, expression.left, expression.right) as LocatedASTNode;
                     if (replacement !== expression)
                         return walker.llvmInferType(replacement, context, walker);
                 }

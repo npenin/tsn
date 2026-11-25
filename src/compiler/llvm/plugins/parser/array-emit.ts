@@ -318,8 +318,12 @@ export class ArrayEmitPlugin extends LLVMEmitPlugin<Located & NewExpression<any>
                     tupleElement = coerceNumeric(tupleElement, lowered.native, context) ?? tupleElement;
             }
             // `["z", 4]` without a tuple annotation: a `number` member of the union means numeric values are doubles
-            if (mixedElements && semanticType?.kind === 'typeRef' && semanticType.typeArgs?.[0]?.kind === 'union'
-                && semanticType.typeArgs[0].members.some(member => member.kind === 'primitive' && member.name === 'number'))
+            let unionHasNumber = false;
+            if (mixedElements && semanticType?.kind === 'typeRef' && semanticType.typeArgs?.[0]?.kind === 'union')
+                for (const unionMember of (semanticType.typeArgs[0] as { members: { kind: string; name?: string }[] }).members)
+                    if (unionMember.kind === 'primitive' && unionMember.name === 'number')
+                        unionHasNumber = true;
+            if (unionHasNumber)
                 tupleElement = coerceNumeric(tupleElement, f64Type, context) ?? tupleElement;
             const item = mixedElements ? toSlot(context, tupleElement) ?? tupleElement : coerceElement(context, itemResult.output, loweredElementType);
             storeElement(context, data, { kind: 'const-int', value: index, type: i32Type }, item);

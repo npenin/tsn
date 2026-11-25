@@ -150,8 +150,10 @@ export class ImportDeclarationEmitPlugin
                 classFields.push({ name: fieldName, type: structFields.get(fieldName) });
             context.registerClassFields(name, classFields);
             // a struct is only usable with the structs its fields point to (`ptr[]` fields need the array struct)
-            for (const fieldType of struct.type.fields.values())
+            const structFieldTypes = (struct.type as unknown as { fields: Map<string, any> }).fields.values() as unknown as any[];
+            for (let fieldTypeIndex = 0; fieldTypeIndex < structFieldTypes.length; fieldTypeIndex++)
             {
+                const fieldType = structFieldTypes[fieldTypeIndex];
                 const target = fieldType.kind === 'ptr' ? fieldType.to : undefined;
                 if (target?.kind !== 'struct' || target.name === structName)
                     continue;

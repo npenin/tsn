@@ -168,17 +168,22 @@ export class ClassDeclarationEmitPlugin
         }
 
         const classStructName = `class.${classDecl.name}`;
-        const llvmFieldTypes = instanceProperties.map(prop => ({ name: prop.name, type: prop.type as NativeType<LLVMIRType> })!);
+        const llvmFieldTypes: { name: string; type: NativeType<LLVMIRType> }[] = [];
+        for (const prop of instanceProperties)
+            llvmFieldTypes.push({ name: prop.name as string, type: prop.type as NativeType<LLVMIRType> });
+        const llvmFieldMap = new Map<string, LLVMIRType>();
+        for (const field of llvmFieldTypes)
+            llvmFieldMap.set(field.name, field.type.native);
         const thisStruct = plain
             ? jsObjectStruct
-            : { kind: 'struct' as const, name: classStructName, fields: new Map(llvmFieldTypes.map(t => [t.name, t.type.native])) };
+            : { kind: 'struct' as const, name: classStructName, fields: llvmFieldMap };
 
         if (!plain)
         {
         context.module?.globals.push({
             kind: 'global',
             name: classStructName,
-            type: { kind: 'struct', name: classStructName, fields: new Map(llvmFieldTypes.map(t => [t.name, t.type.native])) },
+            type: { kind: 'struct', name: classStructName, fields: llvmFieldMap },
             private: isExported
         });
 

@@ -298,7 +298,7 @@ export class ForStatementEmitPlugin extends LLVMEmitPlugin<Located & ForStatemen
         if (iterableClass?.instanceType.kind === 'object' && iterableClass.instanceType.properties.has('__iterator'))
             return this.handleProtocolIteration(statement, iterable, context, walker);
         if (!isLLVMArrayType(iterable.type))
-            return context.reportRecoverableError(`for-of over '${iterable.type.kind}' is not supported; only arrays and objects with __iterator() can be iterated`, statement.loc);
+            return context.reportRecoverableError(`for-of over this value is not supported; only arrays and objects with __iterator() can be iterated`, statement.loc);
 
         // The loop variable (with its element type) was registered in this scope by llvmInferType.
         context.enterScope(statement);

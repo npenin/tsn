@@ -181,7 +181,7 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
                 ? leftValue
                 : this.coerceValue(leftValue, operandType, context);
         if (!rightValue || !coercedLeftValue)
-            return context.reportRecoverableError(`Operands of '${expression.operator}' have incompatible types (${leftResult.output.type.kind} vs ${rightResult.output.type.kind})`, expression.loc);
+            return context.reportRecoverableError(`Operands of '${expression.operator}' have incompatible types`, expression.loc);
 
         const resultType = context.getType(expression);
         if (!resultType)

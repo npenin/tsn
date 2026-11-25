@@ -85,9 +85,9 @@ export class TypeInferenceUnaryExpressionWalkerPlugin
             // facts (via factsOf) to invert them, whereas an infix comparison
             // like === expects a plain value type to compare against.
             const narrowHook = (operator as { narrow?: (leftType: Type<any>, rightType: Type<any> | undefined, leftKey: PropertyKey | undefined, rightKey: PropertyKey | undefined) => Type<any> | undefined }).narrow;
-            const narrowed = narrowHook
-                ? narrowHook(context.getType(inferredExpression.operand)!, undefined, narrowKeyOf(inferredExpression.operand), undefined)
-                : undefined;
+            let narrowed: Type<any> | undefined = undefined;
+            if (narrowHook)
+                narrowed = narrowHook(context.getType(inferredExpression.operand)!, undefined, narrowKeyOf(inferredExpression.operand), undefined);
 
             context.setType(inferredExpression, narrowed ?? (operator.returnType ?? operator));
 

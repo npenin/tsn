@@ -24,7 +24,7 @@ export const constToken = new Token('const');
 const assignToken = new Token('=');
 const exportToken = new Token('export');
 
-export function toTokenModifiers<T extends string>(modifiers: Modifiers<T>)
+export function toTokenModifiers<T extends string>(modifiers: Modifiers<T>): string[]
 {
     const names: string[] = [];
     for (const [key, flag] of Object.entries(modifiers))

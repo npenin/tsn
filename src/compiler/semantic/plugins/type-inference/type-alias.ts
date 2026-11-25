@@ -47,10 +47,12 @@ function bindMemberReferences(type: Type<any>, selfName: string, context: TypeIn
     const program = (context as unknown as { moduleProgram?: Program }).moduleProgram;
     const resolve = (targetName: string): Type<any> | undefined =>
     {
-        const known = context.lookupVariable(targetName)?.type;
-        if (known)
-            return known;
-        return program ? declareExport(program, targetName, 1) : undefined;
+        const variable = context.lookupVariable(targetName);
+        if (variable && variable.type)
+            return variable.type;
+        if (!program)
+            return undefined;
+        return declareExport(program, targetName, 1, undefined);
     };
     if (type.kind === 'typeRef')
         return bindAliasTarget(type, selfName, resolve);

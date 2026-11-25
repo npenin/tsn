@@ -283,13 +283,18 @@ export class TypeInferenceMemberExpressionWalkerPlugin
             case 'object':
                 return type.properties.get(member as string)?.type ?? (explicitOnly ? undefined : indexedValue(type.indexSignature, member));
             case 'class':
-                for (let current: Type<any> | undefined = type; current?.kind === 'class'; current = current.superClass as Type<any> | undefined)
+            {
+                let current: ClassType<any> | undefined = type as ClassType<any>;
+                while (current)
                 {
                     const found = current.instanceType.properties.get(member as string);
                     if (found)
                         return found.type;
+                    const parent = current.superClass as Type<any> | undefined;
+                    current = parent && parent.kind === 'class' ? parent as ClassType<any> : undefined;
                 }
                 return undefined;
+            }
             case 'typeRef': {
                 const resolved: Type<any> | undefined = type.base ?? (type.modulePath
                     ? context.modules.get(type.modulePath)?.output?.exports[type.name!]

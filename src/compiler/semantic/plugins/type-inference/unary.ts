@@ -64,6 +64,10 @@ export class TypeInferenceUnaryExpressionWalkerPlugin
                 inferredExpression.overloads = [operator];
             }
 
+            // a node built by a rewrite (`Boolean(x)` -> `!!x`) has no overloads yet: emit looks the operator up there
+            if (!inferredExpression.overloads?.length)
+                inferredExpression.overloads = [operator];
+
             if (operator.replace)
             {
                 const newExp = operator.replace(context, inferredExpression);

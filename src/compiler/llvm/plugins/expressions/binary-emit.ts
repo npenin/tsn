@@ -302,7 +302,7 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
         const absent: LLVMIRValue = resultType.kind === 'ptr' ? { kind: 'const-null', type: resultType } : resultType.kind === 'double' || resultType.kind === 'float' ? { kind: 'const-float', value: 0, type: resultType } : { kind: 'const-int', value: 0, type: resultType } as LLVMIRValue;
         const isAnd = expression.operator === '&&';
         // the `undefined` literal is the absent value of a pointer result
-        const toResult = (value: LLVMIRValue): LLVMIRValue => value.kind === 'const-int' && resultType.kind === 'ptr' ? { kind: 'const-null', type: resultType } : convertResult(context, value, resultType);
+        const toResult = (value: LLVMIRValue): LLVMIRValue => value.kind === 'const-int' && resultType.kind === 'ptr' ? { kind: 'const-null', type: resultType } : isValuePointer(resultType) && !isValuePointer(value.type) ? convertArgument(context, value, resultType) : convertResult(context, value, resultType);
         // the operand kept as the result when the test decides: `a` for `||`, the absent value for `&&`
         instructions().push({ kind: 'store', value: isAnd ? absent : toResult(left), ptr: slotValue });
         const rightLabel = context.nextLabel('sc_right'), endLabel = context.nextLabel('sc_end');

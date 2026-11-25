@@ -101,7 +101,9 @@ export class TypeInferenceCallExpressionWalkerPlugin
                     const negated = at(new UnaryExpression(at(new UnaryExpression(arg, '!' as any)) as ExpressionLite, '!' as any)) as ASTNode as LocatedASTNode;
                     const negatedResult = walker.inferType(negated, context, walker);
                     augmentResults(context, negatedResult);
-                    return context.pass((negatedResult.output ?? negated) as any) as any;
+                    // the walk may hand back a stale output (the operand `arg`): the replacement must stay a `!`
+                    const replaced = negatedResult.output as { type?: unknown } | undefined;
+                    return context.pass((replaced && replaced !== arg as unknown && replaced.type === ExpressionType.UnaryExpression ? replaced : negated) as any) as any;
                 }
                 let plain = argResult.success ? widen(context.getType(arg) ?? unknownType) : undefined;
                 if (plain?.kind === 'literal') plain = plain.parent;

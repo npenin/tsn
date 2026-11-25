@@ -116,8 +116,16 @@ function isBoxed(type: Type<any> | undefined): boolean
         return false;
     }
     if (type?.kind === 'union')
-        return type.members.some(m => m.kind === 'primitive' && (m.name === 'any' || m.name === 'unknown' || m.name === 'string'))
-            || type.members.some(m => m.kind === 'class' || m.kind === 'typeRef');
+    {
+        for (const m of (type as { members: Type<any>[] }).members)
+        {
+            if (m.kind === 'class' || m.kind === 'typeRef' || (m.kind === 'primitive' && m.name === 'string'))
+                return true;
+            if (isBoxed(m))
+                return true;
+        }
+        return false;
+    }
     return false;
 }
 

@@ -288,7 +288,12 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
                     func: { kind: 'var', name: 'Value.indexAt', type: { kind: 'function', returnType: indexAt.returnType, parameters: indexAt.parameters } },
                     args: [sourceResult.output, index], type: indexAt.returnType,
                 });
-                return context.pass({ kind: 'ssa', name: result, type: indexAt.returnType });
+                // the element is a box; where its static type is a concrete object / string the box is unwrapped
+                const expectedElement = context.getType(expression);
+                const boxedElement: LLVMIRValue = { kind: 'ssa', name: result, type: indexAt.returnType };
+                if (expectedElement && !isValuePointer(expectedElement) && expectedElement.kind === 'ptr')
+                    return context.pass(convertResult(context, boxedElement, expectedElement));
+                return context.pass(boxedElement);
             }
         }
         if (isIndexAccess)

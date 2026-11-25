@@ -77,6 +77,9 @@ export class ImportDeclarationEmitPlugin
         const variable = context.lookupVariable(localName) as { isGlobal?: boolean; isExternal?: boolean; ssa?: string } | undefined;
         if (!variable?.isExternal)
             return;
+        // an imported FUNCTION is called by name: a global of the same name in another module (a closure cell) is that module's own
+        if ((variable as { type?: { kind?: string } }).type?.kind === 'function')
+            return;
         for (const mdule of context.options.compiledModules?.values() ?? [])
         {
             const global = (mdule.output?.ir as LLVMIRModule | undefined)?.globals?.find(candidate => candidate.name === name && candidate.type.kind !== 'struct' && !candidate.external);

@@ -314,6 +314,7 @@ ArrayClassType.instanceType.properties.set('concat', {
     };
     method('forEach', [{ name: 'callback', type: callback(voidType, T, numberType) }], voidType);
     method('map', [{ name: 'callback', type: callback(U, T, numberType) }], arrayOf(U), [{ kind: 'typeParam', name: 'U' }]);
+    method('flatMap', [{ name: 'callback', type: callback(arrayOf(U), T, numberType) }], arrayOf(U), [{ kind: 'typeParam', name: 'U' }]);
     method('filter', [{ name: 'callback', type: callback(booleanType, T, numberType) }], arrayOf(T));
     method('some', [{ name: 'callback', type: callback(booleanType, T, numberType) }], booleanType);
     method('every', [{ name: 'callback', type: callback(booleanType, T, numberType) }], booleanType);
@@ -757,6 +758,8 @@ export const ObjectGlobalType: ObjectType<PrimitiveKind> = {
             optional: false,
             readonly: true,
         }],
+        ['create', objectFunction(anyType)],
+        ['getPrototypeOf', objectFunction(anyType)],
         ['entries', objectFunction({ kind: 'typeRef', name: 'unknown[][]', base: ArrayClassType as Type<PrimitiveKind>, typeArgs: [unknownArrayType] })],
     ]),
     callSignatures: [],

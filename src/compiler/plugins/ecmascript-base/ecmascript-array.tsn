@@ -222,6 +222,19 @@ export class ECMAScriptArray<T>
         return result as ptr as U[];
     }
 
+    flatMap<U>(fn: (value: T, index: number) => U[]): U[]
+    {
+        const slots = this as ptr as ptr[];
+        const result: ptr[] = [];
+        for (let i = 0; i < slots.length; i++)
+        {
+            const inner = fn(slots[i] as T, i) as ptr as ptr[];
+            for (let j = 0; j < inner.length; j++)
+                result.push(inner[j]);
+        }
+        return result as ptr as U[];
+    }
+
     filter(fn: (value: T, index: number) => boolean): T[]
     {
         const slots = this as ptr as ptr[];

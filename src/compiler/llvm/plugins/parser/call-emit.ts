@@ -8,7 +8,7 @@ import type { ExpressionLite } from '../../../../parser/expressions/expression.j
 import { ParameterExpression } from '../../../../parser/expressions/parameter-expression.js';
 import { callClosure, closurePointer, closureReturnKind, closureStruct } from '../statements/closure.js';
 import { ensureFunctionDeclared } from '../statements/vtable.js';
-import { ensureJSObjectRuntime, asPlainObject, classOf, emitDynamicKey, readProperty, readPropertyByKey, asPointer, callMethod, jsObjectPointer, plainClassOf, unionPlainMethod } from '../statements/plain-class.js';
+import { ensureJSObjectRuntime, asPlainObject, classOf, emitDynamicKey, readProperty, readPropertyByKey, asPointer, callMethod, call as callRuntime, jsObjectPointer, plainClassOf, unionPlainMethod } from '../statements/plain-class.js';
 import { padArguments, concreteForSlot, convertArgument, convertResult, isSlotType, undefinedFor } from '../erasure.js';
 import { emitTruthiness } from '../../truthiness.js';
 import { emitVirtualCall, semanticClass } from '../statements/vtable.js';
@@ -284,6 +284,18 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
 
         if (sourceName === 'Object' && methodName === 'assign' && expression.arguments.length >= 1)
             return this.emitObjectAssign(expression, context, walker);
+
+        // `Object.create(proto)` / `Object.getPrototypeOf(o)`: the JSObject runtime's own operations
+        if (sourceName === 'Object' && (methodName === 'create' || methodName === 'getPrototypeOf') && expression.arguments.length === 1)
+        {
+            const operand = walker.emit(expression.arguments[0] as ASTNode as LocatedASTNode, context, walker);
+            if (!operand.success || !isValue(operand.output))
+                return operand.success ? context.reportRecoverableError(`Object.${methodName} argument did not produce a value`, expression.loc) : operand;
+            const object = asPlainObject(context, operand.output);
+            if (!object)
+                return context.reportRecoverableError(`Object.${methodName} needs an object`, expression.loc);
+            return context.pass(callRuntime(context, `JSObject.${methodName}`, [asPointer(context, object, jsObjectPointer)], jsObjectPointer)!);
+        }
 
         if (sourceName === 'Object' && (methodName === 'keys' || methodName === 'values' || methodName === 'entries') && expression.arguments.length === 1)
             return this.emitObjectEnumeration(expression, methodName, context, walker);

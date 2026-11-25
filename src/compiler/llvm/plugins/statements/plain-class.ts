@@ -80,7 +80,7 @@ export function emitKey(context: LLVMCodeGenContext, name: string): LLVMIRValue
     return { kind: 'ssa', name: result, type: bytePointer };
 }
 
-function call(context: LLVMCodeGenContext, name: string, args: LLVMIRValue[], returnType?: LLVMIRType): LLVMIRValue | undefined
+export function call(context: LLVMCodeGenContext, name: string, args: LLVMIRValue[], returnType?: LLVMIRType): LLVMIRValue | undefined
 {
     let fn = ensureFunctionDeclared(context, name);
     if (!fn && name.startsWith('JSObject.'))

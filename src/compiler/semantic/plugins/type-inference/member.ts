@@ -323,7 +323,7 @@ export class TypeInferenceMemberExpressionWalkerPlugin
         // every value has `toString(): string` (a generic `T` or an `any` is dispatched on its tag at runtime)
         if (member === 'toString' && (sourceType.kind === 'typeParam'
             || sourceType.kind === 'typeRef' && !sourceType.base && !sourceType.typeArgs?.length && isTypeParamName(sourceType.name)
-            || sourceType.kind === 'primitive' && (sourceType.name === 'any' || sourceType.name === 'unknown')))
+            || sourceType.kind === 'primitive' && (sourceType.name === 'any' || sourceType.name === 'unknown' || sourceType.name === 'number' || sourceType.name === 'boolean')))
             return { kind: 'function', parameters: [], returnType: stringType };
         let result: Type<any> | undefined;
         switch (sourceType.kind)

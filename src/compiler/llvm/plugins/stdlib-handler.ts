@@ -221,9 +221,10 @@ export function isStandardLibrary(modulePath: string): modulePath is StdLibModul
 /**
  * Get the standard library module definition
  */
-export function getStandardLibrary(modulePath: StdLibModule)
+export function getStandardLibrary(modulePath: string): Record<string, FuncDef>
 {
-    return StandardLibraries[modulePath] as Record<string, FuncDef>;
+    // (a parameter typed by the union of the module names does not survive native compilation: the name is a plain string here)
+    return (StandardLibraries as Record<string, unknown>)[modulePath] as Record<string, FuncDef>;
 }
 
 /**

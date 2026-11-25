@@ -69,9 +69,9 @@ export class VariableDeclarationEmitPlugin
                     context.currentBlock = outer;
             }
             if (!value?.success || !value.output)
-                return augmentResults(context.reportRecoverableError('Failed to emit variable initializer expression'), value);
+                return augmentResults(context.reportRecoverableError(`Failed to emit the initializer of variable '${String((decl as { name?: unknown }).name)}'`, decl.loc), value);
             if (!isValue(value.output))
-                return augmentResults(context.reportRecoverableError('Variable initializer did not produce a value'), value);
+                return augmentResults(context.reportRecoverableError(`Variable initializer of '${String((decl as { name?: unknown }).name)}' did not produce a value`, decl.loc), value);
             // (conversion instructions go to the scratch block too when there is one)
             const outerBlock = context.currentBlock;
             if (scratch)

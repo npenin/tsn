@@ -157,6 +157,8 @@ export class TypeInferenceBinaryExpressionWalkerPlugin
                         }
                     if (!context.getType(newExp))
                         context.setType(newExp, wrapNarrow(inferredType.returnType ?? inferredType, allFacts) ?? inferredType.returnType);
+                    // a tree walked again by another inference context types this call from here
+                    (newExp as { synthesizedType?: unknown }).synthesizedType = context.getType(newExp);
                     return context.pass(newExp);
                 }
                 else

@@ -13,7 +13,7 @@ import { UnaryExpression, ParameterExpression, ConstantExpression, BinaryExpress
 import { TernaryOperator } from '../../../../parser/expressions/ternary-operator.js';
 import { formatType, typesEqual, returnTypeOf, specializeFunction, substituteTypeParams } from './_type-match.js';
 import { convertToIterable, insertImplicitCast } from './_implicit-casts.js';
-import { ECMAScriptStringMarker } from '../../../plugins/ecmascript-base/string.operators.js';
+import { ECMAScriptStringMarker, ecmascriptStringType } from '../../../plugins/ecmascript-base/string.operators.js';
 import { NumberRuntimeMarker, numberRuntimeType } from '../../../plugins/ecmascript-base/number-runtime.js';
 import { widen, wrapNarrow } from './_narrowing.js';
 import { narrowKeyOf } from '../../../plugins/serialize/index.js';
@@ -167,6 +167,17 @@ export class TypeInferenceCallExpressionWalkerPlugin
                 return context.pass((rewritten.output ?? copy) as any) as any;
             }
             let previous = expression.source as ExpressionLite as Located & ExpressionLite | undefined;
+            // a call an operator synthesized earlier (the tree is walked again by another inference context): typed as the operator typed it, its arguments walked again
+            const synthesized = expression as { synthesizedType?: Type<any>; synthesizedArguments?: boolean };
+            if (previous && synthesized.synthesizedType && (previous as { value?: unknown }).value === ECMAScriptStringMarker && !context.getType(expression))
+            {
+                const rewalked = expression.arguments.map(argument => walker.inferType(argument as ASTNode as LocatedASTNode, context, walker));
+                rewalked.forEach(result => augmentResults(context, result));
+                rewalked.forEach((result, index) => { if (result.output) expression.arguments[index] = result.output as never; });
+                context.setType(previous as ExpressionLite, ecmascriptStringType as Type<any>);
+                context.setType(expression, synthesized.synthesizedType);
+                return context;
+            }
             // an operator's synthesized call (`ECMAScriptString.concat(a, b)` for `a + b`) is typed by the operator; a second
             // walk over the same node (an array literal element is inferred twice) has nothing new to learn from its class receiver
             if (previous && ((previous as { value?: unknown }).value === ECMAScriptStringMarker || typeof (previous as { value?: unknown }).value === 'function') && context.getType(expression))

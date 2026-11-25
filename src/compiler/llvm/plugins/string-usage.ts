@@ -527,16 +527,17 @@ class StringUsageStatementWalkerPlugin<TType>
                         composer.markStringType(context.stringUsage);
                     }
                 }
-                if (cls.constructor)
+                const classConstructor = cls.constructor;
+                if (classConstructor)
                 {
-                    for (const param of cls.constructor.parameters)
+                    for (const param of (classConstructor as unknown as { parameters: { declaredType?: Type<any> }[] }).parameters)
                     {
                         if (composer.isStringInternalType(param.declaredType))
                         {
                             composer.markStringType(context.stringUsage);
                         }
                     }
-                    augmentResults(context, composer.walk(cls.constructor.body as Located & BlockStatement<any>, context, composer));
+                    augmentResults(context, composer.walk(classConstructor.body as Located & BlockStatement<any>, context, composer));
                 }
                 for (const method of cls.methods)
                 {

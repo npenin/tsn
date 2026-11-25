@@ -460,6 +460,36 @@ ModuleScheduler.registerVirtualModules({
     {
         const library = StandardLibraries[modulePath as keyof typeof StandardLibraries];
         const noLocation = { start: { offset: 0, line: 0, column: 0 }, end: { offset: 0, line: 0, column: 0 } };
+        // (loops, not `Object.fromEntries(..map(..))`: the natively compiled dialect has neither)
+        const libraryEntries = Object.entries(library) as [string, any][];
+        const programStatements: any[] = [];
+        const libraryExports: Record<string, any> = {};
+        for (const [libraryName, entry] of libraryEntries)
+        {
+            programStatements.push({
+                statementKind: 'export-declaration',
+                declaration: {
+                    type: 'function-declaration',
+                    exported: true,
+                    name: libraryName,
+                    generic: undefined,
+                    isAsync: entry.isAsync,
+                    parameters: entry.parameters,
+                    body: { statementKind: 'block', statements: [], loc: noLocation },
+                    returnType: llvmToType(entry.returnType),
+                    loc: noLocation
+                } as Located & FunctionDeclaration<Type<LLVMIRType>>
+            });
+        }
+        // (every standard library is exposed with the declarations of `std:libc`, as before)
+        const libcEntries = Object.entries(StandardLibraries['std:libc']) as [string, any][];
+        for (const [libcName, entry] of libcEntries)
+        {
+            const parameters: any[] = [];
+            for (const parameter of entry.parameters)
+                parameters.push({ ...parameter, type: { kind: 'native', native: parameter.type } });
+            libraryExports[libcName] = { kind: 'function', parameters, returnType: { kind: 'native', native: entry.returnType } } as FunctionType<any>;
+        }
         return {
             success: true,
             canContinue: true,
@@ -470,27 +500,9 @@ ModuleScheduler.registerVirtualModules({
                 lastPhase: options.phases[options.phases.length - 1]!,
                 program: {
                     statementKind: 'program',
-                    statements: Object.entries(library).map(e => ({
-                        statementKind: 'export-declaration',
-                        declaration: {
-                            type: 'function-declaration',
-                            exported: true,
-                            name: e[0],
-                            generic: undefined,
-                            isAsync: e[1].isAsync,
-                            parameters: e[1].parameters,
-                            body: { statementKind: 'block', statements: [], loc: noLocation },
-                            returnType: llvmToType(e[1].returnType),
-                            loc: noLocation
-                        } as Located & FunctionDeclaration<Type<LLVMIRType>>
-                    }))
+                    statements: programStatements
                 },
-                // (every standard library is exposed with the declarations of `std:libc`, as before)
-                exports: Object.fromEntries(Object.entries(StandardLibraries['std:libc']).map(e => [e[0], {
-                    kind: 'function',
-                    parameters: e[1].parameters.map(p => ({ ...p, type: { kind: 'native', native: p.type } })),
-                    returnType: { kind: 'native', native: e[1].returnType }
-                } as FunctionType<any>]))
+                exports: libraryExports
             }
         } as never;
     }

@@ -58,10 +58,11 @@ export class ProgramSerializePlugin<TNative> extends PhaseHolder<
 
 export const serializer: ProgramSerializePlugin<any> = new ProgramSerializePlugin<any>();
 
-export function narrowKeyOf(expr: ExpressionLite)
+export function narrowKeyOf(expr: ExpressionLite): string | undefined
 {
     const result = serializer.serialize(expr, new DefaultPipelineContext('serialize'), serializer);
-    if (result.success)
-        return result.output?.join('');
+    const output = result.output;
+    if (result.success && output)
+        return output.join('');
     return undefined;
 }

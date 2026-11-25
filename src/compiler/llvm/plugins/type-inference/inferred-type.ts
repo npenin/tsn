@@ -51,8 +51,12 @@ function canConvertToLLVM(type: Type<LLVMIRType>, seen = new Set<object>()): boo
         case 'typeRef':
             return !!type.base && type.base.kind === 'class';
         case 'function':
-            return type.parameters.every(parameter => canConvertToLLVM(parameter.type, seen))
-                && canConvertToLLVM(type.returnType, seen);
+        {
+            for (const parameter of type.parameters)
+                if (!canConvertToLLVM(parameter.type, seen))
+                    return false;
+            return canConvertToLLVM(type.returnType, seen);
+        }
         case 'union':
         {
             const member = nullableMember(type);

@@ -517,11 +517,10 @@ export class TypeInferenceCallExpressionWalkerPlugin
                 }
                 if (!sourceType)
                     return context.reportUnrecoverableError(
-                        `cannot infer the type of the receiver${'name' in expression.source && typeof expression.source.name === 'string' ? ` '${expression.source.name}'` : ''} (unknown global or unsupported expression) calling '${String((expression.method as { value?: unknown }).value)}'`,
+                        `cannot infer the type of the receiver${typeof (expression.source as { name?: unknown }).name === 'string' ? ` '${(expression.source as { name?: string }).name}'` : ''} (unknown global or unsupported expression) calling '${String((expression.method as { value?: unknown }).value)}'`,
                         expression.loc);
-                const sourceName = 'name' in expression.source && typeof expression.source.name === 'string'
-                    ? expression.source.name
-                    : undefined;
+                const sourceNameValue = (expression.source as { name?: unknown }).name;
+                const sourceName = typeof sourceNameValue === 'string' ? sourceNameValue : undefined;
                 const className = sourceType.kind === 'class' || sourceType.kind === 'typeRef'
                     ? sourceType.name
                     : undefined;

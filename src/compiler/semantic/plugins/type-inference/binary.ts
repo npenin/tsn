@@ -131,7 +131,9 @@ export class TypeInferenceBinaryExpressionWalkerPlugin
                 {
                     const leftKey = narrowKeyOfOperand(expression.left);
                     const rightKey = narrowKeyOfOperand(expression.right);
-                    const ownNarrowType = inferredType.narrow(
+                    const narrowHook = inferredType.narrow as unknown as (leftType: Type<any>, rightType: Type<any> | undefined, leftKey: PropertyKey | undefined, rightKey: PropertyKey | undefined,
+                        lookup: (key: string) => Type<any> | undefined, resolve: (t: Type<any>) => Type<any> | undefined) => Type<any> | undefined;
+                    const ownNarrowType = narrowHook(
                         widen(leftType)!,
                         widen(context.getType(expression.right)),
                         leftKey, rightKey,

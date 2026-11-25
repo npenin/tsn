@@ -71,7 +71,8 @@ export class TypeInferenceUnaryExpressionWalkerPlugin
 
             if (operator.replace)
             {
-                const newExp = operator.replace(context, inferredExpression);
+                const replaceHook = operator.replace as unknown as (context: unknown, operand: unknown) => ExpressionLite;
+                const newExp = replaceHook(context, inferredExpression);
 
                 if (newExp !== inferredExpression && !context.getType(newExp))
                     context.setType(newExp, operator.returnType ?? operator);

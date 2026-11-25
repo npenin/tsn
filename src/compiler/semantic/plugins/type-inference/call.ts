@@ -362,7 +362,10 @@ export class TypeInferenceCallExpressionWalkerPlugin
                 return candidate.type === 'function-declaration' && typeof candidate.name === 'string' && candidate.name.startsWith('anonymous<')
                     && !!candidate.parameters?.some(parameter => !parameter.declaredType);
             };
-            const contextual = expression.arguments.map((argument, index) => needsContext(argument) ? index : -1).filter(index => index >= 0);
+            const contextual: number[] = [];
+            for (let argumentIndex = 0; argumentIndex < expression.arguments.length; argumentIndex++)
+                if (needsContext(expression.arguments[argumentIndex]!))
+                    contextual.push(argumentIndex);
             for (let i = 0; i < expression.arguments.length; i++)
             {
                 if (contextual.includes(i))

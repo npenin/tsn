@@ -1,5 +1,4 @@
 import { fileURLToPath } from 'node:url';
-import { pinRuntimeSourceDirectory } from '../shared/source-root-node.js';
 import { LLVMCodeGenerator } from '../compiler/llvm/codeGenerator.js';
 import { LLVMLoweringAnalyzer, LLVMGenericLoweringWalker, LLVMStdlibCStringLoweringPlugin } from '../compiler/llvm/lowering.js';
 import { withPresets, type ExtensionPreset } from './presets.js';
@@ -128,7 +127,6 @@ import { operatorPlugin } from '../shared/operator-registry.js';
 import { configureArrayClass, registerHiddenConstructorArguments, registerImplicitImport, registerRuntimeModule } from '../compiler/runtime-classes.js';
 
 // The language runtime is written in the language itself (`src/`, next to `dist/`): which module defines which class.
-pinRuntimeSourceDirectory();
 const runtimeSource = (file: string): string => fileURLToPath(new URL(`../../src/compiler/plugins/ecmascript-base/${file}`, import.meta.url));
 registerRuntimeModule('JSObject', runtimeSource('js-object.tsn'));
 registerRuntimeModule('Value', runtimeSource('value.tsn'));

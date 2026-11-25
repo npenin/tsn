@@ -152,8 +152,8 @@ export class ImportResolverWalkPlugin implements PhaseSupport<'resolveImport', I
         {
             const children: (Type<any> | undefined)[] = [candidate.base];
             if (candidate.typeArgs)
-                for (const typeArg of candidate.typeArgs)
-                    children.push(typeArg);
+                for (let typeArgIndex = 0; typeArgIndex < candidate.typeArgs.length; typeArgIndex++)
+                    children.push(candidate.typeArgs[typeArgIndex]);
             if (candidate.typeParams)
                 for (const typeParam of candidate.typeParams)
                     children.push(typeParam);

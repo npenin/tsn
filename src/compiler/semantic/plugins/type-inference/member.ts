@@ -183,7 +183,12 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                     if (sourceType.kind == 'typeRef' && sourceType.base)
                     {
                         const typeArgs = sourceType.typeArgs;
-                        sourceType = context.resolveGeneric!(sourceType.base!, ...(typeArgs ?? []));
+                        const genericArguments = typeArgs ?? [];
+                        // (no call spread in the natively compiled dialect yet)
+                        sourceType = genericArguments.length === 0 ? context.resolveGeneric!(sourceType.base!)
+                            : genericArguments.length === 1 ? context.resolveGeneric!(sourceType.base!, genericArguments[0]!)
+                                : genericArguments.length === 2 ? context.resolveGeneric!(sourceType.base!, genericArguments[0]!, genericArguments[1]!)
+                                    : context.resolveGeneric!(sourceType.base!, genericArguments[0]!, genericArguments[1]!, genericArguments[2]!);
                         // the specialization of `Array` remembers its element type
                         if (sourceType.kind === 'class' && sourceType.name === 'Array' && (sourceType.appliedTypeArgs?.length ?? typeArgs?.length) === 1)
                         {

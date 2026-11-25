@@ -4,7 +4,7 @@ import path from 'node:path';
 /**
  * Where the runtime sources written in the dialect (`src/compiler/plugins/ecmascript-base/*.tsn`) live.
  * The compiler compiles them itself, so it must find them at run time. This module must stay free of `import.meta`
- * (the compiler is compiled natively too): Node entry points call `setRuntimeSourceDirectory` (see `source-root-node.ts`);
+ * (the compiler is compiled natively too): Node entry points call `setRuntimeSourceDirectory` (`dist/cli.js` is found through `argv[1]`);
  * otherwise the directory is searched upward from the program path (`argv[0]`), then from the working directory.
  */
 const marker = 'src/compiler/plugins/ecmascript-base/';
@@ -22,7 +22,7 @@ function search(start: string): string | undefined
     {
         const candidate = path.join(current, marker);
         if (fs.existsSync(candidate))
-            return candidate + '/';
+            return candidate;
         const parent = path.dirname(current);
         if (parent === current)
             return undefined;
@@ -36,8 +36,10 @@ export function runtimeDirectory(): string
 {
     if (directory === undefined)
     {
+        // the native program (`argv[0]`), or the script a Node entry point runs (`argv[1]`, `dist/cli.js` sits next to `src/`)
         const program = process.argv[0];
-        const found = (program ? search(path.dirname(program)) : undefined) ?? search(process.cwd());
+        const script = process.argv[1];
+        const found = (program ? search(path.dirname(program)) : undefined) ?? (script ? search(path.dirname(script)) : undefined) ?? search(process.cwd());
         if (found === undefined)
             throw new Error('Cannot locate the runtime sources (src/compiler/plugins/ecmascript-base/) from the program path or the working directory');
         directory = found;

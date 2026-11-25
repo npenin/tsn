@@ -1,4 +1,4 @@
-import { declareExport, importedDeclarationResolver, setImportedDeclarationLoader } from '../type-inference/_declare.js';
+import { declareExport, declareExportWithImports, importedDeclarationResolver, setImportedDeclarationLoader } from '../type-inference/_declare.js';
 /**
  * Import Resolver - Semantic analyzer for multi-file compilation
  * 
@@ -344,8 +344,7 @@ export class ImportResolverAnalyzer
                             {
                                 // the signature-only declaration (members from annotations); the full inference replaces it
                                 const currentExports = context.options.compiledModules!.get(context.options.source!)!.output!;
-                                const declared = declareExport(currentExports.program, (declaration as ClassDeclaration<LLVMIRType>).name, 0,
-                                    importedDeclarationResolver(context.options as never, context.options.source!, (currentExports.program as { statements: unknown[] }).statements));
+                                const declared = declareExportWithImports(context.options as never, context.options.source!, currentExports.program as never, (declaration as ClassDeclaration<LLVMIRType>).name);
                                 if (declared?.kind === 'class')
                                     registerClassModule(declared.name, context.options.source!);
                                 if (declared)

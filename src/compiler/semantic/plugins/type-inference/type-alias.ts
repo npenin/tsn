@@ -6,7 +6,7 @@ import type { ExpressionLite } from '../../../../parser/expressions/expression.j
 import type { Type } from './_types.js';
 import type { Program } from '../../../../parser/statements/index.js';
 import { registerTypeAliasType, registerTypeAliasParams } from './_inheritance.js';
-import { bindAliasTarget, bindUnionMembers, declareExport } from './_declare.js';
+import { bindModuleReferences } from './_declare.js';
 
 /**
  * `type Modifiers<T> = A & { visibility?: ... }` is registered under its name (like an interface), so
@@ -45,16 +45,5 @@ function bindMemberReferences(type: Type<any>, selfName: string, context: TypeIn
 {
     // names of this module: in scope when declared above, else declared from the module's own program (the alias may come before them)
     const program = (context as unknown as { moduleProgram?: Program }).moduleProgram;
-    function resolveTarget(targetName: string): Type<any> | undefined
-    {
-        const variable = context.lookupVariable(targetName);
-        if (variable && variable.type)
-            return variable.type;
-        if (!program)
-            return undefined;
-        return declareExport(program, targetName, 1, undefined);
-    }
-    if (type.kind === 'typeRef')
-        return bindAliasTarget(type, selfName, resolveTarget);
-    return bindUnionMembers(type, selfName, resolveTarget);
+    return bindModuleReferences(type, selfName, context, program);
 }

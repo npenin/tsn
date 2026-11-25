@@ -464,3 +464,27 @@ export function declareFromAnyModule(context: { modules: Map<string, { output?: 
     }
     return undefined;
 }
+
+/** `bindAliasTarget` / `bindUnionMembers` with the names of a module in scope: a variable of `context`, else a declaration of the module's own `program` */
+export function bindModuleReferences(type: Type<any>, selfName: string, context: { lookupVariable(name: string): { type?: Type<any> } | undefined }, program: Program | undefined): Type<any>
+{
+    const resolveTarget = (targetName: string): Type<any> | undefined =>
+    {
+        const variable = context.lookupVariable(targetName);
+        if (variable && variable.type)
+            return variable.type;
+        if (!program)
+            return undefined;
+        return declareExport(program, targetName, 1, undefined);
+    };
+    if (type.kind === 'typeRef')
+        return bindAliasTarget(type, selfName, resolveTarget);
+    return bindUnionMembers(type, selfName, resolveTarget);
+}
+
+/** `declareExport` of a module's own program, its imports resolved through the compiled modules */
+export function declareExportWithImports(options: { compiledModules?: Map<string, { output?: { imports?: unknown; exports: Record<string, Type<any>> } }> }, importerSource: string, program: Program, name: string): Type<any> | undefined
+{
+    return declareExport(program, name, 0, importedDeclarationResolver(options, importerSource, program.statements));
+}
+

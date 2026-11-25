@@ -34,7 +34,7 @@ function indexedValue(signature: { valueType: Type<any>; keyPrefix?: string } | 
     {
         if (typeof member !== 'string')
             return undefined;
-        if (!String(member).startsWith(signature.keyPrefix))
+        if (!(member as string).startsWith(signature.keyPrefix))
             return undefined;
     }
     return signature.valueType;

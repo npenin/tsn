@@ -7,7 +7,7 @@ import { extendWalker } from '../../../../pipeline/types.js';
 import type { ASTNode, Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
 import { anyType, unknownType, type ClassType, type Type, type TypeReference } from './_types.js';
-import { TypeInferenceMemberExpressionWalkerPlugin } from './member.js';
+import { memberTypeOf } from './member.js';
 import { bindTypeParams } from './call.js';
 import { resolveTypeReference } from './_implicit-casts.js';
 import { substituteTypeParams } from './_type-match.js';
@@ -219,7 +219,7 @@ export class TypeInferenceInstantiateExpressionWalkerPlugin
             }
             else
             {
-                const member = TypeInferenceMemberExpressionWalkerPlugin.getMember(context.getType(expression.callExpression)!, (expression.callExpression.method as ConstantExpression<string>).value, context, expression.loc);
+                const member = memberTypeOf(context.getType(expression.callExpression)!, (expression.callExpression.method as ConstantExpression<string>).value, context, expression.loc, false);
                 if (member)
                     context.setType(expression, member);
                 else

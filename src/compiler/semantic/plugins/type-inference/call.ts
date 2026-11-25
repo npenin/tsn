@@ -8,7 +8,7 @@ import type { ASTNode, Located, LocatedASTNode } from '../../../../shared/extens
 import { augmentResults } from '../../../../pipeline/runner.js';
 import type { ClassType, FunctionType, Type, TypeReference } from './_types.js';
 import { unionOf } from './_type-match.js';
-import { TypeInferenceMemberExpressionWalkerPlugin, namespaceMember } from './member.js';
+import { memberTypeOf, namespaceMember } from './member.js';
 import { UnaryExpression, ParameterExpression, ConstantExpression, BinaryExpression, TernaryExpression, MemberExpression, CallExpression as CallNode } from '../../../../parser/expressions/index.js';
 import { TernaryOperator } from '../../../../parser/expressions/ternary-operator.js';
 import { formatType, typesEqual, returnTypeOf, specializeFunction, substituteTypeParams } from './_type-match.js';
@@ -537,7 +537,7 @@ export class TypeInferenceCallExpressionWalkerPlugin
                     context.setType(expression, unknownType);
                     return context;
                 }
-                let member = TypeInferenceMemberExpressionWalkerPlugin.getMember(
+                let member = memberTypeOf(
                     sourceType,
                     (expression.method as ConstantExpression<string>).value,
                     context,
@@ -804,7 +804,7 @@ function calleeSignature(expression: CallExpression<any, any>, context: TypeInfe
     const method = (expression.method as { value?: unknown }).value;
     if (!sourceType || typeof method !== 'string')
         return undefined;
-    const member = TypeInferenceMemberExpressionWalkerPlugin.getMember(sourceType, method, context, expression.loc!);
+    const member = memberTypeOf(sourceType, method, context, expression.loc!, false);
     return member?.kind === 'function' ? member : undefined;
 }
 

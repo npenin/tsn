@@ -105,7 +105,8 @@ export class LLVMStdlibUsageAnalyzer
             const importMap = new Map<string, StdlibImportInfo>();
             const used = new Map<StdLibModule, Set<string>>();
 
-            for (const statement of node.statements)
+            const programStatements: (Located & Statement)[] = (node as Located & Program<Located & Statement>).statements;
+            for (const statement of programStatements)
             {
                 if (statement.statementKind === 'import-declaration')
                 {

@@ -128,6 +128,13 @@ export class TypeInferenceCallExpressionWalkerPlugin
                 const arrays = members.filter(isArrayLike);
                 const others = members.filter(member => !isArrayLike(member));
                 const pick = (list: Type<any>[]): Type<any> => list.length === 1 ? list[0]! : { kind: 'union', members: list };
+                // an `unknown` / `any` / record (no array among its members) is an array of anything when the test holds
+                const opaque = subjectType && !arrays.length && (subjectType.kind === 'object' || subjectType.kind === 'primitive' && (subjectType.name === 'unknown' || subjectType.name === 'any'));
+                if (key && opaque)
+                {
+                    context.setType(expression, wrapNarrow<any>(booleanType, [{ key, whenTrue: { kind: 'typeRef', name: 'Array', base: ArrayClassType, typeArgs: [anyType] } as Type<any>, whenFalse: subjectType }])!);
+                    return context;
+                }
                 context.setType(expression, key && arrays.length && others.length
                     ? wrapNarrow<any>(booleanType, [{ key, whenTrue: pick(arrays), whenFalse: pick(others) }])!
                     : booleanType);

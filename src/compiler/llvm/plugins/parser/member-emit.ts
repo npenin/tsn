@@ -10,7 +10,7 @@ import type { ASTNode, Located, LocatedASTNode } from '../../../../shared/extens
 import type { ASTNoPhaseSupport, PipelineContext } from '../../../../pipeline/types.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
 import type { ExpressionLite } from '../../../../parser/expressions/index.js';
-import { functionProps, isFunctionValue, classOf, callMethod, callAccessor, emitDynamicKey, emitSingletonAccessor, plainClassOf, readProperty, readPropertyByKey } from '../statements/plain-class.js';
+import { functionProps, isFunctionValue, classOf, callMethod, callAccessor, emitDynamicKey, asPlainObject, emitSingletonAccessor, plainClassOf, readProperty, readPropertyByKey } from '../statements/plain-class.js';
 import { undefinedFor, convertResult, isTypeParameter, isBoxedTypeParameter } from '../erasure.js';
 import { boxingEnabled, valuePointer } from '../value-emit.js';
 import { erasedSlotType, getSemanticType } from '../type-inference/inferred-type.js';
@@ -226,8 +226,14 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
             return context.pass(readProperty(context, plainSource, name, expected));
         }
 
+        // `o[key]` on a boxed value (`unknown` narrowed to an object by a type guard) with a string key: the box holds a plain object
+        const keyType = isIndexAccess ? context.getType(expression.member) : undefined;
+        const boxedObject = isIndexAccess && plainSource && plainSource.type.kind === 'ptr' && plainSource.type.to.kind === 'struct' && plainSource.type.to.name === 'class.Value'
+            && keyType?.kind === 'ptr' && keyType.to.kind === 'struct' && keyType.to.name === 'class.ECMAScriptString'
+            ? asPlainObject(context, plainSource) : undefined;
+        const objectSource = boxedObject ?? plainSource;
         // `o[key]` on a plain object with a runtime (string) key
-        if (isIndexAccess && plainSource && plainSource.type.kind === 'ptr' && plainSource.type.to.kind === 'struct' && plainSource.type.to.name === 'class.JSObject'
+        if (isIndexAccess && objectSource && objectSource.type.kind === 'ptr' && objectSource.type.to.kind === 'struct' && objectSource.type.to.name === 'class.JSObject'
             && !classOf(context, expression.source))
         {
             const keyResult = walker.emit(expression.member as ASTNode as LocatedASTNode, context, walker);
@@ -236,8 +242,8 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
             const expected = context.getType(expression) ?? i32Type;
             const key = emitDynamicKey(context, keyResult.output);
             if (this.readsBoxedSlot(expression, context))
-                return context.pass(convertResult(context, readPropertyByKey(context, plainSource, key, valuePointer), expected));
-            return context.pass(readPropertyByKey(context, plainSource, key, expected));
+                return context.pass(convertResult(context, readPropertyByKey(context, objectSource, key, valuePointer), expected));
+            return context.pass(readPropertyByKey(context, objectSource, key, expected));
         }
 
         const sourceType = context.getType(expression.source);

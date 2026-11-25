@@ -22,9 +22,10 @@ import { f64Type, i1Type, i32Type, i64Type, isValue, type LLVMIRType, type LLVMI
 import { slotType } from '../slots.js';
 import { valuePointer } from '../value-emit.js';
 import type { ASTNode, ASTNoPhaseSupport, Located, LocatedASTNode, PipelineContext, PipelineRunResult } from '../../../../index.js';
-import type { FunctionType, Type } from '../../../semantic/plugins/type-inference/_types.js';
+import { anyType, type FunctionType, type Type } from '../../../semantic/plugins/type-inference/_types.js';
 import { Uint8ArrayClassType } from '../../../semantic/plugins/type-inference/_types.js';
 import type { TypeInferenceContext } from '../../../semantic/plugins/type-inference.js';
+import { expandFunctionAlias } from '../../../semantic/plugins/type-inference/call.js';
 import { getActiveSemanticVariableType, getSemanticType, lowerSemanticType, resolveTypeReference } from '../type-inference/inferred-type.js';
 import { arrayElementType, emitArrayValues } from './array-emit.js';
 
@@ -357,7 +358,7 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             && (() =>
             {
                 const typeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext;
-                return calleeSignature(typeContext, getSemanticType(typeContext, expression.method)) ? asPlainObject(context, sourceValue!) : undefined;
+                return calleeSignature(typeContext, getSemanticType(typeContext, expression.method), expression.arguments as ExpressionLite[]) ? asPlainObject(context, sourceValue!) : undefined;
             })();
         if (boxedReceiver)
             sourceValue = boxedReceiver;
@@ -366,7 +367,7 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         {
             const typeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext | undefined;
             // an optional member (`narrow?(..)`, `op.narrow!(..)`) or one of several plugin classes: the function it holds
-            const callee = typeContext ? calleeSignature(typeContext, getSemanticType(typeContext, expression.method)) : undefined;
+            const callee = typeContext ? calleeSignature(typeContext, getSemanticType(typeContext, expression.method), expression.arguments as ExpressionLite[]) : undefined;
             if (callee?.kind === 'function' && typeContext)
                 return this.emitObjectFunctionCall(expression, methodName, callee, sourceValue, context, walker);
         }
@@ -979,7 +980,7 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
  * The function type a call goes through: the callee's own, or for an optional / union-typed member (`plugin.can_parse` on one of several plugin classes,
  * some of them only known as `any`) the first function the members resolve to.
  */
-function calleeSignature(context: LLVMTypeInferenceContext, callee: Type<any> | undefined): FunctionType<any> | undefined
+function calleeSignature(context: LLVMTypeInferenceContext, callee: Type<any> | undefined, args: ExpressionLite[] = []): FunctionType<any> | undefined
 {
     if (callee?.kind === 'function')
         return callee;
@@ -987,9 +988,24 @@ function calleeSignature(context: LLVMTypeInferenceContext, callee: Type<any> | 
         return undefined;
     for (const member of callee.members)
     {
-        const resolved = member.kind === 'typeRef' ? resolveTypeReference(context, member) : member;
+        let resolved = member.kind === 'typeRef' ? resolveTypeReference(context, member) : member;
+        // a generic alias of a function type (`SupportedWalk<A, B, ..>`): expanded with its arguments
+        if (member.kind === 'typeRef' && resolved?.kind !== 'function')
+        {
+            const name = member.name || (member.base as { name?: string } | undefined)?.name;
+            const semantic = context.executedPhases.inferType as TypeInferenceContext<Type<any>> | undefined;
+            if (name && semantic)
+                resolved = expandFunctionAlias(semantic, { name, typeArgs: member.typeArgs as Type<any>[] | undefined }) ?? resolved;
+        }
         if (resolved?.kind === 'function')
             return resolved;
     }
+    // a member some of whose types are only `any`: a dynamic call, the arguments describe the signature and the result is `any`
+    if (callee.members.some(member => member.kind === 'primitive' && (member.name === 'any' || member.name === 'unknown')))
+        return {
+            kind: 'function',
+            parameters: args.map((argument, index) => ({ name: `arg${index}`, optional: false, rest: false, type: getSemanticType(context, argument) ?? anyType })),
+            returnType: anyType,
+        } as FunctionType<any>;
     return undefined;
 }

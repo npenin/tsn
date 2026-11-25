@@ -1,4 +1,4 @@
-import type { TokenType } from "../../../../language-service.js";
+import type { TokenType } from "../../../../shared/token-type.js";
 import { i32Type, u32Type, u8Type, type LLVMIRType } from "../../../../llvm-adapter/llvm-ir-ast.js";
 import type { ExpressionLite } from "../../../../parser/expressions/index.js";
 import type { VariableDeclarationTarget } from "../../../../parser/statements/index.js";

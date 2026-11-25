@@ -13,7 +13,7 @@ import { asExpression, ParseContext, type Parser, type StringCursor } from "../p
 import type { Statement } from "../statements/index.js";
 import { commaToken } from '../helpers/punctuation.js';
 import { restDelimiters } from './rest-parameters.js';
-import type { TokenType } from "../../language-service.js";
+import type { TokenType } from "../../shared/token-type.js";
 
 /**
  * Abstract class for infix (binary) operators with Pratt parsing support.

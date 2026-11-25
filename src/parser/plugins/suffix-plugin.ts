@@ -1,6 +1,6 @@
 import { formatType } from "../../compiler/semantic/plugins/type-inference/_type-match.js";
 import type { SuffixOperator } from "../../compiler/semantic/plugins/type-inference/_types.js";
-import type { TokenType } from "../../language-service.js";
+import type { TokenType } from "../../shared/token-type.js";
 import type { Located } from "../../shared/extensions.js";
 import type { MatchingOperator, OperatorRegistry } from "../../shared/operator-registry.js";
 import { describeParsedNode, type PostfixPlugin } from "../../shared/parser-plugin.js";

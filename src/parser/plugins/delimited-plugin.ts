@@ -9,7 +9,7 @@ import { ParseContext, type Parser, type StringCursor } from '../parser.js';
 import { canParseDelimitedEnd, delimitedOperatorDelimiters, hasDelimitedEndAhead, parseDelimitedEnd } from './rest-parameters.js';
 import { escapeRegex } from '../helpers/_uncategorized.js';
 import { SpreadExpression } from '../expressions/index.js';
-import type { TokenType } from '../../language-service.js';
+import type { TokenType } from '../../shared/token-type.js';
 
 export class DelimitedPlugin<TNative = string> extends CachedParserPlugin<MatchingOperator<TNative, DelimitedOperator<TNative, ExpressionLite>>[], Located & ExpressionLite, TNative>
     implements PostfixPlugin<Located & ExpressionLite, TNative>

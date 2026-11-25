@@ -7,45 +7,8 @@ import { OperatorRegistry } from "./shared/operator-registry.js";
 
 // export type TokenType = 'keyword' | 'type' | 'comment' | 'method' | 'string' | 'number' | 'function' | 'variable' | 'operator' | 'property' | 'class' | 'parameter' | 'constant';
 
-export enum TokenType
-{
-  namespace,
-  class,
-  enum,
-  interface,
-  struct,
-  typeParameter,
-  type,
-  parameter,
-  variable,
-  property,
-  enumMember,
-  decorator,
-  event,
-  function,
-  method,
-  macro,
-  label,
-  comment,
-  string,
-  keyword,
-  number,
-  regexp,
-  operator,
-  constant,
-};
-
-export type Modifier =
-  'declaration' |
-  'definition' |
-  'readonly' |
-  'static' |
-  'deprecated' |
-  'abstract' |
-  'async' |
-  'modification' |
-  'documentation' |
-  'defaultLibrary';
+export { TokenType, type Modifier } from './shared/token-type.js';
+import { TokenType } from './shared/token-type.js';
 
 export interface AnalysisResult
 {

@@ -16,7 +16,7 @@ import { ExpressionType } from './expressions/expression-type.js';
 import type { CommentExpression } from './expressions/comment-expression.js';
 import { Token } from './helpers/token.js';
 import { escapeRegex } from './helpers/_uncategorized.js'
-import type { Modifier, TokenType } from '../language-service.js';
+import type { Modifier, TokenType } from '../shared/token-type.js';
 
 export interface Cursor
 {

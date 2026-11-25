@@ -13,7 +13,7 @@ import type { Located } from '../../../shared/extensions.js';
 import { FunctionDeclarationPlugin } from '../statements/function-declaration.js';
 import { augmentResults } from '../../../pipeline/index.js';
 import { CachedParserPlugin } from '../../../shared/parser-plugin.js';
-import type { TokenType } from '../../../language-service.js';
+import type { TokenType } from '../../../shared/token-type.js';
 
 const lambdaToken = new Token('=>');
 

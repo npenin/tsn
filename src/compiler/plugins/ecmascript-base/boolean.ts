@@ -4,7 +4,7 @@ import type { LLVMCodeGenContext } from "../../llvm/codeGenContext.js";
 import { booleanType, undefinedType, unknownType, type FunctionType, type Operator } from "../../semantic/plugins/type-inference/_types.js";
 import { invertFacts, factsOf, wrapNarrow } from "../../semantic/plugins/type-inference/_narrowing.js";
 import type { ExpressionLite } from "../../../parser/expressions/index.js";
-import { TokenType } from "../../../language-service.js";
+import { TokenType } from "../../../shared/token-type.js";
 
 const binaryFunction = {
     kind: 'function',

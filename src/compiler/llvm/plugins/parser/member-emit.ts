@@ -229,9 +229,8 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
         // `o[key]` on a boxed value (`unknown` narrowed to an object by a type guard) with a string key: the box holds a plain object
         const keyType = isIndexAccess ? context.getType(expression.member) : undefined;
         let boxedObject: LLVMIRValue | undefined = undefined;
-        if (isIndexAccess && plainSource && plainSource.type.kind === 'ptr' && plainSource.type.to.kind === 'struct' && plainSource.type.to.name === 'class.Value'
-            && keyType?.kind === 'ptr' && keyType.to.kind === 'struct' && (keyType.to.name === 'class.ECMAScriptString' || keyType.to.name === 'class.Value'))
-            boxedObject = asPlainObject(context, plainSource);
+        if (isIndexAccess && isTaggedBox(plainSource) && keyType?.kind === 'ptr' && keyType.to.kind === 'struct' && (keyType.to.name === 'class.ECMAScriptString' || keyType.to.name === 'class.Value'))
+            boxedObject = asPlainObject(context, plainSource!);
         const objectSource = boxedObject ?? plainSource;
         // `o[key]` on a plain object with a runtime (string) key
         if (isIndexAccess && objectSource && objectSource.type.kind === 'ptr' && objectSource.type.to.kind === 'struct' && objectSource.type.to.name === 'class.JSObject'
@@ -522,3 +521,13 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
         return context.pass(convertResult(context, { kind: 'ssa', name: loadResult, type: memberType }, expectedType));
     }
 }
+
+/** a pointer to the tagged box `class.Value` (what an `any` / `unknown` value is) */
+function isTaggedBox(value: LLVMIRValue | undefined): boolean
+{
+    if (!value)
+        return false;
+    const type = value.type as { kind: string; to?: { kind: string; name?: string } };
+    return type.kind === 'ptr' && type.to !== undefined && type.to.kind === 'struct' && type.to.name === 'class.Value';
+}
+

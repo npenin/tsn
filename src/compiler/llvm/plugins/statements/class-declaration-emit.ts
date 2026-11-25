@@ -95,8 +95,10 @@ export class ClassDeclarationEmitPlugin
                 if (!context.module?.globals.some(global => global.name === importedStruct.name))
                     context.module?.globals.push(importedStruct);
                 const importedFields: { name: string; type: any }[] = [];
-                for (const [fieldName, fieldType] of (importedStruct.type as unknown as { fields: Map<string, any> }).fields)
+                (importedStruct.type as unknown as { fields: Map<string, any> }).fields.forEach((fieldType, fieldName) =>
+                {
                     importedFields.push({ name: fieldName, type: fieldType });
+                });
                 context.registerClassFields(referencedClass, importedFields);
                 const classPrefix = `${referencedClass}.`;
                 for (const importedFunction of importedIR!.functions)

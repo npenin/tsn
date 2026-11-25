@@ -225,8 +225,12 @@ export class InstantiateEmitPlugin implements ILLVMEmitPlugin<Located & Instanti
             ensureArrayType(context);
             const typeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext | undefined;
             const semantic = typeContext ? getSemanticType(typeContext, expression as unknown as LocatedASTNode) : undefined;
-            const hidden = hiddenArguments(semantic?.kind === 'typeRef' ? semantic.typeArgs ?? [] : []);
-            argValues.push(...hidden.map(value => ({ kind: 'const-float' as const, value, type: f64Type })));
+            let semanticTypeArguments: Type<any>[] = [];
+            if (semantic && semantic.kind === 'typeRef' && semantic.typeArgs)
+                semanticTypeArguments = semantic.typeArgs as Type<any>[];
+            const hidden = hiddenArguments(semanticTypeArguments);
+            for (const hiddenValue of hidden)
+                argValues.push({ kind: 'const-float' as const, value: hiddenValue, type: f64Type });
             const existing = context.module.functions.find(func => func.name === constructorName);
             let parameters = [{ name: 'this', type: structPtrType as LLVMIRType }, ...hidden.map((_, i) => ({ name: `hidden${i}`, type: f64Type as LLVMIRType }))];
             // inside the class's own module the constructor is already defined (its `kind` parameter keeps its name)

@@ -276,7 +276,7 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         if (!methodName && !expression.source && (expression.method as { type?: unknown }).type === 'function-declaration')
             return this.emitClosureCall(expression, 'lambda', context, walker);
         if (!methodName)
-            return context.reportRecoverableError(`Only constant method calls can be emitted directly, got ${expression.method.type}`, expression.loc);
+            return context.reportRecoverableError(`Only constant method calls can be emitted directly`, expression.loc);
 
         const superTarget = (expression as { superTarget?: string }).superTarget;
         if (methodName === 'super' && superTarget && !expression.source)

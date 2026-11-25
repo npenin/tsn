@@ -350,7 +350,7 @@ export const numberOperators = [
                 arg = (arg as Located & BinaryExpression<Located & ExpressionLite>).left;
             if (arg.type === 'const' && typeof (arg as Located & ConstantExpression<any>).value === 'number')
             {
-                const newExp = Object.assign(new ConstantExpression(-(arg as Located & ConstantExpression<any>).value), { loc: arg.loc });
+                const newExp = Object.assign(new ConstantExpression(-((arg as Located & ConstantExpression<any>).value as number)), { loc: arg.loc });
                 context.setType(newExp, { ...context.getType(arg)!, value: newExp.value } as LiteralType<any>);
                 return newExp;
             }

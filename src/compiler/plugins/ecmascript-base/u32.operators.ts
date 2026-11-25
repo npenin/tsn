@@ -346,7 +346,7 @@ export const u32Operators = [
             if (arg.type === 'binary' && (arg as Located & BinaryExpression).operator === 'as' && (arg as Located & BinaryExpression<TypeExpression<Type<any>>>).right.internalType?.kind === 'native' && ((arg as Located & BinaryExpression<TypeExpression<Type<any>>>).right.internalType as NativeType<any>).native === 'u32')
                 arg = (arg as Located & BinaryExpression<Located & ExpressionLite>).left;
             if (arg.type === 'const' && typeof (arg as Located & ConstantExpression<any>).value === 'number')
-                return Object.assign(new ConstantExpression(-(arg as Located & ConstantExpression<any>).value), { loc: arg.loc });
+                return Object.assign(new ConstantExpression(-((arg as Located & ConstantExpression<any>).value as number)), { loc: arg.loc });
 
             return Object.assign(new UnaryExpression(arg, '-'), { loc: arg.loc });
         }

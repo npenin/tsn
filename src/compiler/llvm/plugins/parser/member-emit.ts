@@ -10,7 +10,7 @@ import type { ASTNode, Located, LocatedASTNode } from '../../../../shared/extens
 import type { ASTNoPhaseSupport, PipelineContext } from '../../../../pipeline/types.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
 import type { ExpressionLite } from '../../../../parser/expressions/index.js';
-import { functionProps, isFunctionValue, classOf, callMethod, callAccessor, emitDynamicKey, asPlainObject, emitSingletonAccessor, plainClassOf, readProperty, readPropertyByKey } from '../statements/plain-class.js';
+import { functionProps, isFunctionValue, classOf, callMethod, callAccessor, emitDynamicKey, asPlainObject, asPointer, emitSingletonAccessor, plainClassOf, readProperty, readPropertyByKey } from '../statements/plain-class.js';
 import { undefinedFor, convertResult, isTypeParameter, isBoxedTypeParameter } from '../erasure.js';
 import { boxingEnabled, valuePointer } from '../value-emit.js';
 import { erasedSlotType, getSemanticType } from '../type-inference/inferred-type.js';
@@ -440,6 +440,21 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
         }
 
         const structType = sourceType.to;
+        // `result.index` on what `exec` returned: the array is a `RegExpExecArray` (regexp.tsn), whose extra field the array struct does not name
+        if (memberName === 'index' && structType.name.replace(/^%?class\./, '') === 'ECMAScriptArray')
+        {
+            // layout of a `RegExpExecArray` (`{ i8** vtable, i8* data, i32 length, double index }`): `index` is at byte 24
+            const bytes = asPointer(context, sourceResult.output, { kind: 'ptr', to: { kind: 'i8' } });
+            const field = context.nextSSA();
+            context.currentBlock!.instructions.push({
+                kind: 'gep', result: field, type: { kind: 'i8' }, ptr: bytes,
+                indices: [{ kind: 'const-int', value: 24, type: i32Type }],
+            });
+            const doublePointer = asPointer(context, { kind: 'ssa', name: field, type: { kind: 'ptr', to: { kind: 'i8' } } }, { kind: 'ptr', to: f64Type });
+            const loaded = context.nextSSA();
+            context.currentBlock!.instructions.push({ kind: 'load', result: loaded, type: f64Type, ptr: doublePointer });
+            return context.pass(convertResult(context, { kind: 'ssa', name: loaded, type: f64Type }, context.getType(expression) ?? f64Type));
+        }
         const fieldIndex = context.getFieldIndex ? context.getFieldIndex(structType, memberName) : 0;
 
         const gepResult = context.nextSSA();

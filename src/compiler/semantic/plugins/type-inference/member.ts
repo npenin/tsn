@@ -601,7 +601,7 @@ export function namespaceMember(source: ExpressionLite | undefined, member: Expr
 }
 
 /** `getMember` for the walker callback above: the class is not defined yet where that callback is written, so it goes through a function */
-function memberTypeOf(sourceType: Type<any> | undefined, member: string | number | Symbol, context: TypeInferenceContext<Type<any>>, loc: SourceSpan, isStaticAccess: boolean): Type<any> | undefined
+export function memberTypeOf(sourceType: Type<any> | undefined, member: string | number | Symbol, context: TypeInferenceContext<Type<any>>, loc: SourceSpan, isStaticAccess: boolean): Type<any> | undefined
 {
     return TypeInferenceMemberExpressionWalkerPlugin.getMember(sourceType, member, context, loc, isStaticAccess);
 }

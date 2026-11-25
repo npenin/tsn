@@ -7,7 +7,7 @@ import { i64Type, type LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.j
 import { extendWalker } from '../../../../pipeline/types.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
-import { TypeInferenceMemberExpressionWalkerPlugin } from './member.js';
+import { memberTypeOf } from './member.js';
 import { ArrayClassType, type ClassType, stringType, undefinedType, unknownType, type Type, type UnionType } from './_types.js';
 import { excludeFromUnion, isAssignableTo, isImplicitlyConvertible, typesEqual } from './_type-match.js';
 import { CallExpression, ConstantExpression, type ParameterExpression } from '../../../../parser/expressions/index.js';
@@ -129,7 +129,7 @@ export class TypeInferenceForStatementWalkerPlugin
                                     {
                                         if (typesEqual(ArrayClassType, elementType) || isAssignableTo(ArrayClassType, elementType) || isImplicitlyConvertible(ArrayClassType, elementType))
                                         {
-                                            for (const element of statement.variable.init)
+                                            for (const element of (statement.variable as unknown as { init: { source?: unknown }[] }).init)
                                                 context.registerVariable({
                                                     name: (element!.source as ParameterExpression<any>).name,
                                                     type: elementType,
@@ -190,9 +190,9 @@ function protocolElementType(iterable: ClassType<any>, context: TypeInferenceCon
     const factory = iterable.instanceType.kind === 'object' ? iterable.instanceType.properties.get('__iterator')?.type : undefined;
     if (factory?.kind !== 'function')
         return undefined;
-    const next = TypeInferenceMemberExpressionWalkerPlugin.getMember(factory.returnType, 'next', context, loc);
+    const next = memberTypeOf(factory.returnType, 'next', context, loc, false);
     if (next?.kind !== 'function')
         return undefined;
-    const value = TypeInferenceMemberExpressionWalkerPlugin.getMember(next.returnType, 'value', context, loc);
+    const value = memberTypeOf(next.returnType, 'value', context, loc, false);
     return value ?? unknownType;
 }

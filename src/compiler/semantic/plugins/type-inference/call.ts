@@ -500,7 +500,7 @@ export class TypeInferenceCallExpressionWalkerPlugin
                     const calleeModulePath = (type as { modulePath?: string } | undefined)?.modulePath;
                     let calleeDescription = 'not found';
                     if (type)
-                        calleeDescription = formatType(type) + ' ' + type.kind + (calleeModulePath ? ' from ' + calleeModulePath : '');
+                        calleeDescription = calleeModulePath ? 'found, from ' + calleeModulePath : 'found';
                     return context.reportRecoverableError(`Unable to infer return type for call expression ${functionName} (callee type: ${calleeDescription})`, expression.loc);
                 }
                 context.setType(expression, returnType!);

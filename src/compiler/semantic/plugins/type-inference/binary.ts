@@ -102,11 +102,12 @@ export class TypeInferenceBinaryExpressionWalkerPlugin
                 if (expression.operator === '+' && rightPlain?.kind === 'primitive' && rightPlain.name === 'number'
                     && ((leftParam?.kind === 'primitive' && leftParam.name === 'string') || (leftParam?.kind === 'class' && leftParam.name === 'String')))
                 {
-                    const marker = { type: ExpressionType.ConstantExpression, value: NumberRuntimeMarker, loc: expression.right.loc } as unknown as Located & ExpressionLite;
+                    const rightLoc = (expression.right as unknown as Located).loc;
+                    const marker = { type: ExpressionType.ConstantExpression, value: NumberRuntimeMarker, loc: rightLoc } as unknown as Located & ExpressionLite;
                     context.setType(marker, numberRuntimeType as Type<any>);
                     const call = {
-                        type: ExpressionType.CallExpression, source: marker, optional: false, loc: expression.right.loc,
-                        method: { type: ExpressionType.ConstantExpression, value: 'toString', loc: expression.right.loc },
+                        type: ExpressionType.CallExpression, source: marker, optional: false, loc: rightLoc,
+                        method: { type: ExpressionType.ConstantExpression, value: 'toString', loc: rightLoc },
                         arguments: [expression.right],
                     } as unknown as Located & ExpressionLite;
                     context.setType(call, ecmascriptStringType as Type<any>);

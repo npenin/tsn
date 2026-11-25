@@ -1785,7 +1785,8 @@ function inferMatch<Kind>(checkType: Type<Kind>, pattern: Type<Kind>, bindings: 
 /** True if `type` still has a free (unbound) type param anywhere inside it. */
 function containsTypeParam<Kind>(type: Type<Kind>, seen: Set<object> = new Set()): boolean
 {
-    if (seen.has(type)) return false;
+    // (a hole in a type tree, left by a reference that could not be resolved yet: nothing to substitute)
+    if (!type || seen.has(type)) return false;
     seen.add(type);
 
     switch (type.kind)

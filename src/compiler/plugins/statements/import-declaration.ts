@@ -34,6 +34,21 @@ export interface ImportSpecifier
     readonly default?: boolean;
 }
 
+/** the `type` modifier of `import type { A }` / `{ type A }`: not the start of a name (`typesEqual`) and not a name by itself (`{ type, other }`) */
+function readTypeModifier(source: StringCursor): boolean
+{
+    const start = source.offset;
+    if (!typeToken.parse(source))
+        return false;
+    const next = source.char;
+    if (next !== undefined && /[A-Za-z0-9_$,}]/.test(next))
+    {
+        source.offset = start;
+        return false;
+    }
+    return true;
+}
+
 export class ImportDeclarationPlugin<TNative> implements StatementParserPlugin<Located & ImportDeclaration, TNative>
 {
 
@@ -64,7 +79,7 @@ export class ImportDeclarationPlugin<TNative> implements StatementParserPlugin<L
 
         let typeOnly = false;
 
-        if (typeToken.parse(source))
+        if (readTypeModifier(source))
         {
             typeOnly = true;
             context.tokens.push({ start: source.offset - typeToken.value.length, end: source.offset, type: 'keyword' });
@@ -148,7 +163,7 @@ export class ImportDeclarationPlugin<TNative> implements StatementParserPlugin<L
                     let specifierTypeOnly = typeOnly;
                     if (!specifierTypeOnly)
                     {
-                        if (typeToken.parse(source))
+                        if (readTypeModifier(source))
                         {
                             context.tokens.push({ start: source.offset - typeToken.value.length, end: source.offset, type: 'keyword' });
 

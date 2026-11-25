@@ -16,6 +16,7 @@ import { convertToIterable, insertImplicitCast } from './_implicit-casts.js';
 import { NumberRuntimeMarker, numberRuntimeType } from '../../../plugins/ecmascript-base/number-runtime.js';
 import { widen, wrapNarrow } from './_narrowing.js';
 import { narrowKeyOf } from '../../../plugins/serialize/index.js';
+import { exportOfModule } from './_declare.js';
 import { findClassDeclaration, resolveClassType, lookupTypeAliasParams, lookupRegisteredAlias } from './_inheritance.js';
 import { declareFromAnyModule } from './_declare.js';
 import { resolveDeclared } from './interface.js';
@@ -435,7 +436,7 @@ export class TypeInferenceCallExpressionWalkerPlugin
                 {
                     if (type.modulePath)
                     {
-                        type = context.modules.get(type.modulePath!)?.output?.exports[type.name!];
+                        type = exportOfModule(context as never, type.modulePath!, type.name!);
                         if (type)
                         {
                             if ((f?.type as TypeReference<any>).typeArgs?.length)
@@ -481,7 +482,7 @@ export class TypeInferenceCallExpressionWalkerPlugin
                 //     returnType = type;
                 // }
                 if (!returnType)
-                    return context.reportRecoverableError(`Unable to infer return type for call expression ${functionName}`, expression.loc);
+                    return context.reportRecoverableError(`Unable to infer return type for call expression ${functionName} (callee type: ${type ? formatType(type) + ' ' + type.kind + ((type as { modulePath?: string }).modulePath ? ' from ' + (type as { modulePath?: string }).modulePath : '') : 'not found'})`, expression.loc);
                 context.setType(expression, returnType!);
             }
             else

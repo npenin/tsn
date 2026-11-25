@@ -432,6 +432,19 @@ export function importedDeclarationResolver(options: { compiledModules?: Map<str
 }
 
 
+/** the export `name` of the module `modulePath`: its `exports` when it has them, else (the module is still running: an import cycle) built from its parsed program */
+export function exportOfModule(context: { modules: Map<string, { output?: { program?: Program; exports: Record<string, Type<any>> } }>; options?: unknown }, modulePath: string, name: string): Type<any> | undefined
+{
+    const module = context.modules.get(modulePath);
+    const found = module?.output?.exports[name];
+    if (found || !module?.output?.program)
+        return found;
+    const declared = declareExport(module.output.program, name, 0, importedDeclarationResolver((context.options ?? { compiledModules: context.modules }) as never, modulePath, module.output.program.statements));
+    if (declared?.kind === 'class')
+        registerClassModule(declared.name, modulePath);
+    return declared;
+}
+
 /** the declaration of `name` in whichever parsed module declares it (imports of that module resolved), for a name the current module does not import */
 export function declareFromAnyModule(context: { modules: Map<string, { output?: { program?: Program; imports?: unknown; exports: Record<string, Type<any>> } }>; options?: unknown }, name: string): Type<any> | undefined
 {

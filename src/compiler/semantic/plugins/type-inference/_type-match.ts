@@ -1879,6 +1879,15 @@ export function findOverload<Kind, TFunc extends FunctionType<Kind>>(
     ...args: Type<Kind>[]
 ): TFunc
 {
+    return findOverloadFor<Kind, TFunc>(functions, args);
+}
+
+/** `findOverload` with the arguments as an array (no call spread: the natively compiled dialect has none) */
+function findOverloadFor<Kind, TFunc extends FunctionType<Kind>>(
+    functions: TFunc[],
+    args: Type<Kind>[]
+): TFunc
+{
     // Phase 1 — cheap arity filter
     const candidates = functions.filter(f => isArityCompatible(f, args.length));
 
@@ -1893,23 +1902,32 @@ export function findOverload<Kind, TFunc extends FunctionType<Kind>>(
         {
             if (args[i]?.kind == 'union')
             {
-                const unionOverload = Array.from(new Set((args[i] as UnionType<Kind>).members.map(member =>
+                const unionMembers = (args[i] as UnionType<Kind>).members;
+                const unionOverload: (TFunc & Partial<Operator<Kind, ExpressionLite>>)[] = [];
+                for (const member of unionMembers)
                 {
-                    return findOverload<Kind, TFunc>(functions, ...args.slice(0, i), member, ...args.slice(i + 1)) as TFunc & Partial<Operator<Kind, ExpressionLite>>
-                })));
+                    const memberArgs: Type<Kind>[] = args.slice(0, i);
+                    memberArgs.push(member);
+                    for (const rest of args.slice(i + 1))
+                        memberArgs.push(rest);
+                    const found = findOverloadFor<Kind, TFunc>(functions, memberArgs) as TFunc & Partial<Operator<Kind, ExpressionLite>>;
+                    if (!unionOverload.includes(found))
+                        unionOverload.push(found);
+                }
 
-                const operator = unionOverload.reduce((previous, current) =>
+                let operator: (TFunc & Partial<Operator<Kind, ExpressionLite>>) | undefined = unionOverload[0];
+                for (const current of unionOverload)
                 {
-                    if (!previous ||
-                        previous.operator !== current.operator ||
-                        previous.type !== current.type ||
-                        previous.assignable !== current.assignable ||
-                        previous.precedence !== current.precedence
+                    if (!operator ||
+                        operator.operator !== current.operator ||
+                        operator.type !== current.type ||
+                        operator.assignable !== current.assignable ||
+                        operator.precedence !== current.precedence
                     )
-                        return undefined;
-                    return current;
-
-                }, unionOverload[0])
+                        operator = undefined;
+                    else
+                        operator = current;
+                }
                 if (!operator)
                 {
                     throw new Error(`No operator could be found amongst "${unionOverload.map(op => op.operator)}"`);

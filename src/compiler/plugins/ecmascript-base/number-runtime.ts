@@ -7,7 +7,7 @@ import { ecmascriptStringType } from "./string.operators.js";
  * `(n).toString()` is desugared in inferType to `<marker>.toString(n)`; the llvm-string-usage
  * phase then swaps the marker for the `#NumberRuntime` import alias.
  */
-export const NumberRuntimeMarker: object = Object.freeze({ name: 'NumberRuntime' });
+export const NumberRuntimeMarker: object = { name: 'NumberRuntime' };
 
 export const numberRuntimeType: ClassType<LLVMIRType> = {
     kind: 'class',

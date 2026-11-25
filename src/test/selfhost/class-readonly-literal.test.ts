@@ -9,10 +9,13 @@ describe('class properties and message building', () =>
         const out = runProgram(`
 import { puts } from 'std:libc';
 interface Plugin { readonly isPostfix?: boolean; describe(): string }
-class ArrayPlugin implements Plugin
+class ArrayPlugin<K> implements Plugin
 {
+    readonly precedence = 100;
+
     describe(previous?: { name?: string }): string
     {
+        const probe = { kind: 'typeRef', name: 'x' } satisfies { kind: string; name: string };
         const base = previous ? ('name' in previous && typeof previous.name === 'string' ? \`'\${previous.name}'\` : 'x') : '<none>';
         return \`matched after \${base}\`;
     }

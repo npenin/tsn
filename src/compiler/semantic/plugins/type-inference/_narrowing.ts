@@ -71,19 +71,21 @@ function typeofTag(member: Type<any>, resolve?: (t: Type<any>) => Type<any> | un
 /** `typeof x === 'tag'` (the key of a `typeof x` operand is `typeof:` + the key of `x`) on a union -> the members with that tag */
 function typeofNarrowFact(negated: boolean, key: PropertyKey | undefined, tag: Type<any> | undefined, lookup: (key: string) => Type<any> | undefined, resolve?: (t: Type<any>) => Type<any> | undefined): NarrowingFact<any> | undefined
 {
-    if (typeof key !== 'string' || !key.startsWith('typeof:') || tag?.kind !== 'literal' || typeof tag.value !== 'string') return undefined;
-    const operandKey = key.slice('typeof:'.length);
+    if (typeof key !== 'string' || !key.startsWith('typeof:') || tag === undefined || tag.kind !== 'literal') return undefined;
+    const tagValue = (tag as { value?: unknown }).value;
+    if (typeof tagValue !== 'string') return undefined;
+    const operandKey = key.slice(7);
     const current = lookup(operandKey);
     // `unknown`/`any` narrows to the primitive a typeof tag names (the false branch stays as it was)
     if (current?.kind === 'primitive' && (current.name === 'unknown' || current.name === 'any'))
     {
-        const primitive = ({ string: stringType, number: numberType, boolean: booleanType } as Record<string, Type<any> | undefined>)[tag.value];
+        const primitive = ({ string: stringType, number: numberType, boolean: booleanType } as Record<string, Type<any> | undefined>)[tagValue];
         if (!primitive) return undefined;
         return negated ? { key: operandKey, whenTrue: current, whenFalse: primitive } : { key: operandKey, whenTrue: primitive, whenFalse: current };
     }
     if (current?.kind !== 'union') return undefined;
-    const matching = current.members.filter(member => typeofTag(member, resolve) === tag.value);
-    const rest = current.members.filter(member => typeofTag(member, resolve) !== tag.value);
+    const matching = current.members.filter(member => typeofTag(member, resolve) === tagValue);
+    const rest = current.members.filter(member => typeofTag(member, resolve) !== tagValue);
     if (!matching.length || current.members.some(member => typeofTag(member, resolve) === undefined)) return undefined;
     const pick = (members: Type<any>[]): Type<any> => members.length === 1 ? members[0]! : { kind: 'union', members };
     const whenTrue = pick(matching);

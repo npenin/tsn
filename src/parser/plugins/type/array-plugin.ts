@@ -63,7 +63,7 @@ export class ArrayTypePlugin<NativeKind> implements PostfixPlugin<Type<NativeKin
         return context.pass({
             kind: 'typeRef',
             base: ArrayClassType,
-            name: 'name' in baseType ? baseType.name + '[]' : formatType(baseType) + '[]',
+            name: (baseType as { name?: string }).name !== undefined ? (baseType as { name?: string }).name + '[]' : formatType(baseType) + '[]',
             typeArgs: [baseType],
             loc: { start: baseType.loc?.start ?? start, end: source.getPosition() }
         } satisfies Located & Type<NativeKind>);
@@ -71,7 +71,8 @@ export class ArrayTypePlugin<NativeKind> implements PostfixPlugin<Type<NativeKin
 
     describeMatch(source: StringCursor, context: ParseContext, parser: Parser<Type<NativeKind>>, previous?: Located & Type<NativeKind>): string
     {
-        const base = previous ? ('name' in previous && typeof previous.name === 'string' ? `'${previous.name}'` : formatType(previous)) : '<no previous type>';
+        const previousName = previous ? (previous as { name?: string }).name : undefined;
+        const base = previous ? (typeof previousName === 'string' ? `'${previousName}'` : formatType(previous)) : '<no previous type>';
         return `matched '${openBracketToken.value}' after type ${base}: parses array type suffix (${openBracketToken.value}${closeBracketToken.value}) in mode '${context.currentMode}'`;
     }
 

@@ -110,20 +110,20 @@ export class TypeInferenceBinaryExpressionWalkerPlugin
                         arguments: [expression.right],
                     } as unknown as Located & ExpressionLite;
                     context.setType(call, ecmascriptStringType as Type<any>);
-                    expression.right = call as typeof expression.right;
+                    expression.right = call as never;
                 }
                 expression.left = insertImplicitCast(
                     expression.left,
                     context.getType(expression.left),
                     inferredType.parameters[0]?.type,
                     context,
-                ) as typeof expression.left;
+                ) as never;
                 expression.right = insertImplicitCast(
                     expression.right,
                     context.getType(expression.right),
                     inferredType.parameters[1]?.type,
                     context,
-                ) as typeof expression.right;
+                ) as never;
 
                 let ownFacts: NarrowingFact<any>[] = [];
                 if (inferredType.narrow)

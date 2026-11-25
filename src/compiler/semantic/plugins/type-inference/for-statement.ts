@@ -47,7 +47,7 @@ export class TypeInferenceForStatementWalkerPlugin
                                     });
                                 else
                                 {
-                                    if (statement.variable.newType === '[')
+                                    if ((statement.variable as { newType?: string }).newType === '[')
                                     {
                                         if (typesEqual(ArrayClassType, keyType) || isAssignableTo(ArrayClassType, keyType) || isImplicitlyConvertible(ArrayClassType, keyType))
                                         {

@@ -64,7 +64,12 @@ function canConvertToLLVM(type: Type<LLVMIRType>, seen = new Set<object>()): boo
         }
         case 'intersection':
             // `A & { x: T }` is one object (all objects share a representation)
-            return type.members.some(member => member.kind === 'object' || member.kind === 'class' || member.kind === 'typeRef');
+        {
+            for (const member of (type as { members: Type<LLVMIRType>[] }).members)
+                if (member.kind === 'object' || member.kind === 'class' || member.kind === 'typeRef')
+                    return true;
+            return false;
+        }
         default:
             return false;
     }

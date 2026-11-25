@@ -496,7 +496,13 @@ export class TypeInferenceCallExpressionWalkerPlugin
                 //     returnType = type;
                 // }
                 if (!returnType)
-                    return context.reportRecoverableError(`Unable to infer return type for call expression ${functionName} (callee type: ${type ? formatType(type) + ' ' + type.kind + ((type as { modulePath?: string }).modulePath ? ' from ' + (type as { modulePath?: string }).modulePath : '') : 'not found'})`, expression.loc);
+                {
+                    const calleeModulePath = (type as { modulePath?: string } | undefined)?.modulePath;
+                    let calleeDescription = 'not found';
+                    if (type)
+                        calleeDescription = formatType(type) + ' ' + type.kind + (calleeModulePath ? ' from ' + calleeModulePath : '');
+                    return context.reportRecoverableError(`Unable to infer return type for call expression ${functionName} (callee type: ${calleeDescription})`, expression.loc);
+                }
                 context.setType(expression, returnType!);
             }
             else
@@ -640,7 +646,7 @@ export class TypeInferenceCallExpressionWalkerPlugin
                     });
                     if (iterable)
                     {
-                        expression.arguments[i] = iterable as typeof expression.arguments[number];
+                        expression.arguments[i] = iterable as never;
                         continue;
                     }
                     expression.arguments[i] = insertImplicitCast(
@@ -648,7 +654,7 @@ export class TypeInferenceCallExpressionWalkerPlugin
                         context.getType(argument),
                         callableParameters[i]?.type,
                         context,
-                    ) as typeof expression.arguments[number];
+                    ) as never;
                 }
             }
 
@@ -730,7 +736,7 @@ function inferSuperCall(expression: Located & CallExpression<any, any>, context:
         if (inferred.output)
             expression.arguments[i] = inferred.output as any;
         const argument = expression.arguments[i] as ExpressionLite;
-        expression.arguments[i] = insertImplicitCast(argument, context.getType(argument), parameters[i]?.declaredType, context) as typeof expression.arguments[number];
+        expression.arguments[i] = insertImplicitCast(argument, context.getType(argument), parameters[i]?.declaredType, context) as never;
     }
     (expression as { superTarget?: string }).superTarget = base.name;
     context.setType(expression, voidType as Type<any>);

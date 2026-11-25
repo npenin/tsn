@@ -486,8 +486,8 @@ ModuleScheduler.registerVirtualModules({
         for (const [libcName, entry] of libcEntries)
         {
             const parameters: any[] = [];
-            for (const parameter of entry.parameters)
-                parameters.push({ ...parameter, type: { kind: 'native', native: parameter.type } });
+            for (let parameterIndex = 0; parameterIndex < entry.parameters.length; parameterIndex++)
+                parameters.push({ ...entry.parameters[parameterIndex], type: { kind: 'native', native: entry.parameters[parameterIndex].type } });
             libraryExports[libcName] = { kind: 'function', parameters, returnType: { kind: 'native', native: entry.returnType } } as FunctionType<any>;
         }
         return {

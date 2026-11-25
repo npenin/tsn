@@ -117,7 +117,13 @@ function isStringy(type: Type<any> | undefined, context: TypeInferenceContext<an
         case 'primitive': return type.name === 'string';
         case 'class': return type.name === 'String';
         case 'literal': return isStringy(type.parent as Type<any>, context, depth);
-        case 'union': return type.members.every(m => isStringy(m, context, depth) || (m.kind === 'primitive' && (m.name === 'undefined' || m.name === 'null')));
+        case 'union':
+        {
+            for (const m of (type as { members: Type<any>[] }).members)
+                if (!(isStringy(m, context, depth) || (m.kind === 'primitive' && (m.name === 'undefined' || m.name === 'null'))))
+                    return false;
+            return true;
+        }
         // `name: PrimitiveKind` with `type PrimitiveKind = 'a' | 'b'`: what the alias stands for
         case 'typeRef':
         {

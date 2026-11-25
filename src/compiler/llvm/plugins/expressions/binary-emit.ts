@@ -245,7 +245,8 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
             return named;
         // a JSObject pointer the inference could not name (`list[i].field = v`) is still a plain object
         const type = classOf(context, left.source) ? undefined : context.getType(left.source);
-        return type?.kind === 'ptr' && type.to.kind === 'struct' && type.to.name === 'class.JSObject'
+        // a tagged `any` / `unknown` value (`result.loc = ..`): unboxed to its object, the slot holds a box
+        return type?.kind === 'ptr' && type.to.kind === 'struct' && (type.to.name === 'class.JSObject' || type.to.name === 'class.Value')
             ? { kind: 'class', name: 'JSObject', native: false } as unknown as ClassType<any>
             : undefined;
     }
@@ -460,11 +461,11 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
             {
                 // a field declared with a type parameter of a plain class holds a tagged box
                 const declaredField = cls?.instanceType?.kind === 'object' ? cls.instanceType.properties.get(field)?.type : undefined;
-                const boxed = isBoxedTypeParameter(declaredField) || this.holdsBoxes(expression.left, context);
+                const boxed = isBoxedTypeParameter(declaredField) || this.holdsBoxes(expression.left, context) || (context.getType(expression.left.source) as { to?: { name?: string } } | undefined)?.to?.name === 'class.Value';
                 const stored = boxed
                     ? convertArgument(context, concreteForSlot(context, rightResult.output, semantic), valuePointer)
                     : rightResult.output;
-                writeProperty(context, objectResult.output, field, stored, boxed ? undefined : semantic);
+                writeProperty(context, asPlainObject(context, objectResult.output) ?? objectResult.output, field, stored, boxed ? undefined : semantic);
             }
             return context.pass(previousValue ?? rightResult.output);
         }

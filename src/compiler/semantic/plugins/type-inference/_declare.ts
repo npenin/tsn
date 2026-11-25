@@ -1,6 +1,6 @@
 import type { ClassDeclaration, Program } from '../../../../parser/statements/index.js';
 import { StringClassType, type ClassType, type ObjectType, type Type } from './_types.js';
-import { baseClassName, lookupRegisteredClass, registerClassType, registerTypeAliasType, registerTypeAliasParams } from './_inheritance.js';
+import { baseClassName, lookupRegisteredClass, registerClassModule, registerClassType, registerTypeAliasType, registerTypeAliasParams } from './_inheritance.js';
 
 /**
  * The DECLARATION view of a module: the type of an exported class / interface / enum / function built from its
@@ -443,7 +443,11 @@ export function declareFromAnyModule(context: { modules: Map<string, { output?: 
             continue;
         const declared = declareExport(program, name, 0, importedDeclarationResolver((context.options ?? { compiledModules: context.modules }) as never, modulePath, program.statements));
         if (declared)
+        {
+            if (declared.kind === 'class')
+                registerClassModule(declared.name, modulePath);
             return declared;
+        }
     }
     return undefined;
 }

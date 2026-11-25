@@ -6,6 +6,7 @@ import { declareExport, importedDeclarationResolver, setImportedDeclarationLoade
  * The actual file loading and compilation is done in the compiler's compile method.
  */
 
+import { registerClassModule } from '../type-inference/_inheritance.js';
 import { runtimeDirectory, runtimeFile, runtimeUrl, fileUrlToPath } from '../../../../shared/source-root.js';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -147,7 +148,14 @@ export class ImportResolverWalkPlugin implements PhaseSupport<'resolveImport', I
         }
         else if (candidate.kind === 'typeRef')
         {
-            for (const child of [candidate.base, ...(candidate.typeArgs ?? []), ...(candidate.typeParams ?? [])])
+            const children: (Type<any> | undefined)[] = [candidate.base];
+            if (candidate.typeArgs)
+                for (const typeArg of candidate.typeArgs)
+                    children.push(typeArg);
+            if (candidate.typeParams)
+                for (const typeParam of candidate.typeParams)
+                    children.push(typeParam);
+            for (const child of children)
                 if (child && typeof child === 'object' && child.kind === 'typeRef')
                     augmentResults(context, composer.walk(child, context, composer));
         }
@@ -332,6 +340,8 @@ export class ImportResolverAnalyzer
                                 const currentExports = context.options.compiledModules!.get(context.options.source!)!.output!;
                                 const declared = declareExport(currentExports.program, (declaration as ClassDeclaration<LLVMIRType>).name, 0,
                                     importedDeclarationResolver(context.options as never, context.options.source!, (currentExports.program as { statements: unknown[] }).statements));
+                                if (declared?.kind === 'class')
+                                    registerClassModule(declared.name, context.options.source!);
                                 if (declared)
                                     currentExports.exports[(declaration as ClassDeclaration<LLVMIRType>).name] = declared;
                             }

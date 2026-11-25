@@ -88,6 +88,13 @@ export function registerClassType(type: ClassType<any>, modulePath?: string): vo
         classModules.set(type.name, modulePath);
 }
 
+/** records where a class declared signature-only (not inferred yet) lives, unless the full inference already did */
+export function registerClassModule(name: string, modulePath: string): void
+{
+    if (!classModules.has(name))
+        classModules.set(name, modulePath);
+}
+
 /** the source file that declares class `name` (emit-time code uses it to compile the module on demand) */
 export function classModulePath(name: string): string | undefined
 {

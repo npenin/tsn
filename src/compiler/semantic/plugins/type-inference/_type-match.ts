@@ -259,9 +259,11 @@ function collectTypeParamBindings<Kind>(
         && paramType.typeArgs?.length && paramType.name === argType.name
         && paramType.typeArgs.length === (argType.typeArgs?.length ?? 0))
     {
-        for (let i = 0; i < paramType.typeArgs.length; i++)
+        const paramTypeArgs = paramType.typeArgs;
+        const argTypeArgs: Type<any>[] = argType.typeArgs!;
+        for (let i = 0; i < paramTypeArgs.length; i++)
         {
-            collectTypeParamBindings(paramType.typeArgs[i]!, argType.typeArgs![i]!, typeParams, out);
+            collectTypeParamBindings(paramTypeArgs[i]!, argTypeArgs[i]!, typeParams, out);
         }
     }
     // ... extend for other generic shapes

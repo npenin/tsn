@@ -8,6 +8,8 @@ import { currentSSA, restoreSSA } from '../../../../llvm-adapter/ssa.js';
 import { ImportResolverAnalyzer } from '../../../semantic/plugins/resolve-import/root.js';
 import { castArrayValue, emitCall } from '../parser/array-emit.js';
 import { convertArgument, isSlotType } from '../erasure.js';
+import { lowerSemanticType } from '../type-inference/inferred-type.js';
+import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
 
 const bytePointer: LLVMIRType = { kind: 'ptr', to: i8Type };
 /** the dispatch table: an array of function pointers stored (as `i8*`) in the first field of an instance */
@@ -29,6 +31,53 @@ function findCompiledFunction(context: LLVMCodeGenContext, name: string): LLVMIR
     }
     return undefined;
 }
+
+/** the signature of `Class.method` / `Class.constructor` of a plain class, read from the (parsed, inferred) class declaration of a module that has no IR yet */
+function declareFromClassDeclaration(context: LLVMCodeGenContext, name: string): LLVMIRFunction | undefined
+{
+    const dot = name.indexOf('.');
+    const className = name.substring(0, dot);
+    const memberName = name.substring(dot + 1);
+    const modulePath = dot > 0 ? classModulePath(className) : undefined;
+    const program = modulePath ? context.options.compiledModules?.get(modulePath)?.output?.program : undefined;
+    if (!program)
+        return undefined;
+    const typeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext | undefined;
+    for (const statement of program.statements as unknown as { statementKind?: string; declaration?: unknown; name?: string }[])
+    {
+        const declaration = (statement.statementKind === 'export-declaration' && statement.declaration ? statement.declaration : statement) as {
+            statementKind?: string; name?: string; modifiers?: { isNative?: boolean };
+            constructor?: FunctionLike; methods?: (FunctionLike & { name: string; static?: boolean })[];
+        };
+        if (declaration.statementKind !== 'class-declaration' || declaration.name !== className || declaration.modifiers?.isNative)
+            continue;
+        const member = memberName === 'constructor' ? declaration.constructor : declaration.methods?.find(method => method.name === memberName);
+        if (!member)
+            return undefined;
+        const parameters: { name: string; type: LLVMIRType }[] = [];
+        for (const parameter of member.parameters)
+        {
+            const lowered = lowerSemanticType(parameter.declaredType as never, typeContext);
+            if (lowered?.kind !== 'native')
+                return undefined;
+            parameters.push({ name: String(parameter.name), type: lowered.native });
+        }
+        let returnType: LLVMIRType = llvmVoidType;
+        if (memberName !== 'constructor')
+        {
+            const lowered = lowerSemanticType(member.returnType as never, typeContext);
+            if (lowered?.kind !== 'native')
+                return undefined;
+            returnType = lowered.native;
+        }
+        const isStatic = memberName !== 'constructor' && (member as { static?: boolean }).static;
+        const thisParameter = isStatic ? [] : [{ name: 'this', type: { kind: 'ptr', to: { kind: 'struct', name: 'class.JSObject', fields: new Map<string, LLVMIRType>() } } as LLVMIRType }];
+        return { kind: 'function', name, returnType, parameters: [...thisParameter, ...parameters], blocks: [], linkage: 'external' } as LLVMIRFunction;
+    }
+    return undefined;
+}
+
+interface FunctionLike { parameters: { name: unknown; declaredType?: unknown }[]; returnType?: unknown }
 
 /** Makes sure `name` is callable from this module: copies the declaration from the module that defines it. */
 export function ensureFunctionDeclared(context: LLVMCodeGenContext, name: string): LLVMIRFunction | undefined
@@ -57,6 +106,8 @@ export function ensureFunctionDeclared(context: LLVMCodeGenContext, name: string
             imported = findCompiledFunction(context, name);
         }
     }
+    // the declaring module is still running (an import cycle: it cannot be compiled from inside itself): the declaration comes from its class declaration
+    imported ??= declareFromClassDeclaration(context, name);
     if (imported)
     {
         const declaration: LLVMIRFunction = { ...imported, blocks: [], linkage: 'external' };

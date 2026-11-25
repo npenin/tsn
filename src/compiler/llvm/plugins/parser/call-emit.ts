@@ -896,7 +896,7 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         const definer = definingRegisteredClass(lookupRegisteredClass(baseName), methodName);
         const implementation = definer ? ensureFunctionDeclared(context, `${definer.name}.${methodName}`) : undefined;
         if (!implementation)
-            return context.reportRecoverableError(`'super.${methodName}' is not defined on ${baseName}`, expression.loc);
+            return context.reportRecoverableError(`'super.${methodName}' is not defined on ${baseName}${definer ? ` (declared by ${definer.name} but no function was found)` : lookupRegisteredClass(baseName) ? ' (registered class has no such method)' : ' (class not registered)'}`, expression.loc);
 
         const args: LLVMIRValue[] = [this.upcastPointer(thisResult.output, implementation.parameters[0]!.type, context)];
         for (let i = 0; i < expression.arguments.length; i++)

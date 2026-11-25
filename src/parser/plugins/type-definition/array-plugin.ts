@@ -57,7 +57,7 @@ export class ArrayTypeDefinitionPlugin<NativeKind> implements PostfixPlugin<Type
         return context.pass({
             kind: 'typeRef',
             base: ArrayClassType,
-            name: 'name' in baseType ? baseType.name + '[]' : formatType(baseType) + '[]',
+            name: ('name' in baseType ? (baseType as { name: string }).name : formatType(baseType)) + '[]',
             typeArgs: [baseType],
             loc: { start: baseType.loc?.start ?? start, end: source.getPosition() }
         } satisfies Located & Type<NativeKind>);

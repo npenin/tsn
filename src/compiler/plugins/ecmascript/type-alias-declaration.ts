@@ -31,7 +31,7 @@ export class TypeAliasDeclarationPlugin<TType> implements StatementParserPlugin<
 
     can_parse(source: StringCursor, context: ParseContext, parser: Parser<TType>): boolean
     {
-        return (context.currentMode === 'statements' || context.currentMode === 'exports') && TypeToken.can_parse(source, new RegExp(String.raw`\s` + parser.identifier!.source));
+        return (context.currentMode === 'statements' || context.currentMode === 'exports') && TypeToken.can_parse(source, new RegExp('\\s' + parser.identifier!.source));
     }
 
     parse(source: StringCursor, context: ParseContext, parser: Parser<TType>)

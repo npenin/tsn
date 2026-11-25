@@ -40,8 +40,8 @@ export class ClassMethodPlugin<TNative = string> implements ParserWalkerPlugin<L
 
     initializeParser(parser: Parser<TNative>): void
     {
-        parser.registerScopedModifier({ modifier: 'Async', token: new Token('async')! }, 'class-method');
-        parser.registerScopedModifier({ modifier: 'Static', token: new Token('static')! }, 'class-method');
+        parser.registerScopedModifier({ modifier: 'Async', token: new Token('async') }, 'class-method');
+        parser.registerScopedModifier({ modifier: 'Static', token: new Token('static') }, 'class-method');
     }
 
     can_parse(source: StringCursor, context: ParseContext, parser: Parser<TNative>, previous?: Located & ExpressionLite): boolean

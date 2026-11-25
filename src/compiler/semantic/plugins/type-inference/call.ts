@@ -155,6 +155,7 @@ export class TypeInferenceCallExpressionWalkerPlugin
                     : rawType?.kind === 'typeRef' ? (rawType.base?.kind === 'class' ? rawType.base.name : rawType.name) : undefined;
                 const copyMethod = collectionName === 'Map' ? 'entries' : collectionName === 'Set' ? 'values' : 'slice';
                 let copy = at(new CallNode(iterable as never, at(new ConstantExpression(copyMethod)) as never, [], false));
+                (copy as { sourceInferred?: boolean }).sourceInferred = true;
                 if (expression.arguments.length === 2)
                     copy = at(new CallNode(copy as never, at(new ConstantExpression('map')) as never, [expression.arguments[1]!] as never, false));
                 const rewritten = walker.inferType(copy as unknown as LocatedASTNode, context, walker);
@@ -180,7 +181,10 @@ export class TypeInferenceCallExpressionWalkerPlugin
             if (previous && !isSuperReceiver && (previous as ExpressionLite & { value?: unknown }).value !== NumberRuntimeMarker
                 && typeof (previous as ExpressionLite & { value?: unknown }).value !== 'function')
             {
-                const sourceResult = walker.inferType(expression.source as ExpressionLite as LocatedASTNode, context, walker)
+                // a receiver the caller already inferred (`Array.from(x)` -> `x.slice()`) keeps its type: walking it again could replace it (`(a as T).m`)
+                const sourceResult = (expression as { sourceInferred?: boolean }).sourceInferred && context.getType(expression.source as ExpressionLite)
+                    ? context.pass(expression.source as never) as PipelineRunResult<never>
+                    : walker.inferType(expression.source as ExpressionLite as LocatedASTNode, context, walker)
                 augmentResults(context, sourceResult);
                 if (sourceResult.success)
                 {

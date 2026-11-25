@@ -4,9 +4,9 @@
  */
 
 import type { Expression, ExpressionLite } from '../expressions/expression.js';
-import type { BlockStatement, FunctionSignature, PropertyDeclaration, Statement } from './index.js';
+import type { BlockStatement, ParameterDeclaration, PropertyDeclaration, Statement } from './index.js';
 import type { TypeExpression } from '../types.js';
-import type { Type } from '../../compiler/semantic/plugins/type-inference/_types.js';
+import type { Type, TypeParam } from '../../compiler/semantic/plugins/type-inference/_types.js';
 import type { Located } from '../../shared/extensions.js';
 
 /**
@@ -29,8 +29,15 @@ export interface ClassProperty<TType> extends PropertyDeclaration<TType>
 /**
  * Class method member.
  */
-export interface ClassMethod<TNative> extends Omit<FunctionSignature<TNative>, 'exported'>
+export interface ClassMethod<TNative> extends ExpressionLite
 {
+    // (the members of `FunctionSignature` but `exported`, spelled out: a mapped `Omit` is not resolved by the natively compiled compiler)
+    readonly type: 'function-declaration';
+    readonly name: string;
+    readonly parameters: ParameterDeclaration<TNative>[];
+    returnType?: Type<TNative> | undefined;
+    readonly generic?: TypeParam<TNative>[] | undefined;
+    readonly isAsync: boolean;
     readonly visibility: MemberVisibility;
     readonly static: boolean;
     readonly body?: Located & BlockStatement | undefined;

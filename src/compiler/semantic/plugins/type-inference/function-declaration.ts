@@ -98,6 +98,19 @@ export class TypeInferenceFunctionDeclarationWalkerPlugin
                     }
                 }
 
+                // `const g = () => h(); const h = (x: A): R => ..`: an arrow with a written-out signature may be called before its declaration
+                for (const stmt of statement.body?.statements ?? [])
+                {
+                    const declaration = stmt as unknown as { statementKind?: string; name?: unknown; mutable?: boolean; initializer?: { type?: string; parameters?: { declaredType?: Type<any> }[]; returnType?: Type<any> } };
+                    const arrow = declaration.initializer;
+                    if (declaration.statementKind === 'variable-declaration' && typeof declaration.name === 'string' && arrow?.type === 'function-declaration' && arrow.returnType && arrow.parameters?.every(parameter => parameter.declaredType))
+                        context.registerVariable({
+                            name: declaration.name,
+                            type: { kind: 'function', parameters: arrow.parameters.map(parameter => ({ ...(parameter as object), type: parameter.declaredType! })) as never, returnType: arrow.returnType } as Type<any>,
+                            mutable: !!declaration.mutable,
+                            exported: false,
+                        });
+                }
                 for (const stmt of statement.body?.statements ?? [])
                 {
                     augmentResults(context, walker.inferType(stmt as LocatedASTNode, context, walker));

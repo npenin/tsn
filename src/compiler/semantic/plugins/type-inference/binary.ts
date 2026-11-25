@@ -147,12 +147,14 @@ export class TypeInferenceBinaryExpressionWalkerPlugin
                     const newExp = inferredType.replace(context, expression.left, expression.right) as LocatedASTNode;
                     // an operand the operator wrapped in a conversion (`"x" + 1` -> `concat("x", String(1))`) is typed like any call
                     const replacedArguments = (newExp as { arguments?: unknown[] }).arguments;
-                    if (replacedArguments?.[1] && replacedArguments[1] !== expression.right)
-                    {
-                        const converted = walker.inferType(replacedArguments[1] as LocatedASTNode, context, walker);
-                        augmentResults(context, converted);
-                        replacedArguments[1] = converted.output ?? replacedArguments[1];
-                    }
+                    // (`1 + "x"` -> `concat(String(1), "x")`: the left one too)
+                    for (const [index, operand] of [[0, expression.left], [1, expression.right]] as const)
+                        if (replacedArguments?.[index] && replacedArguments[index] !== operand)
+                        {
+                            const converted = walker.inferType(replacedArguments[index] as LocatedASTNode, context, walker);
+                            augmentResults(context, converted);
+                            replacedArguments[index] = converted.output ?? replacedArguments[index];
+                        }
                     if (!context.getType(newExp))
                         context.setType(newExp, wrapNarrow(inferredType.returnType ?? inferredType, allFacts) ?? inferredType.returnType);
                     return context.pass(newExp);

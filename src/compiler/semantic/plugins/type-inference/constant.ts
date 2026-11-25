@@ -41,7 +41,8 @@ export class TypeInferenceConstantExpressionWalkerPlugin
                 case 'object':
                     if (expression.value === null)
                         inferredType = undefinedType;
-                    else if (expression.value instanceof RegExp)
+                    // the only other object a constant holds is a regular expression literal
+                    else
                         inferredType = { kind: 'literal', parent: regexType, value: expression.value };
             }
             if (!inferredType)

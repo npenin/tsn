@@ -28,10 +28,10 @@ export class ReturnStatementEmitPlugin
             const value = walker.emit(statement.value as Located & ExpressionLite, context, walker);
             if (!value?.success || !value.output)
             {
-                return augmentResults(context.reportRecoverableError('Failed to emit return value expression'), value);
+                return augmentResults(context.reportRecoverableError('Failed to emit return value expression', statement.loc), value);
             }
             if (!isValue(value.output))
-                return context.reportRecoverableError('Expected return value to be an SSA value');
+                return context.reportRecoverableError('Expected return value to be an SSA value', statement.loc);
 
             // The function being emitted is the last one pushed; convert the value (e.g. an `i32` literal
             // returned from a `u8` / `double` function) to its declared return type.

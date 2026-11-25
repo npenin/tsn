@@ -1,5 +1,5 @@
 import { PhaseHolder, type PipelineContext, type PipelineRunResult } from '../../pipeline/types.js';
-import { utf8Bytes } from '../../shared/utf8.js';
+import { llvmStringBody } from '../../shared/utf8.js';
 import type {
     LLVMIRType,
     LLVMIRValue
@@ -56,10 +56,7 @@ export class LLVMNodeRenderEngine extends PhaseHolder<LLVMIRType, 'llvm-serializ
         switch (value.kind)
         {
             case 'const-string':
-                return `c"${Array.from(utf8Bytes(value.value), byte =>
-                    byte >= 0x20 && byte <= 0x7e && byte !== 0x22 && byte !== 0x5c
-                        ? String.fromCharCode(byte)
-                        : `\\${byte.toString(16).padStart(2, '0').toUpperCase()}`).join('')}"`;
+                return `c"${llvmStringBody(value.value)}"`;
             case 'const-int':
                 return value.type.kind === 'ptr' || value.type.kind === 'cstring'
                     ? 'null'

@@ -124,13 +124,13 @@ export class TypeInferenceCallExpressionWalkerPlugin
             }
             else if (expression.method.type === 'const')
             {
-                const f = context.lookupVariable(expression.method.value);
+                const f = context.lookupVariable((expression.method as unknown as { value: string }).value);
                 const nativeFunction = f?.type.kind === 'native' && f.type.native.kind === 'function'
                     ? f.type.native
                     : undefined;
                 let semanticCalleeType = getSemanticType(context, expression.method)
-                    ?? getActiveSemanticVariableType(context, expression.method.value);
-                const constructorType = classConstructorType(context, expression.method.value, semanticCalleeType);
+                    ?? getActiveSemanticVariableType(context, (expression.method as unknown as { value: string }).value);
+                const constructorType = classConstructorType(context, (expression.method as unknown as { value: string }).value, semanticCalleeType);
                 returnType ??= constructorType
                     ?? (nativeFunction
                         ? { kind: 'native', native: nativeFunction.returnType }
@@ -178,7 +178,7 @@ export class TypeInferenceCallExpressionWalkerPlugin
                 augmentResults(context, walker.llvmInferType(arg as ASTNode as LocatedASTNode, context, walker));
             }
 
-            const functionName = walker.getFunctionName(expression.method);
+            const functionName = String(walker.getFunctionName(expression.method));
 
             // if (functionName)
             //     returnType = context.functionReturnTypes.get(functionName);
@@ -193,7 +193,7 @@ export class TypeInferenceCallExpressionWalkerPlugin
             if (!returnType)
                 {
                 const semanticCall = getSemanticType(context, expression);
-                return context.reportRecoverableError(`Unable to infer return type for call expression ${functionName} (semantic type: ${semanticCall ? JSON.stringify(semanticCall, (key, value) => key === 'loc' || key === 'properties' ? undefined : value).slice(0, 200) : 'none'})`, expression.loc);
+                return context.reportRecoverableError(`Unable to infer return type for call expression ${functionName} (semantic type: ${semanticCall ? (semanticCall as { kind: string }).kind : 'none'})`, expression.loc);
             }
 
             context.setType(expression, returnType);

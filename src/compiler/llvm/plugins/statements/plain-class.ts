@@ -1,4 +1,5 @@
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
+import { typesEqual } from '../type-inference/_type-match.js';
 import { declareValueTypeIfUsed } from '../value-emit.js';
 import { i32Type, i8Type, llvmVoidType, type LLVMIRBasicBlock, type LLVMIRFunction, type LLVMIRModule, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { ClassType } from '../../../semantic/plugins/type-inference/_types.js';
@@ -105,7 +106,7 @@ export function call(context: LLVMCodeGenContext, name: string, args: LLVMIRValu
 
 export function asPointer(context: LLVMCodeGenContext, value: LLVMIRValue, target: LLVMIRType): LLVMIRValue
 {
-    if (value.type.kind === 'ptr' && target.kind === 'ptr' && JSON.stringify(value.type.to) === JSON.stringify(target.to))
+    if (value.type.kind === 'ptr' && target.kind === 'ptr' && typesEqual(value.type.to, target.to))
         return value;
     const result = context.nextSSA();
     context.currentBlock!.instructions.push({ kind: 'cast', op: 'bitcast', result, value, toType: target });

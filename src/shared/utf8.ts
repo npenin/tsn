@@ -38,3 +38,21 @@ export function utf8Bytes(text: string): number[]
     }
     return bytes;
 }
+
+/** the body of an LLVM `c"..."` string constant: printable ASCII as is, every other byte (and `"` and `\`) as `\XX` */
+export function llvmStringBody(text: string): string
+{
+    const hexDigits = '0123456789ABCDEF';
+    const bytes = utf8Bytes(text);
+    let body = '';
+    for (let i = 0; i < bytes.length; i++)
+    {
+        const byte = bytes[i]!;
+        if (byte >= 0x20 && byte <= 0x7e && byte !== 0x22 && byte !== 0x5c)
+            body += String.fromCharCode(byte);
+        else
+            body += '\\' + hexDigits.charAt(Math.floor(byte / 16)) + hexDigits.charAt(byte % 16);
+    }
+    return body;
+}
+

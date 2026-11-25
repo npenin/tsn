@@ -178,9 +178,10 @@ export function isLLVMArrayType(type: LLVMIRType | undefined): boolean
 export function emitArrayValues(
     context: LLVMCodeGenContext,
     values: LLVMIRValue[],
-    elementType: LLVMIRType = values[0]?.type ?? i8Type,
+    givenElementType?: LLVMIRType,
 ): LLVMIRValue
 {
+    const elementType: LLVMIRType = givenElementType ?? (values.length > 0 ? values[0]!.type : i8Type);
     ensureRuntimeFunction(context, 'calloc', bytePointer, [i32Type, i32Type]);
     if (!context.module.globals.some(global => global.name === arrayStructName()))
     {
@@ -212,8 +213,8 @@ export function emitArrayValues(
         ptr: emitFieldPointer(context, instance, 1, i32Type),
     });
 
-    values.forEach((value, index) =>
-        storeElement(context, data, { kind: 'const-int', value: index, type: i32Type }, coerceElement(context, value, elementType)));
+    for (let index = 0; index < values.length; index++)
+        storeElement(context, data, { kind: 'const-int', value: index, type: i32Type }, coerceElement(context, values[index]!, elementType));
     return instance;
 }
 

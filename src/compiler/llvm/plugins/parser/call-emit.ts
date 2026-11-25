@@ -585,7 +585,7 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
 
             const parameterType = funcType.parameters[i + firstExplicitParameter]?.type;
             if (!parameterType)
-                return context.reportUnrecoverableError(`Missing parameter type ${i} for call to ${emittedMethodName}`);
+                return context.reportUnrecoverableError(`Missing parameter type ${i} for call to ${emittedMethodName}`, expression.loc);
 
             if ((isSlotType(parameterType) && !isSlotType(actualValue.type)) || (isValuePointer(parameterType) && !isValuePointer(actualValue.type)))
                 actualValue = convertArgument(context, concreteForSlot(context, actualValue, typeContext ? getSemanticType(typeContext, arg as ASTNode as LocatedASTNode) : undefined), parameterType);

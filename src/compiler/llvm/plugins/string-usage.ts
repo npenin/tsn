@@ -545,7 +545,7 @@ class StringUsageStatementWalkerPlugin<TType>
                     {
                         composer.markStringType(context.stringUsage);
                     }
-                    for (const param of method.parameters)
+                    for (const param of (method as unknown as { parameters: { declaredType?: Type<any> }[] }).parameters)
                     {
                         if (composer.isStringInternalType(param.declaredType))
                         {

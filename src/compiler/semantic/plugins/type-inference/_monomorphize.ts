@@ -117,6 +117,10 @@ export function monomorphizeNativeGenerics(program: { statements?: unknown[] }):
     const queue: Node[] = [];
     const specialized = new Set<string>();
 
+    // a call expression is a `new` when an instantiate expression holds it: those are reached through `callExpression`
+    const instantiateCalls = new WeakSet<object>();
+    const isInstantiated = (call: Node): boolean => instantiateCalls.has(call);
+
     const specialize = (name: string, typeArgs: unknown[]): string | undefined =>
     {
         const template = templates.get(name)!.node;
@@ -188,8 +192,6 @@ export function monomorphizeNativeGenerics(program: { statements?: unknown[] }):
         visit(root);
     };
 
-    // a call expression is a `new` when an instantiate expression holds it: those are reached through `callExpression`
-    const instantiateCalls = new WeakSet<object>();
     const markInstantiations = (root: unknown): void =>
     {
         const seen = new Set<object>();
@@ -206,7 +208,6 @@ export function monomorphizeNativeGenerics(program: { statements?: unknown[] }):
         };
         visit(root);
     };
-    const isInstantiated = (call: Node): boolean => instantiateCalls.has(call);
 
     const others = statements.filter(statement => ![...templates.values()].some(template => template.statement === statement));
     markInstantiations(others);

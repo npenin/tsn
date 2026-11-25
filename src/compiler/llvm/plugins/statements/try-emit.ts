@@ -122,6 +122,9 @@ export class TryStatementEmitPlugin extends LLVMEmitPlugin<Located & TryStatemen
                 context.exitScope(statement);
             }
             parent.instructions.push(...scopeBlock.instructions);
+            // an enclosing `if (c) try {..} catch {..}` merges the scope block of its body again: it must be empty by then
+            if (scopeBlock !== parent)
+                scopeBlock.instructions.length = 0;
             if (!result.success)
                 return result;
             if (!terminated())

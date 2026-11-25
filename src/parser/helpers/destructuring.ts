@@ -24,6 +24,8 @@ export function expandDestructuring<T>(declaration: Located & VariableDeclaratio
     const temporary = `$d${counter++}`;
     const result: (Located & VariableDeclaration<T>)[] = [{ ...declaration, name: temporary, mutable: false, isConst: false }];
 
+    // `declare` and `expandPattern` call each other: the dialect has no forward reference to a later local, so go through a holder
+    let expandRef: ((node: NewExpression<T>, object: string) => void) | undefined = undefined;
     const declare = (binding: unknown, value: unknown): void =>
     {
         const target = binding as { type?: string; name?: unknown; newType?: string; left?: { name?: unknown } };
@@ -34,7 +36,7 @@ export function expandDestructuring<T>(declaration: Located & VariableDeclaratio
             // nested pattern: bind the value to a temporary first
             const inner = `$d${counter++}`;
             result.push({ statementKind: 'variable-declaration', name: inner, mutable: false, isConst: false, optional: false, exported: false, declaredType: undefined, initializer: value, loc } as unknown as Located & VariableDeclaration<T>);
-            expandPattern(target as unknown as NewExpression<T>, inner);
+            expandRef!(target as unknown as NewExpression<T>, inner);
         }
     };
 
@@ -66,6 +68,7 @@ export function expandDestructuring<T>(declaration: Located & VariableDeclaratio
             }
         });
     };
+    expandRef = expandPattern;
     expandPattern(pattern, temporary);
     return result;
 }

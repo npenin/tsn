@@ -692,13 +692,14 @@ class StringUsageExpressionWalkerPlugin<TType>
                             if (newSource.output && newSource.output !== callExpr.source as any)
                                 callExpr.source = newSource.output as any;
                         }
-                        if (callExpr.method.type !== ExpressionType.ConstantExpression
-                            || typeof callExpr.method.value !== 'string')
+                        const methodView = callExpr.method as unknown as { type?: string; value?: unknown };
+                        if (methodView.type !== ExpressionType.ConstantExpression
+                            || typeof methodView.value !== 'string')
                         {
                             augmentResults(context, composer.walk(callExpr.method as ExpressionLite as Located & ExpressionLite, context, composer));
                         }
                         const importMap = getStdlibImportMap(context as unknown as StdlibAnalysisContext);
-                        const methodName = callExpr.method.type === 'const' ? callExpr.method.value : undefined;
+                        const methodName = methodView.type === 'const' && typeof methodView.value === 'string' ? methodView.value : undefined;
                         const importInfo = methodName ? importMap?.get(methodName) : undefined;
 
                         for (let i = 0; i < callExpr.arguments.length; i++)

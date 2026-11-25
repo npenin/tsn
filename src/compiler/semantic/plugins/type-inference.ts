@@ -1,4 +1,4 @@
-import { formatPosition, type PhaseName, type PhaseSupport } from "../../../pipeline/index.js";
+import { formatPosition, type PhaseName, type PhaseSupport, type ScopeInit } from "../../../pipeline/index.js";
 import type { ISemanticContext } from "../../../shared/ISemanticContext.js";
 
 /**
@@ -219,6 +219,203 @@ export const MandatoryType = { kind: 'typeRef', name: '##Mandatory' } satisfies 
  * Assigns LLVM return types to call expressions when possible.
  * Persists inferred types using context.setType so codegen can query types.
  */
+/** the context of the `inferType` phase (a subclass, not an `Object.assign` on a base: the natively compiled dialect has neither prototype calls nor mixins) */
+class InferenceSemanticContext<TNative> extends SemanticContext<'inferType', TNative>
+{
+    readonly modules: Map<string, PipelineRunResult<CompiledModuleInfo<TNative>>>;
+    readonly operators: OperatorRegistry<TNative>;
+    private readonly compilationOptions: CompilationOptions<TNative>;
+
+    constructor(phase: 'inferType', scopes: ScopeInit<TNative>, executedPhases: { [key in PhaseName]?: PipelineContext<key> }, compilationOptions: CompilationOptions<TNative>)
+    {
+        super(phase, scopes, executedPhases);
+        this.compilationOptions = compilationOptions;
+        this.modules = compilationOptions.compiledModules ?? new Map<string, PipelineRunResult<CompiledModuleInfo<TNative>>>();
+        this.operators = compilationOptions.operators!;
+    }
+
+    findOverloadOf(loc: Located, funcs: FunctionType<TNative>[], args: ExpressionLite[])
+    {
+        const semantic = this as unknown as TypeInferenceContext<TNative>;
+        try
+        {
+            activateNamedTypes(semantic as unknown as TypeInferenceContext<any>);
+            const argumentTypes: Type<TNative>[] = [];
+            for (const argument of args)
+                argumentTypes.push(semantic.getType(argument)!);
+            return findOverloadFor(funcs, argumentTypes);
+        }
+        catch (e)
+        {
+            if (e instanceof Error)
+            {
+                e.message = 'Failed to find overload at ' + (loc.loc ? formatPosition(loc.loc.start, true) : `<synthesized ${(loc as { operator?: string }).operator ?? ''} expression>`) + '\n' + e.message;
+                throw e;
+            }
+            throw new Error('Failed to find overload at ' + (loc.loc ? formatPosition(loc.loc.start, true) : `<synthesized ${(loc as { operator?: string }).operator ?? ''} expression>`) + '\n' + e, { cause: e });
+        }
+    }
+    findOverload(loc: Located, funcs: FunctionType<TNative>[], ...args: ExpressionLite[])
+    {
+        const semantic = this as unknown as TypeInferenceContext<TNative>;
+        try
+        {
+            // another module's inference may have run since this context was created: names resolve in THIS module's scope
+            activateNamedTypes(semantic as unknown as TypeInferenceContext<any>);
+            return findOverload(funcs, ...args.map(a => semantic.getType(a)!));
+        }
+        catch (e)
+        {
+            if (e instanceof Error)
+            {
+                e.message = 'Failed to find overload at ' + (loc.loc ? formatPosition(loc.loc.start, true) : `<synthesized ${(loc as { operator?: string }).operator ?? ''} expression>`) + '\n' + e.message;
+                throw e;
+            }
+            throw new Error('Failed to find overload at ' + (loc.loc ? formatPosition(loc.loc.start, true) : `<synthesized ${(loc as { operator?: string }).operator ?? ''} expression>`) + '\n' + e, { cause: e });
+        }
+    }
+    registerVariable(variable: Omit<VariableInfo<TNative>, 'lifetime' | 'ownership' | 'borrowCount' | 'mutableBorrowed'>): void
+    {
+        super.registerVariable(variable);
+        if (variable.exported)
+        {
+            const selfModule = this.modules.get(this.compilationOptions.source);
+            if (!selfModule?.success && selfModule?.diagnostics.some(d => d.level === 'error'))
+            {
+                this.reportUnrecoverableError(`self (${this.compilationOptions.source}) is not a defined module`);
+            }
+            else
+                selfModule!.output!.exports[variable.name] = variable.type;
+        }
+    }
+    resolveGenericOf<TType1 extends Type<TNative>>(func: TType1, args: ExpressionLite[] | Type<TNative>[]): TType1
+    {
+        // (no call spread in the natively compiled dialect: up to three arguments)
+        if (args.length === 0)
+            return this.resolveGeneric(func);
+        if (args.length === 1)
+            return this.resolveGeneric(func, args[0] as never);
+        if (args.length === 2)
+            return this.resolveGeneric(func, args[0] as never, args[1] as never);
+        return this.resolveGeneric(func, args[0] as never, args[1] as never, args[2] as never);
+    }
+
+    resolveGeneric<TType1 extends Type<TNative>>(func: TType1, ...args: ExpressionLite[] | Type<TNative>[]): TType1
+    {
+        const semantic = this as unknown as TypeInferenceContext<TNative>;
+        switch (func.kind)
+        {
+            case "function":
+                return specializeFunction(func, args.map(a => 'kind' in a ? a : semantic.getType(a)!)) as TType1;
+            case "generic":
+                // a generic alias applied to its arguments (`Record<string, V>`)
+                if (func.base && args.length)
+                {
+                    // a named argument (`Extract<Alias, ..>`) is replaced by what it stands for, so a conditional can be evaluated on it
+                    const resolveArgument = (argument: Type<TNative> | undefined): Type<TNative> | undefined =>
+                        argument?.kind === 'typeRef' && !argument.base ? (resolveDeclared(semantic as never, argument as never) as Type<TNative> | undefined) ?? argument : argument;
+                    return substituteTypeParams(func.base, new Map(func.typeParams.map((param, i) => [(param as TypeParam<TNative>).name, resolveArgument(args[i] as Type<TNative> | undefined) ?? ({ kind: 'primitive', name: 'any' } as Type<TNative>)] as const))) as TType1;
+                }
+                return func;
+            case "typeRef":
+                if (func.base?.kind === 'generic')
+                {
+                    return substituteTypeParams(func.base, new Map(func.base.typeParams.map((a, i) => [(a as TypeParam<TNative>).name, args[i] as Type<TNative>] as const))) as TType1;
+                }
+                if (func.base?.kind === 'class')
+                {
+                    if (args?.length && func.typeArgs?.length)
+                        throw new Error(`Conflicting args ${JSON.stringify(args)} with typeArgs ${JSON.stringify(func.typeArgs)}`);
+                    if (args?.length === 0)
+                        return specializeClass(func.base, func.typeArgs!) as TType1;
+                    else
+                        return specializeClass(func.base, args as Type<TNative>[]) as TType1;
+                }
+                // a generic interface whose declaration the reference already carries (`PipelineRunResult<X>`)
+                if (func.base?.kind === 'object' && func.name && args.length)
+                {
+                    const params = lookupTypeAliasParams(func.name);
+                    if (params?.length)
+                    {
+                        const env = new Map<string, Type<TNative>>();
+                        params.forEach((param, i) => { if (args[i]) env.set(param, args[i] as Type<TNative>); });
+                        return substituteTypeParams(func.base, env) as TType1;
+                    }
+                }
+                // a generic class named inside its own declaration (`Box<T>` in `Box`): bind it to this use's arguments
+                if (!func.base && func.name)
+                {
+                    // a name this module does not import (an interface reached through another module's signature) is read from the module that declares it
+                    const named = semantic.lookupVariable(func.name)?.type ?? (lookupTypeAliasParams(func.name)?.length ? declareFromAnyModule(semantic as never, func.name) : undefined);
+                    const typeArgs = args.length ? args as Type<TNative>[] : func.typeArgs;
+                    if (named?.kind === 'class' && named.typeParams?.length && typeArgs?.length)
+                        return specializeClass(named, typeArgs) as TType1;
+                    // a generic interface applied to its arguments (`PipelineRunResult<X>`)
+                    const interfaceParams = lookupTypeAliasParams(func.name);
+                    const declared = named?.kind === 'object' ? named : resolveDeclared(semantic as never, func as never) as Type<TNative> | undefined;
+                    if (declared?.kind === 'object' && interfaceParams?.length && typeArgs?.length)
+                    {
+                        const env = new Map<string, Type<TNative>>();
+                        interfaceParams.forEach((param, i) => { if (typeArgs[i]) env.set(param, typeArgs[i]!); });
+                        return substituteTypeParams(declared, env) as TType1;
+                    }
+                }
+                return func;
+            case "class":
+                if (func.kind == 'class' && func.typeParams?.length)
+                    return specializeClass(func, args as Type<TNative>[]) as TType1;
+                return func;
+            case "native":
+            case "literal":
+                return func;
+            case "enum":
+            case "conditional":
+            case "infer":
+            case "narrow":
+            case "predicate":
+            case "generic":
+            case "intersection":
+            case "object":
+            case "primitive":
+            case "tuple":
+            case "typeParam":
+            case "union":
+                break;
+        }
+
+        return func;
+        // if (func.kind !== 'function')
+        // {
+        //     if (func.kind == 'class' && func.typeParams?.length)
+        //     {
+        //         return specializeClass(func, args as Type<LLVMIRType>[]) as TType1;
+        //     }
+        //     return func;
+        // }
+        // if (!func.typeParams?.length)
+        //     return func;
+        // // const env = new Map<string, Type<LLVMIRType>>();
+        // const typeParams = func.typeParams.map(type =>
+        // {
+        //     const easyParam = args.find((a, i) =>
+        //     {
+        //         if (func.parameters[i]?.type.kind === 'typeRef' && func.parameters[i]?.type.name === type.name && !func.parameters[i]?.type.modulePath)
+        //             return true;
+        //         return false;
+        //     });
+
+        //     if (easyParam)
+        //     {
+        //         const easyParamType = 'type' in easyParam ? semantic.getType(easyParam) : easyParam;
+        //         if (easyParamType)
+        //             return easyParamType;
+        //     }
+        //     return undefined;
+        // });
+        // return specializeFunction(func, typeParams) as TType1;
+    }
+}
+
 export class TypeInferenceAnalyzer<TNative>
     extends PhaseHolder<TNative,
         'inferType',
@@ -234,197 +431,17 @@ export class TypeInferenceAnalyzer<TNative>
 
     createContext(context: PipelineContext<any>, loader: ExtensionLoader<TNative>, options: CompilationOptions<TNative>): TypeInferenceContext<TNative>
     {
-        const base = new SemanticContext<'inferType', TNative>(this.phaseRoot, {
+        const result = new InferenceSemanticContext<TNative>(this.phaseRoot, {
             currentScope: {
                 variables: new Map(),
                 types: new Map(),
                 facts: []
             }
             , scopeStack: [], scopeMap: new Map()
-        }, context.executedPhases);
-        const result = Object.assign(base, {
-            modules: options.compiledModules ?? new Map<string, PipelineRunResult<CompiledModuleInfo<TNative>>>(),
-            findOverloadOf(loc: Located, funcs: FunctionType<TNative>[], args: ExpressionLite[])
-            {
-                try
-                {
-                    activateNamedTypes(base as unknown as TypeInferenceContext<any>);
-                    const argumentTypes: Type<TNative>[] = [];
-                    for (const argument of args)
-                        argumentTypes.push(base.getType(argument)!);
-                    return findOverloadFor(funcs, argumentTypes);
-                }
-                catch (e)
-                {
-                    if (e instanceof Error)
-                    {
-                        e.message = 'Failed to find overload at ' + (loc.loc ? formatPosition(loc.loc.start, true) : `<synthesized ${(loc as { operator?: string }).operator ?? ''} expression>`) + '\n' + e.message;
-                        throw e;
-                    }
-                    throw new Error('Failed to find overload at ' + (loc.loc ? formatPosition(loc.loc.start, true) : `<synthesized ${(loc as { operator?: string }).operator ?? ''} expression>`) + '\n' + e, { cause: e });
-                }
-            },
-            findOverload(loc: Located, funcs: FunctionType<TNative>[], ...args: ExpressionLite[])
-            {
-                try
-                {
-                    // another module's inference may have run since this context was created: names resolve in THIS module's scope
-                    activateNamedTypes(base as unknown as TypeInferenceContext<any>);
-                    return findOverload(funcs, ...args.map(a => base.getType(a)!));
-                }
-                catch (e)
-                {
-                    if (e instanceof Error)
-                    {
-                        e.message = 'Failed to find overload at ' + (loc.loc ? formatPosition(loc.loc.start, true) : `<synthesized ${(loc as { operator?: string }).operator ?? ''} expression>`) + '\n' + e.message;
-                        throw e;
-                    }
-                    throw new Error('Failed to find overload at ' + (loc.loc ? formatPosition(loc.loc.start, true) : `<synthesized ${(loc as { operator?: string }).operator ?? ''} expression>`) + '\n' + e, { cause: e });
-                }
-            },
-            registerVariable(variable: Omit<VariableInfo<TNative>, 'lifetime' | 'ownership' | 'borrowCount' | 'mutableBorrowed'>): void
-            {
-                SemanticContext.prototype.registerVariable.call(this, variable);
-                if (variable.exported)
-                {
-                    const selfModule = this.modules.get(options.source);
-                    if (!selfModule?.success && selfModule?.diagnostics.some(d => d.level === 'error'))
-                    {
-                        base.reportUnrecoverableError(`self (${options.source}) is not a defined module`);
-                    }
-                    else
-                        selfModule!.output!.exports[variable.name] = variable.type;
-                }
-            },
-            operators: options.operators!,
-            resolveGenericOf<TType1 extends Type<TNative>>(func: TType1, args: ExpressionLite[] | Type<TNative>[]): TType1
-            {
-                const resolver = (base as any).resolveGeneric as (func: TType1, ...rest: unknown[]) => TType1;
-                if (args.length === 0)
-                    return resolver(func);
-                if (args.length === 1)
-                    return resolver(func, args[0]);
-                if (args.length === 2)
-                    return resolver(func, args[0], args[1]);
-                return resolver(func, args[0], args[1], args[2]);
-            },
-            resolveGeneric<TType1 extends Type<TNative>>(func: TType1, ...args: ExpressionLite[] | Type<TNative>[]): TType1
-            {
-                switch (func.kind)
-                {
-                    case "function":
-                        return specializeFunction(func, args.map(a => 'kind' in a ? a : base.getType(a)!)) as TType1;
-                    case "generic":
-                        // a generic alias applied to its arguments (`Record<string, V>`)
-                        if (func.base && args.length)
-                        {
-                            // a named argument (`Extract<Alias, ..>`) is replaced by what it stands for, so a conditional can be evaluated on it
-                            const resolveArgument = (argument: Type<TNative> | undefined): Type<TNative> | undefined =>
-                                argument?.kind === 'typeRef' && !argument.base ? (resolveDeclared(base as never, argument as never) as Type<TNative> | undefined) ?? argument : argument;
-                            return substituteTypeParams(func.base, new Map(func.typeParams.map((param, i) => [(param as TypeParam<TNative>).name, resolveArgument(args[i] as Type<TNative> | undefined) ?? ({ kind: 'primitive', name: 'any' } as Type<TNative>)] as const))) as TType1;
-                        }
-                        return func;
-                    case "typeRef":
-                        if (func.base?.kind === 'generic')
-                        {
-                            return substituteTypeParams(func.base, new Map(func.base.typeParams.map((a, i) => [(a as TypeParam<TNative>).name, args[i] as Type<TNative>] as const))) as TType1;
-                        }
-                        if (func.base?.kind === 'class')
-                        {
-                            if (args?.length && func.typeArgs?.length)
-                                throw new Error(`Conflicting args ${JSON.stringify(args)} with typeArgs ${JSON.stringify(func.typeArgs)}`);
-                            if (args?.length === 0)
-                                return specializeClass(func.base, func.typeArgs!) as TType1;
-                            else
-                                return specializeClass(func.base, args as Type<TNative>[]) as TType1;
-                        }
-                        // a generic interface whose declaration the reference already carries (`PipelineRunResult<X>`)
-                        if (func.base?.kind === 'object' && func.name && args.length)
-                        {
-                            const params = lookupTypeAliasParams(func.name);
-                            if (params?.length)
-                            {
-                                const env = new Map<string, Type<TNative>>();
-                                params.forEach((param, i) => { if (args[i]) env.set(param, args[i] as Type<TNative>); });
-                                return substituteTypeParams(func.base, env) as TType1;
-                            }
-                        }
-                        // a generic class named inside its own declaration (`Box<T>` in `Box`): bind it to this use's arguments
-                        if (!func.base && func.name)
-                        {
-                            // a name this module does not import (an interface reached through another module's signature) is read from the module that declares it
-                            const named = result.lookupVariable(func.name)?.type ?? (lookupTypeAliasParams(func.name)?.length ? declareFromAnyModule(result as never, func.name) : undefined);
-                            const typeArgs = args.length ? args as Type<TNative>[] : func.typeArgs;
-                            if (named?.kind === 'class' && named.typeParams?.length && typeArgs?.length)
-                                return specializeClass(named, typeArgs) as TType1;
-                            // a generic interface applied to its arguments (`PipelineRunResult<X>`)
-                            const interfaceParams = lookupTypeAliasParams(func.name);
-                            const declared = named?.kind === 'object' ? named : resolveDeclared(result as never, func as never) as Type<TNative> | undefined;
-                            if (declared?.kind === 'object' && interfaceParams?.length && typeArgs?.length)
-                            {
-                                const env = new Map<string, Type<TNative>>();
-                                interfaceParams.forEach((param, i) => { if (typeArgs[i]) env.set(param, typeArgs[i]!); });
-                                return substituteTypeParams(declared, env) as TType1;
-                            }
-                        }
-                        return func;
-                    case "class":
-                        if (func.kind == 'class' && func.typeParams?.length)
-                            return specializeClass(func, args as Type<TNative>[]) as TType1;
-                        return func;
-                    case "native":
-                    case "literal":
-                        return func;
-                    case "enum":
-                    case "conditional":
-                    case "infer":
-                    case "narrow":
-                    case "predicate":
-                    case "generic":
-                    case "intersection":
-                    case "object":
-                    case "primitive":
-                    case "tuple":
-                    case "typeParam":
-                    case "union":
-                        break;
-                }
+        }, context.executedPhases, options);
 
-                return func;
-                // if (func.kind !== 'function')
-                // {
-                //     if (func.kind == 'class' && func.typeParams?.length)
-                //     {
-                //         return specializeClass(func, args as Type<LLVMIRType>[]) as TType1;
-                //     }
-                //     return func;
-                // }
-                // if (!func.typeParams?.length)
-                //     return func;
-                // // const env = new Map<string, Type<LLVMIRType>>();
-                // const typeParams = func.typeParams.map(type =>
-                // {
-                //     const easyParam = args.find((a, i) =>
-                //     {
-                //         if (func.parameters[i]?.type.kind === 'typeRef' && func.parameters[i]?.type.name === type.name && !func.parameters[i]?.type.modulePath)
-                //             return true;
-                //         return false;
-                //     });
-
-                //     if (easyParam)
-                //     {
-                //         const easyParamType = 'type' in easyParam ? result.getType(easyParam) : easyParam;
-                //         if (easyParamType)
-                //             return easyParamType;
-                //     }
-                //     return undefined;
-                // });
-                // return specializeFunction(func, typeParams) as TType1;
-            }
-        });
-
-        activateNamedTypes(result as TypeInferenceContext<any>);
-        return result;
+        activateNamedTypes(result as unknown as TypeInferenceContext<any>);
+        return result as unknown as TypeInferenceContext<TNative>;
     }
 
     firstTimeInitialize(loader: ExtensionLoader<TNative>): void

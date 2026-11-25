@@ -22,7 +22,7 @@ import { f64Type, i1Type, i32Type, i64Type, isValue, type LLVMIRType, type LLVMI
 import { slotType } from '../slots.js';
 import { valuePointer } from '../value-emit.js';
 import type { ASTNode, ASTNoPhaseSupport, Located, LocatedASTNode, PipelineContext, PipelineRunResult } from '../../../../index.js';
-import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
+import type { FunctionType, Type } from '../../../semantic/plugins/type-inference/_types.js';
 import { Uint8ArrayClassType } from '../../../semantic/plugins/type-inference/_types.js';
 import type { TypeInferenceContext } from '../../../semantic/plugins/type-inference.js';
 import { getActiveSemanticVariableType, getSemanticType, lowerSemanticType, resolveTypeReference } from '../type-inference/inferred-type.js';
@@ -356,8 +356,8 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             && sourceValue.type.kind === 'ptr' && sourceValue.type.to.kind === 'struct' && sourceValue.type.to.name === 'class.Value'
             && (() =>
             {
-                const callee = getSemanticType(context.executedPhases.llvmInferType as LLVMTypeInferenceContext, expression.method);
-                return callee?.kind === 'function' || callee?.kind === 'union' && callee.members.every(member => member.kind === 'function' || member.kind === 'primitive' && (member.name === 'undefined' || member.name === 'null')) ? asPlainObject(context, sourceValue!) : undefined;
+                const typeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext;
+                return calleeSignature(typeContext, getSemanticType(typeContext, expression.method)) ? asPlainObject(context, sourceValue!) : undefined;
             })();
         if (boxedReceiver)
             sourceValue = boxedReceiver;
@@ -365,15 +365,8 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             && sourceValue.type.kind === 'ptr' && sourceValue.type.to.kind === 'struct' && sourceValue.type.to.name === 'class.JSObject')
         {
             const typeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext | undefined;
-            let callee = typeContext ? getSemanticType(typeContext, expression.method) : undefined;
-            // an optional member (`narrow?(..)`, `op.narrow!(..)`): the function it holds
-            if (callee?.kind === 'union')
-            {
-                const present = callee.members.filter(member => !(member.kind === 'primitive' && (member.name === 'undefined' || member.name === 'null')));
-                // the receiver is one of several plugin classes: they share the signature, the first one describes the call
-                if (present.length >= 1 && present.every(member => member.kind === 'function'))
-                    callee = present[0];
-            }
+            // an optional member (`narrow?(..)`, `op.narrow!(..)`) or one of several plugin classes: the function it holds
+            const callee = typeContext ? calleeSignature(typeContext, getSemanticType(typeContext, expression.method)) : undefined;
             if (callee?.kind === 'function' && typeContext)
                 return this.emitObjectFunctionCall(expression, methodName, callee, sourceValue, context, walker);
         }
@@ -979,4 +972,24 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             return { ...value, type: targetType };
         return coerceNumeric(value, targetType, context);
     }
+}
+
+
+/**
+ * The function type a call goes through: the callee's own, or for an optional / union-typed member (`plugin.can_parse` on one of several plugin classes,
+ * some of them only known as `any`) the first function the members resolve to.
+ */
+function calleeSignature(context: LLVMTypeInferenceContext, callee: Type<any> | undefined): FunctionType<any> | undefined
+{
+    if (callee?.kind === 'function')
+        return callee;
+    if (callee?.kind !== 'union')
+        return undefined;
+    for (const member of callee.members)
+    {
+        const resolved = member.kind === 'typeRef' ? resolveTypeReference(context, member) : member;
+        if (resolved?.kind === 'function')
+            return resolved;
+    }
+    return undefined;
 }

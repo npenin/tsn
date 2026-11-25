@@ -156,7 +156,7 @@ class StdlibCallWalkerPlugin<TContext extends StdlibAnalysisContext> implements 
     {
         if (expression.method.type === 'const')
         {
-            const methodName = expression.method.value;
+            const methodName = (expression.method as { value: string }).value;
             const importInfo = context.imports.get(methodName);
             if (importInfo)
             {

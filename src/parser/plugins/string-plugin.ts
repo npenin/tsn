@@ -53,8 +53,9 @@ export class BacktickStringPlugin extends BlockExpressionPlugin<Located & (Const
         const rawEnd = parsed.output.loc?.end?.offset;
         const raw = rawStart !== undefined && rawEnd !== undefined ? source.string.slice(rawStart, rawEnd - 1) : undefined;
 
+        const templateLoc = parsed.output.loc!;
         return context.pass(Object.assign(new TaggedTemplateExpression(previous, parsed.output, raw), {
-            loc: { start: parsed.output.loc?.start!, end: parsed.output.loc?.end ?? source.getPosition() }
+            loc: { start: templateLoc.start, end: templateLoc.end ?? source.getPosition() }
         }));
     }
 

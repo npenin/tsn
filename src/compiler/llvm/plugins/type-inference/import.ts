@@ -3,7 +3,7 @@ import type { ExpressionLite } from '../../../../parser/expressions/expression.j
 import { augmentResults } from '../../../../pipeline/runner.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import type { PipelineRunResult } from '../../../../pipeline/types.js';
-import type { TypeInferenceAnalyzer } from '../type-inference.js';
+import type { LLVMTypeInferenceAnalyzer } from '../type-inference.js';
 import { extendWalker } from '../../../../pipeline/types.js';
 import type { ImportDeclaration } from '../../../plugins/statements/import-declaration.js';
 import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
@@ -13,16 +13,16 @@ import { ImportResolverAnalyzer, resolveImportPath } from '../../../semantic/plu
 import { asFailure } from '../../../../parser/parser.js';
 import { lowerSemanticType } from './inferred-type.js';
 
-export class TypeInferenceImportStatementPlugin
-    extends extendWalker<'llvmInferType', LLVMTypeInferenceContext, LocatedASTNode, Located & ImportDeclaration, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, TypeInferenceAnalyzer>('llvmInferType', function (expression: LocatedASTNode): expression is Located & ImportDeclaration
+export class LLVMTypeInferenceImportStatementPlugin
+    extends extendWalker<'llvmInferType', LLVMTypeInferenceContext, LocatedASTNode, Located & ImportDeclaration, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, LLVMTypeInferenceAnalyzer>('llvmInferType', function (expression: LocatedASTNode): expression is Located & ImportDeclaration
     {
         return 'statementKind' in expression && expression.statementKind === 'import-declaration';
     },
         function (
-            this: TypeInferenceImportStatementPlugin,
+            this: LLVMTypeInferenceImportStatementPlugin,
             expression: Located & ImportDeclaration,
             context: LLVMTypeInferenceContext,
-            walker: TypeInferenceAnalyzer
+            walker: LLVMTypeInferenceAnalyzer
         ): PipelineRunResult<LocatedASTNode>
         {
             if (isStandardLibrary(expression.from))

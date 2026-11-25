@@ -1,6 +1,6 @@
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 import { utf8Bytes } from '../../../../shared/utf8.js';
-import { typesEqual } from '../type-inference/_type-match.js';
+import { llvmTypesEqual } from '../type-inference/_type-match.js';
 import { declareValueTypeIfUsed } from '../value-emit.js';
 import { i32Type, i8Type, llvmVoidType, type LLVMIRBasicBlock, type LLVMIRFunction, type LLVMIRModule, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { ClassType } from '../../../semantic/plugins/type-inference/_types.js';
@@ -14,7 +14,7 @@ import { callClosure, closurePointer, emitMethodClosure } from './closure.js';
 import { emitECMAScriptStringToCString } from '../operators/ecmascript-string-cstring.js';
 import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
 import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
-import { getActiveSemanticVariableType, getSemanticType, resolveTypeReference } from '../type-inference/inferred-type.js';
+import { getActiveSemanticVariableType, getSemanticType, resolveLLVMTypeReference } from '../type-inference/inferred-type.js';
 
 /**
  * Plain (non-native) classes are ECMAScript objects: every instance is a `JSObject`
@@ -107,7 +107,7 @@ export function call(context: LLVMCodeGenContext, name: string, args: LLVMIRValu
 
 export function asPointer(context: LLVMCodeGenContext, value: LLVMIRValue, target: LLVMIRType): LLVMIRValue
 {
-    if (value.type.kind === 'ptr' && target.kind === 'ptr' && typesEqual(value.type.to, target.to))
+    if (value.type.kind === 'ptr' && target.kind === 'ptr' && llvmTypesEqual(value.type.to, target.to))
         return value;
     const result = context.nextSSA();
     context.currentBlock!.instructions.push({ kind: 'cast', op: 'bitcast', result, value, toType: target });
@@ -364,7 +364,7 @@ export function classOf(context: LLVMCodeGenContext, node: unknown): ClassType<a
         if (type.kind === 'typeRef')
         {
             const registered: Type<any> | undefined = type.name ? lookupRegisteredClass(type.name) : undefined;
-            type = registered ?? (type.name ? lookupRegisteredAlias(type.name) : undefined) ?? resolveTypeReference(typeContext, type) ?? (type.base as Type<any> | undefined);
+            type = registered ?? (type.name ? lookupRegisteredAlias(type.name) : undefined) ?? resolveLLVMTypeReference(typeContext, type) ?? (type.base as Type<any> | undefined);
         }
         else if (type.kind === 'union')
         {
@@ -394,7 +394,7 @@ export function unionPlainMethod(context: LLVMCodeGenContext, node: unknown, nam
         for (let guard = 0; type && guard < 4 && type.kind === 'typeRef'; guard++)
         {
             const registered: Type<any> | undefined = type.name ? lookupRegisteredClass(type.name) : undefined;
-            type = registered ?? (type.name ? lookupRegisteredAlias(type.name) : undefined) ?? resolveTypeReference(typeContext, type) ?? (type.base as Type<any> | undefined);
+            type = registered ?? (type.name ? lookupRegisteredAlias(type.name) : undefined) ?? resolveLLVMTypeReference(typeContext, type) ?? (type.base as Type<any> | undefined);
         }
         return type;
     };

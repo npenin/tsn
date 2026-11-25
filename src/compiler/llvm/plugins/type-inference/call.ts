@@ -3,7 +3,7 @@ import type { ExpressionLite } from '../../../../parser/expressions/expression.j
 import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
 import type { CallExpression } from '../../../../parser/expressions/call-expression.js';
 import type { TypeInferenceContext } from '../../../semantic/plugins/type-inference.js';
-import type { TypeInferenceAnalyzer } from '../type-inference.js';
+import type { LLVMTypeInferenceAnalyzer } from '../type-inference.js';
 import type { Statement } from '../../../../parser/statements/index.js';
 import { llvmVoidType, type LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import { extendWalker, type PipelineRunResult } from '../../../../pipeline/types.js';
@@ -11,7 +11,7 @@ import type { ASTNode, Located, LocatedASTNode } from '../../../../shared/extens
 import { augmentResults } from '../../../../pipeline/runner.js';
 import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
 import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
-import { getActiveSemanticVariableType, getInferredLLVMType, getSemanticType, lookupProperty, lowerSemanticType, registerSemanticIndexType, resolveTypeReference } from './inferred-type.js';
+import { getActiveSemanticVariableType, getInferredLLVMType, getSemanticType, lookupProperty, lowerSemanticType, registerSemanticIndexType, resolveLLVMTypeReference } from './inferred-type.js';
 import { BuiltInTypes } from '../../../semantic/plugins/type-inference/_types.js';
 
 function classConstructorType(
@@ -41,17 +41,17 @@ function classConstructorType(
     };
 }
 
-export class TypeInferenceCallExpressionWalkerPlugin
+export class LLVMTypeInferenceCallExpressionWalkerPlugin
     extends extendWalker('llvmInferType', function (expression: LocatedASTNode,
         context: LLVMTypeInferenceContext,
-        walker: TypeInferenceAnalyzer): expression is Located & CallExpression<any, any>
+        walker: LLVMTypeInferenceAnalyzer): expression is Located & CallExpression<any, any>
     {
         return 'type' in expression && expression.type === ExpressionType.CallExpression;
     },
         function (
             expression: Located & CallExpression<any, any>,
             context: LLVMTypeInferenceContext,
-            walker: TypeInferenceAnalyzer
+            walker: LLVMTypeInferenceAnalyzer
         ): PipelineRunResult<LocatedASTNode>
         {
             const inferredType = getInferredLLVMType(context, expression);
@@ -73,7 +73,7 @@ export class TypeInferenceCallExpressionWalkerPlugin
                 const callSourceName = (expression.source as { name?: unknown }).name;
                 if (!sourceType && typeof callSourceName === 'string')
                     sourceType = getActiveSemanticVariableType(context, callSourceName);
-                sourceType = resolveTypeReference(context, sourceType);
+                sourceType = resolveLLVMTypeReference(context, sourceType);
                 const sourceName = typeof callSourceName === 'string' ? callSourceName : undefined;
                 const isStaticAccess = sourceName !== undefined
                     && sourceType?.kind === 'class'

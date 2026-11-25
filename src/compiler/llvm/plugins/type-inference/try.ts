@@ -1,6 +1,6 @@
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 import type { TryStatement } from '../../../../parser/statements/index.js';
-import type { TypeInferenceAnalyzer } from '../type-inference.js';
+import type { LLVMTypeInferenceAnalyzer } from '../type-inference.js';
 import { extendWalker } from '../../../../pipeline/types.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
@@ -9,7 +9,7 @@ import type { LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import { getSemanticVariableType } from './inferred-type.js';
 
 export class LLVMTypeInferenceTryStatementPlugin
-    extends extendWalker<'llvmInferType', LLVMTypeInferenceContext, LocatedASTNode, Located & TryStatement, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, TypeInferenceAnalyzer>('llvmInferType',
+    extends extendWalker<'llvmInferType', LLVMTypeInferenceContext, LocatedASTNode, Located & TryStatement, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, LLVMTypeInferenceAnalyzer>('llvmInferType',
         function (node: LocatedASTNode): node is Located & TryStatement
         {
             return 'statementKind' in node && node.statementKind === 'try';

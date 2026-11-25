@@ -79,7 +79,6 @@ import { TypeInferenceExpressionStatementWalkerPlugin } from "./type-inference/e
 // ============================================================================
 // Type Inference Analyzer
 // ============================================================================
-export const MandatoryType = { kind: 'typeRef', name: '##Mandatory' } satisfies Type<any>;
 
 // const operators: Operator<LLVMIRType>[] = [
 //     ...numberOperators,

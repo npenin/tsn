@@ -120,7 +120,7 @@ export class TypeInferenceVariableDeclarationWalkerPlugin
 
 }
 
-export class LLVMTypeInferenceVariableDeclarationWalkerPlugin
+export class LLVMSemanticVariableDeclarationWalkerPlugin
     extends BaseFactory<LLVMIRType>()
 {
 

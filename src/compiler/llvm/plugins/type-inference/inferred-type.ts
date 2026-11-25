@@ -10,7 +10,7 @@ import type { TypeInferenceContext } from '../../../semantic/plugins/type-infere
 import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
 import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
 import { substituteTypeParams } from '../../../semantic/plugins/type-inference/_type-match.js';
-import { typesEqual } from './_type-match.js';
+import { llvmTypesEqual } from './_type-match.js';
 
 type InferenceNode = ExpressionLite | Statement;
 
@@ -134,7 +134,7 @@ export function lowerSemanticType(
     {
         const [head, member] = type.name.split('.') as [string, string];
         const found = getActiveSemanticVariableType(context, head) ?? exportedByName(context, head);
-        const declared = found ? resolveTypeReference(context, found) ?? found : undefined;
+        const declared = found ? resolveLLVMTypeReference(context, found) ?? found : undefined;
         if (declared?.kind === 'enum')
         {
             const value = declared.members.get(member);
@@ -153,7 +153,7 @@ export function lowerSemanticType(
             // `Ctx['tokens']`: the declared type of that property
             const ownerName = (indexed.source as { name?: string }).name;
             const found = ownerName ? getActiveSemanticVariableType(context, ownerName) ?? exportedByName(context, ownerName) : undefined;
-            const owner = found ? resolveTypeReference(context, found) ?? found : undefined;
+            const owner = found ? resolveLLVMTypeReference(context, found) ?? found : undefined;
             const instance = owner?.kind === 'class' ? owner.instanceType : owner;
             const property = instance?.kind === 'object' ? instance.properties.get(indexed.key)?.type : undefined;
             if (!property)
@@ -252,7 +252,7 @@ export function lowerSemanticType(
         const first = lowered[0];
         let sameRepresentation = first?.kind === 'native';
         for (const member of lowered)
-            if (member?.kind !== 'native' || first?.kind !== 'native' || !typesEqual(member.native, first.native))
+            if (member?.kind !== 'native' || first?.kind !== 'native' || !llvmTypesEqual(member.native, first.native))
                 sameRepresentation = false;
         if (first && sameRepresentation)
             return first;
@@ -401,7 +401,7 @@ export function getActiveSemanticVariableType(
  * Follows `typeRef`s to the type they name: an embedded `base`, or the export
  * of the module given by `modulePath` (e.g. an imported class such as `Math`).
  */
-export function resolveTypeReference(
+export function resolveLLVMTypeReference(
     context: LLVMTypeInferenceContext,
     type: Type<LLVMIRType> | undefined
 ): Type<LLVMIRType> | undefined

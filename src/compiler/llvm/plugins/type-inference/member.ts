@@ -2,7 +2,7 @@ import type { ExpressionLite } from '../../../../parser/expressions/expression.j
 import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
 import type { MemberExpression } from '../../../../parser/expressions/member-expression.js';
 import type { TypeInferenceContext } from '../../../semantic/plugins/type-inference.js';
-import type { TypeInferenceAnalyzer } from '../type-inference.js';
+import type { LLVMTypeInferenceAnalyzer } from '../type-inference.js';
 import type { LLVMIRStructType, LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import { i8Type } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { Statement } from '../../../../parser/statements/index.js';
@@ -14,9 +14,9 @@ import type { ConstantExpression } from '../../../../parser/expressions/constant
 import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
 import { getActiveSemanticVariableType, getInferredLLVMType, getSemanticType, lookupProperty, lowerSemanticType } from './inferred-type.js';
 
-export class TypeInferenceMemberExpressionWalkerPlugin
+export class LLVMTypeInferenceMemberExpressionWalkerPlugin
 
-    extends extendWalker<'llvmInferType', LLVMTypeInferenceContext, LocatedASTNode, Located & MemberExpression<any, any, any>, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, TypeInferenceAnalyzer>('llvmInferType',
+    extends extendWalker<'llvmInferType', LLVMTypeInferenceContext, LocatedASTNode, Located & MemberExpression<any, any, any>, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, LLVMTypeInferenceAnalyzer>('llvmInferType',
         function (expression: ExpressionLite | Statement): expression is Located & MemberExpression<any, any, any>
         {
             return 'type' in expression && expression.type === ExpressionType.MemberExpression;
@@ -24,7 +24,7 @@ export class TypeInferenceMemberExpressionWalkerPlugin
         function (
             expression: MemberExpression<any, any, any>,
             context: LLVMTypeInferenceContext,
-            walker: TypeInferenceAnalyzer
+            walker: LLVMTypeInferenceAnalyzer
         )
         {
             if (expression.source)

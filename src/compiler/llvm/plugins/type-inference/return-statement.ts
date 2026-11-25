@@ -6,7 +6,7 @@ import { augmentResults } from '../../../../pipeline/runner.js';
 import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
 import { getInferredLLVMType } from './inferred-type.js';
 
-export class TypeInferenceReturnStatementWalkerPlugin
+export class LLVMTypeInferenceReturnStatementWalkerPlugin
 
     extends extendWalker<'llvmInferType', LLVMTypeInferenceContext, LocatedASTNode, Located & ReturnStatement, LocatedASTNode>('llvmInferType',
         function (expression: LocatedASTNode): expression is Located & ReturnStatement

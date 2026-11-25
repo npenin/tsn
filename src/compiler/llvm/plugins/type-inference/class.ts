@@ -4,7 +4,7 @@ import { ExpressionType } from '../../../../parser/expressions/expression-type.j
 import type { ParameterExpression } from '../../../../parser/expressions/parameter-expression.js';
 
 import type { TypeInferenceContext } from '../../../semantic/plugins/type-inference.js';
-import type { TypeInferenceAnalyzer } from '../type-inference.js';
+import type { LLVMTypeInferenceAnalyzer } from '../type-inference.js';
 import { llvmVoidType, type LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { ClassDeclaration, ClassMethod, ClassProperty, Statement } from '../../../../parser/statements/index.js';
 import { extendWalker, type PipelineRunResult } from '../../../../pipeline/types.js';
@@ -14,8 +14,8 @@ import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
 import { BuiltInTypes, type Type } from '../../../semantic/plugins/type-inference/_types.js';
 import { getInferredLLVMType, getSemanticVariableType, lowerSemanticType } from './inferred-type.js';
 
-export class TypeInferenceClassDeclarationPlugin
-    extends extendWalker<'llvmInferType', LLVMTypeInferenceContext, LocatedASTNode, Located & ClassDeclaration<LLVMIRType>, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, TypeInferenceAnalyzer>('llvmInferType',
+export class LLVMTypeInferenceClassDeclarationPlugin
+    extends extendWalker<'llvmInferType', LLVMTypeInferenceContext, LocatedASTNode, Located & ClassDeclaration<LLVMIRType>, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, LLVMTypeInferenceAnalyzer>('llvmInferType',
         function (expression: LocatedASTNode): expression is Located & ClassDeclaration<LLVMIRType>
         {
             // classes carrying extension-defined modifiers (e.g. `native`) are handled by the extension that registered them
@@ -30,7 +30,7 @@ export class TypeInferenceClassDeclarationPlugin
 export function inferClassDeclarationLLVMTypes(
     classDecl: Located & ClassDeclaration<LLVMIRType>,
     context: LLVMTypeInferenceContext,
-    composer: TypeInferenceAnalyzer
+    composer: LLVMTypeInferenceAnalyzer
 ): PipelineRunResult<any>
 {
     // `class D extends makeBase(..)`: the call (and the lambdas among its arguments) is evaluated when the prototype is created

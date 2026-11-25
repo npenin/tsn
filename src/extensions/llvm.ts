@@ -77,7 +77,7 @@ import { ImportResolverAnalyzer } from '../compiler/semantic/plugins/resolve-imp
 // import { StrictNotEqualOperatorPlugin } from '../compiler/llvm/plugins/operators/strict-not-equal-emit.js';
 import { LifetimeAnalyzer } from '../compiler/semantic/walkers/lifetime.js';
 import type { CompilerExtension, NoPhaseSupport } from '../index.js';
-import { TypeInferenceAnalyzer } from '../compiler/llvm/plugins/type-inference.js';
+import { LLVMTypeInferenceAnalyzer } from '../compiler/llvm/plugins/type-inference.js';
 import { LLVMStdlibUsageAnalyzer } from '../compiler/llvm/plugins/stdlib-usage.js';
 import { LLVMStringUsageAnalyzer } from '../compiler/llvm/plugins/string-usage.js';
 import { BorrowChecker, OwnershipAnalyzer } from '../compiler/semantic/ownership.js';
@@ -288,7 +288,7 @@ export function createLLVMExtension(preset: ExtensionPreset): Extension<LLVMIRTy
         plugins: [
             new LLVMCodeGenerator(),
             // new ImportResolverAnalyzer() as CompilerExtension<LLVMIRType>,
-            new TypeInferenceAnalyzer(),
+            new LLVMTypeInferenceAnalyzer(),
             new LLVMLoweringAnalyzer(),
             new LLVMGenericLoweringWalker(),
             new LLVMStdlibCStringLoweringPlugin(),

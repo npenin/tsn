@@ -2,7 +2,7 @@ import type { ExpressionLite } from '../../../../parser/expressions/expression.j
 
 import type { ForStatement, Statement } from '../../../../parser/statements/index.js';
 import type { TypeInferenceContext } from '../../../semantic/plugins/type-inference.js';
-import type { TypeInferenceAnalyzer } from '../type-inference.js';
+import type { LLVMTypeInferenceAnalyzer } from '../type-inference.js';
 import { i64Type, type LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import { extendWalker } from '../../../../pipeline/types.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
@@ -11,17 +11,17 @@ import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
 import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
 import { getInferredLLVMType, getSemanticVariableType } from './inferred-type.js';
 
-export class TypeInferenceForStatementWalkerPlugin
-    extends extendWalker<'llvmInferType', LLVMTypeInferenceContext, LocatedASTNode, Located & ForStatement, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, TypeInferenceAnalyzer>
+export class LLVMTypeInferenceForStatementWalkerPlugin
+    extends extendWalker<'llvmInferType', LLVMTypeInferenceContext, LocatedASTNode, Located & ForStatement, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, LLVMTypeInferenceAnalyzer>
         ('llvmInferType', function (expression: LocatedASTNode): expression is Located & ForStatement
         {
             return 'statementKind' in expression && expression.statementKind === 'for';
         },
             function (
-                this: TypeInferenceForStatementWalkerPlugin,
+                this: LLVMTypeInferenceForStatementWalkerPlugin,
                 statement: Located & (ForStatement),
                 context: LLVMTypeInferenceContext,
-                walker: TypeInferenceAnalyzer
+                walker: LLVMTypeInferenceAnalyzer
             )
             {
                 switch (statement.loopType)

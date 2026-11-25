@@ -3,7 +3,7 @@ import type { ExpressionLite } from '../../../../parser/expressions/expression.j
 import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
 
 import type { TypeInferenceContext } from '../../../semantic/plugins/type-inference.js';
-import type { TypeInferenceAnalyzer } from '../type-inference.js';
+import type { LLVMTypeInferenceAnalyzer } from '../type-inference.js';
 import { i32Type, type LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { InstantiateExpression } from '../../../../parser/expressions/instantiate-expression.js';
 import { extendWalker } from '../../../../pipeline/types.js';
@@ -13,8 +13,8 @@ import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
 import { BuiltInTypes, type Type } from '../../../semantic/plugins/type-inference/_types.js';
 import { getInferredLLVMType, getSemanticType, registerSemanticIndexType } from './inferred-type.js';
 
-export class TypeInferenceInstantiateExpressionWalkerPlugin
-    extends extendWalker<'llvmInferType', LLVMTypeInferenceContext, LocatedASTNode, Located & InstantiateExpression, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, TypeInferenceAnalyzer>('llvmInferType',
+export class LLVMTypeInferenceInstantiateExpressionWalkerPlugin
+    extends extendWalker<'llvmInferType', LLVMTypeInferenceContext, LocatedASTNode, Located & InstantiateExpression, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, LLVMTypeInferenceAnalyzer>('llvmInferType',
         function (expression: LocatedASTNode): expression is Located & InstantiateExpression
         {
             return 'type' in expression && expression.type === ExpressionType.Instantiate;
@@ -23,7 +23,7 @@ export class TypeInferenceInstantiateExpressionWalkerPlugin
         function (
             expression: Located & InstantiateExpression,
             context: LLVMTypeInferenceContext,
-            walker: TypeInferenceAnalyzer
+            walker: LLVMTypeInferenceAnalyzer
         )
         {
             augmentResults(context, walker.llvmInferType(expression.callExpression as ExpressionLite as Located & ExpressionLite, context, walker));

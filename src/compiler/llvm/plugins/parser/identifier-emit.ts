@@ -11,7 +11,7 @@ import type { Located, LocatedASTNode, MaybeLocated, PhaseSupport, PipelineConte
 import type { TypeInference, TypeInferenceContext } from '../../../semantic/plugins/type-inference.js';
 import { resolvePendingDeclaration } from '../../../semantic/plugins/type-inference/_pending.js';
 import { emitFunctionValue } from '../statements/closure.js';
-import { getActiveSemanticVariableType, getSemanticType, lowerSemanticType, resolveTypeReference } from '../type-inference/inferred-type.js';
+import { getActiveSemanticVariableType, getSemanticType, lowerSemanticType, resolveLLVMTypeReference } from '../type-inference/inferred-type.js';
 import type { NativeType, Type } from '../../../semantic/plugins/type-inference/_types.js';
 
 export class IdentifierEmitPlugin implements ILLVMEmitPlugin<Located & ParameterExpression<any>>,
@@ -119,7 +119,7 @@ export class IdentifierEmitPlugin implements ILLVMEmitPlugin<Located & Parameter
         // a function name used as a value: a closure around the function
         const typeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext | undefined;
         const semantic = typeContext ? getSemanticType(typeContext, expression) ?? getActiveSemanticVariableType(typeContext, expression.name.toString()) : undefined;
-        const resolved = semantic && typeContext ? resolveTypeReference(typeContext, semantic) : undefined;
+        const resolved = semantic && typeContext ? resolveLLVMTypeReference(typeContext, semantic) : undefined;
         if (resolved?.kind === 'function' && typeContext)
         {
             const lowerPart = (type: Type<any>): LLVMIRType | undefined =>

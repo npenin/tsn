@@ -28,7 +28,7 @@ import { Uint8ArrayClassType } from '../../../semantic/plugins/type-inference/_t
 import type { TypeInferenceContext } from '../../../semantic/plugins/type-inference.js';
 import { expandFunctionAlias } from '../../../semantic/plugins/type-inference/call.js';
 import { typesEqual } from '../../../semantic/plugins/type-inference/_type-match.js';
-import { getActiveSemanticVariableType, getSemanticType, lowerSemanticType, resolveTypeReference } from '../type-inference/inferred-type.js';
+import { getActiveSemanticVariableType, getSemanticType, lowerSemanticType, resolveLLVMTypeReference } from '../type-inference/inferred-type.js';
 import { arrayElementType, emitArrayValues } from './array-emit.js';
 
 export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<any, any>>
@@ -263,13 +263,13 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         // `xs: any[]` is a reference with its type argument: resolving it to the class drops the argument
         const receiverTypeArguments = sourceSemanticType?.kind === 'typeRef' ? sourceSemanticType.typeArgs : undefined;
         if (typeContext)
-            sourceSemanticType = resolveTypeReference(typeContext, sourceSemanticType);
+            sourceSemanticType = resolveLLVMTypeReference(typeContext, sourceSemanticType);
         // `x?.m()` on `T | undefined`: the method of `T` (the absence was tested before the call)
         if (sourceSemanticType?.kind === 'union')
         {
             const present = sourceSemanticType.members.filter(member => !(member.kind === 'primitive' && (member.name === 'undefined' || member.name === 'null')));
             if (present.length === 1)
-                sourceSemanticType = typeContext ? resolveTypeReference(typeContext, present[0]) : present[0];
+                sourceSemanticType = typeContext ? resolveLLVMTypeReference(typeContext, present[0]) : present[0];
         }
         const calledMethod = expression.method as unknown as { type: unknown; value?: unknown; name?: string };
         let methodName: string | undefined = undefined;
@@ -441,7 +441,7 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             if (semantic?.kind !== 'function' && !expression.source)
             {
                 const byName = getActiveSemanticVariableType(typeContext, methodName);
-                semantic = byName ? resolveTypeReference(typeContext, byName) : semantic;
+                semantic = byName ? resolveLLVMTypeReference(typeContext, byName) : semantic;
             }
             const lowerPart = (type: Type<any>): LLVMIRType | undefined =>
             {
@@ -841,13 +841,13 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
     {
         const typeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext | undefined;
         const semantic = typeContext ? getSemanticType(typeContext, expression.method) ?? getActiveSemanticVariableType(typeContext, name) : undefined;
-        let calleeSemantic = semantic && typeContext ? resolveTypeReference(typeContext, semantic) : undefined;
+        let calleeSemantic = semantic && typeContext ? resolveLLVMTypeReference(typeContext, semantic) : undefined;
         // an optional callback (`hook?: (x) => y`): the function it holds
         if (calleeSemantic?.kind === 'union')
         {
             const present = calleeSemantic.members.filter(member => !(member.kind === 'primitive' && (member.name === 'undefined' || member.name === 'null')));
             if (present.length === 1)
-                calleeSemantic = typeContext ? resolveTypeReference(typeContext, present[0]!) : present[0];
+                calleeSemantic = typeContext ? resolveLLVMTypeReference(typeContext, present[0]!) : present[0];
         }
         // an alias of a function type (`type Loader = (name: string) => string`) declared in another module: the type registered under that name
         if (calleeSemantic?.kind === 'typeRef' && !calleeSemantic.base && calleeSemantic.name)
@@ -1034,7 +1034,7 @@ function calleeSignature(context: LLVMTypeInferenceContext, callee: Type<any> | 
     const functions: FunctionType<any>[] = [];
     for (const member of callee.members)
     {
-        let resolved = member.kind === 'typeRef' ? resolveTypeReference(context, member) : member;
+        let resolved = member.kind === 'typeRef' ? resolveLLVMTypeReference(context, member) : member;
         // a generic alias of a function type (`SupportedWalk<A, B, ..>`): expanded with its arguments
         if (member.kind === 'typeRef' && resolved?.kind !== 'function')
         {

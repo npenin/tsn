@@ -22,12 +22,12 @@ export enum MatchScore
     Exact = 2,
 }
 
-export function scoreArgAgainstParam(arg: LLVMIRType | undefined, param: LLVMIRType): MatchScore
+export function llvmScoreArgAgainstParam(arg: LLVMIRType | undefined, param: LLVMIRType): MatchScore
 {
     if (!arg) return MatchScore.Incompatible;
-    if (typesEqual(arg, param)) return MatchScore.Exact;
-    if (isAssignableTo(arg, param)) return MatchScore.Subtype;
-    if (isImplicitlyConvertible(arg, param)) return MatchScore.Coercion;
+    if (llvmTypesEqual(arg, param)) return MatchScore.Exact;
+    if (llvmIsAssignableTo(arg, param)) return MatchScore.Subtype;
+    if (llvmIsImplicitlyConvertible(arg, param)) return MatchScore.Coercion;
     return MatchScore.Incompatible;
 }
 
@@ -42,7 +42,7 @@ function tryMatchCandidate(fn: LLVMIRFunctionType, args: LLVMIRType[]): MatchRes
         const param = fn.parameters[i];
         if (!param) return null; // too many args
 
-        const score = scoreArgAgainstParam(args[i], param.type);
+        const score = llvmScoreArgAgainstParam(args[i], param.type);
         if (score === MatchScore.Incompatible) return null;
 
         totalScore += score;
@@ -66,7 +66,7 @@ function isFloatKind(kind: string): kind is typeof floatKinds[number]
     return floatKinds.includes(kind as any);
 }
 
-export function typesEqual(a: LLVMIRType, b: LLVMIRType, seen: Seen = mkSeen()): boolean
+export function llvmTypesEqual(a: LLVMIRType, b: LLVMIRType, seen: Seen = mkSeen()): boolean
 {
     if (a === b) return true;
     if (a.kind !== b.kind) return false;
@@ -96,58 +96,58 @@ export function typesEqual(a: LLVMIRType, b: LLVMIRType, seen: Seen = mkSeen()):
         case 'vararg':
             return true;
         case 'ptr':
-            return typesEqual(a.to, (b as any).to, seen);
+            return llvmTypesEqual(a.to, (b as any).to, seen);
         case 'array':
             return a.count === (b as any).count
-                && typesEqual(a.elementType, (b as any).elementType, seen);
+                && llvmTypesEqual(a.elementType, (b as any).elementType, seen);
         case 'type':
         {
             const aFields = (a as any).fields as LLVMIRType[], bFields = (b as any).fields as LLVMIRType[];
             return aFields.length === bFields.length
-                && aFields.every((field, index) => typesEqual(field, bFields[index]!, seen));
+                && aFields.every((field, index) => llvmTypesEqual(field, bFields[index]!, seen));
         }
         case 'struct':
         {
             const aFields = (a as any).fields as Map<string, LLVMIRType>, bFields = (b as any).fields as Map<string, LLVMIRType>;
             return a.name === (b as any).name
                 && aFields.size === bFields.size
-                && [...aFields.entries()].every(([name, field]) => typesEqual(field, bFields.get(name)!, seen));
+                && [...aFields.entries()].every(([name, field]) => llvmTypesEqual(field, bFields.get(name)!, seen));
         }
         case 'function':
             return a.parameters.length === (b as any).parameters.length
-                && typesEqual(a.returnType, (b as any).returnType, seen)
-                && a.parameters.every((param, index) => typesEqual(param.type, (b as any).parameters[index].type, seen));
+                && llvmTypesEqual(a.returnType, (b as any).returnType, seen)
+                && a.parameters.every((param, index) => llvmTypesEqual(param.type, (b as any).parameters[index].type, seen));
     }
 }
 
-export function isAssignableTo(source: LLVMIRType, target: LLVMIRType, seen: Seen = mkSeen()): boolean
+export function llvmIsAssignableTo(source: LLVMIRType, target: LLVMIRType, seen: Seen = mkSeen()): boolean
 {
-    if (typesEqual(source, target, seen)) return true;
+    if (llvmTypesEqual(source, target, seen)) return true;
 
     if (source.kind === 'ptr' && target.kind === 'ptr')
-        return typesEqual(source.to, target.to, seen);
+        return llvmTypesEqual(source.to, target.to, seen);
 
     if (source.kind === 'array' && target.kind === 'array')
-        return source.count === target.count && typesEqual(source.elementType, target.elementType, seen);
+        return source.count === target.count && llvmTypesEqual(source.elementType, target.elementType, seen);
 
     if (source.kind === 'type' && target.kind === 'type')
         return source.fields.length === target.fields.length
-            && source.fields.every((field, index) => typesEqual(field, target.fields[index]!, seen));
+            && source.fields.every((field, index) => llvmTypesEqual(field, target.fields[index]!, seen));
 
     if (source.kind === 'struct' && target.kind === 'struct')
         return source.name === target.name
             && source.fields.size === target.fields.size
-            && [...source.fields.entries()].every(([name, field]) => typesEqual(field, target.fields.get(name)!, seen));
+            && [...source.fields.entries()].every(([name, field]) => llvmTypesEqual(field, target.fields.get(name)!, seen));
 
     if (source.kind === 'function' && target.kind === 'function')
         return source.parameters.length === target.parameters.length
-            && typesEqual(source.returnType, target.returnType, seen)
-            && source.parameters.every((param, index) => typesEqual(param.type, target.parameters[index]!.type, seen));
+            && llvmTypesEqual(source.returnType, target.returnType, seen)
+            && source.parameters.every((param, index) => llvmTypesEqual(param.type, target.parameters[index]!.type, seen));
 
     return false;
 }
 
-export function isImplicitlyConvertible(source: LLVMIRType, target: LLVMIRType): boolean
+export function llvmIsImplicitlyConvertible(source: LLVMIRType, target: LLVMIRType): boolean
 {
     if (source.kind === 'ptr' || target.kind === 'ptr') return false;
     if (source.kind === 'array' || target.kind === 'array') return false;
@@ -169,7 +169,7 @@ function isArityCompatible(fn: LLVMIRFunctionType, argCount: number): boolean
     return argCount === fn.parameters.length;
 }
 
-export function findOverload(
+export function llvmFindOverload(
     functions: LLVMIRFunctionType[],
     ...args: LLVMIRType[]
 ): LLVMIRFunctionType

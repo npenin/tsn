@@ -6,9 +6,9 @@ import { augmentResults } from '../../../../pipeline/runner.js';
 import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
 import { llvmVoidType, type LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import { getSemanticVariableType } from './inferred-type.js';
-import { typesEqual } from './_type-match.js';
+import { llvmTypesEqual } from './_type-match.js';
 
-export class TypeInferenceFunctionDeclarationWalkerPlugin
+export class LLVMTypeInferenceFunctionDeclarationWalkerPlugin
     extends extendWalker<'llvmInferType', LLVMTypeInferenceContext, LocatedASTNode, Located & FunctionDeclaration<LLVMIRType>, LocatedASTNode>('llvmInferType',
         function (expression: LocatedASTNode): expression is Located & FunctionDeclaration<LLVMIRType>
         {
@@ -63,7 +63,7 @@ export class TypeInferenceFunctionDeclarationWalkerPlugin
                     const returnType = inferredReturnTypes[0];
                     if (returnType && inferredReturnTypes.some(type => !type || type.kind !== 'native'
                         || returnType.kind !== 'native'
-                        || !typesEqual(type.native, returnType.native)))
+                        || !llvmTypesEqual(type.native, returnType.native)))
                         return context.reportRecoverableError(`Conflicting return types in function '${statement.name}'`);
 
                     statement.returnType = returnType ?? { kind: 'native', native: llvmVoidType };

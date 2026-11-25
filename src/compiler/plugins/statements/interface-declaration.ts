@@ -42,7 +42,7 @@ export interface MethodSignature<TType> extends ExpressionLite
     readonly returnType: TypeExpression<TType>;
 }
 
-export class InterfaceDeclarationPlugin<TType> implements StatementParserPlugin<InterfaceDeclaration<TType>, TType>
+export class StatementInterfaceDeclarationPlugin<TType> implements StatementParserPlugin<InterfaceDeclaration<TType>, TType>
 {
 
     initializeParser(parser: Parser<TType>): void

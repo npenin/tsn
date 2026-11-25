@@ -432,7 +432,7 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
             return context.reportRecoverableError(`Cannot access member on non-struct type: ${JSON.stringify(sourceType)}`, expression.loc);
 
         const memberName = expression.member instanceof ConstantExpression
-            ? String(expression.member.value)
+            ? String((expression.member as unknown as { value: unknown }).value)
             : undefined;
 
         if (!memberName)

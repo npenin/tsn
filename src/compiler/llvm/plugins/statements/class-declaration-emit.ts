@@ -259,10 +259,18 @@ export class ClassDeclarationEmitPlugin
                 return context.reportRecoverableError('Class constructor has no body', classDecl.constructor.loc);
 
             const constructorName = `${classDecl.name}.constructor`;
-            const constructorParameterTypes = classDecl.constructor.parameters.map(param =>
-                getParameterNativeType(context, classDecl.constructor!, String(param.name)));
-            if (constructorParameterTypes.some(type => !type))
-                return context.reportRecoverableError('Unable to determine LLVM types for constructor parameters', classDecl.constructor.loc);
+            const constructorParameters = classDecl.constructor.parameters;
+            const constructorParameterTypes: NativeType<LLVMIRType>[] = [];
+            for (let parameterIndex = 0; parameterIndex < constructorParameters.length; parameterIndex++)
+            {
+                const parameterType = getParameterNativeType(context, classDecl.constructor!, String(constructorParameters[parameterIndex]!.name));
+                if (!parameterType)
+                    return context.reportRecoverableError('Unable to determine LLVM types for constructor parameters', classDecl.constructor.loc);
+                constructorParameterTypes.push(parameterType as NativeType<LLVMIRType>);
+            }
+            const constructorFunctionParameters: { name: string; type: LLVMIRType }[] = [{ name: 'this', type: { kind: 'ptr', to: thisStruct } }];
+            for (let parameterIndex = 0; parameterIndex < constructorParameters.length; parameterIndex++)
+                constructorFunctionParameters.push({ name: constructorParameters[parameterIndex]!.name as string, type: constructorParameterTypes[parameterIndex]!.native });
 
             const thisType = { kind: 'ptr', to: thisStruct } as const;
             context.enterScope(classDecl.constructor.body!);
@@ -270,10 +278,7 @@ export class ClassDeclarationEmitPlugin
                 kind: 'function',
                 name: constructorName,
                 returnType: llvmVoidType,
-                parameters: [
-                    { name: 'this', type: thisType },
-                    ...classDecl.constructor.parameters.map((p, index) => ({ name: p.name as string, type: constructorParameterTypes[index]!.native }))
-                ],
+                parameters: constructorFunctionParameters,
                 blocks: [context.currentBlock!],
             };
 
@@ -292,8 +297,9 @@ export class ClassDeclarationEmitPlugin
                 ssa: 'this',
             });
             const assignedInConstructor = assignedNames(classDecl.constructor.body);
-            for (const param of classDecl.constructor.parameters)
+            for (let constructorParameterIndex = 0; constructorParameterIndex < constructorParameters.length; constructorParameterIndex++)
             {
+                const param = constructorParameters[constructorParameterIndex]!;
                 const name = String(param.name);
                 const type = getParameterNativeType(context, classDecl.constructor, name);
                 if (!type)

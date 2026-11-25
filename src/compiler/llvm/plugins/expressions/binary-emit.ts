@@ -504,8 +504,9 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
             if (!isValue(sourceResult.output))
                 return context.reportRecoverableError('Assignment target source did not produce a value', expression.left.loc);
 
-            const isIndexAccess = expression.left.member.type !== ExpressionType.ConstantExpression
-                || typeof expression.left.member.value !== 'string';
+            const assignedMember = expression.left.member as unknown as { type: unknown; value?: unknown };
+            const isIndexAccess = assignedMember.type !== ExpressionType.ConstantExpression
+                || typeof assignedMember.value !== 'string';
             if (isIndexAccess)
             {
                 if (!sourceType || sourceType.kind !== 'ptr')
@@ -592,9 +593,12 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
             }
             else if (sourceType?.kind === 'ptr' && sourceType.to.kind === 'struct')
             {
-                const fieldName = expression.left.member instanceof ParameterExpression
-                    ? expression.left.member.name
-                    : 'value' in expression.left.member ? String(expression.left.member.value) : undefined;
+                const fieldMember = expression.left.member as unknown as { name?: unknown; value?: unknown };
+                let fieldName: string | undefined = undefined;
+                if (expression.left.member instanceof ParameterExpression)
+                    fieldName = fieldMember.name as string;
+                else if (fieldMember.value !== undefined)
+                    fieldName = String(fieldMember.value);
                 if (!fieldName)
                     return context.reportRecoverableError('Assignment target field must have a name', expression.left.loc);
 

@@ -1,4 +1,4 @@
-import { ECMAScriptString } from '../plugins/ecmascript-base/string.js';
+import { ECMAScriptStringMarker } from '../plugins/ecmascript-base/string.operators.js';
 import { ConstantExpression } from '../../parser/expressions/constant-expression.js';
 import { ExpressionType } from '../../parser/expressions/expression-type.js';
 import type { ExpressionLite } from '../../parser/expressions/expression.js';
@@ -233,7 +233,7 @@ export class LLVMStringConcatLoweringPlugin
                 arguments?: unknown[];
             };
             return call.source?.type === ExpressionType.ConstantExpression
-                && call.source.value === ECMAScriptString
+                && call.source.value === ECMAScriptStringMarker
                 && call.method?.type === ExpressionType.ConstantExpression
                 && call.method.value === 'concat'
                 && !!call.arguments?.length

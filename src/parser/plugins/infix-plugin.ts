@@ -147,7 +147,7 @@ export class InfixPlugin<TExpression extends ExpressionLite = BinaryExpression, 
         // Call parseExpression for Pratt parsing with precedence
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
 
-        const rightMode = matchingOperator!.operators.reduce((previous, current, i) => i === 0 || previous === current.parameters[1]!.parsingMode ? current.parameters[1]!.parsingMode : undefined, undefined as string | undefined);
+        const rightMode = matchingOperator!.operators.reduce((previous, current, i) => { const mode = rightParameterOf(current).parsingMode; return i === 0 || previous === mode ? mode : undefined; }, undefined as string | undefined);
 
         let rightStart = source.offset;
         if (rightMode)
@@ -172,7 +172,7 @@ export class InfixPlugin<TExpression extends ExpressionLite = BinaryExpression, 
 
 
         const operator = matchingOperator?.operators.length === 1 ? matchingOperator.operators[0] : undefined;
-        if (operator && operator!.parameters[0]?.parsingMode !== context.currentMode && (previous as unknown as Type<TNative>).kind === 'typeRef')
+        if (operator && (operator as unknown as { parameters: ParamDescriptor<any>[] }).parameters[0]?.parsingMode !== context.currentMode && (previous as unknown as Type<TNative>).kind === 'typeRef')
             previous = Object.assign(new ParameterExpression((previous as any as TypeReference<TNative>).name), { loc: previous.loc as SourceSpan });
 
         const operands = [previous, right.output];

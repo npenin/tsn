@@ -13,6 +13,7 @@ import { UnaryExpression, ParameterExpression, ConstantExpression, BinaryExpress
 import { TernaryOperator } from '../../../../parser/expressions/ternary-operator.js';
 import { formatType, typesEqual, returnTypeOf, specializeFunction, substituteTypeParams } from './_type-match.js';
 import { convertToIterable, insertImplicitCast } from './_implicit-casts.js';
+import { ECMAScriptStringMarker } from '../../../plugins/ecmascript-base/string.operators.js';
 import { NumberRuntimeMarker, numberRuntimeType } from '../../../plugins/ecmascript-base/number-runtime.js';
 import { widen, wrapNarrow } from './_narrowing.js';
 import { narrowKeyOf } from '../../../plugins/serialize/index.js';
@@ -168,7 +169,7 @@ export class TypeInferenceCallExpressionWalkerPlugin
             let previous = expression.source as ExpressionLite as Located & ExpressionLite | undefined;
             // an operator's synthesized call (`ECMAScriptString.concat(a, b)` for `a + b`) is typed by the operator; a second
             // walk over the same node (an array literal element is inferred twice) has nothing new to learn from its class receiver
-            if (previous && typeof (previous as { value?: unknown }).value === 'function' && context.getType(expression))
+            if (previous && ((previous as { value?: unknown }).value === ECMAScriptStringMarker || typeof (previous as { value?: unknown }).value === 'function') && context.getType(expression))
                 return context;
             // `super.method(...)`: the receiver is `this`, typed as the base class; dispatch is static
             const isSuperReceiver = !!previous && (previous as { name?: unknown }).name === 'super' && (previous as { type?: string }).type === ExpressionType.ParameterExpression;
@@ -182,7 +183,7 @@ export class TypeInferenceCallExpressionWalkerPlugin
                 (expression as { superTarget?: string }).superTarget = base.name;
             }
             if (previous && !isSuperReceiver && (previous as ExpressionLite & { value?: unknown }).value !== NumberRuntimeMarker
-                && typeof (previous as ExpressionLite & { value?: unknown }).value !== 'function')
+                && (previous as ExpressionLite & { value?: unknown }).value !== ECMAScriptStringMarker && typeof (previous as ExpressionLite & { value?: unknown }).value !== 'function')
             {
                 // a receiver the caller already inferred (`Array.from(x)` -> `x.slice()`) keeps its type: walking it again could replace it (`(a as T).m`)
                 const sourceResult = (expression as { sourceInferred?: boolean }).sourceInferred && context.getType(expression.source as ExpressionLite)

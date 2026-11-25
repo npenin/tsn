@@ -24,7 +24,7 @@ import { SemanticContext } from '../../../shared/SemanticContext.js';
 import type { TypeInferenceContext } from '../../semantic/plugins/type-inference.js';
 import { numberType, type Operator, type Type } from '../../semantic/plugins/type-inference/_types.js';
 import { NumberRuntimeMarker, numberRuntimeType } from '../../plugins/ecmascript-base/number-runtime.js';
-import { ECMAScriptString } from '../../plugins/ecmascript-base/string.js';
+import { ECMAScriptStringMarker } from '../../plugins/ecmascript-base/string.operators.js';
 import { ecmascriptStringType } from '../../plugins/ecmascript-base/string.operators.js';
 
 
@@ -646,7 +646,7 @@ class StringUsageExpressionWalkerPlugin<TType>
                             (context.executedPhases.inferType as TypeInferenceContext<LLVMIRType>).setType(result, numberRuntimeType);
                             return context.pass(result);
                         }
-                        if (c.value === ECMAScriptString)
+                        if (c.value === ECMAScriptStringMarker)
                         {
                             const result = { type: ExpressionType.ParameterExpression, name: '#ECMAScriptString' } as ParameterExpression<any> & Located;
                             (context.executedPhases.inferType as TypeInferenceContext<LLVMIRType>).setType(result, ecmascriptStringType);

@@ -5,7 +5,8 @@ import { CallExpression, ExpressionType } from "../../../parser/expressions/inde
 import { ArrayClassType, StringClassType, type Type, type ClassType, type FunctionType, type Operator } from "../../semantic/plugins/type-inference/_types.js";
 import type { LLVMCodeGenContext } from "../../llvm/codeGenContext.js";
 import { emitECMAScriptStringToCString } from "../../llvm/plugins/operators/ecmascript-string-cstring.js";
-import { ECMAScriptString } from "./string.js";
+/** Compile-time marker of the `ECMAScriptString` class as the receiver of a lowered string call (`ECMAScriptString.concat(a, b)`); the llvm-string-usage phase swaps it for the `#ECMAScriptString` import alias */
+export const ECMAScriptStringMarker: object = { name: 'ECMAScriptString' };
 
 /** Compile-time type of the `ECMAScriptString` runtime class (as referenced by lowered string calls). */
 export const ecmascriptStringType: ClassType<LLVMIRType> = {
@@ -93,7 +94,7 @@ const stringEquality = (operator: string, runtimeMethod: 'equals' | 'notEquals',
             type: ExpressionType.CallExpression,
             arguments: [left, right],
             optional: false,
-            source: { type: ExpressionType.ConstantExpression, value: ECMAScriptString },
+            source: { type: ExpressionType.ConstantExpression, value: ECMAScriptStringMarker },
             method: { type: ExpressionType.ConstantExpression, value: runtimeMethod },
         } as CallExpression<any, any>;
     },
@@ -153,7 +154,7 @@ export const operators: Operator<any, ExpressionLite>[] = [
                 optional: false,
                 // diagnostics about the synthesized call point at the operand
                 loc: (left as { loc?: unknown }).loc,
-                source: { type: ExpressionType.ConstantExpression, value: ECMAScriptString },
+                source: { type: ExpressionType.ConstantExpression, value: ECMAScriptStringMarker },
                 method: {
                     type: ExpressionType.ConstantExpression,
                     value: 'concat'
@@ -196,7 +197,7 @@ export const operators: Operator<any, ExpressionLite>[] = [
                 arguments: [converted, right],
                 optional: false,
                 loc: literal.loc,
-                source: { type: ExpressionType.ConstantExpression, value: ECMAScriptString },
+                source: { type: ExpressionType.ConstantExpression, value: ECMAScriptStringMarker },
                 method: { type: ExpressionType.ConstantExpression, value: 'concat' },
             } as CallExpression<any, any>;
         }

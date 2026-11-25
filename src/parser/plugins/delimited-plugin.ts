@@ -149,7 +149,16 @@ export class DelimitedPlugin<TNative = string> extends CachedParserPlugin<Matchi
             parts.push(parameter.rest ? values : values[0]!);
         }
 
-        const result = operator.parse!(context, previous, ...parts as any);
+        // (no call spread in the natively compiled dialect yet: delimited operators have at most four parts)
+        const parse = operator.parse! as (...args: any[]) => any;
+        const result = parts.length === 0 ? parse(context, previous)
+            : parts.length === 1 ? parse(context, previous, parts[0])
+                : parts.length === 2 ? parse(context, previous, parts[0], parts[1])
+                    : parts.length === 3 ? parse(context, previous, parts[0], parts[1], parts[2])
+                        : parts.length === 4 ? parse(context, previous, parts[0], parts[1], parts[2], parts[3])
+                            : undefined;
+        if (!result)
+            return context.reportUnrecoverableError(`Delimited operator '${operator.operator}' has too many parts`, source.getPosition());
         if (!result.loc)
             result.loc = { start, end: source.getPosition() };
         return context.pass(result);

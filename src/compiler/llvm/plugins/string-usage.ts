@@ -1,5 +1,5 @@
 import { Expression, type ExpressionLite } from '../../../parser/expressions/expression.js';
-import { runtimeDirectory as runtimeSourceDirectory, runtimeFile, runtimeUrl } from '../../../shared/source-root.js';
+import { runtimeDirectory as runtimeSourceDirectory, runtimeFile, runtimeUrl, fileUrlToPath } from '../../../shared/source-root.js';
 import { ExpressionType } from '../../../parser/expressions/expression-type.js';
 import { CallExpression } from '../../../parser/expressions/call-expression.js';
 import { ConstantExpression } from '../../../parser/expressions/constant-expression.js';
@@ -26,7 +26,6 @@ import { numberType, type Operator, type Type } from '../../semantic/plugins/typ
 import { NumberRuntimeMarker, numberRuntimeType } from '../../plugins/ecmascript-base/number-runtime.js';
 import { ECMAScriptString } from '../../plugins/ecmascript-base/string.js';
 import { ecmascriptStringType } from '../../plugins/ecmascript-base/string.operators.js';
-import { fileURLToPath } from 'node:url';
 
 
 export interface LLVMStringUsageSummary
@@ -141,8 +140,8 @@ export class LLVMStringUsageAnalyzer
     {
         const collectionsPath = runtimeUrl('collections.tsn');
         const sourceFileName = (context.executedPhases.parse as { sourceFileName?: string } | undefined)?.sourceFileName;
-        const currentModulePath = sourceFileName?.startsWith('file://') ? fileURLToPath(sourceFileName) : sourceFileName;
-        if (currentModulePath === fileURLToPath(collectionsPath))
+        const currentModulePath = sourceFileName?.startsWith('file://') ? fileUrlToPath(sourceFileName) : sourceFileName;
+        if (currentModulePath === fileUrlToPath(collectionsPath))
             return;
 
         const used = new Set<string>();
@@ -209,7 +208,7 @@ export class LLVMStringUsageAnalyzer
     {
         const runtimeDirectory = runtimeSourceDirectory();
         const sourceFileName = (context.executedPhases.parse as { sourceFileName?: string } | undefined)?.sourceFileName;
-        const currentModulePath = sourceFileName?.startsWith('file://') ? fileURLToPath(sourceFileName) : sourceFileName;
+        const currentModulePath = sourceFileName?.startsWith('file://') ? fileUrlToPath(sourceFileName) : sourceFileName;
         if (currentModulePath?.startsWith(runtimeDirectory) && !isHostShim(currentModulePath))
             return;
 
@@ -260,7 +259,7 @@ export class LLVMStringUsageAnalyzer
     {
         const runtimeDirectory = runtimeSourceDirectory();
         const sourceFileName = (context.executedPhases.parse as { sourceFileName?: string } | undefined)?.sourceFileName;
-        const currentModulePath = sourceFileName?.startsWith('file://') ? fileURLToPath(sourceFileName) : sourceFileName;
+        const currentModulePath = sourceFileName?.startsWith('file://') ? fileUrlToPath(sourceFileName) : sourceFileName;
         if (currentModulePath?.startsWith(runtimeDirectory) && !isHostShim(currentModulePath))
             return;
 
@@ -296,7 +295,7 @@ export class LLVMStringUsageAnalyzer
     {
         const runtimeDirectory = runtimeSourceDirectory();
         const sourceFileName = (context.executedPhases.parse as { sourceFileName?: string } | undefined)?.sourceFileName;
-        const currentModulePath = sourceFileName?.startsWith('file://') ? fileURLToPath(sourceFileName) : sourceFileName;
+        const currentModulePath = sourceFileName?.startsWith('file://') ? fileUrlToPath(sourceFileName) : sourceFileName;
         // host shims (`node:fs`, ...) live in the runtime directory but are written like user code: they may throw
         if (currentModulePath?.startsWith(runtimeDirectory) && !isHostShim(currentModulePath))
             return;
@@ -355,9 +354,9 @@ export class LLVMStringUsageAnalyzer
         const stringModulePath = runtimeUrl('string.ts');
         const sourceFileName = (context.executedPhases.parse as { sourceFileName?: string } | undefined)?.sourceFileName;
         const currentModulePath = sourceFileName?.startsWith('file://')
-            ? fileURLToPath(sourceFileName)
+            ? fileUrlToPath(sourceFileName)
             : sourceFileName;
-        const isCurrentModule = (moduleUrl: string): boolean => currentModulePath === fileURLToPath(moduleUrl);
+        const isCurrentModule = (moduleUrl: string): boolean => currentModulePath === fileUrlToPath(moduleUrl);
         const alreadyDefinesStringClass = alreadyDefinesClass('ECMAScriptString') || isCurrentModule(stringModulePath);
         const alreadyImportsStringClass = node.statements.some((statement) =>
         {

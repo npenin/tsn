@@ -6,10 +6,9 @@ import { declareExport, importedDeclarationResolver, setImportedDeclarationLoade
  * The actual file loading and compilation is done in the compiler's compile method.
  */
 
-import { runtimeDirectory, runtimeFile, runtimeUrl } from '../../../../shared/source-root.js';
+import { runtimeDirectory, runtimeFile, runtimeUrl, fileUrlToPath } from '../../../../shared/source-root.js';
 import path from 'node:path';
 import fs from 'node:fs';
-import { fileURLToPath } from 'node:url';
 import type { ClassDeclaration, FunctionDeclaration, Program } from '../../../../parser/statements/index.js';
 import type { ImportDeclaration, ImportSpecifier } from '../../../plugins/statements/import-declaration.js';
 import { ModuleScheduler } from '../../../module-scheduler.js';
@@ -194,7 +193,7 @@ export function resolveImportPath(importPath: string, baseDir: string): string
     {
         try
         {
-            return fileURLToPath(importPath);
+            return fileUrlToPath(importPath);
         } catch
         {
             return importPath;

@@ -55,3 +55,22 @@ export function runtimeUrl(name: string): string
 {
     return 'file://' + runtimeFile(name);
 }
+
+/** `file:///a/b%20c` to `/a/b c` (what `node:url` `fileURLToPath` does for POSIX paths; ASCII escapes only) */
+export function fileUrlToPath(url: string): string
+{
+    let rest = url.startsWith('file://') ? url.substring(7) : url;
+    let out = '';
+    for (let i = 0; i < rest.length; i++)
+    {
+        const ch = rest[i]!;
+        if (ch === '%' && i + 2 < rest.length && /^[0-9a-fA-F]{2}$/.test(rest.substring(i + 1, i + 3)))
+        {
+            out += String.fromCharCode(parseInt(rest.substring(i + 1, i + 3), 16));
+            i += 2;
+        }
+        else
+            out += ch;
+    }
+    return out;
+}

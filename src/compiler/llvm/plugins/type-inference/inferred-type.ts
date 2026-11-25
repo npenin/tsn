@@ -10,6 +10,7 @@ import type { TypeInferenceContext } from '../../../semantic/plugins/type-infere
 import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
 import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
 import { substituteTypeParams } from '../../../semantic/plugins/type-inference/_type-match.js';
+import { typesEqual } from './_type-match.js';
 
 type InferenceNode = ExpressionLite | Statement;
 
@@ -164,7 +165,7 @@ export function lowerSemanticType(
             resolvedType = context.modules.get(resolvedType.modulePath)!.output!.exports[resolvedType.name]!;
         else if (context && resolvedType.name)
         {
-            const referenceName = resolvedType.name;
+            const referenceName = resolvedType.name as string;
             let found: Type<LLVMIRType> | undefined = getActiveSemanticVariableType(context, referenceName);
             if (!found)
                 found = getActiveSemanticVariableType(context, `#${referenceName}`);
@@ -235,10 +236,16 @@ export function lowerSemanticType(
         const isAbsentMember = (member: Type<LLVMIRType>): boolean =>
             member.kind === 'primitive' && (member.name === 'undefined' || member.name === 'null' || member.name === 'void');
         const presentMembers = resolvedType.members.filter(member => !isAbsentMember(member));
-        const lowered = (presentMembers.length ? presentMembers : resolvedType.members).map(member => lowerSemanticType(member, context));
+        const loweredCandidates = presentMembers.length ? presentMembers : resolvedType.members;
+        const lowered: (ReturnType<typeof lowerSemanticType>)[] = [];
+        for (const candidate of loweredCandidates)
+            lowered.push(lowerSemanticType(candidate, context));
         const first = lowered[0];
-        if (first?.kind === 'native' && lowered.every(member => member?.kind === 'native'
-            && JSON.stringify(member.native, (_key, value) => value instanceof Map ? [...value] : value) === JSON.stringify(first.native, (_key, value) => value instanceof Map ? [...value] : value)))
+        let sameRepresentation = first?.kind === 'native';
+        for (const member of lowered)
+            if (member?.kind !== 'native' || first?.kind !== 'native' || !typesEqual(member.native, first.native))
+                sameRepresentation = false;
+        if (first && sameRepresentation)
             return first;
         // members of different representations: a tagged box
         const isNumeric = (member: Type<LLVMIRType> | undefined): boolean => member?.kind === 'native' && ['i8', 'i16', 'i32', 'i64', 'u8', 'u16', 'u32', 'u64', 'float', 'double'].includes(member.native.kind);

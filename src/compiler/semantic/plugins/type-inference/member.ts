@@ -194,7 +194,7 @@ export class TypeInferenceMemberExpressionWalkerPlugin
 
                     if (sourceType.kind === 'class')
                     {
-                        let current = sourceType;
+                        let current: ClassType<any> = sourceType as ClassType<any>;
                         const memberType = context.getType(expression.member)!;
                         do
                         {
@@ -452,7 +452,10 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                 if (present.length === 1 && present.length < sourceType.members.length)
                     return TypeInferenceMemberExpressionWalkerPlugin.getMember(present[0], member, context, loc, isStaticAccess);
                 // absent members (`undefined` / `null`) have no members to read: they would read as `any` and spoil the union (`a?.kind`)
-                const membersMember = (present.length ? present : sourceType.members).map(t => TypeInferenceMemberExpressionWalkerPlugin.getMember(t, member, context, loc));
+                const memberCandidates = present.length ? present : sourceType.members;
+                const membersMember: (Type<any> | undefined)[] = [];
+                for (const candidateType of memberCandidates)
+                    membersMember.push(TypeInferenceMemberExpressionWalkerPlugin.getMember(candidateType, member, context, loc));
                 if (!context.success)
                     return undefined;
                 return { kind: 'union', members: membersMember as Type<any>[] }

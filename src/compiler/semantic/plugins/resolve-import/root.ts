@@ -348,12 +348,12 @@ export class ImportResolverAnalyzer
                                 if (declared?.kind === 'class')
                                     registerClassModule(declared.name, context.options.source!);
                                 if (declared)
-                                    currentExports.exports[(declaration as ClassDeclaration<LLVMIRType>).name] = declared;
+                                    (currentExports.exports as Record<string, any>)[(declaration as ClassDeclaration<LLVMIRType>).name] = declared;
                             }
                             break;
                         case 'function-declaration':
                         case 'type-alias-declaration':
-                            // context.options.compiledModules!.get(context.options.source!)!.output!.exports[(declaration as FunctionDeclaration<LLVMIRType> | ClassDeclaration<LLVMIRType> | EnumDeclaration | TypeAliasDeclaration<LLVMIRType>).name] = {
+                            // (context.options.compiledModules!.get(context.options.source!)!.output!.exports as Record<string, any>)[(declaration as FunctionDeclaration<LLVMIRType> | ClassDeclaration<LLVMIRType> | EnumDeclaration | TypeAliasDeclaration<LLVMIRType>).name] = {
                             //     kind: declaration.statementKind,
                             //     name: (declaration as FunctionDeclaration<LLVMIRType> | ClassDeclaration<LLVMIRType> | EnumDeclaration | TypeAliasDeclaration<LLVMIRType>).name
                             // };
@@ -365,7 +365,7 @@ export class ImportResolverAnalyzer
                     switch (declaration.type)
                     {
                         case 'function-declaration':
-                            context.options.compiledModules!.get(context.options.source!)!.output!.exports[(declaration as FunctionDeclaration<LLVMIRType> | ClassDeclaration<LLVMIRType>).name] = {
+                            (context.options.compiledModules!.get(context.options.source!)!.output!.exports as Record<string, any>)[(declaration as FunctionDeclaration<LLVMIRType> | ClassDeclaration<LLVMIRType>).name] = {
                                 kind: 'function',
                                 parameters: (declaration as FunctionDeclaration<LLVMIRType>).parameters.map(p => ({
                                     ...p,

@@ -1,4 +1,5 @@
 import type { TypeInferenceAnalyzer } from '../type-inference.js';
+import { resolveIndexedAccess } from './interface.js';
 import { expandFunctionAlias } from './call.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 
@@ -60,6 +61,16 @@ export class TypeInferenceFunctionDeclarationWalkerPlugin
                     {
                         // an unannotated lambda parameter whose callee is not known (`xs.map(p => ..)` on an `any`) is `any`
                         let paramType = param.declaredType ?? (typeof statement.name === 'string' && statement.name.startsWith('anonymous<') ? anyType : undefined);
+                        // `(tokens: Ctx['tokens'])`: the declared type of that property
+                        if (paramType?.kind === 'typeRef' && (paramType as { indexedAccess?: unknown }).indexedAccess)
+                        {
+                            const target = resolveIndexedAccess(context as never, paramType);
+                            if (target)
+                            {
+                                paramType = target;
+                                (param as { declaredType?: Type<any> }).declaredType = target;
+                            }
+                        }
                         // `(hook: Hook)` with `type Hook = (x) => y`: the parameter is the function type itself (emit calls it through that signature)
                         if (paramType?.kind === 'typeRef' && paramType.name && !paramType.base)
                         {

@@ -208,7 +208,14 @@ export const TypeScriptExtension: Extension<any> = {
             {
                 // `T['key']` in a type position is an indexed access type (approximated by `any`)
                 if ((context as { currentMode?: string }).currentMode === 'type')
+                {
+                    // `Ctx['tokens']`: resolved later, where the declarations are known (`resolveDeclared`); anything else stays `any`
+                    const owner = source as unknown as { kind?: string; name?: string };
+                    const key = member as unknown as { kind?: string; value?: unknown };
+                    if (owner?.kind === 'typeRef' && typeof owner.name === 'string' && key?.kind === 'literal' && typeof key.value === 'string')
+                        return { kind: 'typeRef', name: `${owner.name}['${key.value}']`, indexedAccess: { source: source, key: key.value } } as never;
                     return { kind: 'primitive', name: 'any' } as never;
+                }
                 return new MemberExpression(source, member, false);
             },
             narrow(leftType, _, _leftKey, rightKey)
@@ -633,7 +640,6 @@ export const TypeScriptExtension: Extension<any> = {
                         return right;
                     if (left.kind === 'class')
                     {
-                        debugger;
                         left = left.instanceType;
                     }
                     if (left.kind === 'object')

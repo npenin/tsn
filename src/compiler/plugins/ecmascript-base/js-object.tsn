@@ -72,6 +72,11 @@ export class JSObject
         return new JSObject(proto);
     }
 
+    static getPrototypeOf(object: JSObject): JSObject
+    {
+        return object.proto;
+    }
+
     /** the property bag of a function value (`f.prototype = x`): created on first use, `closure` is a `class.Closure` pointer */
     static functionProps(closure: ptr): JSObject
     {

@@ -91,7 +91,6 @@ export class ClassDeclarationPlugin<TNative> implements ParserWalkerPlugin<Locat
     parse(source: StringCursor, context: ParseContext, parser: Parser<TNative>, previous?: Statement)
     {
         if (!parser?.readIdentifier)
-            debugger;
         source.skipWhitespaceAndComments(context.tokens);
 
         const start = source.getPosition();

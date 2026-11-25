@@ -77,7 +77,6 @@ export class LambdaTypePlugin<TNative> extends CachedParserPlugin<Located & { is
         else
         {
             console.warn('not using cached parsed parameters');
-            debugger;
             isAsync = source.read('async');
             source.skipWhitespaceAndComments(context.tokens);
             parametersResult = FunctionDeclarationPlugin.parseParams(source, context, parser);

@@ -98,7 +98,9 @@ export function resolveDeclared(context: TypeInferenceContext<any>, reference: T
     {
         if (current.kind !== 'typeRef')
             return current;
-        if (current.base)
+        if ((current as { indexedAccess?: unknown }).indexedAccess)
+            current = resolveIndexedAccess(context, current);
+        else if (current.base)
             current = current.base;
         else if (current.modulePath && current.name)
             current = context.modules.get(current.modulePath)?.output?.exports[current.name];
@@ -111,4 +113,15 @@ export function resolveDeclared(context: TypeInferenceContext<any>, reference: T
             return undefined;
     }
     return current?.kind === 'typeRef' ? undefined : current;
+}
+
+/** `Ctx['tokens']`: the declared type of that property (as written, not followed further) */
+export function resolveIndexedAccess(context: TypeInferenceContext<any>, reference: Type<any>): Type<any> | undefined
+{
+    const indexed = (reference as { indexedAccess?: { source: Type<any>; key: string } }).indexedAccess;
+    if (!indexed)
+        return undefined;
+    const owner = resolveDeclared(context, indexed.source);
+    const instance = owner?.kind === 'class' ? owner.instanceType : owner;
+    return instance?.kind === 'object' ? instance.properties.get(indexed.key)?.type : undefined;
 }

@@ -98,7 +98,6 @@ export const BaseFactory = function <TNative>()
                                     }
                                 }
                             case '{': {
-                                debugger;
                             }
                         }
                     }

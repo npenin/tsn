@@ -72,7 +72,6 @@ export class AnonymousConstructorTypePlugin<TNative> implements StatementParserP
         else
         {
             console.warn('not using cached parsed parameters');
-            debugger;
             parametersResult = FunctionDeclarationPlugin.parseParams(source, context, parser);
         }
 

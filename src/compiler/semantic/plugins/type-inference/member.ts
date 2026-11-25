@@ -16,6 +16,7 @@ import type { SourceSpan } from '../../../../parser/types.js';
 import { ArrayClassType, StringClassType, RegExpClassType } from './_types.js'
 import type { ConstantExpression } from '../../../../parser/expressions/index.js';
 import { ParameterExpression } from '../../../../parser/expressions/index.js';
+import { resolveIndexedAccess } from './interface.js';
 
 /** a name this module does not import (a type reached through another module's signature): built from the module that declares it */
 function declaredElsewhere(context: TypeInferenceContext<any>, name: string): Type<any> | undefined
@@ -312,6 +313,13 @@ export class TypeInferenceMemberExpressionWalkerPlugin
     {
         if (!sourceType)
             return undefined;
+        // `Ctx['tokens']`: the declared type of that property
+        if (sourceType.kind === 'typeRef' && (sourceType as { indexedAccess?: unknown }).indexedAccess)
+        {
+            const target = resolveIndexedAccess(context, sourceType);
+            if (target)
+                return TypeInferenceMemberExpressionWalkerPlugin.getMember(target, member, context, loc, isStaticAccess);
+        }
         // every value has `toString(): string` (a generic `T` or an `any` is dispatched on its tag at runtime)
         if (member === 'toString' && (sourceType.kind === 'typeParam'
             || sourceType.kind === 'typeRef' && !sourceType.base && !sourceType.typeArgs?.length && isTypeParamName(sourceType.name)

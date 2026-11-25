@@ -136,7 +136,20 @@ export function lowerSemanticType(
     while (resolvedType.kind === 'typeRef' && !seen.has(resolvedType))
     {
         seen.add(resolvedType);
-        if (resolvedType.base)
+        const indexed = (resolvedType as { indexedAccess?: { source: Type<LLVMIRType>; key: string } }).indexedAccess;
+        if (indexed && context)
+        {
+            // `Ctx['tokens']`: the declared type of that property
+            const ownerName = (indexed.source as { name?: string }).name;
+            const found = ownerName ? getActiveSemanticVariableType(context, ownerName) ?? exportedByName(context, ownerName) : undefined;
+            const owner = found ? resolveTypeReference(context, found) ?? found : undefined;
+            const instance = owner?.kind === 'class' ? owner.instanceType : owner;
+            const property = instance?.kind === 'object' ? instance.properties.get(indexed.key)?.type : undefined;
+            if (!property)
+                break;
+            resolvedType = property as Type<LLVMIRType>;
+        }
+        else if (resolvedType.base)
             resolvedType = resolvedType.base;
         else if (context && resolvedType.modulePath && resolvedType.name
             && context.modules.get(resolvedType.modulePath)?.output?.exports[resolvedType.name])

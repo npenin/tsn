@@ -1156,7 +1156,6 @@ export function specializeTypeRef<Kind>(
         else
             throw new Error(`The function ${JSON.stringify(typeRef.base)} is not generic`);
 
-    debugger;
 
     return typeRef;
 }

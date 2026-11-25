@@ -89,7 +89,8 @@ export class IdentifierEmitPlugin implements ILLVMEmitPlugin<Located & Parameter
             return context.pass({ kind: 'const-int', value: -1, type: i32Type, undefinedLiteral: true } as LLVMIRValue);
 
         const variable = context.lookupVariable<LLVMVariable>(expression.name);
-        if (variable)
+        // an imported function (no value of its own) used as a value is a closure around the function, like a local one
+        if (variable && !(variable.isExternal && !variable.ssa && !variable.isGlobal))
         {
             const type = variable.type.kind === 'native' ? variable.type.native : { kind: 'opaque' as const };
             if (variable.isGlobal)

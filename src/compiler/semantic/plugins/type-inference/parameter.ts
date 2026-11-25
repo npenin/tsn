@@ -28,8 +28,15 @@ export class TypeInferenceParameterExpressionWalkerPlugin
             if (!context.lookupVariable(expression.name))
                 resolvePendingDeclaration(context as never, expression.name, declaration => walker.inferType(declaration as LocatedASTNode, context, walker));
             const variable = context.lookupVariable(expression.name);
-            const inferredType = variable?.type
+            let inferredType = variable?.type
                 ?? context.getType(expression);
+            // an imported function is a lazy reference until it is used: as a value (`xs.map(f)`) its signature is what matters
+            if (inferredType?.kind === 'typeRef' && inferredType.modulePath && inferredType.name && !inferredType.typeArgs?.length)
+            {
+                const exported = context.modules.get(inferredType.modulePath)?.output?.exports[inferredType.name];
+                if (exported?.kind === 'function')
+                    inferredType = exported;
+            }
             if (!inferredType)
                 context.reportRecoverableError('Could not infer type', expression.loc)
             else

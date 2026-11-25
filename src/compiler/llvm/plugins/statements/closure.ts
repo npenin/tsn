@@ -241,6 +241,10 @@ export function emitFunctionValue(context: LLVMCodeGenContext, name: string, ret
     const thunkParameters = parameters.map((parameter, i) => ({ name: `a${i}`, type: parameter.type }));
     if (!context.module.functions.some(func => func.name === thunkName))
     {
+        // an imported function (`import { f }`): the symbol of the module that defines it
+        const symbol = context.resolveName(name);
+        if (!context.module.functions.some(func => func.name === symbol))
+            context.module.functions.push({ kind: 'function', name: symbol, returnType, parameters, blocks: [], linkage: 'external' });
         const entry = { kind: 'block' as const, label: `${thunkName}_entry`, instructions: [] as import('../../../../llvm-adapter/llvm-ir-ast.js').LLVMIRInstruction[] };
         context.module.functions.push({
             kind: 'function', name: thunkName, returnType,
@@ -255,7 +259,7 @@ export function emitFunctionValue(context: LLVMCodeGenContext, name: string, ret
             const result = returnType.kind === 'void' ? undefined : context.nextSSA();
             entry.instructions.push({
                 kind: 'call', ...(result ? { result } : {}),
-                func: { kind: 'var', name, type: { kind: 'function', returnType, parameters } },
+                func: { kind: 'var', name: symbol, type: { kind: 'function', returnType, parameters } },
                 args, type: returnType,
             });
             entry.instructions.push(result ? { kind: 'ret', value: { kind: 'ssa', name: result, type: returnType } } : { kind: 'ret' });

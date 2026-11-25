@@ -51,12 +51,15 @@ export class ImportDeclarationEmitPlugin
             const variable = context.lookupVariable(localName);
             if (variable?.type.kind === 'function' && !context.module.functions.some(existing => existing.name === mangledName))
             {
+                const importedParameters: { name: string; type: any }[] = [];
+                for (const p of variable.type.parameters)
+                    importedParameters.push({ name: p.name as string, type: p.type.kind === 'native' ? p.type.native : { kind: 'opaque' } });
                 context.module.functions.push({
                     blocks: [],
                     kind: 'function',
                     name: mangledName,
                     returnType: variable.type.returnType.kind === 'native' ? variable.type.returnType.native : { kind: 'opaque' },
-                    parameters: variable.type.parameters.map((p, i) => ({ name: p.name as string, type: p.type.kind === 'native' ? p.type.native : { kind: 'opaque' } })),
+                    parameters: importedParameters,
                 });
             }
         }
@@ -93,12 +96,24 @@ export class ImportDeclarationEmitPlugin
         // the exporting module has not been emitted yet (an import cycle): its `export const name` is a global of the type the import was lowered to
         if (variable && variable.ssa === undefined)
         {
-            const declared = [...(context.options.compiledModules?.values() ?? [])].some(mdule => mdule.output?.exports?.[name]?.kind !== 'function' && (mdule.output?.program?.statements ?? []).some(statement =>
-            {
-                const candidate = (statement as { statementKind?: string; declaration?: { statementKind?: string; name?: unknown; isConst?: boolean } }).statementKind === 'export-declaration'
-                    ? (statement as { declaration?: { statementKind?: string; name?: unknown } }).declaration : undefined;
-                return candidate?.statementKind === 'variable-declaration' && candidate.name === name;
-            }));
+            let declared = false;
+            const knownModules = context.options.compiledModules;
+            if (knownModules)
+                for (const mdule of knownModules.values())
+                {
+                    if (mdule.output?.exports?.[name]?.kind === 'function')
+                        continue;
+                    const moduleStatements = mdule.output?.program?.statements;
+                    if (!moduleStatements)
+                        continue;
+                    for (const statement of moduleStatements)
+                    {
+                        const candidate = (statement as { statementKind?: string; declaration?: { statementKind?: string; name?: unknown; isConst?: boolean } }).statementKind === 'export-declaration'
+                            ? (statement as { declaration?: { statementKind?: string; name?: unknown } }).declaration : undefined;
+                        if (candidate?.statementKind === 'variable-declaration' && candidate.name === name)
+                            declared = true;
+                    }
+                }
             const native = (variable as { type?: { kind?: string; native?: unknown } }).type;
             if (declared && native?.kind === 'native' && native.native)
             {
@@ -126,7 +141,10 @@ export class ImportDeclarationEmitPlugin
 
             if (!context.module.globals.some(global => global.name === structName))
                 context.module.globals.push(struct);
-            context.registerClassFields(name, [...struct.type.fields].map(([fieldName, type]) => ({ name: fieldName, type })));
+            const classFields: { name: string; type: any }[] = [];
+            for (const [fieldName, fieldType] of struct.type.fields)
+                classFields.push({ name: fieldName, type: fieldType });
+            context.registerClassFields(name, classFields);
             // a struct is only usable with the structs its fields point to (`ptr[]` fields need the array struct)
             for (const fieldType of struct.type.fields.values())
             {

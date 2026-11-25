@@ -7,7 +7,7 @@ import { coerceNumeric } from '../../numeric-coerce.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 
 import { ParameterExpression } from '../../../../parser/expressions/parameter-expression.js';
-import { callClosure, closurePointer, closureReturnKind, closureStruct } from '../statements/closure.js';
+import { callClosure, closurePointer, closureReturnKind, closureStruct, slotName } from '../statements/closure.js';
 import { ensureFunctionDeclared } from '../statements/vtable.js';
 import { ensureJSObjectRuntime, asPlainObject, classOf, emitDynamicKey, readProperty, readPropertyByKey, asPointer, callMethod, call as callRuntime, jsObjectPointer, plainClassOf, unionPlainMethod } from '../statements/plain-class.js';
 import { padArguments, concreteForSlot, convertArgument, convertResult, isSlotType, undefinedFor } from '../erasure.js';
@@ -171,7 +171,7 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
                 return emitted ?? context.reportRecoverableError(`Failed to emit argument ${i}`, expression.loc);
             args.push(convertArgument(context, concreteForSlot(context, emitted.output, typeContext ? getSemanticType(typeContext, argument) : undefined), slotType));
         }
-        const result = callClosure(context, closure, slotType, args.map((arg, i) => ({ name: `a${i}`, type: slotType })), args, asPointer(context, object, jsObjectPointer))!;
+        const result = callClosure(context, closure, slotType, args.map((arg, i) => ({ name: slotName(i), type: slotType })), args, asPointer(context, object, jsObjectPointer))!;
         // the slot, read as a number and as a boolean, and the kind the closure declared
         const bits = context.nextSSA();
         instructions().push({ kind: 'cast', op: 'ptrtoint', result: bits, value: result, toType: i64Type });

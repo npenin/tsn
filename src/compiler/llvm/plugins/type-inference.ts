@@ -144,7 +144,11 @@ export class TypeInferenceAnalyzer
     {
         const left = leftType?.kind;
         const right = rightType?.kind;
-        const kinds = [left, right].filter(Boolean) as string[];
+        const kinds: string[] = [];
+        if (left)
+            kinds.push(left as string);
+        if (right)
+            kinds.push(right as string);
         if (kinds.includes('double')) return f64Type;
         if (kinds.includes('float')) return f32Type;
         if (kinds.includes('i64')) return i64Type;

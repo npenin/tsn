@@ -46,7 +46,9 @@ function emitSlotEntry(context: LLVMCodeGenContext, concrete: { name: string; re
     const explicit = concrete.parameters.slice(1);
     // a method (`this` first): the entry takes the receiver where a closure takes its environment, and hands it on as `this`
     const abiName = `${concrete.name}.${asMethod ? '__mabi' : '__abi'}`;
-    const abiParameters = explicit.map((_, i) => ({ name: `a${i}`, type: slotType }));
+    const abiParameters: { name: string; type: LLVMIRType }[] = [];
+    for (let i = 0; i < explicit.length; i++)
+        abiParameters.push({ name: slotName(i), type: slotType });
     const abiReturn: LLVMIRType = concrete.returnType.kind === 'void' ? concrete.returnType : slotType;
     const entryFunction = { name: abiName, returnType: abiReturn, parameters: [{ name: '__env', type: bytePointer }, ...abiParameters] };
     if (context.module.functions.some(func => func.name === abiName))
@@ -67,7 +69,7 @@ function emitSlotEntry(context: LLVMCodeGenContext, concrete: { name: string; re
             : environment];
         explicit.forEach((parameter, i) =>
         {
-            const slot: LLVMIRValue = { kind: 'ssa', name: `a${i}`, type: slotType };
+            const slot: LLVMIRValue = { kind: 'ssa', name: slotName(i), type: slotType };
             args.push(isSlotType(parameter.type) ? slot : fromSlot(context, slot, parameter.type) ?? slot);
         });
         const result = concrete.returnType.kind === 'void' ? undefined : context.nextSSA();
@@ -178,7 +180,7 @@ export function callClosure(context: LLVMCodeGenContext, closure: LLVMIRValue, r
         return isSlotType(converted.type) ? converted : toSlot(context, converted) ?? converted;
     });
     const slotReturn: LLVMIRType = returnType.kind === 'void' ? returnType : slotType;
-    const functionType = { kind: 'function' as const, returnType: slotReturn, parameters: [{ name: '__env', type: bytePointer }, ...slotArgs.map((arg, i) => ({ name: `a${i}`, type: arg.type }))] };
+    const functionType = { kind: 'function' as const, returnType: slotReturn, parameters: [{ name: '__env', type: bytePointer }, ...slotArgs.map((arg, i) => ({ name: slotName(i), type: arg.type }))] };
     const callee = cast(context, 'bitcast', { kind: 'ssa', name: rawFn, type: bytePointer }, { kind: 'ptr', to: functionType });
     const result = slotReturn.kind === 'void' ? undefined : context.nextSSA();
     context.currentBlock!.instructions.push({
@@ -241,7 +243,7 @@ export function capturedByLambdas(node: unknown, seen = new Set<object>()): Set<
 export function emitFunctionValue(context: LLVMCodeGenContext, name: string, returnType: LLVMIRType, parameters: { name: string; type: LLVMIRType }[]): LLVMIRValue
 {
     const thunkName = `${name}.__thunk`;
-    const thunkParameters = parameters.map((parameter, i) => ({ name: `a${i}`, type: parameter.type }));
+    const thunkParameters = parameters.map((parameter, i) => ({ name: slotName(i), type: parameter.type }));
     if (!context.module.functions.some(func => func.name === thunkName))
     {
         // an imported function (`import { f }`): the symbol of the module that defines it
@@ -292,3 +294,13 @@ export function closureReturnKind(context: LLVMCodeGenContext, closure: LLVMIRVa
     context.currentBlock!.instructions.push({ kind: 'binop', op: 'udiv', result: kind, type: i32Type, left: { kind: 'ssa', name: flags, type: i32Type }, right: { kind: 'const-int', value: returnKindShift, type: i32Type } });
     return { kind: 'ssa', name: kind, type: i32Type };
 }
+
+/** `a0`, `a1`, ...: the name of the i-th slot parameter of a closure entry (digits by hand: no number-to-string in this module) */
+export function slotName(i: number): string
+{
+    const digits = '0123456789';
+    if (i < 10)
+        return 'a' + digits.charAt(i);
+    return 'a' + digits.charAt(Math.floor(i / 10)) + digits.charAt(i % 10);
+}
+

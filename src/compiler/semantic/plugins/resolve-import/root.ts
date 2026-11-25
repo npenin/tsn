@@ -211,14 +211,8 @@ export function resolveImportPath(importPath: string, baseDir: string): string
         for (const ext of tryExtensions)
         {
             const pathWithExt = resolvedPath + ext;
-            try
-            {
-                fs.accessSync(pathWithExt);
+            if (fs.existsSync(pathWithExt))
                 return pathWithExt;
-            } catch
-            {
-                // Continue to next extension
-            }
         }
 
         return resolvedPath + '.ts';

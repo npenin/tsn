@@ -572,7 +572,7 @@ export class TypeInferenceAnalyzer<TNative>
         if (statements?.some(isInterface))
             statements.splice(0, statements.length, ...statements.filter(isInterface), ...statements.filter(statement => !isInterface(statement)));
         monomorphizeNativeGenerics(program as { statements?: unknown[] });
-        (context as { pendingTopLevel?: unknown }).pendingTopLevel = collectPendingDeclarations(program);
+        (context as { pendingTopLevel?: unknown }).pendingTopLevel = collectPendingDeclarations(program, true);
         // the module being inferred: a declaration that comes later in the file (an alias before the interfaces it names) is built from it on demand
         (context as { moduleProgram?: unknown }).moduleProgram = program;
         const result = super.walk(program, context, this);

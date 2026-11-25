@@ -12,13 +12,14 @@ export interface PendingDeclarations
     pendingTopLevel?: Map<string, Located & VariableDeclaration<any>> | undefined;
 }
 
-export function collectPendingDeclarations(program: Located & Program): Map<string, Located & VariableDeclaration<any>>
+export function collectPendingDeclarations(program: Located & Program, includeClasses = false): Map<string, Located & VariableDeclaration<any>>
 {
     const pending = new Map<string, Located & VariableDeclaration<any>>();
     for (const statement of program.statements as unknown as { statementKind?: string; declaration?: unknown; name?: unknown; statements?: unknown[]; variableDeclarationGroup?: boolean }[])
     {
         const declaration = (statement.statementKind === 'export-declaration' && statement.declaration ? statement.declaration : statement) as { statementKind?: string; name?: unknown };
-        if (declaration.statementKind === 'variable-declaration' && typeof declaration.name === 'string')
+        // a class used before its declaration (`new Later()` in an earlier class): its inference is guarded against running twice
+        if ((declaration.statementKind === 'variable-declaration' || includeClasses && declaration.statementKind === 'class-declaration') && typeof declaration.name === 'string')
             pending.set(declaration.name, declaration as Located & VariableDeclaration<any>);
     }
     return pending;

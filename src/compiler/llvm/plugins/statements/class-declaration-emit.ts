@@ -233,6 +233,10 @@ export class ClassDeclarationEmitPlugin
                 blocks: [context.currentBlock!],
             };
 
+            // a `new Later()` emitted before this class left a `declare`: replace it
+            const staleConstructor = context.module?.functions.findIndex(existing => existing.name === constructorName && existing.blocks.length === 0) ?? -1;
+            if (staleConstructor >= 0)
+                context.module!.functions.splice(staleConstructor, 1);
             context.module?.functions.push(constructorFn);
 
             context.registerVariable({

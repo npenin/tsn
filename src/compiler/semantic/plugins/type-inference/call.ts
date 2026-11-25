@@ -487,7 +487,14 @@ export class TypeInferenceCallExpressionWalkerPlugin
             }
             else
             {
-                const sourceType = context.getType(expression.source);
+                let sourceType = context.getType(expression.source);
+                // an imported VARIABLE is a lazy reference named like the variable (`token.register()`): its declared type, not a class to call statically
+                if (sourceType?.kind === 'typeRef' && sourceType.modulePath && !sourceType.base && sourceType.name)
+                {
+                    const exported = exportOfModule(context as never, sourceType.modulePath, sourceType.name);
+                    if (exported && exported.kind !== 'class' && exported.kind !== 'enum' && exported.kind !== 'function')
+                        sourceType = exported;
+                }
                 if (!sourceType)
                     return context.reportUnrecoverableError(
                         `cannot infer the type of the receiver${'name' in expression.source && typeof expression.source.name === 'string' ? ` '${expression.source.name}'` : ''} (unknown global or unsupported expression) calling '${String((expression.method as { value?: unknown }).value)}'`,

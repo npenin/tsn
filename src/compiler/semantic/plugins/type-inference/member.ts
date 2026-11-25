@@ -17,6 +17,7 @@ import { ArrayClassType, StringClassType, RegExpClassType } from './_types.js'
 import type { ConstantExpression } from '../../../../parser/expressions/index.js';
 import { ParameterExpression } from '../../../../parser/expressions/index.js';
 import { resolveIndexedAccess } from './interface.js';
+import { exportOfModule } from './_declare.js';
 
 /** a name this module does not import (a type reached through another module's signature): built from the module that declares it */
 function declaredElsewhere(context: TypeInferenceContext<any>, name: string): Type<any> | undefined
@@ -499,13 +500,13 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                     {
                         if (classType.modulePath)
                         {
-                            const mdule = context.modules.get(classType.modulePath!);
-                            if (!mdule?.output?.exports[classType.name!])
+                            // the exports of a module that is still running (an import cycle) are built from its program
+                            let classType2 = exportOfModule(context as never, classType.modulePath!, classType.name!);
+                            if (!classType2)
                             {
                                 context.reportUnrecoverableError(`${classType.modulePath} does not export ${classType.name}`);
                                 return unknownType;
                             }
-                            let classType2 = mdule.output.exports[classType.name!];
                             if (classType2)
                             {
                                 if (classType.typeArgs?.length)

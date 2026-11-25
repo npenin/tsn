@@ -123,7 +123,7 @@ export function emitClosure(context: LLVMCodeGenContext, concrete: { name: strin
     context.currentBlock!.instructions.push({ kind: 'store', value: asBytes, ptr: fieldPointer(context, closure, 0, bytePointer) });
     context.currentBlock!.instructions.push({ kind: 'store', value: env, ptr: fieldPointer(context, closure, 1, bytePointer) });
     // bit 0: a method closure; the upper bits: what it returns (see `returnKindOf`)
-    const flags = (asMethod ? 1 : 0) + returnKindOf(concrete.returnType) * returnKindShift;
+    const flags = (asMethod ? 1 : 0) + returnKindOf(concrete.returnType) * 256; // `returnKindShift` of closure-types.ts (an imported constant is not a number operand yet)
     if (flags)
         context.currentBlock!.instructions.push({ kind: 'store', value: { kind: 'const-int', value: flags, type: i32Type }, ptr: fieldPointer(context, closure, 2, i32Type) });
     return closure;

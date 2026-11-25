@@ -1,4 +1,5 @@
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
+import { utf8Bytes } from '../../../../shared/utf8.js';
 import { typesEqual } from '../type-inference/_type-match.js';
 import { declareValueTypeIfUsed } from '../value-emit.js';
 import { i32Type, i8Type, llvmVoidType, type LLVMIRBasicBlock, type LLVMIRFunction, type LLVMIRModule, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
@@ -67,7 +68,7 @@ export function emitKey(context: LLVMCodeGenContext, name: string): LLVMIRValue
     if (!names)
         keyGlobals.set(context.module, names = new Map());
     const text = `${name}\0`;
-    const arrayType = { kind: 'array' as const, elementType: i8Type, count: new TextEncoder().encode(text).length };
+    const arrayType = { kind: 'array' as const, elementType: i8Type, count: utf8Bytes(text).length };
     let globalName = names.get(name);
     if (!globalName)
     {

@@ -199,10 +199,14 @@ export class FunctionDeclarationEmitPlugin
         {
             func.blocks.push(context.currentBlock!);
             const assigned = assignedNames(statement.body);
-            statement.parameters.forEach((param, i) =>
-                declareParameter(context, String(param.name), parameterTypes[i]!, assigned.has(String(param.name)), { ...param }));
-            captures.forEach((capture, i) =>
+            for (let parameterIndex = 0; parameterIndex < statement.parameters.length; parameterIndex++)
             {
+                const param = statement.parameters[parameterIndex]!;
+                declareParameter(context, String(param.name), parameterTypes[parameterIndex]!, assigned.has(String(param.name)), { ...param });
+            }
+            for (let i = 0; i < captures.length; i++)
+            {
+                const capture = captures[i]!;
                 if (capture.cell)
                 {
                     // shared storage: read the pointer, then use it like any local variable
@@ -213,14 +217,14 @@ export class FunctionDeclarationEmitPlugin
                         name: capture.name, type: { kind: 'native', native: capture.type } as NativeType<LLVMIRType>,
                         mutable: true, ssa: pointer, exported: false, isCell: true,
                     } as never);
-                    return;
+                    continue;
                 }
                 const value = loadCapture(context, { kind: 'ssa', name: '__env', type: bytePointer }, i, capture.type);
                 context.registerVariable({
                     name: capture.name, type: { kind: 'native', native: capture.type } as NativeType<LLVMIRType>,
                     mutable: false, isParameter: true, ssa: (value as { name: string }).name, exported: false,
                 });
-            });
+            }
 
             context.currentReturnType = returnNative;
             result = walker.emit(statement.body as Located & BlockStatement, context, walker);

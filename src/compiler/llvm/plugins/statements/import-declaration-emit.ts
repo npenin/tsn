@@ -52,8 +52,11 @@ export class ImportDeclarationEmitPlugin
             if (variable?.type.kind === 'function' && !context.module.functions.some(existing => existing.name === mangledName))
             {
                 const importedParameters: { name: string; type: any }[] = [];
-                for (const p of variable.type.parameters)
+                for (let parameterIndex = 0; parameterIndex < variable.type.parameters.length; parameterIndex++)
+                {
+                    const p = variable.type.parameters[parameterIndex]!;
                     importedParameters.push({ name: p.name as string, type: p.type.kind === 'native' ? p.type.native : { kind: 'opaque' } });
+                }
                 context.module.functions.push({
                     blocks: [],
                     kind: 'function',

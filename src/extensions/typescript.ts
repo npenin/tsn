@@ -117,11 +117,11 @@ import { SpreadWalkerPlugin } from '../compiler/semantic/plugins/expressions/spr
  * TypeScript extension - TypeScript/ECMAScript language features.
  */
 import { registerImplicitImport } from '../compiler/runtime-classes.js';
-import { fileURLToPath } from 'node:url';
+import { runtimeFile } from '../shared/source-root.js';
 
 // The ECMAScript runtime is only pulled in when this extension is used (never from the core).
-registerImplicitImport({ name: 'Reflect', from: fileURLToPath(new URL('../../src/compiler/plugins/ecmascript-base/reflect.tsn', import.meta.url)), when: 'used' });
-registerImplicitImport({ name: 'Proxy', from: fileURLToPath(new URL('../../src/compiler/plugins/ecmascript-base/proxy.tsn', import.meta.url)), when: 'used' });
+registerImplicitImport({ name: 'Reflect', from: runtimeFile('reflect.tsn'), when: 'used' });
+registerImplicitImport({ name: 'Proxy', from: runtimeFile('proxy.tsn'), when: 'used' });
 
 export const TypeScriptExtension: Extension<any> = {
     metadata: {

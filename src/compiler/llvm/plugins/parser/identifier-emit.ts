@@ -37,7 +37,7 @@ export class IdentifierEmitPlugin implements ILLVMEmitPlugin<Located & Parameter
 
     llvmInferType<T>(expression: ParameterExpression<T>, context: LLVMTypeInferenceContext, walker?: { llvmInferType(node: LocatedASTNode, context: LLVMTypeInferenceContext, root: unknown): unknown }): CompilerResult<LLVMIRType>
     {
-        if (expression.type !== 'param')
+        if ((expression as { type: unknown }).type !== 'param')
         {
             return context.reportRecoverableError('Expression is not a parameter expression');
         }

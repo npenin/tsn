@@ -31,7 +31,7 @@ export class TypeInferenceInstantiateExpressionWalkerPlugin
             const method = expression.callExpression.method;
             if ('type' in method && method.type === ExpressionType.ConstantExpression)
             {
-                const className = String(method.value);
+                const className = String((method as { value?: unknown }).value);
                 const semanticType = getSemanticType(context, expression.callExpression);
                 registerSemanticIndexType(context, semanticType?.kind === 'typeRef'
                     ? semanticType

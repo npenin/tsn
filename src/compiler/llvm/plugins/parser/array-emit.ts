@@ -247,7 +247,8 @@ export class ArrayEmitPlugin extends LLVMEmitPlugin<Located & NewExpression<any>
         // an empty literal whose element type was never inferred (`void`): no elements yet, keep a pointer-sized slot
         // `["x", 5]`: elements of different types (an unlowerable union) are stored as slots, the layout of a tuple
         const mixedElements = semanticType?.kind === 'tuple' || semanticType?.kind === 'typeRef' && semanticType.typeArgs?.[0]?.kind === 'union' && !elementType;
-        const loweredElementType = mixedElements || inferredElementType.kind === 'void' ? bytePointer : inferredElementType;
+        const isVoidElement = (inferredElementType as { kind: string }).kind === 'void';
+        const loweredElementType = mixedElements || isVoidElement ? bytePointer : inferredElementType;
         const elementSize = sizeOfElement(loweredElementType);
 
         // `[...xs, 1, ...ys]`: built by appending

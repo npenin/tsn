@@ -63,7 +63,7 @@ export class TypeInferenceForStatementWalkerPlugin
                                 : undefined;
                             const elementType = inferredVariableType?.kind === 'native'
                                 ? inferredVariableType.native
-                                : this.resolveIterationType(iterableType);
+                                : resolveIterationType(iterableType);
                             if (!elementType)
                                 return context.reportRecoverableError('Could not infer the for-of iteration variable type', statement.loc);
 
@@ -97,27 +97,28 @@ export class TypeInferenceForStatementWalkerPlugin
             }
         )
 {
-    private resolveIterationType(
-        iterableType: Type<LLVMIRType> | undefined
-    ): LLVMIRType | undefined
+}
+
+function resolveIterationType(
+    iterableType: Type<LLVMIRType> | undefined
+): LLVMIRType | undefined
+{
+    if (!iterableType)
     {
-        if (!iterableType)
-        {
-            return undefined;
-        }
-
-        if (iterableType.kind === 'native')
-        {
-            if (iterableType.native.kind === 'array')
-            {
-                return iterableType.native.elementType;
-            }
-
-            if (iterableType.native.kind === 'ptr' && iterableType.native.to.kind === 'array')
-            {
-                return iterableType.native.to.elementType;
-            }
-        }
         return undefined;
     }
+
+    if (iterableType.kind === 'native')
+    {
+        if (iterableType.native.kind === 'array')
+        {
+            return iterableType.native.elementType;
+        }
+
+        if (iterableType.native.kind === 'ptr' && iterableType.native.to.kind === 'array')
+        {
+            return iterableType.native.to.elementType;
+        }
+    }
+    return undefined;
 }

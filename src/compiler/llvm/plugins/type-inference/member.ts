@@ -31,9 +31,10 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                 augmentResults(context, walker.llvmInferType(expression.source as ExpressionLite as LocatedASTNode, context, walker));
             augmentResults(context, walker.llvmInferType(expression.member as ExpressionLite as LocatedASTNode, context, walker));
 
-            let sourceType = 'name' in expression.source
-                ? getActiveSemanticVariableType(context, expression.source.name) ?? getSemanticType(context, expression.source)
-                : getSemanticType(context, expression.source);
+            const sourceNameValue = (expression.source as { name?: unknown }).name;
+            let sourceType = getSemanticType(context, expression.source);
+            if (typeof sourceNameValue === 'string')
+                sourceType = getActiveSemanticVariableType(context, sourceNameValue) ?? sourceType;
 
             let semanticMemberType: Type<LLVMIRType> | undefined;
             const semanticTypeArgs = sourceType?.kind === 'typeRef' ? sourceType.typeArgs : undefined;

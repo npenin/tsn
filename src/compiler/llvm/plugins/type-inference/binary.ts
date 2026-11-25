@@ -62,14 +62,9 @@ export class TypeInferenceBinaryExpressionWalkerPlugin
                     ?? semanticContext?.operators.getAllForSymbol(expression.operator);
                 const hasSemanticOperandTypes = !!semanticContext?.getType(expression.left)
                     && !!semanticContext.getType(expression.right);
-                const semanticOperator = hasSemanticOperandTypes && semanticContext?.findOverload && semanticOperators?.length
-                    ? semanticContext.findOverload(
-                        expression,
-                        semanticOperators,
-                        expression.left,
-                        expression.right,
-                    ) as Operator<LLVMIRType, ExpressionLite>
-                    : undefined;
+                let semanticOperator: Operator<LLVMIRType, ExpressionLite> | undefined = undefined;
+                if (hasSemanticOperandTypes && semanticContext?.findOverloadOf && semanticOperators?.length)
+                    semanticOperator = semanticContext.findOverloadOf(expression, semanticOperators, [expression.left, expression.right]) as Operator<LLVMIRType, ExpressionLite>;
                 if (semanticOperator?.llvmInferType)
                 {
                     const replacement = semanticOperator.llvmInferType(context, expression.left, expression.right) as LocatedASTNode;

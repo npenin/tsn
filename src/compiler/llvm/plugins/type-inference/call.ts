@@ -70,12 +70,11 @@ export class TypeInferenceCallExpressionWalkerPlugin
                 augmentResults(context, walker.llvmInferType(expression.method as ASTNode as LocatedASTNode, context, walker));
                 const methodName = walker.getFunctionName(expression.method);
                 let sourceType = getSemanticType(context, expression.source);
-                if (!sourceType && 'name' in expression.source)
-                    sourceType = getActiveSemanticVariableType(context, expression.source.name);
+                const callSourceName = (expression.source as { name?: unknown }).name;
+                if (!sourceType && typeof callSourceName === 'string')
+                    sourceType = getActiveSemanticVariableType(context, callSourceName);
                 sourceType = resolveTypeReference(context, sourceType);
-                const sourceName = 'name' in expression.source && typeof expression.source.name === 'string'
-                    ? expression.source.name
-                    : undefined;
+                const sourceName = typeof callSourceName === 'string' ? callSourceName : undefined;
                 const isStaticAccess = sourceName !== undefined
                     && sourceType?.kind === 'class'
                     && (sourceName === sourceType.name || sourceName === `#${sourceType.name}`);

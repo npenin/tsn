@@ -112,7 +112,9 @@ export class VariableDeclarationEmitPlugin
                     context.moduleInitBlock = block;
                     (context.module.constructors ??= []).push({ priority: nextConstructorPriority++, name });
                 }
-                context.moduleInitBlock.instructions.push(...(scratch?.instructions ?? []));
+                if (scratch)
+                    for (const scratchInstruction of scratch.instructions)
+                        context.moduleInitBlock.instructions.push(scratchInstruction);
                 context.moduleInitBlock.instructions.push({ kind: 'store', value: initial, ptr: { kind: 'var', name: decl.name, type: { kind: 'ptr', to: type } } });
             }
             return context;

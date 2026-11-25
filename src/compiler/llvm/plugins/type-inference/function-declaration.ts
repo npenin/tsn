@@ -50,8 +50,10 @@ export class TypeInferenceFunctionDeclarationWalkerPlugin
                     }
                 }
 
-                for (const stmt of statement.body?.statements ?? [])
+                const bodyStatements = statement.body ? statement.body.statements : undefined;
+                for (let bodyIndex = 0; bodyStatements && bodyIndex < bodyStatements.length; bodyIndex++)
                 {
+                    const stmt = bodyStatements[bodyIndex]!;
                     augmentResults(context, walker.llvmInferType(stmt as LocatedASTNode, context, walker));
                 }
 

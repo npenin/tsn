@@ -299,6 +299,9 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
 
         if (sourceName === 'Object' && (methodName === 'keys' || methodName === 'values' || methodName === 'entries') && expression.arguments.length === 1)
             return this.emitObjectEnumeration(expression, methodName, context, walker);
+        // every own property of this runtime is enumerable: the own names are the keys
+        if (sourceName === 'Object' && methodName === 'getOwnPropertyNames' && expression.arguments.length === 1)
+            return this.emitObjectEnumeration(expression, 'keys', context, walker);
 
         let sourceValue: LLVMIRValue | undefined;
         const staticClassName = sourceSemanticType?.kind === 'class'

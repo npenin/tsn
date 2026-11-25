@@ -758,6 +758,7 @@ export const ObjectGlobalType: ObjectType<PrimitiveKind> = {
             optional: false,
             readonly: true,
         }],
+        ['getOwnPropertyNames', objectFunction(stringArrayType)],
         ['create', objectFunction(anyType)],
         ['getPrototypeOf', objectFunction(anyType)],
         ['entries', objectFunction({ kind: 'typeRef', name: 'unknown[][]', base: ArrayClassType as Type<PrimitiveKind>, typeArgs: [unknownArrayType] })],

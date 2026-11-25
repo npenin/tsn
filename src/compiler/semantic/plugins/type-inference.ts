@@ -8,6 +8,8 @@ export interface TypeInferenceContext<TNative, TPhase extends PhaseName = 'infer
 {
     resolveGeneric?<TType1 extends Type<TNative>>(func: TType1, ...args: (ExpressionLite)[] | Type<TNative>[]): TType1;
     findOverload?(loc: MaybeLocated, functions: { parameters: { type: Type<TNative> }[] }[], ...args: ExpressionLite[]): { returnType: Type<TNative> };
+    /** `findOverload` with the arguments as an array (no rest parameter: what the natively compiled dialect calls) */
+    findOverloadOf?(loc: MaybeLocated, functions: { parameters: { type: Type<TNative> }[] }[], args: ExpressionLite[]): { returnType: Type<TNative> };
     functionStack?: { name: string, modifiers: Partial<Modifiers>, returnTypes: (Type<TNative> | undefined)[] }[];
     modules: Map<string, PipelineRunResult<CompiledModuleInfo<TNative>>>;
     operators: OperatorRegistry<TNative>;
@@ -57,7 +59,7 @@ import { TypeInferenceInterfaceDeclarationPlugin, activateNamedTypes, resolveDec
 import { TypeInferenceTypeAliasDeclarationPlugin } from './type-inference/type-alias.js';
 import { lookupTypeAliasParams } from "./type-inference/_inheritance.js";
 import { declareFromAnyModule } from './type-inference/_declare.js';
-import { findOverload, setLookupCastOperators, specializeClass, specializeFunction, specializeTypeRef, substituteTypeParams } from "./type-inference/_type-match.js";
+import { findOverload, findOverloadFor, setLookupCastOperators, specializeClass, specializeFunction, specializeTypeRef, substituteTypeParams } from "./type-inference/_type-match.js";
 import type { CompiledModuleInfo, ImportResolverContext } from "./resolve-import/root.js";
 import type { CompilationOptions } from "../../index.js";
 import { TypeInferenceOperatorWalkerPlugin, TypeInferenceTypeExpressionWalkerPlugin } from "./type-inference/type-expression.js";
@@ -240,6 +242,26 @@ export class TypeInferenceAnalyzer<TNative>
         }, context.executedPhases);
         const result = Object.assign(base, {
             modules: options.compiledModules ?? new Map<string, PipelineRunResult<CompiledModuleInfo<TNative>>>(),
+            findOverloadOf(loc: Located, funcs: FunctionType<TNative>[], args: ExpressionLite[])
+            {
+                try
+                {
+                    activateNamedTypes(result as TypeInferenceContext<any>);
+                    const argumentTypes: Type<TNative>[] = [];
+                    for (const argument of args)
+                        argumentTypes.push(result.getType(argument)!);
+                    return findOverloadFor(funcs, argumentTypes);
+                }
+                catch (e)
+                {
+                    if (e instanceof Error)
+                    {
+                        e.message = 'Failed to find overload at ' + (loc.loc ? formatPosition(loc.loc.start, true) : `<synthesized ${(loc as { operator?: string }).operator ?? ''} expression>`) + '\n' + e.message;
+                        throw e;
+                    }
+                    throw new Error('Failed to find overload at ' + (loc.loc ? formatPosition(loc.loc.start, true) : `<synthesized ${(loc as { operator?: string }).operator ?? ''} expression>`) + '\n' + e, { cause: e });
+                }
+            },
             findOverload(loc: Located, funcs: FunctionType<TNative>[], ...args: ExpressionLite[])
             {
                 try

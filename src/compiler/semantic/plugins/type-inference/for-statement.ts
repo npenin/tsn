@@ -51,7 +51,7 @@ export class TypeInferenceForStatementWalkerPlugin
                                     {
                                         if (typesEqual(ArrayClassType, keyType) || isAssignableTo(ArrayClassType, keyType) || isImplicitlyConvertible(ArrayClassType, keyType))
                                         {
-                                            for (const element of statement.variable.init)
+                                            for (const element of (statement.variable as unknown as { init: { source?: unknown }[] }).init)
                                                 context.registerVariable({
                                                     name: (element!.source as ParameterExpression<any>).name,
                                                     type: keyType,

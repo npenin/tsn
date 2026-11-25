@@ -436,7 +436,7 @@ export class TypeInferenceCallExpressionWalkerPlugin
 
             if (!expression.source)
             {
-                const functionName = walker.getFunctionName(expression.method);
+                const functionName: string = String(walker.getFunctionName(expression.method));
                 if (!functionName)
                 {
                     return context.reportUnrecoverableError('cannot find function ', expression.loc);
@@ -488,7 +488,7 @@ export class TypeInferenceCallExpressionWalkerPlugin
                 }
                 if (type?.kind === 'class')
                 {
-                    returnType = context.findOverload!(expression, type.constructors, ...expression.arguments).returnType;
+                    returnType = context.findOverloadOf!(expression, type.constructors, expression.arguments as ExpressionLite[]).returnType;
                 }
                 // if (type?.kind === 'native' && type.constructors)
                 // {
@@ -560,7 +560,7 @@ export class TypeInferenceCallExpressionWalkerPlugin
                 }
                 if (member?.kind === 'class')
                 {
-                    returnType = context.findOverload!(expression, member.constructors, ...expression.arguments).returnType;
+                    returnType = context.findOverloadOf!(expression, member.constructors, expression.arguments as ExpressionLite[]).returnType;
                 }
                 // A signature declared in another module may name a class by a bare reference
                 // (`ECMAScriptString`); resolve it so implicit casts match the real class.

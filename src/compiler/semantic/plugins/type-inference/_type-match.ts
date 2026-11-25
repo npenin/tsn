@@ -1884,7 +1884,7 @@ export function findOverload<Kind, TFunc extends FunctionType<Kind>>(
 }
 
 /** `findOverload` with the arguments as an array (no call spread: the natively compiled dialect has none) */
-function findOverloadFor<Kind, TFunc extends FunctionType<Kind>>(
+export function findOverloadFor<Kind, TFunc extends FunctionType<Kind>>(
     functions: TFunc[],
     args: Type<Kind>[]
 ): TFunc

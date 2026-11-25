@@ -93,7 +93,7 @@ export class TypeInferenceBinaryExpressionWalkerPlugin
                 if (!operators.length)
                     return context.reportRecoverableError(`The operator ${expression.operator} is not defined`);
 
-                let inferredType = context.findOverload!(expression, operators, expression.left, expression.right) as Operator<any, ExpressionLite>;
+                let inferredType = context.findOverloadOf!(expression, operators, [expression.left, expression.right]) as Operator<any, ExpressionLite>;
 
                 inferredType = context.resolveGeneric!(inferredType, expression.left, expression.right);
                 // `'a' + n` with a number operand: stringify it first (`NumberRuntime.toString(n)`)

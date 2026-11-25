@@ -45,8 +45,10 @@ export class TypeInferenceSwitchStatementPlugin
                     }
                 };
 
-                for (const clause of statement.cases)
+                const switchClauses = statement.cases;
+                for (let clauseIndex = 0; clauseIndex < switchClauses.length; clauseIndex++)
                 {
+                    const clause = switchClauses[clauseIndex]!;
                     const pattern = walker.inferType(clause.pattern, context, walker);
                     augmentResults(context, pattern);
                     if (pattern.success && pattern.output)

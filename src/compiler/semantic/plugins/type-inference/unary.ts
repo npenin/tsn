@@ -45,7 +45,7 @@ export class TypeInferenceUnaryExpressionWalkerPlugin
 
             let operator = expression.overloads?.length === 1
                 ? expression.overloads[0]
-                : context.findOverload!(expression, expression.overloads ?? context.operators.getAllForSymbol(expression.operator), expression.operand) as Operator<any>
+                : context.findOverloadOf!(expression, expression.overloads ?? context.operators.getAllForSymbol(expression.operator), [expression.operand]) as Operator<any>
 
             if (!operator)
                 return context.reportRecoverableError(`No operator could be found for ${expression.operator} ${JSON.stringify(operandType)}`, expression.loc)

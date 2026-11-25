@@ -478,8 +478,17 @@ export class TypeInferenceMemberExpressionWalkerPlugin
             case 'typeParam':
                 // `T`: nothing is known about its members
                 return anyType;
-            case 'generic':
             case 'tuple':
+            {
+                // `pair[0]`: the element at that position; `pair.length`
+                const tupleElements = (sourceType as { elements: { type: Type<any> }[] }).elements;
+                if (typeof member === 'number')
+                    return tupleElements[member]?.type ?? anyType;
+                if (member === 'length')
+                    return numberType;
+                return anyType;
+            }
+            case 'generic':
                 throw new Error('Not implemented ' + sourceType.kind);
             case 'enum': {
                 const value = sourceType.members.get(String(member));

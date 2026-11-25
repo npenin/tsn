@@ -272,6 +272,25 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
             });
             return context.pass({ kind: 'ssa', name: result, type: charAt.returnType });
         }
+        // a tagged `any` / `unknown` value indexed by a number: the runtime looks at the tag (array element, string character)
+        if (isIndexAccess && sourceType?.kind === 'ptr' && sourceType.to.kind === 'struct' && sourceType.to.name === 'class.Value' && isValue(sourceResult.output))
+        {
+            const indexAt = ensureFunctionDeclared(context, 'Value.indexAt');
+            if (indexAt)
+            {
+                const indexResult = walker.emit(expression.member as ASTNode as LocatedASTNode, context, walker);
+                if (!indexResult?.success || !indexResult.output || !isValue(indexResult.output))
+                    return indexResult ?? context.reportRecoverableError('Unable to index a tagged value', expression.loc);
+                const index = coerceNumeric(indexResult.output, indexAt.parameters[1]!.type, context) ?? indexResult.output;
+                const result = context.nextSSA();
+                context.currentBlock!.instructions.push({
+                    kind: 'call', result,
+                    func: { kind: 'var', name: 'Value.indexAt', type: { kind: 'function', returnType: indexAt.returnType, parameters: indexAt.parameters } },
+                    args: [sourceResult.output, index], type: indexAt.returnType,
+                });
+                return context.pass({ kind: 'ssa', name: result, type: indexAt.returnType });
+            }
+        }
         if (isIndexAccess)
         {
             if (!sourceType || sourceType.kind !== 'ptr' || !isValue(sourceResult.output))

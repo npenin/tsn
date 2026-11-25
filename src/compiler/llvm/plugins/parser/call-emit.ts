@@ -2,7 +2,7 @@ import type { CompilerResult, ILLVMEmitPlugin, LLVMEmitPlugin } from '../../emit
 import { bytePointer } from '../statements/closure-types.js';
 import { ConstantExpression } from '../../../../parser/expressions/constant-expression.js';
 import { emitECMAScriptStringLiteral } from './string-emit.js';
-import { boxingEnabled, callValueFunction, isValuePointer } from '../value-emit.js';
+import { boxingEnabled, boxValue, callValueFunction, isValuePointer } from '../value-emit.js';
 import { coerceNumeric } from '../../numeric-coerce.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 
@@ -257,6 +257,8 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             : undefined;
         if (!sourceSemanticType && sourceName && typeContext)
             sourceSemanticType = getActiveSemanticVariableType(typeContext, sourceName);
+        // `xs: any[]` is a reference with its type argument: resolving it to the class drops the argument
+        const receiverTypeArguments = sourceSemanticType?.kind === 'typeRef' ? sourceSemanticType.typeArgs : undefined;
         if (typeContext)
             sourceSemanticType = resolveTypeReference(typeContext, sourceSemanticType);
         // `x?.m()` on `T | undefined`: the method of `T` (the absence was tested before the call)
@@ -555,6 +557,10 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
                 : -1
             : -1;
         const restValues: LLVMIRValue[] = [];
+        // `xs.push(v)` on an `any[]` / `unknown[]`: the elements are tagged boxes, so a rest value is boxed
+        const receiverElement = receiverTypeArguments?.[0];
+        const boxRestValues = boxingEnabled(context) && emittedMethodName.startsWith('ECMAScriptArray.') && receiverElement?.kind === 'primitive'
+            && (receiverElement.name === 'any' || receiverElement.name === 'unknown');
         for (let i = 0; i < expression.arguments.length; i++)
         {
             const arg = expression.arguments[i];
@@ -572,7 +578,8 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
                 // `"x" + anyValue`: a box is printed with its own `toString`, not unboxed to a pointer
                 if (emittedMethodName === 'ECMAScriptString.concat' && boxingEnabled(context) && isValuePointer(actualValue.type))
                     actualValue = callValueFunction(context, 'toString', [actualValue], { kind: 'ptr', to: { kind: 'struct', name: 'class.ECMAScriptString', fields: new Map() } });
-                restValues.push(concreteForSlot(context, actualValue, typeContext ? getSemanticType(typeContext, arg as ASTNode as LocatedASTNode) : undefined));
+                const restSlot = concreteForSlot(context, actualValue, typeContext ? getSemanticType(typeContext, arg as ASTNode as LocatedASTNode) : undefined);
+                restValues.push(boxRestValues && !isValuePointer(restSlot.type) ? boxValue(context, restSlot) ?? restSlot : restSlot);
                 continue;
             }
 

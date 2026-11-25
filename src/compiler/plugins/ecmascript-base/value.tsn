@@ -6,6 +6,7 @@
 import { Uint8Array } from './uint8array.js';
 import { ECMAScriptString } from './string.js';
 import { NumberRuntime } from './number-string.js';
+import { ECMAScriptArray } from './ecmascript-array.js';
 
 // Runtime behind `any` / `unknown`: a boxed, tagged value. The null pointer is `undefined` (and `null`).
 //
@@ -60,6 +61,27 @@ export class Value
             return Value.fromPointer(kind, slot);
         if (kind === 7)
             return slot as Value;
+        return undefined as Value;
+    }
+
+    /** `value[index]` on a tagged value: an array gives its element box, a string its character, anything else `undefined` */
+    static indexAt(value: Value, index: number): Value
+    {
+        const tag = Value.tagOf(value);
+        if (tag === 8)
+        {
+            const items = value.ref as ECMAScriptArray<ptr>;
+            if (index < 0 || index >= items.length)
+                return undefined as Value;
+            return items.at(index) as Value;
+        }
+        if (tag === 3)
+        {
+            const text = value.ref as ECMAScriptString;
+            if (index < 0 || index >= text.length)
+                return undefined as Value;
+            return Value.fromPointer(3, text.charAt(index as u32) as ptr);
+        }
         return undefined as Value;
     }
 

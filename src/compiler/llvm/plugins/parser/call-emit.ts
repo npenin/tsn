@@ -351,7 +351,16 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             if (sourceValue.type.kind === 'ptr' && sourceValue.type.to.kind === 'struct' && sourceValue.type.to.name === 'class.JSObject')
                 return context.pass(emitECMAScriptStringLiteral(new ConstantExpression('[object Object]'), context));
         }
-        // `object.f(x)` where `f` is a function-valued property of a plain object (literal / interface)
+        // `object.f(x)` where `f` is a function-valued property of a plain object (literal / interface); a boxed receiver holds such an object
+        const boxedReceiver = sourceValue && expression.source && !staticClassName && !plainClass && !classOf(context, expression.source)
+            && sourceValue.type.kind === 'ptr' && sourceValue.type.to.kind === 'struct' && sourceValue.type.to.name === 'class.Value'
+            && (() =>
+            {
+                const callee = getSemanticType(context.executedPhases.llvmInferType as LLVMTypeInferenceContext, expression.method);
+                return callee?.kind === 'function' || callee?.kind === 'union' && callee.members.every(member => member.kind === 'function' || member.kind === 'primitive' && (member.name === 'undefined' || member.name === 'null')) ? asPlainObject(context, sourceValue!) : undefined;
+            })();
+        if (boxedReceiver)
+            sourceValue = boxedReceiver;
         if (sourceValue && !staticClassName && !plainClass && !classOf(context, expression.source)
             && sourceValue.type.kind === 'ptr' && sourceValue.type.to.kind === 'struct' && sourceValue.type.to.name === 'class.JSObject')
         {
@@ -361,7 +370,8 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             if (callee?.kind === 'union')
             {
                 const present = callee.members.filter(member => !(member.kind === 'primitive' && (member.name === 'undefined' || member.name === 'null')));
-                if (present.length === 1)
+                // the receiver is one of several plugin classes: they share the signature, the first one describes the call
+                if (present.length >= 1 && present.every(member => member.kind === 'function'))
                     callee = present[0];
             }
             if (callee?.kind === 'function' && typeContext)

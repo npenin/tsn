@@ -398,6 +398,10 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         }
         if (plainClass && sourceValue && plainMember?.type.kind === 'function')
             return this.emitPlainMethodCall(expression, methodName, plainMember.type, sourceValue, context, walker);
+        // a plain class whose method comes from a base the inference cannot see (`extends extendWalker(..)`): found on the prototype chain at run time
+        if (plainClass && sourceValue && !plainMember && !isRuntimeObjectMethod(methodName) && (expression.method as unknown as { type: unknown }).type === 'const'
+            && sourceValue.type.kind === 'ptr' && sourceValue.type.to.kind === 'struct' && sourceValue.type.to.name === 'class.JSObject')
+            return this.emitDynamicCall(expression, context, walker, sourceValue);
 
 
         // `import { f as g }`: the symbol keeps its exported name

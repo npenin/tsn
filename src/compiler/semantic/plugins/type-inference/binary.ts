@@ -191,31 +191,54 @@ function combineShortCircuitFacts(left: NarrowingFact<any>[], right: NarrowingFa
     declared: (key: string) => Type<any> | undefined): NarrowingFact<any>[]
 {
     if (!shortCircuit || !left.length || !right.length)
-        return [...left, ...right];
+    {
+        const everything: NarrowingFact<any>[] = [];
+        for (const fact of left)
+            everything.push(fact);
+        for (const fact of right)
+            everything.push(fact);
+        return everything;
+    }
     const both = shortCircuit;                                  // side where both operands ran
     const either: 'whenTrue' | 'whenFalse' = both === 'whenTrue' ? 'whenFalse' : 'whenTrue';
     const result = new Map<PropertyKey, NarrowingFact<any>>();
-    const rightByKey = new Map(right.map(fact => [fact.key, fact]));
+    const rightByKey = new Map<PropertyKey, NarrowingFact<any>>();
+    for (const fact of right)
+        rightByKey.set(fact.key, fact);
     for (const fact of left)
     {
         const other = rightByKey.get(fact.key);
         if (!other)
         {
             const declaredType = typeof fact.key === 'string' ? declared(fact.key) : undefined;
-            result.set(fact.key, declaredType ? { ...fact, [either]: declaredType } : fact);
+            result.set(fact.key, declaredType ? withSide(fact, either, declaredType) : fact);
             continue;
         }
-        const merged = { ...other } as NarrowingFact<any>;
-        merged[either] = unionOf([fact[either], other[either]]);
-        result.set(fact.key, merged);
+        result.set(fact.key, withSide(other, either, unionOf([sideOf(fact, either), sideOf(other, either)])));
     }
     for (const fact of right)
         if (!result.has(fact.key))
         {
             const declaredType = typeof fact.key === 'string' ? declared(fact.key) : undefined;
-            result.set(fact.key, declaredType ? { ...fact, [either]: declaredType } : fact);
+            result.set(fact.key, declaredType ? withSide(fact, either, declaredType) : fact);
         }
-    return [...result.values()];
+    return result.values() as unknown as NarrowingFact<any>[];
+}
+
+/** a copy of the fact with one side replaced (no computed property keys in the natively compiled dialect) */
+function withSide(fact: NarrowingFact<any>, side: 'whenTrue' | 'whenFalse', type: Type<any>): NarrowingFact<any>
+{
+    const copy = { ...fact } as NarrowingFact<any>;
+    if (side === 'whenTrue')
+        copy.whenTrue = type;
+    else
+        copy.whenFalse = type;
+    return copy;
+}
+
+function sideOf(fact: NarrowingFact<any>, side: 'whenTrue' | 'whenFalse'): Type<any>
+{
+    return (side === 'whenTrue' ? fact.whenTrue : fact.whenFalse) as Type<any>;
 }
 
 /** a type that only ever holds `true` / `false` (comparisons, `!x`, the boolean type itself), possibly carrying narrowing facts */

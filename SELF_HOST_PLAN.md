@@ -30,6 +30,13 @@ Direction (user decisions, replace older "write the whole runtime by hand" ideas
   (3) generics audit (native generics PARTIAL, see item 10 below); (4) maybe reuse AssemblyScript collections.
 - Only NON-native (plain) classes get prototype-style bases (decided; implemented for `extends call(...)` bases through imports).
 - Do not delete root build artifacts (`out.ll`, `*.o`, `a.out`, `src_*.ll`): AGENTS.md rule 12.
+**MILESTONE 2026-11-25 (HEAD 9bc9e6c, 470 tests): the probe passes. `node dist/cli.js src/parser/parser.ts -c compiler.config.json -o <dir>/p.ll` prints "Compilation successful!" and writes one .ll per module (run it from a scratch directory: it writes a `.ll` per module next to `-o`).**
+Cleared on the way (all with tests in `src/test/selfhost/`): optional chain `a?.b.c`, hoisted functions without return annotation, forward calls to annotated arrow consts, number + string with a non-literal left operand,
+`Array.isArray` narrows `unknown`, `o[key]` on boxed values, indexed access types `Ctx['k']`, `Object.create/getPrototypeOf/getOwnPropertyNames`, `Array.flatMap`, `Infinity`/`NaN`, numeric enums as numbers,
+`ReadonlyMap/Set/Array`, `Partial<Options<T>>` lowering, dynamic calls on boxed receivers (`calleeSignature` in `call-emit.ts`), `TokenType` moved to `shared/token-type.ts`, leftover `debugger;` removed.
+KNOWN GAPS found on the way and NOT fixed (worked around in the compiler's source): `new Set([x])` / `new Map([[k, v]])` (no iterable constructor argument; many sites outside the parser graph), `typeof x === 'function'` on an `any` value
+(`typeof` is static: no run-time tags), `Object.entries(...).map` iterator helpers (`.values().map(...)` on Map/Set), `X ?? []` on arrays of a generic (reads `never`; cast workaround at `_type-match.ts` ~990/~1099).
+NEXT: link what the probe emits and run it (rung 9 proper); then the same probe on `src/cli.ts`-free bundles of the other phases (inference, llvm), then the extern-library mechanism.
 Probe: `node dist/cli.js src/parser/parser.ts -o /dev/null 2>&1 | grep -E "^[A-Za-z].* /Users/.*\([0-9]+\)$"` (after `pnpm build`).
 Walls left in that probe (about 11 distinct; many may be cascades: a module with its own error exports nothing, so every importer fails with "Unable to infer return type"; fix ROOTS first):
 1. DONE 2026-11-24 (HEAD c77aed6): `_type-match.ts:108` (a guard-clause narrowing leaked from one `switch` case into the next: every case body is now its own scope), `Partial/Required/Readonly<X>` in an interface `extends` (pass-through in `interface.ts` and `_declare.ts`),

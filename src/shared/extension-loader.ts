@@ -72,7 +72,8 @@ export class ExtensionLoader<TType>
     {
         Object.assign(this.options, options);
 
-        this.optionPlugins.forEach(p => p.initializeOptions(options));
+        for (let pluginIndex = 0; pluginIndex < this.optionPlugins.length; pluginIndex++)
+            this.optionPlugins[pluginIndex]!.initializeOptions(options);
     }
 
     public readonly loadedExtensions = new Map<string, Extension<TType>>();

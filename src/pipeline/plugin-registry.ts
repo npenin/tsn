@@ -19,7 +19,19 @@ export class PluginRegistry<TPhase extends PhaseName,
 
     can_walk<T extends TAnyInput>(expression: T, parser: TContext, composer: TRoot, previous?: TPrevious, minPrecedence?: number | undefined): PhaseSupport<TPhase, TContext, TAnyInput, TAnyInput, TAnyOutput, TOutput, TPrevious, TRoot>[]
     {
-        return Array.from(this.plugins.values().filter(plugin => (plugin != composer as any) && (plugin[`can_${this.phase}`]?.(expression, parser, composer, previous, minPrecedence) || plugin.can_walk?.(expression, parser, composer, previous, minPrecedence))));
+        // (a loop over the registered plugins: dynamic calls by name, no iterator helpers: the natively compiled dialect has neither)
+        const matches: PhaseSupport<TPhase, TContext, TAnyInput, TAnyInput, TAnyOutput, TOutput, TPrevious, TRoot>[] = [];
+        const key = `can_${this.phase}`;
+        const registered = this.pluginList();
+        for (let pluginIndex = 0; pluginIndex < registered.length; pluginIndex++)
+        {
+            const plugin = registered[pluginIndex] as Record<string, any>;
+            if (plugin === (composer as unknown as Record<string, any>))
+                continue;
+            if (plugin[key]?.(expression, parser, composer, previous, minPrecedence) || plugin['can_walk']?.(expression, parser, composer, previous, minPrecedence))
+                matches.push(plugin as never);
+        }
+        return matches;
     }
 
     walker<T extends TAnyInput>(expression: T, context: TContext, composer: TRoot, previous?: TPrevious, minPrecedence?: number | undefined): PipelineRunResult<PhaseSupport<TPhase, TContext, TAnyInput, TAnyInput, TAnyOutput, TOutput, TPrevious, TRoot>> 

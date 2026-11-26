@@ -95,7 +95,8 @@ export class OperatorRegistry<Kind>
                 this.byMode.set(mode, list = []);
 
             const tokenValue = op.type === 'ternary' || op.type === 'delimited' ? op.operator.substring(0, op.operator.indexOf(',')) : op.operator;
-            let matching = list.find(x => x.token.value === tokenValue && '' + x.follow == '' + op.follow);
+            const wantedFollow = op.follow ? op.follow.toString() : '';
+            let matching = list.find(x => x.token.value === tokenValue && (x.follow ? x.follow.toString() : '') === wantedFollow);
 
             if (!matching)
                 list.push(matching = {

@@ -13,3 +13,4 @@ export { TypeScriptExtension } from './typescript.js';
 export { createLLVMExtension, LLVMExtension } from './llvm.js';
 export type { ExtensionPreset } from './presets.js';
 export { NativeClassExtension } from './native-class.js';
+export { OwnershipExtension } from './ownership.js';

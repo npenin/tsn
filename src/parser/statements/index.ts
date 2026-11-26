@@ -201,6 +201,8 @@ export interface FunctionSignature<TNative> extends ExpressionLite
     readonly generic?: TypeParam<TNative>[] | undefined;
     readonly exported: boolean;
     readonly isAsync: boolean;
+    /** `owned function`: an ownership scope (see the ownership extension) */
+    readonly isOwned?: boolean | undefined;
 }
 
 export interface ConstructorSignature<TNative> extends Statement

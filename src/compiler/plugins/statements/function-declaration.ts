@@ -41,7 +41,7 @@ export class FunctionDeclarationPlugin<TNative> implements ParserWalkerPlugin<Lo
             return false;
 
         const view = source.freeze();
-        parseModifiers(view, context)
+        parseModifiers(view, context, { customModifiers: parser.modifiersByScope.get('function') })
 
         view.skipWhitespaceAndComments(context.tokens);
         return !!token.parse(view, /\s/);
@@ -51,7 +51,7 @@ export class FunctionDeclarationPlugin<TNative> implements ParserWalkerPlugin<Lo
     {
         const start = source.getPosition();
 
-        const modifiers = parseModifiers(source, context)
+        const modifiers = parseModifiers(source, context, { customModifiers: parser.modifiersByScope.get('function') })
         source.skipWhitespaceAndComments(context.tokens);
 
 
@@ -120,6 +120,7 @@ export class FunctionDeclarationPlugin<TNative> implements ParserWalkerPlugin<Lo
             name: name,
             parameters,
             isAsync: modifiers.isAsync ?? false,
+            isOwned: modifiers.isOwned ?? false,
             returnType: returnType,
             body: body as Located & BlockStatement,
             exported: false,

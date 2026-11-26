@@ -11,7 +11,8 @@ export class PluginRegistry<TPhase extends PhaseName,
     TPrevious = TAnyInput,
     TRoot extends PhaseSupport<TPhase, TContext, TAnyInput, TAnyInput, TAnyOutput, TAnyOutput, TPrevious, TRoot> = PhaseSupport<TPhase, TContext, TAnyInput, TAnyInput, TAnyOutput, TAnyOutput, TPrevious, any>>
 {
-    constructor(private readonly phase: TPhase)
+    // (a `string`, not `TPhase`: a field typed by a class type parameter that is constrained to a string union has two representations in the native dialect)
+    constructor(private readonly phase: string)
     {
 
     }
@@ -23,7 +24,7 @@ export class PluginRegistry<TPhase extends PhaseName,
         const matches: PhaseSupport<TPhase, TContext, TAnyInput, TAnyInput, TAnyOutput, TOutput, TPrevious, TRoot>[] = [];
         const key = `can_${this.phase}`;
         const walkKey = 'can_walk';
-        const phaseName: string = this.phase as string;
+        const phaseName: string = this.phase;
         const isParsePhase = phaseName === 'parse';
         const registered = this.pluginList();
         for (let pluginIndex = 0; pluginIndex < registered.length; pluginIndex++)

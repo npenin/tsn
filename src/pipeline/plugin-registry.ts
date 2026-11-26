@@ -29,7 +29,11 @@ export class PluginRegistry<TPhase extends PhaseName,
             const plugin = registered[pluginIndex] as Record<string, any>;
             if (plugin === (composer as unknown as Record<string, any>))
                 continue;
-            if (plugin[key]?.(expression, parser, composer, previous, minPrecedence) || plugin[walkKey]?.(expression, parser, composer, previous, minPrecedence))
+            if (plugin[key]?.(expression, parser, composer, previous, minPrecedence))
+                matches.push(plugin as never);
+            // (a generic walker is asked about a source cursor in the parse phase only through `can_parse`: its `can_walk` takes AST nodes, and
+            // an `in` test of a node by the natively compiled dialect needs a plain object)
+            else if (this.phase !== 'parse' && plugin[walkKey]?.(expression, parser, composer, previous, minPrecedence))
                 matches.push(plugin as never);
         }
         return matches;

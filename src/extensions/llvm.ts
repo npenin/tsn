@@ -172,6 +172,17 @@ const PRESET_MINIMAL: ExtensionPreset[] = ['minimal', 'basic', 'full'];
 const PRESET_BASIC: ExtensionPreset[] = ['basic', 'full'];
 const PRESET_FULL: ExtensionPreset[] = ['full'];
 
+/** two operator tables as one (no array literal with spread in the natively compiled dialect) */
+function concatOperators(first: any[], second: any[]): any[]
+{
+    const all: any[] = [];
+    for (let i = 0; i < first.length; i++)
+        all.push(first[i]);
+    for (let i = 0; i < second.length; i++)
+        all.push(second[i]);
+    return all;
+}
+
 function selectByPreset(entries: PresetEntry<any>[], preset: ExtensionPreset): any[]
 {
     const selected: any[] = [];
@@ -195,7 +206,7 @@ function createEmitPlugins(preset: ExtensionPreset)
         withPresets(operatorPluginOf(u32Operators), PRESET_MINIMAL),
         withPresets(operatorPluginOf(u8Operators), PRESET_MINIMAL),
         withPresets(operatorPluginOf(i32Operators), PRESET_MINIMAL),
-        withPresets(operatorPluginOf([...ptrOperators, ...identityOperators]), PRESET_MINIMAL),
+        withPresets(operatorPluginOf(concatOperators(ptrOperators, identityOperators)), PRESET_MINIMAL),
         // withPresets(new AdditionOperatorPlugin(), PRESET_BASIC),
         // withPresets(new SubtractionOperatorPlugin(), PRESET_BASIC),
         // withPresets(new MultiplicationOperatorPlugin(), PRESET_BASIC),

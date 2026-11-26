@@ -386,7 +386,8 @@ async function handleNativeOutput(ir: LLVMIRModule, options: CLIOptions, modules
     await fs.writeFile(llFile, serialized.output!);
 
     // Write imported modules
-    const moduleLlFiles = writeModuleOutputs(modules, options.loader!, process.cwd(), options.source);
+    const modulePathOfFile = new Map<string, string>();
+    const moduleLlFiles = writeModuleOutputs(modules, options.loader!, process.cwd(), options.source, modulePathOfFile);
 
     // Detect architecture
     const arch = os.arch() === 'arm64' ? 'arm64' : 'x86_64';
@@ -413,20 +414,33 @@ async function handleNativeOutput(ir: LLVMIRModule, options: CLIOptions, modules
 
     // Link with clang
     console.log('Linking...');
-    // Mach-O runs the module initialisers in link order and ignores their priorities across objects: dependencies (lower priority) first
-    const initPriority = async (llPath: string): Promise<number> =>
-    {
-        const text = await fs.readFile(llPath, 'utf8');
-        let lowest = Number.POSITIVE_INFINITY;
-        for (const found of text.matchAll(/\{ i32 (\d+), void \(\)\* @__module_init/g))
-            lowest = Math.min(lowest, Number(found[1]));
-        return lowest;
-    };
-    const objectsByPriority: { object: string; priority: number }[] = [{ object: objFile, priority: await initPriority(llFile) }];
+    // Mach-O runs the module initialisers in link order (priorities only count inside one object): dependencies first, root module last
+    const objectOfModule = new Map<string, string>();
     for (let i = 0; i < moduleObjFiles.length; i++)
-        objectsByPriority.push({ object: moduleObjFiles[i]!, priority: await initPriority(moduleLlFiles[i]!) });
-    objectsByPriority.sort((left, right) => left.priority - right.priority);
-    const allObjects = objectsByPriority.map(entry => entry.object).join(' ');
+        objectOfModule.set(modulePathOfFile.get(moduleLlFiles[i]!)!, moduleObjFiles[i]!);
+    const orderedObjects: string[] = [];
+    const visitedModules = new Set<string>();
+    const rootPath = options.source ? path.resolve(options.source) : undefined;
+    const visitModule = (modulePath: string): void =>
+    {
+        if (visitedModules.has(modulePath))
+            return;
+        visitedModules.add(modulePath);
+        const imports = (modules.get(modulePath)?.output as { imports?: unknown } | undefined)?.imports as Record<string, { resolvedPath: string; imports: { typeOnly?: boolean }[] }> | undefined;
+        for (const info of Object.values(imports ?? {}))
+            if (info.imports.length === 0 || info.imports.some(specifier => !specifier.typeOnly))
+                visitModule(info.resolvedPath);
+        const object = objectOfModule.get(modulePath);
+        if (object)
+            orderedObjects.push(object);
+    };
+    // runtime modules the program never imports by name (the string runtime, ...) go first
+    for (const modulePath of objectOfModule.keys())
+        if (path.resolve(modulePath) !== rootPath && /\/ecmascript-base\//.test(modulePath))
+            visitModule(modulePath);
+    for (const modulePath of objectOfModule.keys())
+        visitModule(modulePath);
+    const allObjects = [...orderedObjects, objFile].join(' ');
     const linker = runtime === 'musl' ? 'musl-gcc' : 'clang';
     await runCommand(`${linker} ${allObjects} -o ${exeFile}`);
 
@@ -446,6 +460,7 @@ function writeModuleOutputs(
     loader: ExtensionLoader<LLVMIRType>,
     outputDir: string,
     rootModulePath?: string,
+    modulePathOfFile?: Map<string, string>,
 ): string[]
 {
     const outputs: string[] = [];
@@ -462,6 +477,7 @@ function writeModuleOutputs(
         const safeName = relative.replace(/[\\/]/g, '_').replace(/\.[^/.]+$/, '');
         const moduleOutputPath = path.join(outputDir, `${safeName}.ll`);
         outputs.push(moduleOutputPath);
+        modulePathOfFile?.set(moduleOutputPath, modulePath);
         const serialized = llvmSerialize(module.output.ir, loader);
         if (!serialized.success)
         {

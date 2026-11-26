@@ -1,7 +1,7 @@
 import { runtimeFile } from '../shared/source-root.js';
 import { LLVMCodeGenerator } from '../compiler/llvm/codeGenerator.js';
 import { LLVMLoweringAnalyzer, LLVMGenericLoweringWalker, LLVMStdlibCStringLoweringPlugin } from '../compiler/llvm/lowering.js';
-import { withPresets, type ExtensionPreset } from './presets.js';
+import { withPresets, type ExtensionPreset, type PresetEntry } from './presets.js';
 
 import { Int32EmitPlugin } from '../compiler/llvm/plugins/parser/int32-emit.js';
 import { StringLiteralEmitPlugin } from '../compiler/llvm/plugins/parser/string-emit.js';
@@ -172,16 +172,16 @@ const PRESET_MINIMAL: ExtensionPreset[] = ['minimal', 'basic', 'full'];
 const PRESET_BASIC: ExtensionPreset[] = ['basic', 'full'];
 const PRESET_FULL: ExtensionPreset[] = ['full'];
 
-type PresetTaggedPlugin = { presets?: ExtensionPreset[] };
-
-function selectByPreset<T extends PresetTaggedPlugin>(plugins: T[], preset: ExtensionPreset): T[]
+function selectByPreset(entries: PresetEntry<any>[], preset: ExtensionPreset): any[]
 {
+    const selected: any[] = [];
     if (preset === 'none')
-    {
-        return [];
-    }
+        return selected;
 
-    return plugins.filter(plugin => !plugin.presets || plugin.presets.includes(preset));
+    for (const entry of entries)
+        if (!entry.presets || entry.presets.indexOf(preset) >= 0)
+            selected.push(entry.plugin);
+    return selected;
 }
 
 function createEmitPlugins(preset: ExtensionPreset)

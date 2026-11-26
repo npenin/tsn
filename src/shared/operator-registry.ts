@@ -108,7 +108,8 @@ export class OperatorRegistry<Kind>
 
             list.sort((a, b) => b.token.value.length - a.token.value.length);
 
-            if (op.type === 'infix' && op.commutative)
+            const operatorFlags = op as unknown as { commutative?: boolean; assignable?: boolean };
+            if (op.type === 'infix' && operatorFlags.commutative === true)
             {
                 if (op.parameters.length != 2)
                     throw new Error('infix commutative operators may only have 2 parameters');
@@ -132,7 +133,7 @@ export class OperatorRegistry<Kind>
             }
         }
 
-        if (op.assignable && op.type === 'infix')
+        if ((op as unknown as { assignable?: boolean }).assignable === true && op.type === 'infix')
         {
             if (!this.assignmentOperatorDecl)
                 throw new Error(

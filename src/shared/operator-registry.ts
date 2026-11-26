@@ -225,7 +225,9 @@ export class OperatorRegistry<Kind>
     {
         const result: Operator<Kind>[] = [];
         for (const [k, list] of this.bySymbolAndType)
-            if (k.endsWith(`:${symbol}`)) result.push(...list);
+            if (k.endsWith(`:${symbol}`))
+                for (let i = 0; i < list.length; i++)
+                    result.push(list[i]!);
         return result;
     }
 

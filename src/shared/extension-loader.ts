@@ -122,10 +122,17 @@ export class ExtensionLoader<TType>
     public registerPlugin(plugin: CompilerExtension<TType>): void
     {
         const canPhases: string[] = [];
+        const allNames: string[] = [];
         let obj: object = plugin;
         while (obj)
         {
-            canPhases.push(...Object.getOwnPropertyNames(obj).filter(x => x.startsWith('can_')));
+            const ownNames = Object.getOwnPropertyNames(obj);
+            for (let nameIndex = 0; nameIndex < ownNames.length; nameIndex++)
+            {
+                allNames.push(ownNames[nameIndex]!);
+                if (ownNames[nameIndex]!.startsWith('can_'))
+                    canPhases.push(ownNames[nameIndex]!);
+            }
             obj = Object.getPrototypeOf(obj);
         }
         // const canPhases = Object.getOwnPropertyNames(plugin).filter(x => x.startsWith('can_')).concat(Object.getOwnPropertyNames(Object.getPrototypeOf(plugin)).filter(x => x.startsWith('can_')));
@@ -136,7 +143,9 @@ export class ExtensionLoader<TType>
         for (const canPhase of canPhases)
         {
             const phase = canPhase.substring(4) as PhaseName;
-            if (ExtensionLoader.isPhasePlugin(phase, plugin) || ExtensionLoader.isPhasePlugin('walk', plugin))
+            // (`can_<phase>` is a method: its name is in `canPhases`; reading it back as `any` and asking `typeof` is not available to the native dialect)
+            const isPhasePluginFor = (candidate: string): boolean => allNames.indexOf(`can_${candidate}`) >= 0 && allNames.indexOf(candidate) >= 0;
+            if (isPhasePluginFor(phase) || isPhasePluginFor('walk'))
             {
                 this.phasedRegistries[phase] = this.phasedRegistries[phase] as any ?? new PluginRegistry<PhaseName>(phase);
                 this.phasedRegistries[phase]!.registerPlugin(plugin as any);

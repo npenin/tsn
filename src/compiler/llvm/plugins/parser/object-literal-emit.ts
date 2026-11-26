@@ -8,7 +8,7 @@ import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
 import { boxValue, isValuePointer } from '../value-emit.js';
 import { cast, slotType } from '../slots.js';
 import { getSemanticType, lowerSemanticType } from '../type-inference/inferred-type.js';
-import { asPointer, emitDynamicKey, ensureJSObjectRuntime, jsObjectPointer, writeProperty, writePropertyByKey } from '../statements/plain-class.js';
+import { asPlainObject, asPointer, emitDynamicKey, ensureJSObjectRuntime, jsObjectPointer, writeProperty, writePropertyByKey } from '../statements/plain-class.js';
 import { ensureFunctionDeclared } from '../statements/vtable.js';
 
 /** `{ x: 1, y: 2 }`: a plain object (JSObject with no prototype) whose properties are set one by one */
@@ -49,7 +49,8 @@ export class ObjectLiteralEmitPlugin extends LLVMEmitPlugin<Located & NewExpress
                 context.currentBlock!.instructions.push({
                     kind: 'call',
                     func: { kind: 'var', name: 'JSObject.assign', type: { kind: 'function', returnType: assign.returnType, parameters: assign.parameters } },
-                    args: [object, asPointer(context, copied.output, jsObjectPointer)],
+                    // a spread of an `any` / `unknown` value: the box holds the object
+                    args: [object, asPointer(context, asPlainObject(context, copied.output) ?? copied.output, jsObjectPointer)],
                     type: assign.returnType,
                 });
                 continue;

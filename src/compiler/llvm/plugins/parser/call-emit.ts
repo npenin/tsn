@@ -174,7 +174,11 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             const emitted = walker.emit(argument, context, walker);
             if (!emitted?.success || !emitted.output || !isValue(emitted.output))
                 return emitted ?? context.reportRecoverableError(`Failed to emit argument ${i}`, expression.loc);
-            args.push(convertArgument(context, concreteForSlot(context, emitted.output, typeContext ? getSemanticType(typeContext, argument) : undefined), slotType));
+            // (a boxed `any` argument goes in as the value itself: the callee's parameter is typed, see `Value.rawSlot`)
+            const slotArgument = boxingEnabled(context) && isValuePointer(emitted.output.type)
+                ? callValueFunction(context, 'rawSlot', [emitted.output], slotType)
+                : concreteForSlot(context, emitted.output, typeContext ? getSemanticType(typeContext, argument) : undefined);
+            args.push(convertArgument(context, slotArgument, slotType));
         }
         const result = callClosure(context, closure, slotType, args.map((arg, i) => ({ name: slotName(i), type: slotType })), args, asPointer(context, object, jsObjectPointer))!;
         // the slot, read as a number and as a boolean, and the kind the closure declared

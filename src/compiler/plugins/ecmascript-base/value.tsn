@@ -106,6 +106,19 @@ export class Value
         return 0;
     }
 
+    /**
+     * An argument of a call whose callee is only known at run time: a boxed string / object / function / array goes in as the thing itself
+     * (the callee's parameter is typed), numbers and booleans stay boxed.
+     */
+    static rawSlot(value: Value): ptr
+    {
+        if (value === undefined)
+            return undefined as ptr;
+        if (value.tag >= 3)
+            return value.ref;
+        return value as ptr;
+    }
+
     /** the pointer inside a boxed string / object / function (null for anything else) */
     static toPointer(value: Value): ptr
     {

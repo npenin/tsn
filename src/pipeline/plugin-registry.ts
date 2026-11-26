@@ -22,13 +22,14 @@ export class PluginRegistry<TPhase extends PhaseName,
         // (a loop over the registered plugins: dynamic calls by name, no iterator helpers: the natively compiled dialect has neither)
         const matches: PhaseSupport<TPhase, TContext, TAnyInput, TAnyInput, TAnyOutput, TOutput, TPrevious, TRoot>[] = [];
         const key = `can_${this.phase}`;
+        const walkKey = 'can_walk';
         const registered = this.pluginList();
         for (let pluginIndex = 0; pluginIndex < registered.length; pluginIndex++)
         {
             const plugin = registered[pluginIndex] as Record<string, any>;
             if (plugin === (composer as unknown as Record<string, any>))
                 continue;
-            if (plugin[key]?.(expression, parser, composer, previous, minPrecedence) || plugin['can_walk']?.(expression, parser, composer, previous, minPrecedence))
+            if (plugin[key]?.(expression, parser, composer, previous, minPrecedence) || plugin[walkKey]?.(expression, parser, composer, previous, minPrecedence))
                 matches.push(plugin as never);
         }
         return matches;

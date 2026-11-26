@@ -23,6 +23,8 @@ export class PluginRegistry<TPhase extends PhaseName,
         const matches: PhaseSupport<TPhase, TContext, TAnyInput, TAnyInput, TAnyOutput, TOutput, TPrevious, TRoot>[] = [];
         const key = `can_${this.phase}`;
         const walkKey = 'can_walk';
+        const phaseName: string = this.phase as string;
+        const isParsePhase = phaseName === 'parse';
         const registered = this.pluginList();
         for (let pluginIndex = 0; pluginIndex < registered.length; pluginIndex++)
         {
@@ -33,7 +35,7 @@ export class PluginRegistry<TPhase extends PhaseName,
                 matches.push(plugin as never);
             // (a generic walker is asked about a source cursor in the parse phase only through `can_parse`: its `can_walk` takes AST nodes, and
             // an `in` test of a node by the natively compiled dialect needs a plain object)
-            else if (this.phase !== 'parse' && plugin[walkKey]?.(expression, parser, composer, previous, minPrecedence))
+            else if (!isParsePhase && plugin[walkKey]?.(expression, parser, composer, previous, minPrecedence))
                 matches.push(plugin as never);
         }
         return matches;

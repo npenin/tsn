@@ -22,16 +22,16 @@ import { FunctionDeclarationPlugin } from '../../../compiler/plugins/statements/
 import type { FunctionDeclaration } from '../../statements/index.js';
 import type { ParameterExpression } from '../../expressions/index.js';
 
-const newArrayStartToken = new Token('[');
-const newArrayEndToken = new Token(']');
-const newObjectStartToken = new Token('{');
-const newObjectEndToken = new Token('}');
-const functionArgStartToken = new Token('(');
-const functionArgEndToken = new Token(')');
-const colonToken = new Token(':');
-const semiColonToken = new Token(';');
-const commaToken = new Token(',');
-const optionalToken = new Token('?');
+const typeDefinitionNewArrayStartToken = new Token('[');
+const typeDefinitionNewArrayEndToken = new Token(']');
+const typeDefinitionNewObjectStartToken = new Token('{');
+const typeDefinitionNewObjectEndToken = new Token('}');
+const typeDefinitionFunctionArgStartToken = new Token('(');
+const typeDefinitionFunctionArgEndToken = new Token(')');
+const typeDefinitionColonToken = new Token(':');
+const typeDefinitionSemiColonToken = new Token(';');
+const typeDefinitionCommaToken = new Token(',');
+const typeDefinitionOptionalToken = new Token('?');
 
 
 /**
@@ -45,9 +45,9 @@ export class TypeDefinitionNewObjectPlugin<NativeKind> implements ParserPlugin<L
 
     initializeParser(parser: Parser<NativeKind>): void
     {
-        newObjectStartToken.registerKeyword(parser);
-        newObjectEndToken.registerKeyword(parser);
-        colonToken.registerKeyword(parser);
+        typeDefinitionNewObjectStartToken.registerKeyword(parser);
+        typeDefinitionNewObjectEndToken.registerKeyword(parser);
+        typeDefinitionColonToken.registerKeyword(parser);
     }
 
     can_parse(source: StringCursor, context: ParseContext, parser: Parser<NativeKind>, previous?: ExpressionLite): boolean
@@ -56,10 +56,10 @@ export class TypeDefinitionNewObjectPlugin<NativeKind> implements ParserPlugin<L
         if (context.currentMode !== 'type-definition') return false;
         if (previous) return false;
         const view = source.freeze();
-        if (!newObjectStartToken.parse(view))
+        if (!typeDefinitionNewObjectStartToken.parse(view))
             return false;
         view.skipWhitespaceAndComments(context.tokens);
-        if (!newObjectEndToken.can_parse(view))
+        if (!typeDefinitionNewObjectEndToken.can_parse(view))
         {
             context = context.clone();
             const identifier = parser.parseExpression(view, context)
@@ -72,16 +72,16 @@ export class TypeDefinitionNewObjectPlugin<NativeKind> implements ParserPlugin<L
                 return false;
         }
 
-        optionalToken.parse(view);
+        typeDefinitionOptionalToken.parse(view);
 
-        return !!colonToken.parse(view);
+        return !!typeDefinitionColonToken.parse(view);
     }
 
     parse(source: StringCursor, context: ParseContext, parser: Parser<NativeKind>, previous?: Located & ExpressionLite): PipelineRunResult<Located & TypeExpression<Type<NativeKind>>>
     {
         const start = source.getPosition();
         // Consume the `new` keyword
-        if (!newObjectStartToken.parse(source))
+        if (!typeDefinitionNewObjectStartToken.parse(source))
             return context.reportUnrecoverableError(`Expected '{' token`, source.getPosition());
 
         const objectMembers: MemberExpression<any, any, any>[] = [];
@@ -99,16 +99,16 @@ export class TypeDefinitionNewObjectPlugin<NativeKind> implements ParserPlugin<L
             if (identifier.output.type !== ExpressionType.ParameterExpression && identifier.output.type !== ExpressionType.ConstantExpression)
                 return context.reportUnrecoverableError(`Expected identifier or string literal as object key`, source.getPosition());
             source.skipWhitespaceAndComments(context.tokens);
-            if (optionalToken.parse(source))
+            if (typeDefinitionOptionalToken.parse(source))
             {
                 optional = true;
             }
             source.skipWhitespaceAndComments(context.tokens);
-            if (!colonToken.parse(source))
+            if (!typeDefinitionColonToken.parse(source))
             {
                 const isAsync = !!source.read('async');
 
-                if (!functionArgStartToken.can_parse(source))
+                if (!typeDefinitionFunctionArgStartToken.can_parse(source))
                     return context.reportUnrecoverableError(`Expected ':' token`, source.getPosition());
 
                 const signature = FunctionDeclarationPlugin.parseFunctionSignature(source, context, parser);
@@ -143,13 +143,13 @@ export class TypeDefinitionNewObjectPlugin<NativeKind> implements ParserPlugin<L
 
             source.skipWhitespaceAndComments(context.tokens);
 
-            if (commaToken.parse(source) || semiColonToken.parse(source))
+            if (typeDefinitionCommaToken.parse(source) || typeDefinitionSemiColonToken.parse(source))
             {
                 source.skipWhitespaceAndComments(context.tokens);
-                if (newObjectEndToken.parse(source))
+                if (typeDefinitionNewObjectEndToken.parse(source))
                     break;
             }
-            else if (newObjectEndToken.parse(source))
+            else if (typeDefinitionNewObjectEndToken.parse(source))
                 break;
 
         }

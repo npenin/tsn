@@ -22,16 +22,16 @@ import { FunctionDeclarationPlugin } from '../../../compiler/plugins/statements/
 import type { FunctionDeclaration } from '../../statements/index.js';
 import type { ParameterExpression } from '../../expressions/index.js';
 
-const newArrayStartToken = new Token('[');
-const newArrayEndToken = new Token(']');
-const newObjectStartToken = new Token('{');
-const newObjectEndToken = new Token('}');
-const functionArgStartToken = new Token('(');
-const functionArgEndToken = new Token(')');
-const colonToken = new Token(':');
-const semiColonToken = new Token(';');
-const commaToken = new Token(',');
-const optionalToken = new Token('?');
+const typeNewArrayStartToken = new Token('[');
+const typeNewArrayEndToken = new Token(']');
+const typeNewObjectStartToken = new Token('{');
+const typeNewObjectEndToken = new Token('}');
+const typeFunctionArgStartToken = new Token('(');
+const typeFunctionArgEndToken = new Token(')');
+const typeColonToken = new Token(':');
+const typeSemiColonToken = new Token(';');
+const typeCommaToken = new Token(',');
+const typeOptionalToken = new Token('?');
 
 
 /**
@@ -45,9 +45,9 @@ export class TypeNewObjectPlugin<NativeKind> implements ParserPlugin<Located & T
 
     initializeParser(parser: Parser<NativeKind>): void
     {
-        newObjectStartToken.registerKeyword(parser);
-        newObjectEndToken.registerKeyword(parser);
-        colonToken.registerKeyword(parser);
+        typeNewObjectStartToken.registerKeyword(parser);
+        typeNewObjectEndToken.registerKeyword(parser);
+        typeColonToken.registerKeyword(parser);
     }
 
     can_parse(source: StringCursor, context: ParseContext, parser: Parser<NativeKind>, previous?: ExpressionLite): boolean
@@ -57,10 +57,10 @@ export class TypeNewObjectPlugin<NativeKind> implements ParserPlugin<Located & T
         // if (context.currentMode !== 'type') return false;
         // if (previous) return false;
         // const view = source.freeze();
-        // if (!newObjectStartToken.parse(view))
+        // if (!typeNewObjectStartToken.parse(view))
         //     return false;
         // view.skipWhitespaceAndComments(context.tokens);
-        // if (!newObjectEndToken.can_parse(view))
+        // if (!typeNewObjectEndToken.can_parse(view))
         // {
         //     context = context.clone();
         //     const identifier = parser.parseExpression(view, context);
@@ -77,8 +77,8 @@ export class TypeNewObjectPlugin<NativeKind> implements ParserPlugin<Located & T
         //     view.skipWhitespaceAndComments(context.tokens);
         //     if (identifier.output.type === ExpressionType.ParameterExpression && (identifier.output as Located & ParameterExpression<any>).name === 'readonly')
         //     {
-        //         if (!optionalToken.can_parse(view))
-        //             if (!colonToken.can_parse(view))
+        //         if (!typeOptionalToken.can_parse(view))
+        //             if (!typeColonToken.can_parse(view))
         //             {
         //                 const identifier = parser.readIdentifier(view);
 
@@ -95,17 +95,17 @@ export class TypeNewObjectPlugin<NativeKind> implements ParserPlugin<Located & T
         //     }
         // }
 
-        // optionalToken.parse(view);
+        // typeOptionalToken.parse(view);
         // view.skipWhitespaceAndComments(context.tokens);
 
-        // return !!colonToken.parse(view);
+        // return !!typeColonToken.parse(view);
     }
 
     parse(source: StringCursor, context: ParseContext, parser: Parser<NativeKind>, previous?: Located & ExpressionLite): PipelineRunResult<Located & TypeExpression<Type<NativeKind>>>
     {
         const start = source.getPosition();
         // Consume the `new` keyword
-        if (!newObjectStartToken.parse(source))
+        if (!typeNewObjectStartToken.parse(source))
             return context.reportUnrecoverableError(`Expected '{' token`, source.getPosition());
 
         const objectMembers: MemberExpression<any, any, any>[] = [];
@@ -124,29 +124,29 @@ export class TypeNewObjectPlugin<NativeKind> implements ParserPlugin<Located & T
 
             source.skipWhitespaceAndComments(context.tokens);
 
-            if (optionalToken.parse(source))
+            if (typeOptionalToken.parse(source))
             {
                 optional = true;
             }
             else if (identifier === 'readonly' &&
-                !colonToken.can_parse(source))
+                !typeColonToken.can_parse(source))
             {
                 readonly = true;
                 const realId = parser.readIdentifier(source)!;
                 identifier = realId;
                 source.skipWhitespaceAndComments(context.tokens);
 
-                if (optionalToken.parse(source))
+                if (typeOptionalToken.parse(source))
                 {
                     optional = true;
                 }
             }
             source.skipWhitespaceAndComments(context.tokens);
-            if (!colonToken.parse(source))
+            if (!typeColonToken.parse(source))
             {
                 const isAsync = !!source.read('async');
 
-                if (!functionArgStartToken.can_parse(source))
+                if (!typeFunctionArgStartToken.can_parse(source))
                     return context.reportUnrecoverableError(`Expected ':' token`, source.getPosition());
 
                 const signature = FunctionDeclarationPlugin.parseFunctionSignature(source, context, parser);
@@ -181,13 +181,13 @@ export class TypeNewObjectPlugin<NativeKind> implements ParserPlugin<Located & T
 
             source.skipWhitespaceAndComments(context.tokens);
 
-            if (commaToken.parse(source) || semiColonToken.parse(source))
+            if (typeCommaToken.parse(source) || typeSemiColonToken.parse(source))
             {
                 source.skipWhitespaceAndComments(context.tokens);
-                if (newObjectEndToken.parse(source))
+                if (typeNewObjectEndToken.parse(source))
                     break;
             }
-            else if (newObjectEndToken.parse(source))
+            else if (typeNewObjectEndToken.parse(source))
                 break;
 
         }

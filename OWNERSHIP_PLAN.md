@@ -1,0 +1,290 @@
+# Ownership extension plan
+
+Status tracker for the `ownership` extension: Rust-style ownership keywords that let native classes be freed deterministically, with no GC.
+
+Branch at time of writing: `self-host-llvm`. Written 2026-11-25.
+Update the checkboxes and the "Decision log" as work lands.
+
+---
+
+## 1. Goal
+
+Add an opt-in extension, `src/extensions/ownership.ts`, that introduces ownership keywords (`move`, `borrow`, `clone`, `drop`, plus the existing `readonly`). A compile-time analysis checks them and the backend inserts `free` calls. Native-class instances are then released deterministically.
+
+Constraints from `AGENTS.md`:
+- Rule 4: no core edits (`compiler.ts`, `parser.ts`, `runner.ts`). Everything is a plugin or operator declaration registered in the extension bundle.
+- Rule 5: operators are data (`Operator` objects registered with `operatorPlugin(...)`).
+- Rule 8: every `enterScope(node)` is matched by `exitScope(node)`, LIFO.
+- Rule 9: narrowing and ownership info is produced locally by the operator's hook. There is no central pattern-matcher.
+- Rule 13: the core knows no runtime types. Drop behaviour comes from configuration plus dialect (`.tsn`) code.
+
+## 2. Context
+
+- `native class` is built into the core. `src/extensions/native-class.ts` is only a shim. Modifiers are registered with `parser.registerScopedModifier`.
+- There is no GC in the code. Native instances are `calloc`'d and never freed. Plain `class` instances are `JSObject`s.
+- Scope of this extension: native-class instances (and `ptr` allocations). Plain classes and `ECMAScriptString` are unchanged.
+
+## 3. Decisions
+
+| # | Decision | Status |
+|---|---|---|
+| D1 | **Scope modifier, like `async`/`await`.** A modifier on the enclosing declaration (`owned function`, `owned class`, `owned` method) turns ownership checking on for that scope. There is no file directive and no global mode. | **decided** (spelling `owned` confirmed) |
+| D2 | **Full lifetimes from the start**, with no named lifetime parameters. A returned borrow states which parameters it depends on, inline in the type: `borrow(x, y) readonly T`. Dependencies are tracked per value by flow-sensitive analysis. Borrows may be stored in fields and returned. | **decided** (option C, user choice) |
+| D3 | **Ownership is independent of native vs. plain.** `owned class` works for both native structs and plain `JSObject` classes. Dropping an owned `JSObject` drops its declared owned fields, then frees its own property storage. It never frees the prototype, which belongs to the program (`static`). The only boundary is owned vs. non-owned code (D6), plus the restrictions in section 4 ("Owned JSObjects"). | **decided** (dynamic writes: see section 4) |
+| D4 | **`copy` is user-visible, as a declaration modifier.** `owned copy native class Vec2 { x: f32; y: f32 }`. Primitives, `ptr` and shared `borrow readonly T` are implicitly copy. `borrow T` is never copy. A `copy` class needs only copy fields and no `drop()`, applies to `native` classes only, and is copied bitwise instead of moved. See section 4 ("Copy types"). | **decided** (spelling `copy` confirmed) |
+| D6 | **`owned` is contagious, like `async`.** Only owned code may call owned code. Non-owned code reaches owned code through `Lend<T>`, the equivalent of a `Promise`. See section 4 ("The owned boundary and `Lend<T>`"). | **decided** (direction), `Lend` API is a proposal |
+| D5 | **No `&` operator.** Words only. `borrow readonly` is a shared read-only borrow and plain `borrow` is an exclusive mutable one. The safe form is the longer one, and `readonly` is an existing keyword. (Decided by the user: `&` clashes with bitwise-and. The `readonly` swap was decided on 2026-11-26.) | **decided** |
+
+## 4. Surface syntax
+
+| Syntax | Meaning |
+|---|---|
+| `let a = new Vec()` | `a` owns the value. It is dropped at scope exit. |
+| `let b = move a` | Ownership moves to `b`. Any later use of `a` is a compile error. |
+| `f(move a)` | The callee takes ownership. |
+| `borrow readonly a` | Shared, read-only borrow. |
+| `borrow a` | Exclusive, mutable borrow. |
+| `p: borrow readonly Vec` | Parameter type: shared borrow. |
+| `p: borrow Vec` | Parameter type: exclusive borrow. |
+| `clone a` | Explicit deep copy. |
+| `drop a` | Early free. |
+| `drop()` method on a class | Custom destructor hook, called before fields are dropped and the memory is freed. |
+
+### Lifetimes (dependency syntax, no named lifetimes)
+
+No `'a` (single quotes are string literals in the `typescript` extension) and no lifetime generics. A borrow in a return type says which parameters it is borrowed from, by name:
+
+```ts
+owned function first(v: borrow readonly Vec, n: u32): borrow readonly Vec { ... }                    // elided: one borrow parameter
+owned function longest(x: borrow readonly Vec, y: borrow readonly Vec): borrow(x, y) readonly Vec { ... }     // result may borrow from x or y
+owned function pick(x: borrow readonly Vec, y: borrow readonly Vec): borrow(x) Vec { ... }       // only from x
+owned class View { src: borrow readonly Vec; }                                               // a borrow stored in a field
+```
+
+- **Parameters** take plain `borrow readonly T` / `borrow T`. Each parameter is its own region, and nothing is written.
+- **Return types** take `borrow readonly T`, or `borrow(p1, p2, ...) readonly T` when the dependency is not obvious. `this` is allowed in the list: `borrow(this) readonly T`. The exclusive form is `borrow(x) T`, and the shared form is `borrow(x) readonly T`.
+- **Elision:** exactly one borrow parameter (or a method with `this`) means the result depends on it. With several candidates and no list, it is an error, asking for the explicit form.
+- **`borrow(static) readonly T`** means the borrow lasts for the whole program (for example a borrowed literal).
+- **Checking:** the body must return a borrow that depends only on the listed parameters. Anything else is an error ("returns a borrow of a local").
+- **Calls:** the result of a call depends on the arguments passed for the listed parameters, so the caller's analysis keeps those arguments borrowed while the result is live.
+- **Fields and classes:** a class with a borrow field has no parameters to write. Each value of it carries a dependency set (what it was built from). `new View(borrow readonly v)` makes the value depend on `v`. While it is live, `v` cannot be moved, dropped or mutably borrowed. This works like Swift's non-escapable types.
+- **Not expressible in v1:** two fields that must share one region, and outlives bounds between regions. Add named regions later only if a program needs them.
+- No region parameters exist in the type system, so generics and monomorphization (`_monomorphize.ts`) are untouched. The dependency sets live in the analysis, not in the types. (Still to confirm in stage 0.)
+
+### The owned boundary and `Lend<T>`
+
+Same colouring as `async`/`await`:
+
+| Caller | Callee | Allowed |
+|---|---|---|
+| owned | owned | yes: `move`, `borrow`, `clone` all work |
+| owned | non-owned | yes, with copy values only (primitives, `ptr`, `copy` classes) and `Lend<T>` |
+| non-owned | owned | **no**, a direct call is a compile error |
+| non-owned | via `Lend<T>` | yes, see below |
+
+`Lend<T>` is a dialect class (`.tsn`, rule 13), not core. It is an opaque handle that owns a `T` on behalf of non-owned code. Non-owned code can store it, pass it around and return it, but it cannot read or alias the `T` inside. Only owned code can open it.
+
+```ts
+// owned side
+owned function makeVec(): Vec { ... }
+owned function sum(v: borrow readonly Vec): i32 { ... }
+
+// non-owned side
+let h: Lend<Vec> = Lend.run(makeVec);          // call owned code, get a handle (like calling an async function)
+let n: Lend<i32> = h.with(sum);                // run an owned callback on a borrow of the inside
+h.release();                                    // drop the Vec now (or let `using` / scope-end do it)
+```
+
+Proposed API (to confirm):
+- `Lend.run(f: owned (...args) => R, ...copyArgs): Lend<R>`: invoke owned code from non-owned code. Arguments must be copy or `Lend`.
+- `lend.with(f: owned (borrow readonly T) => R): Lend<R>`: run an owned callback on a shared borrow. `withMut` for an exclusive `borrow`.
+- `lend.take(): T`: only callable from owned code, moves the value out and consumes the handle.
+- `lend.release()`: drops `T` now. A handle that is never released leaks, as today (there is no GC). Decided: the leak is allowed but the compiler emits a **warning** when it can identify one (a `Lend` local that is never released, passed on, or returned). Non-owned code is not fully analysed, so this is best-effort. A `using` scope can release a handle automatically.
+- `lend(move x)`: from owned code, wrap an owned value into a handle to give to non-owned code. Valid in the reverse direction too.
+
+Rules:
+- `T` in `Lend<T>` must be owned (or `copy`). A `Lend` of a borrow is an error, because non-owned code could keep it past the owner's lifetime. `Lend<borrow(static) readonly T>` is allowed.
+- A `Lend` is itself an owned-like value inside owned code (it must be moved, released or lent on, not silently dropped).
+- Entry point: `owned function main()` is allowed, and the runtime may call it. Entry points and exports are the one place where non-owned runtime code calls owned code directly.
+- Calls to `std:libc` and other external functions count as non-owned: copy values and `ptr` only.
+- Decided: no exception for copy-only calls. Non-owned code always goes through `Lend`, so the colouring never leaks.
+- Open: callbacks. A non-owned function passing a non-owned closure into an owned function must not be allowed to smuggle an owned value out, so owned functions only accept `owned` callbacks.
+
+### Copy types
+
+```ts
+owned copy native class Vec2 { x: f32; y: f32; }
+let a = new Vec2(1, 2);
+let b = a;      // copies, a stays usable
+```
+
+- `copy` is a scoped modifier like `owned`, registered with `registerScopedModifier('copy', 'class')`.
+- Implicitly copy: primitives (`i32`, `u8`, `f32`, ...), `ptr`, and shared `borrow readonly T`.
+- Never copy: `borrow T` (two copies would break exclusivity), plain `JSObject` classes (heap objects cannot be copied bitwise), and any class without `copy`.
+- A `copy` class must be `native`, every field must be copy, and it must not define `drop()` (a copy would be dropped twice).
+- A copy value owns nothing: it is never freed and has no drop glue. Using it by value copies it. `move` on it is allowed and behaves as a copy.
+- Copy is not inferred from fields. Adding a non-copy field to a `copy` class is an error at the class, not at its uses.
+
+### Owned JSObjects
+
+An `owned class` that is not `native` is a plain class: its instances are `JSObject`s with a prototype chain. Ownership applies to it the same way (`move`, `borrow`, `clone`, drop at scope exit). Restrictions, because ownership breaks wherever something can alias or retain the object unseen:
+
+1. **Non-owned code.** An owned object cannot be moved into non-owned code. A borrow may only be passed to an `owned` callee, since non-owned code cannot be checked for retention. (Same boundary as D6.)
+2. **Dynamic properties.** Drop glue is generated from declared fields. Inside an owned scope, `obj[k] = v` with an owned `v` is an error, because the property has no static type. Reads and writes of copy values stay allowed. Decided: no run-time ownership tags. The use case is covered by a dedicated owned map class (generic over the value type, written in the dialect, with drop glue that drops its values), so an owned `OwnedMap<K, V>` is a stage 5 item.
+3. **Closures and `this`.** Capturing an owned object counts as a use. It must be captured by `move` or by borrow. A method call on an owned object borrows `this`.
+4. **Prototype mutation.** Assigning `__proto__` or replacing prototype members at run time is an error in an owned scope.
+
+The prototype is shared by all instances. It is never dropped by an instance.
+
+### Opting in (async/await philosophy)
+
+```ts
+owned function build(): i32 { let v = new Vec(); consume(move v); return 0 as i32; }
+owned class Buffer { ... }          // every method is an owned scope; instances are owned values
+class Foo { owned run(): void {} }  // a single method
+```
+
+- The `owned` modifier is registered with `parser.registerScopedModifier('owned', 'function', 'class', 'method', ...)`, the same mechanism as `native`.
+- `move`, `borrow`, `clone` and `drop` are contextual (`readonly` already exists as a class-property modifier and keeps its meaning elsewhere): they only parse as ownership operators inside an `owned` scope, as `await` does inside `async`. Elsewhere they stay ordinary identifiers, so existing code is unaffected.
+- Inside an `owned` scope, native-class locals are owned and dropped at scope exit. Outside, nothing changes (no drops, no checks).
+- Nested functions and lambdas inherit `owned` from the enclosing scope unless they say otherwise (to confirm, see D6).
+- `owned class`: the class gets drop glue (drops owned fields, then calls `drop()`), and its methods are owned scopes.
+
+## 5. Design
+
+1. **Parse.** Prefix operators (`move`, `borrow`, `clone`, `drop`) declared as data. Type-position forms: `borrow readonly T`, `borrow T`, and in return types `borrow(p, ...) readonly T` and `borrow(p, ...) T`.
+2. **Types.** An `ownership` attribute on the inferred type: `owned`, `ref` or `refMut`. Each operator's `narrow` hook produces its own info (rule 9).
+3. **Ownership analysis.** Walks after `inferType`: per-variable move state through control flow, plus region inference. Each borrow gets a region (a set of program points where it is live, computed from uses, so it is non-lexical). Reports use-after-move, conflicting borrows, moves out of a borrow, and a borrow that outlives its owner. Each value carries a dependency set (the owners it borrows from). Function bodies are checked against the `borrow(...)` list in their return type, and a call's result depends on the arguments passed for the listed parameters. Records the drop set per scope. To check: whether this is a new phase (recipe 11.3 in `agent-guide/extensions-recipes.md`) or an `extendWalker` plugin.
+4. **Lowering.**
+   - Emit drops at scope exit, in reverse declaration order. Also emit them on `return`, `break` and `continue` for the scopes being left.
+   - A moved-out variable is not dropped.
+   - A conditionally moved variable gets a runtime drop flag.
+   - Drop order: user `drop()`, then owned fields, then `free` (from `std:libc`).
+5. **Diagnostics.** Rust-style messages that point at the move site and at the later use.
+
+## 6. Progress
+
+### Stage 0: groundwork (done 2026-11-25, findings in section 8)
+- [x] Phases: how declared and run.
+- [x] Scope enter/exit hooks in the emit context, and where early exits are emitted.
+- [x] Existing `async` / contextual keyword machinery.
+- [x] How native and plain instances are allocated.
+- [x] All open decisions settled (see the decision log).
+- [ ] Still unverified (check while doing the stage that needs it): see "Unverified" in section 8.
+
+### Stage 1: skeleton
+- [x] `src/extensions/ownership.ts` with metadata and `OwnedModifierPlugin` (registers the modifier only).
+- [x] Add the `./ownership` entry to the `exports` map in `package.json` and export it from `src/extensions/index.ts`.
+- [x] Register the `owned` modifier on function, class and method scopes. Parsing works and everything is a no-op. (`function-declaration.ts` now passes `parser.modifiersByScope.get('function')` to `parseModifiers` and sets `isOwned` on the node. `FunctionSignature.isOwned` added.)
+- [ ] Register `move`/`borrow`/`clone`/`drop` (and `borrow readonly`) as contextual operators, only active inside an `owned` scope.
+- [x] Parse test (`src/test/ownership-parse.test.ts`, 4 tests: function, class and method, identifier use, rejected without the extension).
+- [x] Phase ordering check (2026-11-26): see section 8.2. A second extension can place `ownership` anywhere, by declaring the neighbouring phases. Pinned between `inferType` and the `before-target` anchor, no backend phase named. Test: `src/test/ownership-phase.test.ts`.
+- [x] Minimal root plugin `OwnershipPhaseRoot` (pass-through), so the phase runs end to end.
+
+### Stage 2: scope-end drops
+- [ ] Ownership attribute on types.
+- [ ] Emit `free` for owned locals at scope exit, including on `return`.
+- [ ] IR test: `free` appears at scope end and on early return.
+
+### Stage 3: moves
+- [ ] `copy` modifier: parse, field and `drop()` checks, copy-on-use semantics instead of move.
+- [ ] `move` operator and the use-after-move error.
+- [ ] Drop flags for conditional moves.
+- [ ] Tests for loops, branches and early return.
+
+### Stage 4: borrows and lifetimes
+- [ ] 4a. `borrow readonly` / `borrow` operators and parameter types. Region inference within one function (non-lexical). Exclusivity rule. Error on moving out of a borrow.
+- [ ] 4b. `borrow(x, y) readonly T` in return types: parse, elision, checking a body against the list, dependency propagation through calls. Returning borrows.
+- [ ] 4c. Borrows in fields (`owned class View { src: borrow readonly Vec }`): per-value dependency sets, and drop-check (a value holding a borrow must not outlive its owner).
+- [ ] 4d. Reborrows, two-phase borrows (`v.push(v.len())`), borrows through `this`.
+- [ ] 4e. Diagnostics that name the owners involved and the conflicting points.
+
+### Stage 5: fields, `drop()`, `clone`, closures
+- [ ] Contagion check: a non-owned scope calling an `owned` function is an error. Owned calling non-owned only with copy values or `Lend`.
+- [ ] `Lend<T>` dialect class (`.tsn`): `run`, `with`, `withMut`, `take`, `release`, and `lend(move x)`. Opaque to non-owned code.
+- [ ] Entry point exception: `owned function main`.
+- [ ] Warning for an identifiable leaked `Lend` (never released, passed on or returned).
+- [ ] Owned fields are dropped recursively.
+- [ ] Owned plain classes: drop glue for `JSObject` instances (free property storage, never the prototype). Needs a read of `statements/plain-class.ts`, `js-object.tsn` and the `plain*` branches in member, call, binary and instantiate emit.
+- [ ] Owned-scope errors for dynamic owned writes and prototype mutation.
+- [ ] `OwnedMap<K, V>` dialect class: owned values stored under dynamic keys, drop glue drops each value.
+- [ ] User `drop()` hook.
+- [ ] `clone`.
+- [ ] Closure capture by move.
+- [ ] Arrays of owned values.
+
+### Stage 6: docs
+- [ ] Update `agent-guide/extensions-recipes.md` (section 10 table).
+- [ ] Add `examples/ownership.tsn`.
+- [ ] Update `AGENTS.md` if a new rule is needed.
+
+## 7. Testing approach
+
+Follow section 12 of `agent-guide/extensions-recipes.md`: end-to-end through the CLI with a temporary `.tsn` file inside the repo, then regex assertions on the `.ll` output. Error cases assert on the diagnostic text. Always run `pnpm build` first and check for zero `error TS` lines.
+
+## 8. Findings from the code reading (stage 0)
+
+Read on 2026-11-25. File paths are relative to the repo root.
+
+### 8.1 There is already (dead) ownership scaffolding
+- `PhaseName` (`src/pipeline/types.ts:11-13`) already contains `'ownership'`, `'lifetime'` and `'borrow-checker'`. `createLLVMExtension` (`src/extensions/llvm.ts:280-282`) lists all three as `enabled: false` and registers `OwnershipAnalyzer`, `LifetimeAnalyzer` and `BorrowChecker` (lines 297-299).
+- The code is `src/compiler/semantic/ownership.ts` (248 lines), `walkers/lifetime.ts` (159) and `walkers/ownership/*.ts` (about 10 small walkers). `OwnershipState` (`Owned`, `Moved`, `Borrowed`, `MutablyBorrowed`, `Dropped`) is in `src/parser/types.ts:128`, and `registerVariable` in `src/pipeline/context.ts:148` already initialises `ownership`, `lifetime`, `borrowCount` and `mutableBorrowed`.
+- It is a first draft, not something to extend:
+  - It is syntactic and not flow-sensitive. `checkMove` flips a flag on the variable and nothing merges state across branches or loops.
+  - It matches `&` and `&mut` unary operators, which are rejected by D5.
+  - `BorrowChecker` clears all borrow state at the end of each block.
+  - It has no tests, and it is `enabled: false` in the LLVM extension.
+- **Decision:** do not build on these files. The new analysis lives in the extension and replaces them. Reuse the names (`ownership`, `lifetime`, `borrow-checker` phases, `OwnershipState`) where they fit, and once the extension works, remove the dead classes from `llvm.ts` so there are not two ownership systems. Removing them means editing `llvm.ts`, which is core-adjacent, so ask before doing it.
+
+### 8.2 Phases
+- A phase is a name in `PhaseName` plus a root plugin (a `PhaseHolder` subclass, as `OwnershipAnalyzer` is) with `can_<phase>` and `<phase>` methods. Each extension can contribute `phases: [{ name, enabled, imports? }]`. `ExtensionLoader.phaseConfig` merges them, and `compiler.ts` assembles the list.
+- The current order in `llvm.ts` is `resolveImport, inferType, llvm-lower, llvm-stdlib-usage, llvm-string-usage, [ownership, lifetime, borrow-checker], llvmInferType, emit`. So the three phases already sit after `inferType` and `llvm-lower`, and before `llvmInferType` and `emit`. That is the right place: types are known, and the drop set can be computed before emit.
+- **Decision:** one new phase is enough. Put the move, borrow and dependency analysis in `ownership`, and use `lifetime` and `borrow-checker` only if the logic grows enough to split. To start with, reuse the existing `ownership` slot.
+- **Checked (2026-11-26).** `compiler.ts` builds the phase list by merging each extension's `phases` array as a topological order: only *consecutive* pairs become edges, and only entries with `enabled: true` count. So the `enabled: false` entries in `llvm.ts` are ignored and do not conflict with a second extension declaring `ownership`. Ties between phases with no edge are broken by registration order, which is fragile: declaring only `[inferType, ownership, emit]` put `ownership` after `llvmInferType` when loaded last.
+- **Decision (user, 2026-11-26): no dependency on a target phase.** A shared no-op anchor phase `before-target` (`src/shared/before-target-phase.ts`, added to `PhaseName`) separates target-independent analyses from backends:
+  - ownership declares `[inferType, ownership, before-target]`;
+  - the LLVM extension declares `[inferType, before-target, llvm-lower, ...]`, so `llvm-lower` is placed after the anchor.
+  - Result: `parse > resolveImport > inferType > ownership > before-target > llvm-lower > llvm-stdlib-usage > llvm-string-usage > llvmInferType > emit`. Without ownership, `before-target` sits right after `inferType`. Without a backend there is no `llvm-*` phase at all. The order does not depend on registration order (tested).
+- **The anchor's root.** A phase needs exactly one root plugin (rule 7) or the run fails. `BeforeTargetPhaseRoot` (pass-through) is registered by the **base** extension, which is always loaded, so it exists whichever of ownership or a backend lists the phase, and never twice. It is inert unless an extension lists `before-target`.
+- **Consequences.** (a) The analysis sees the user's AST before lowering. (b) Stage 2 can register `free` before `llvm-stdlib-usage` runs. (c) Any future backend only has to start after `before-target`. (d) Every LLVM compile now runs one extra no-op phase (full suite on a clean copy: 513 of 513 pass). (e) `llvm.ts` gained one line, which is outside the ownership extension.
+
+### 8.3 Contextual keywords: there is no existing machinery
+- `async` is only a modifier (`parseModifiers` with `customModifiers`, `class-member-utils.ts`) and `AwaitToken` is registered as a global keyword. Nothing makes `await` valid only inside `async`.
+- `ParseContext` (`src/parser/parser.ts:436`) has a mode stack (`enterMode` / `exitMode` / `currentMode`), plus `originalMode`. Modes are strings checked by plugins (`'expressions'`, `'statements'`, `'type-definition'`, `'exports'`).
+- **Decision:** the extension adds a flag to the parse context itself, without editing `ParseContext` (rule 4): either a wrapper plugin around function/class/method parsing that pushes and pops an `owned` marker on a stack kept in the extension, or a mode string `owned` stacked above the real mode. The first is safer, because plugins compare `currentMode` for equality and a new mode would hide `expressions` from them. Checking this against the parse of a function body is the first job of stage 1.
+- `registerScopedModifier('owned', 'function', ...)` takes scope names. The existing names seen are `'class-method'` and `'class'`. The function scope name must be found in `function-declaration.ts` (it calls `parseModifiers(view, context)` without custom modifiers, so the `function` scope may need a plugin of its own to read `owned`). This is the main parser risk.
+
+### 8.4 Emit: scopes and early exits
+- `LLVMCodeGenContext.enterScope` and `exitScope` (`src/compiler/llvm/codeGenContext.ts:130-160`) create and restore a basic block per scope. `block-emit.ts:18` and `function-declaration-emit.ts:85,195` call them with the body node, in LIFO order (rule 8 holds).
+- `loopLabels` (`codeGenContext.ts:118`) is a stack of `{ breakLabel, continueLabel }`. `break-emit.ts`, `continue-emit.ts` and `return-emit.ts` emit the jumps and the `ret`.
+- **Decision:** emit drops by wrapping, not by editing the core emit plugins: register override plugins for `block`, `return`, `break`, `continue` and function-body emit (same pattern as `pluginOverrideRegistry` for the existing analyzers) that, when the scope is owned, emit the drop calls for the scopes being left, before the terminator. The drop set per scope comes from `executedPhases.ownership`.
+- `try-emit.ts` uses landing pads (`LandingPadRenderPlugin`, `ResumeRenderPlugin`). A drop on the exception path is a stage 5 or later concern. For v1, an owned scope containing `try` can leak on a throw, or can be rejected. To decide when reaching stage 5.
+
+### 8.5 Allocation
+- Native instances are allocated with `calloc` (`src/compiler/llvm/plugins/parser/instantiate-emit.ts:172`). Drop glue calls `free` on that pointer, via `std:libc` (`stdlib-handler.ts`).
+- Plain-class instances are `JSObject`s (`src/compiler/plugins/ecmascript-base/js-object.tsn`, 231 lines) created through `plain-class.ts` (432 lines). I did not trace their allocation or their property storage layout, so owned plain classes (stage 5) need that read first.
+- There is no GC today, so a drop is a pure addition. Nothing else frees these objects, so there is no double-free risk with existing code.
+
+### 8.6 Dependency sets and generics
+- Dependency sets live in the ownership phase as a side table keyed by AST node and variable, not on `Type`. `_monomorphize.ts` was not touched by this reading, and nothing in the design needs it. That keeps the earlier claim ("generics untouched") on solid ground, **provided** the analysis runs on already-monomorphized or erased code. It runs after `inferType` and `llvm-lower`, so this should hold, but it is not verified for generic `owned` classes (`Box<T>` where `T` is owned). Stage 5 must test it.
+
+### Unverified (check in the stage that needs it)
+- The scope name to use for `owned function` and whether `FunctionDeclarationPlugin` can read a custom modifier (stage 1).
+- How `try` and exceptions interact with drops (stage 5).
+- Plain-class (`JSObject`) allocation and property storage, for drop glue (stage 5).
+- Generic `owned` classes under monomorphization (stage 5).
+
+## 9. Decision log
+
+- 2026-11-25: D1 decided. No `'use ownership'` directive. Ownership is switched on by a scope modifier (`owned`) on function/class/method, like `async`. Ownership keywords become contextual. Added D6 (owned/non-owned boundary).
+- 2026-11-25: D2 decided. Full lifetimes now, not lexical-only. Stage 4 split into 4a to 4e. Lifetime syntax cannot use `'a` (single quotes are string literals), so proposal is `<life a>` and `borrow<a> T`.
+- 2026-11-25: Lifetime syntax decided (option C): inline `borrow(x, y) readonly T` in return types, no named lifetimes, no `<life a>`. Dependency sets are tracked per value in the analysis.
+- 2026-11-25: D3 decided. Ownership is independent of native vs. plain, so owned `JSObject`s are allowed. Restrictions: owned/non-owned boundary, no dynamic owned writes, closure capture counts as a use, no prototype mutation.
+- 2026-11-25: D4 decided. `copy` is user-visible: a declaration modifier on native classes, with field and `drop()` checks. Primitives, `ptr` and shared borrows are implicitly copy.
+- 2026-11-25: D6 decided (direction). `owned` is contagious like `async`. Non-owned code reaches owned code only through `Lend<T>`, a dialect class that works like a `Promise`. Supersedes the earlier "non-owned caller leaks" proposal.
+- 2026-11-25: Confirmed spellings `owned` and `copy`. Dynamic owned writes are an error; an `OwnedMap<K, V>` class covers the use case. No copy-only direct calls into owned code: always `Lend`.
+- 2026-11-25: `Lend` API confirmed as proposed. An unreleased `Lend` leaks, with a best-effort compiler warning.
+- 2026-11-25: Stage 0 reading done. Found dead ownership scaffolding (disabled phases and analyzers). Decision: replace it, do not extend it, and ask before removing it from `llvm.ts`. Contextual keywords need a new mechanism (none exists). Drops are emitted through override plugins.
+- 2026-11-25: D5 decided. No `&` operator. Use `borrow` and `borrow mut`. (Superseded by the 2026-11-26 entry below.)
+- 2026-11-26: Borrow syntax swapped (user): `borrow readonly` is the shared read-only borrow and plain `borrow` is the exclusive mutable one. The `mut` keyword is dropped. `borrow readonly T` is implicitly copy, `borrow T` never is. The safe form is the longer, explicit one.
+- 2026-11-26: Phase ordering settled, then revised at the user's request: no dependency on a target phase. New no-op anchor phase `before-target` (root in the base extension). ownership sits between `inferType` and it; `llvm-lower` is placed after it in `llvm.ts`. The extension no longer requires LLVM.

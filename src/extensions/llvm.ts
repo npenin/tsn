@@ -286,6 +286,8 @@ export function createLLVMExtension(preset: ExtensionPreset): Extension<LLVMIRTy
         phases: [
             { name: 'resolveImport', enabled: true },
             { name: 'inferType', enabled: true, imports: 'last' },
+            // anchor: analyses that must see the user's AST (ownership, ...) sit before it, the backend starts after it
+            { name: 'before-target', enabled: true },
             { name: 'llvm-lower', enabled: true },
             { name: 'llvm-stdlib-usage', enabled: true },
             { name: 'llvm-string-usage', enabled: true },

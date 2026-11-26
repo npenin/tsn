@@ -8,6 +8,7 @@ export type PhaseName = 'parse' |
     'walk' |
     'inferType' |
     'resolveImport' |
+    'before-target' |
     'ownership' |
     'lifetime' |
     'borrow-checker' |

@@ -24,6 +24,7 @@ import type { AssignmentExpression } from '../parser/expressions/assignment-expr
 import type { ExpressionLite } from '../parser/expressions/index.js';
 import { ConstantWalkerPlugin } from '../compiler/semantic/plugins/expressions/constant-walker-plugin.js';
 import { StatementDeclarationPlugin } from '../compiler/plugins/statements/statement-declaration.js';
+import { BeforeTargetPhaseRoot } from '../shared/before-target-phase.js';
 
 /**
  * Base extension - minimal core language features.
@@ -50,6 +51,8 @@ export const BaseExtension: Extension<any> = {
         new SuffixPlugin(),
         new InfixPlugin(),
         new PrefixPlugin(),
+        // root of the no-op `before-target` phase (inert unless an extension lists the phase)
+        new BeforeTargetPhaseRoot(),
         operatorPlugin({
             operator: '=',
             tokenType: 'operator',

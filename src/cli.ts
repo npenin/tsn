@@ -413,7 +413,20 @@ async function handleNativeOutput(ir: LLVMIRModule, options: CLIOptions, modules
 
     // Link with clang
     console.log('Linking...');
-    const allObjects = [objFile, ...moduleObjFiles].join(' ');
+    // Mach-O runs the module initialisers in link order and ignores their priorities across objects: dependencies (lower priority) first
+    const initPriority = async (llPath: string): Promise<number> =>
+    {
+        const text = await fs.readFile(llPath, 'utf8');
+        let lowest = Number.POSITIVE_INFINITY;
+        for (const found of text.matchAll(/\{ i32 (\d+), void \(\)\* @__module_init/g))
+            lowest = Math.min(lowest, Number(found[1]));
+        return lowest;
+    };
+    const objectsByPriority: { object: string; priority: number }[] = [{ object: objFile, priority: await initPriority(llFile) }];
+    for (let i = 0; i < moduleObjFiles.length; i++)
+        objectsByPriority.push({ object: moduleObjFiles[i]!, priority: await initPriority(moduleLlFiles[i]!) });
+    objectsByPriority.sort((left, right) => left.priority - right.priority);
+    const allObjects = objectsByPriority.map(entry => entry.object).join(' ');
     const linker = runtime === 'musl' ? 'musl-gcc' : 'clang';
     await runCommand(`${linker} ${allObjects} -o ${exeFile}`);
 

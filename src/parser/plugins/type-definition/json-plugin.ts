@@ -22,16 +22,16 @@ import { FunctionDeclarationPlugin } from '../../../compiler/plugins/statements/
 import type { FunctionDeclaration } from '../../statements/index.js';
 import type { ParameterExpression } from '../../expressions/index.js';
 
-const typeDefinitionNewArrayStartToken = new Token('[');
-const typeDefinitionNewArrayEndToken = new Token(']');
-const typeDefinitionNewObjectStartToken = new Token('{');
-const typeDefinitionNewObjectEndToken = new Token('}');
-const typeDefinitionFunctionArgStartToken = new Token('(');
-const typeDefinitionFunctionArgEndToken = new Token(')');
-const typeDefinitionColonToken = new Token(':');
-const typeDefinitionSemiColonToken = new Token(';');
-const typeDefinitionCommaToken = new Token(',');
-const typeDefinitionOptionalToken = new Token('?');
+export const typeDefinitionNewArrayStartToken = new Token('[');
+export const typeDefinitionNewArrayEndToken = new Token(']');
+export const typeDefinitionNewObjectStartToken = new Token('{');
+export const typeDefinitionNewObjectEndToken = new Token('}');
+export const typeDefinitionFunctionArgStartToken = new Token('(');
+export const typeDefinitionFunctionArgEndToken = new Token(')');
+export const typeDefinitionColonToken = new Token(':');
+export const typeDefinitionSemiColonToken = new Token(';');
+export const typeDefinitionCommaToken = new Token(',');
+export const typeDefinitionOptionalToken = new Token('?');
 
 
 /**

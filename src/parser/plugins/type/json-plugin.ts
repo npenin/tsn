@@ -22,16 +22,16 @@ import { FunctionDeclarationPlugin } from '../../../compiler/plugins/statements/
 import type { FunctionDeclaration } from '../../statements/index.js';
 import type { ParameterExpression } from '../../expressions/index.js';
 
-const typeNewArrayStartToken = new Token('[');
-const typeNewArrayEndToken = new Token(']');
-const typeNewObjectStartToken = new Token('{');
-const typeNewObjectEndToken = new Token('}');
-const typeFunctionArgStartToken = new Token('(');
-const typeFunctionArgEndToken = new Token(')');
-const typeColonToken = new Token(':');
-const typeSemiColonToken = new Token(';');
-const typeCommaToken = new Token(',');
-const typeOptionalToken = new Token('?');
+export const typeNewArrayStartToken = new Token('[');
+export const typeNewArrayEndToken = new Token(']');
+export const typeNewObjectStartToken = new Token('{');
+export const typeNewObjectEndToken = new Token('}');
+export const typeFunctionArgStartToken = new Token('(');
+export const typeFunctionArgEndToken = new Token(')');
+export const typeColonToken = new Token(':');
+export const typeSemiColonToken = new Token(';');
+export const typeCommaToken = new Token(',');
+export const typeOptionalToken = new Token('?');
 
 
 /**

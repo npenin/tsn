@@ -56,7 +56,8 @@ export interface ExtensionLoadResult<TType = string>
 /** Registry of extensions: sync and static, so it can be compiled natively. Dynamic loading lives in `DynamicExtensionLoader` (extension-loader-node.ts). */
 export class ExtensionLoader<TType>
 {
-    private readonly optionPlugins: OptionPlugin<TType>[] = [];
+    // (not `OptionPlugin<TType>[]`: an element typed by a generic interface of the class has no lowering yet)
+    private readonly optionPlugins: { initializeOptions(options: unknown): void }[] = [];
 
     getPlugins<TPhase extends PhaseName, TContext extends PipelineContext<TPhase>, TAnyInput, TAnyOutput, TOutput extends TAnyOutput, TPrevious, TRoot extends PhaseSupport<TPhase, TContext, TAnyInput, TAnyInput, TAnyOutput, TOutput, TPrevious, TRoot>>(phase: TPhase): PluginRegistry<TPhase, TContext, TAnyInput, TAnyOutput, TAnyOutput, TPrevious, TRoot>
     {

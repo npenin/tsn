@@ -683,7 +683,10 @@ export const TypeScriptExtension: Extension<any> = {
 
                 }
             },
-            ...narrowingOperators,
+        ),
+        // (no call spread in the natively compiled dialect: the narrowing operators are their own plugin, in the same position)
+        operatorPluginOf(narrowingOperators),
+        operatorPlugin(
             callOperator,
             optionalCallOperator,
             genericCallOperator,

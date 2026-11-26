@@ -7,6 +7,9 @@ import { ExpressionType, type ExpressionLite } from "../parser/expressions/index
 import type { TypeInferenceContext } from "../compiler/semantic/plugins/type-inference.js";
 import type { CompilationOptions } from "../compiler/index.js";
 
+/** what the registry keeps per token (not generic: a generic alias as an array element has no lowering yet) */
+type RegistryEntry = { token: Token, follow?: RegExp | undefined, operators: Operator<any>[] };
+
 export type MatchingOperator<Kind, TOperator extends Operator<Kind> = Operator<Kind>> = { token: Token, follow?: RegExp | undefined, operators: TOperator[] }
 
 /** the `narrow` hook of an operator (see `BaseOperator.narrow`) */
@@ -53,7 +56,7 @@ export class OperatorRegistry<Kind>
     constructor(private readonly assignmentOperator: string) { }
 
     private readonly bySymbolAndType = new Map<string, Operator<Kind>[]>();
-    private readonly byMode = new Map<string, MatchingOperator<Kind>[]>();
+    private readonly byMode = new Map<string, RegistryEntry[]>();
 
     // FIX: previously only the assignment operator's SYMBOL was stored, so
     // compound-assignment derivation (below) had no way to read its actual
@@ -203,10 +206,13 @@ export class OperatorRegistry<Kind>
 
     can_parse<TOperator extends Operator<Kind> = Operator<Kind>>(source: StringCursor, mode: string): MatchingOperator<Kind, TOperator>[]
     {
-        return this.byMode.get(mode)?.filter(({ token, follow }) =>
-        {
-            return token.can_parse(source, follow);
-        }) as MatchingOperator<Kind, TOperator>[] ?? [];
+        const entries = this.byMode.get(mode);
+        const matched: RegistryEntry[] = [];
+        if (entries)
+            for (const entry of entries)
+                if (entry.token.can_parse(source, entry.follow))
+                    matched.push(entry);
+        return matched as unknown as MatchingOperator<Kind, TOperator>[];
     }
 
     /** Every overload for a symbol across ALL types (prefix + infix + …) —

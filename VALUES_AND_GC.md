@@ -67,9 +67,10 @@ A property-heavy loop (about 120 million accesses): 1.40 s before boxing, 2.3 s 
 them inlined. So boxing is affordable **only if the conversions are inlined**.
 
 How they get inlined is not settled:
-- Link-time optimization under `-O` keeps `value.tsn` as the only copy of the layout. It is written but **uncommitted**, and a run
-  of the suite with it forced on found a program that loops forever (a defaulted parameter in a recursive function,
-  `selfhost/probe-walls.test.ts`). Cause unknown. Unoptimized builds stay slow.
+- Link-time optimization under `-O` keeps `value.tsn` as the only copy of the layout. The program that looped forever with it
+  forced on was a miscompiled defaulted parameter (fixed, `selfhost/default-parameter.test.ts`); the suite then passes under `-O`
+  except two conformance cases that behave differently when optimized (default `sort()`, the 3-million-string loop).
+  Unoptimized builds stay slow.
 - Emitting the sequences from `value-emit.ts` is fast in every build but writes the layout twice.
 
 Array and collection boxing has not been measured.
@@ -132,7 +133,7 @@ Each step ends with `pnpm test` green and conformance cases for the behaviour it
 | # | Step | Done when |
 |---|---|---|
 | 1 | Spike: bdwgc built with the mask, objects held only through tagged words (**done**, 4.3) | done on arm64 macOS |
-| 2 | Decide inlining (3.4); fix or drop the `-O` hang | benchmark recorded, suite green with the chosen build |
+| 2 | Decide inlining (3.4); the `-O` hang is fixed | benchmark recorded, suite green with the chosen build |
 | 3 | `null` distinct from `undefined` | conformance cases for equality, `typeof`, `??`, `?.` |
 | 4 | One allocation module; switch it to the collector | the 3-million-string case passes without `-O`, memory stays bounded in a longer loop |
 | 5 | Box array, `Map`, `Set` elements | `o.a[1]` through `any` passes |

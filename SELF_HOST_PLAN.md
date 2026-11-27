@@ -129,7 +129,7 @@ anonymous objects have no `constructor` (`({}).constructor.name` crashes).
 - Boxed values (decided and done for objects): `Value` is NaN-boxed (offset variant, layout in `value.tsn`) and every `JSObject` property slot holds one.
   STILL RAW: array / collection elements (`o.a[1]` through `any` reads garbage), closure arguments of dynamic calls (`Value.rawSlot`; hence the transitional
   rule "a bare pointer reads as an object"), generic `T` slots. `Record<string, i32>` through `Object.values` yields double bits. No GC; a conservative one
-  would need custom marking for tagged pointers. Typed property access now costs a box / unbox call (not measured under `-O`).
+  would need custom marking for tagged pointers. Box / unbox are calls into `value.tsn`, the only holder of the layout; `-O` inlines them (link time optimization), a build without it pays them.
 - `any`: `puts(v)` right after a narrowing to string needs a temp; reads of `Array<union>` elements untagged.
 - Contextual type for object literals in `const x: T = {..}`, `return {..}`, assignments to union-typed fields, class field initializers (only call args now).
 - Classes: `super.method()`, abstract methods, interfaces as runtime values, static accessors, getters on static members, interop typed `Foo` <-> struct.

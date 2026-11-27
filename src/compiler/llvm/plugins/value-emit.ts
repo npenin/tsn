@@ -5,10 +5,12 @@ import { cast, slotType } from './slots.js';
 import { declareRuntimeFunction } from './runtime-declare.js';
 
 /**
- * `any` / `unknown` at runtime: a pointer to a boxed tagged value (`value.tsn`, class `Value`); the null pointer is `undefined`.
- * Values are boxed where a typed value flows into an `any` / `unknown` slot and unboxed where one flows back.
+ * `any` / `unknown` at runtime: a NaN-boxed value (`value.tsn`, class `Value`): the bits of the pointer are the value, it is
+ * never dereferenced; the null pointer is `undefined`. Values are boxed where a typed value flows into an `any` / `unknown`
+ * slot or an object property, and unboxed where one flows back. Only `value.tsn` knows the layout: these calls are inlined
+ * by link time optimization (`-O`).
  */
-export const valueStruct = { kind: 'struct' as const, name: 'class.Value', fields: new Map<string, LLVMIRType>([['tag', f64Type], ['num', f64Type], ['ref', slotType]]) };
+export const valueStruct = { kind: 'struct' as const, name: 'class.Value', fields: new Map<string, LLVMIRType>() };
 export const valuePointer: LLVMIRType = { kind: 'ptr', to: valueStruct };
 
 export function isValuePointer(type: LLVMIRType | undefined): boolean

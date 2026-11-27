@@ -4,12 +4,14 @@
 
 // `Object.keys / values / entries` over the property table of a JSObject (own properties, insertion order).
 // Results are arrays of pointer-sized slots, like the collections runtime: keys are ECMAScriptString pointers,
-// values are the stored slots, entries are 2-slot arrays.
+// entries are 2-slot arrays. Property slots are boxed values: `values` / `entries` keep the boxes (for `any` elements),
+// `typedValues` / `typedEntries` unbox them into the slots a typed array holds.
 
 import { strlen } from 'std:libc';
 import { Uint8Array } from './uint8array.js';
 import { ECMAScriptString } from './string.js';
 import { JSObject } from './js-object.js';
+import { Value } from './value.js';
 
 export class ObjectRuntime
 {
@@ -62,6 +64,26 @@ export class ObjectRuntime
             pair.push(ObjectRuntime.fromKey(names[i]) as ptr);
             pair.push(object.onKeys ? object.get(names[i]) : object.slots[i]);
             result.push(pair as ptr);
+        }
+        return result;
+    }
+
+    static typedValues(object: JSObject): ptr[]
+    {
+        const boxes = ObjectRuntime.values(object);
+        const result: ptr[] = [];
+        for (let i = 0; i < boxes.length; i++)
+            result.push(Value.toSlot(boxes[i] as Value));
+        return result;
+    }
+
+    static typedEntries(object: JSObject): ptr[]
+    {
+        const result = ObjectRuntime.entries(object);
+        for (let i = 0; i < result.length; i++)
+        {
+            const pair = result[i] as ptr[];
+            pair[1] = Value.toSlot(pair[1] as Value);
         }
         return result;
     }

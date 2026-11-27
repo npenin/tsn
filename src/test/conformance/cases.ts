@@ -67,8 +67,16 @@ export const cases: Record<string, ConformanceCase[]> = {
         { name: 'setTimeout', main: 'setTimeout(() => console.log("t"), 1);', known: 'compile-error' },
     ],
     'dynamic values': [
-        { name: 'read a number property of any', main: 'const o: any = { b: 1 }; console.log(`${o.b}`);', known: 'crash' },
-        { name: 'read a nested property of any', main: 'const o: any = { a: { b: 1 } }; console.log(`${o.a.b + 1}`);', known: 'crash' },
+        { name: 'read a number property of any', main: 'const o: any = { b: 1 }; console.log(`${o.b}`);' },
+        { name: 'read a nested property of any', main: 'const o: any = { a: { b: 1 } }; console.log(`${o.a.b + 1}`);' },
+        { name: 'object literal assigned to an any variable', main: 'let o: any = 0; o = { b: 4 }; console.log(`${o.b}`);' },
+        { name: 'object literal passed or returned as any', decls: 'function show(v: any): void { console.log(`${v.a}`); }\nfunction make(): any { return { r: 2 }; }', main: 'show({ a: 1 }); console.log(`${make().r}`);' },
+        { name: 'typed object viewed as any', main: 'const t = { b: 1 }; const o: any = t; console.log(`${o.b}`);' },
+        { name: 'array inside an any object', main: 'const o: any = { a: [1, 2] }; console.log(`${o.a[1]}`);', known: 'wrong-output' },
+        { name: 'typed object spread into any', main: 'const t = { b: 1 }; const o: any = { ...t }; console.log(`${o.b}`);' },
+        { name: 'any object cast back to its type', main: 'const o: any = { s: "b" }; const t = o as { s: string }; console.log(t.s);' },
+        { name: 'numbers and booleans through any', main: 'const o: any = { n: -1.5, z: 0, t: true, f: false }; console.log(`${o.n} ${o.z} ${o.t} ${o.f} ${typeof o.z} ${typeof o.f} ${typeof o.missing}`);' },
+        { name: 'typed properties round-trip', main: 'const o = { n: -2.5, z: 0, s: "text" }; o.z += 4; console.log(`${o.n} ${o.z} ${o.s}`);' },
     ],
     'arrays, strings and collections': [
         { name: 'map, filter, join', main: 'const a: number[] = [3, 1, 2]; console.log(a.map(x => x * 2).filter(x => x > 2).join(","));' },
@@ -82,6 +90,8 @@ export const cases: Record<string, ConformanceCase[]> = {
     'numbers': [
         { name: 'Math functions', main: 'console.log(`${Math.floor(1.5)} ${Math.max(1, 2)} ${Math.sqrt(16)} ${Math.sin(0)}`);' },
         { name: 'shortest round-trip number formatting', main: 'console.log(`${0.1 + 0.2} ${1 / 3}`);', known: 'wrong-output' },
+        { name: 'NaN is not equal to itself', main: 'const z = 0; const x = z / z; console.log(x !== x ? "yes" : "no");', known: 'wrong-output' },
+        { name: 'NaN and Infinity formatting', main: 'const z = 0; console.log(`${1 / z} ${z / z}`);', known: 'wrong-output' },
         { name: 'parseFloat', main: 'console.log(`${parseFloat("1.5")}`);', known: 'compile-error' },
         { name: 'Number(string)', main: 'console.log(`${Number("2.5")}`);', known: 'wrong-output' },
     ],

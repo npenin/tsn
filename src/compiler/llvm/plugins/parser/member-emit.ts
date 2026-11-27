@@ -125,27 +125,31 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
             return false;
         const typeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext | undefined;
         let source = typeContext ? getSemanticType(typeContext, expression.source as ASTNode as LocatedASTNode) : undefined;
-        for (let depth = 0; source && depth < 6; depth++)
+        let declared: Type<any> | undefined = undefined;
+        // (no `return` in the loop body: the natively compiled dialect numbers the instruction after it wrongly)
+        for (let depth = 0; source && depth < 6 && !declared; depth++)
         {
             if (source.kind === 'typeRef' || source.kind === 'generic')
             {
                 // a name nothing bound (an interface of this or another module): the scope knows it
                 const unresolved = source.kind === 'typeRef' && !source.base && source.name && typeContext ? getActiveSemanticVariableType(typeContext, source.name) : undefined;
                 source = (source.base ?? unresolved) as typeof source | undefined;
-                continue;
             }
-            if (source.kind !== 'object')
-                return false;
-            let declared: Type<any> | undefined = source.properties.get(name)?.type;
-            if (declared?.kind === 'union')
+            else if (source.kind === 'object')
             {
-                const present = declared.members.filter(member => !(member.kind === 'primitive' && (member.name === 'undefined' || member.name === 'null')));
-                if (present.length === 1)
-                    declared = present[0];
+                declared = source.properties.get(name)?.type;
+                source = undefined;
             }
-            return isBoxedTypeParameter(declared);
+            else
+                source = undefined;
         }
-        return false;
+        if (declared?.kind === 'union')
+        {
+            const present = declared.members.filter(member => !(member.kind === 'primitive' && (member.name === 'undefined' || member.name === 'null')));
+            if (present.length === 1)
+                declared = present[0];
+        }
+        return isBoxedTypeParameter(declared);
     }
 
     /**

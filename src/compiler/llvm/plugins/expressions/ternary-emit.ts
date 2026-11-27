@@ -14,7 +14,7 @@ import type { Statement } from '../../../../parser/statements/index.js';
 import { i1Type, isValue, type LLVMIRICmp, type LLVMIRSelect, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import { coerceNumeric } from '../../numeric-coerce.js';
 import { convertArgument } from '../erasure.js';
-import { boxingEnabled, isValuePointer } from '../value-emit.js';
+import { boxingEnabled, isValuePointer, callValueFunction } from '../value-emit.js';
 import type { Located } from '../../../../shared/extensions.js';
 import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
 
@@ -60,9 +60,17 @@ export class TernaryEmitPlugin extends LLVMEmitPlugin<Located & TernaryExpressio
         if (isNullishCoalescing)
         {
             trueValue = condition.output;
-            const present = context.nextSSA();
+            // numbered after any call emitted first: LLVM wants registers in order
+            let present = '';
             const operandType = condition.output.type;
-            if (operandType.kind === 'double' || operandType.kind === 'float')
+            if (boxingEnabled(context) && isValuePointer(operandType))
+            {
+                // an `any` box: only `null` and `undefined` are absent
+                const nullish = callValueFunction(context, 'isNullish', [condition.output], i1Type);
+                present = context.nextSSA();
+                context.currentBlock!.instructions.push({ kind: 'icmp', result: present, type: i1Type, cond: 'eq', left: nullish, right: { kind: 'const-int', value: 0, type: i1Type } });
+            }
+            else if ((present = context.nextSSA()) && (operandType.kind === 'double' || operandType.kind === 'float'))
                 // `undefined` for a number is NaN: present = ordered
                 context.currentBlock!.instructions.push({ kind: 'fcmp', result: present, type: operandType, cond: 'ord', left: condition.output, right: condition.output });
             else if (operandType.kind === 'i1')
@@ -116,11 +124,12 @@ export class TernaryEmitPlugin extends LLVMEmitPlugin<Located & TernaryExpressio
         const floatBranch = [trueValue, falseValue.output].find(v => isFloat(v.type));
         if (floatBranch && !isFloat(resultType))
             resultType = floatBranch.type;
-        if (trueValue.type.kind !== resultType.kind)
-            trueValue = coerceNumeric(trueValue, resultType, context) ?? trueValue;
-        const falseOutput = falseValue.output.type.kind !== resultType.kind
-            ? coerceNumeric(falseValue.output, resultType, context) ?? falseValue.output
-            : falseValue.output;
+        // a result typed `any` / `unknown` is a tagged box: a concrete branch is boxed (same LLVM kind, a pointer, is not enough)
+        const asResult = (value: LLVMIRValue): LLVMIRValue => boxingEnabled(context) && isValuePointer(resultType) && !isValuePointer(value.type)
+            ? convertArgument(context, value, resultType!)
+            : value.type.kind !== resultType!.kind ? coerceNumeric(value, resultType!, context) ?? value : value;
+        trueValue = asResult(trueValue);
+        const falseOutput = asResult(falseValue.output);
 
         const ssa = context.nextSSA();
         const selectInstruction: LLVMIRSelect = {

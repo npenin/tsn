@@ -18,7 +18,8 @@ import { ECMAScriptArray } from './ecmascript-array.js';
 //   >= 15         a number: the bits of the double plus 0x000F000000000000 (NaN is canonicalized so this cannot overflow)
 //
 // tag: 1 boolean, 2 number (reported by `tagOf`, never stored), 3 string (ECMAScriptString), 4 object (JSObject, class instance...),
-//      5 function (closure), 6 other pointer, 8 array (ECMAScriptArray).
+//      5 function (closure), 6 other pointer, 8 array (ECMAScriptArray), 9 `null` (no payload).
+// Typed storage (a `string | null` variable) holds a bare null pointer for both, which boxes as `undefined`.
 // Only the high half changes, so everything is `u32` arithmetic (little-endian) on a scratch cell seen three ways.
 // The compiler boxes at every point where a typed value flows into an `any` / `unknown` slot (value-emit.ts) and
 // unboxes where one flows back into a typed slot (after `typeof` / `instanceof` narrowing or an `as`).
@@ -86,6 +87,29 @@ export class Value
         }
         words.high = words.high + (983040 as u32);
         return bitsOf(words) as Value;
+    }
+
+    static fromNull(): Value
+    {
+        const words = valueScratch() as ValueWordView;
+        words.low = 0 as u32;
+        words.high = 589824 as u32;
+        return bitsOf(words) as Value;
+    }
+
+    /** `null` or `undefined` */
+    static isNullish(value: Value): boolean
+    {
+        const tag = Value.tagOf(value);
+        return tag === 0 || tag === 9;
+    }
+
+    /** `==`: `null` and `undefined` equal each other and nothing else; otherwise as `===` (no other coercion yet) */
+    static looseEquals(left: Value, right: Value): boolean
+    {
+        if (Value.isNullish(left) || Value.isNullish(right))
+            return Value.isNullish(left) && Value.isNullish(right);
+        return Value.strictEquals(left, right);
     }
 
     static fromPointer(tag: number, value: ptr): Value
@@ -218,7 +242,7 @@ export class Value
         const leftTag = Value.tagOf(left);
         if (leftTag !== Value.tagOf(right))
             return false;
-        if (leftTag === 0)
+        if (leftTag === 0 || leftTag === 9)
             return true;
         if (leftTag === 1 || leftTag === 2)
             return Value.toNumber(left) === Value.toNumber(right);
@@ -230,7 +254,7 @@ export class Value
     static truthy(value: Value): boolean
     {
         const tag = Value.tagOf(value);
-        if (tag === 0)
+        if (tag === 0 || tag === 9)
             return false;
         if (tag === 1 || tag === 2)
         {
@@ -256,6 +280,8 @@ export class Value
             return "function";
         if (tag === 4 || tag === 8)
             return "[object Object]";
+        if (tag === 9)
+            return "null";
         return "undefined";
     }
 
@@ -272,6 +298,7 @@ export class Value
             return "string";
         if (tag === 5)
             return "function";
+        // `typeof null` is "object" too
         return "object";
     }
 }

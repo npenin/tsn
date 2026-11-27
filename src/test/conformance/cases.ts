@@ -77,6 +77,13 @@ export const cases: Record<string, ConformanceCase[]> = {
         { name: 'any object cast back to its type', main: 'const o: any = { s: "b" }; const t = o as { s: string }; console.log(t.s);' },
         { name: 'numbers and booleans through any', main: 'const o: any = { n: -1.5, z: 0, t: true, f: false }; console.log(`${o.n} ${o.z} ${o.t} ${o.f} ${typeof o.z} ${typeof o.f} ${typeof o.missing}`);' },
         { name: 'typed properties round-trip', main: 'const o = { n: -2.5, z: 0, s: "text" }; o.z += 4; console.log(`${o.n} ${o.z} ${o.s}`);' },
+        { name: 'null is not undefined in any', decls: 'function y(b: boolean): string { return b ? "y" : "n"; }', main: 'const a: any = null; const b: any = undefined; console.log(y(a === b) + y(a == b) + y(a === null) + y(b === null) + y(a === undefined) + y(b === undefined) + y(a !== b) + y(a != null));' },
+        { name: 'typeof and text of null', main: 'const a: any = null; console.log(`${typeof a} ${a}`);' },
+        { name: 'literal null and undefined in a template', main: 'console.log(`${null} ${undefined}`);', known: 'compile-error' },
+        { name: 'null property of an object', decls: 'function y(b: boolean): string { return b ? "y" : "n"; }', main: 'const o: any = { p: null }; console.log(y(o.p === null) + y(o.p === undefined) + y(o.q === undefined) + y(o.p == null) + y(o.q != null));' },
+        { name: 'null is absent for ?? ?. and conditions', decls: 'function show(v: any): void { console.log(`${v ?? "gone"} ${v?.x ?? "no x"}`); if (v) console.log("truthy"); else console.log("falsy"); }', main: 'show(null); show(undefined); show(0);' },
+        { name: 'null assigned and passed as any', decls: 'function kind(v: any): string { return v === null ? "null" : v === undefined ? "undefined" : "other"; }\nfunction nothing(): any { return null; }', main: 'let a: any = 1; a = null; console.log(`${kind(a)} ${kind(null)} ${kind(undefined)} ${kind(nothing())}`);' },
+        { name: 'null held in a typed variable viewed as any', decls: 'function y(b: boolean): string { return b ? "y" : "n"; }', main: 'const s: string | null = null; const a: any = s; console.log(y(a === null));', known: 'wrong-output' },
     ],
     'arrays, strings and collections': [
         { name: 'map, filter, join', main: 'const a: number[] = [3, 1, 2]; console.log(a.map(x => x * 2).filter(x => x > 2).join(","));' },

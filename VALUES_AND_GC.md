@@ -37,11 +37,11 @@ Offset NaN-boxing. All-zero bits are `undefined`; top 16 bits 1..14 are a tag wi
 
 ### 3.2 Gaps to close in the encoding
 
-- **`null` and `undefined` are the same bits.** A full runtime must tell them apart (`null !== undefined`,
-  `typeof null === "object"`). Proposal: keep zero as `undefined`, add a `null` tag. Every place that tests "absent" with a
-  null-pointer compare (`?.`, `??`, `== null`, truthiness) must then test both. **Do this first**: the cost grows with every
-  new feature.
-- **Symbol and BigInt** need a tag each. Tags 9 to 14 are free.
+- **`null` (done for boxed values):** tag 9. `any`, `unknown` and object properties keep it apart from `undefined`; `===`, `==`,
+  `??`, `typeof` and truthiness follow. Typing is unchanged (`null` is typed as `undefined`), so **typed storage still merges
+  them**: a `string | null` variable viewed as `any` reads `undefined` (known case in `conformance/cases.ts`). Fixing that
+  needs a `null` type through inference and lowering.
+- **Symbol and BigInt** need a tag each. Tags 10 to 14 are free.
 - **`i64` / `u64`** do not fit in a double. Keep them out of boxed storage, or box them as BigInt. Today they would lose precision.
 - **Bare pointer rule.** An untagged non-zero word reads as an object, only because dynamic calls pass raw arguments. Remove it
   once closures are uniform, and make it an assertion.
@@ -134,7 +134,7 @@ Each step ends with `pnpm test` green and conformance cases for the behaviour it
 |---|---|---|
 | 1 | Spike: bdwgc built with the mask, objects held only through tagged words (**done**, 4.3) | done on arm64 macOS |
 | 2 | Decide inlining (3.4); the `-O` hang is fixed | benchmark recorded, suite green with the chosen build |
-| 3 | `null` distinct from `undefined` | conformance cases for equality, `typeof`, `??`, `?.` |
+| 3 | `null` distinct from `undefined` (done for boxed values, 3.2) | conformance cases for equality, `typeof`, `??`, `?.` |
 | 4 | One allocation module; switch it to the collector | the 3-million-string case passes without `-O`, memory stays bounded in a longer loop |
 | 5 | Box array, `Map`, `Set` elements | `o.a[1]` through `any` passes |
 | 6 | Uniform closure entry; boxed generics | bare pointer rule and `rawSlot` deleted |
@@ -149,7 +149,7 @@ Merge before step 4. `self-host-llvm` has also moved since this branch started.
 ## 6. Decisions needed
 
 1. Adopt bdwgc (submodule, built with the mask)? The spike passes.
-2. `null` distinct from `undefined` now?
+2. `null` through the type system, so typed storage keeps it too?
 3. Box all array elements, accepting slower number arrays until element kinds exist?
 4. Inlining: link-time optimization (one copy, fast only with `-O`) or compiler-emitted (two copies, always fast)?
 5. Does "full runtime" include `eval` / `new Function`? It changes what must be linked into a program (not covered here).

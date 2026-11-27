@@ -87,6 +87,9 @@ function callValue(context: LLVMCodeGenContext, name: string, args: LLVMIRValue[
 /** the typed `value` as a `Value*` (`undefined` is the null pointer) */
 export function boxValue(context: LLVMCodeGenContext, value: LLVMIRValue): LLVMIRValue | undefined
 {
+    // before the pointer test: a `null` literal may already be typed as a box
+    if ((value as { nullLiteral?: boolean }).nullLiteral)
+        return callValue(context, 'fromNull', [], valuePointer);
     if (isValuePointer(value.type))
         return value;
     if (value.kind === 'const-null' || value.type.kind === 'void' || (value as { undefinedLiteral?: boolean }).undefinedLiteral)

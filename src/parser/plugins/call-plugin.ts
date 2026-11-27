@@ -101,7 +101,7 @@ export const optionalCallOperator: Operator<any> = {
                 (previous as MemberExpression<any, any, any>).member,
                 args as unknown as StrictExpressions[],
                 true
-            ), { loc: { start: ((previous as MemberExpression<any, any, any>).member as MaybeLocated).loc?.start, end: (args as any)[(args as any).length - 1]?.loc?.end } }) as any;
+            ), { optionalCallee: true, loc: { start: ((previous as MemberExpression<any, any, any>).member as MaybeLocated).loc?.start, end: (args as any)[(args as any).length - 1]?.loc?.end } }) as any;
         }
 
         if (previous.loc)

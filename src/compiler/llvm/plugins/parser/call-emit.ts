@@ -1,3 +1,4 @@
+import { guardedByChain } from './optional-chain.js';
 import type { CompilerResult, ILLVMEmitPlugin, LLVMEmitPlugin } from '../../emit-plugin.js';
 import { bytePointer } from '../statements/closure-types.js';
 import { ConstantExpression } from '../../../../parser/expressions/constant-expression.js';
@@ -30,6 +31,28 @@ import { expandFunctionAlias } from '../../../semantic/plugins/type-inference/ca
 import { typesEqual } from '../../../semantic/plugins/type-inference/_type-match.js';
 import { getActiveSemanticVariableType, getSemanticType, lowerSemanticType, resolveLLVMTypeReference } from '../type-inference/inferred-type.js';
 import { arrayElementType, emitArrayValues } from './array-emit.js';
+
+/** the name of the method a call expression calls by name (`a.m()`: a constant, `m()`: a parameter expression) */
+function calleeName(expression: CallExpression<any, any>): string | undefined
+{
+    const method = expression.method as { name?: unknown; value?: unknown };
+    return typeof method.name === 'string' ? method.name : typeof method.value === 'string' ? method.value : undefined;
+}
+
+/**
+ * The element type of a rest parameter. Written `...xs: X[]` it is an array reference (`Array<X>`, element in `typeArgs[0]`);
+ * the built-in `Array.push(...items: T)` carries the element itself, which may be a generic reference too (`Entry<K>`),
+ * whose own type arguments are not the element.
+ */
+function restElementSemantic(type: Type<any>): Type<any> | undefined
+{
+    if (type.kind !== 'typeRef')
+        return undefined;
+    const isArrayReference = type.name === 'Array' || !!type.name?.endsWith('[]') || (type.base?.kind === 'class' && type.base.name === 'Array');
+    if (isArrayReference)
+        return type.typeArgs?.[0];
+    return type.typeArgs?.length || type.base ? type : undefined;
+}
 
 export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<any, any>>
 {
@@ -174,7 +197,11 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             const emitted = walker.emit(argument, context, walker);
             if (!emitted?.success || !emitted.output || !isValue(emitted.output))
                 return emitted ?? context.reportRecoverableError(`Failed to emit argument ${i}`, expression.loc);
-            args.push(convertArgument(context, concreteForSlot(context, emitted.output, typeContext ? getSemanticType(typeContext, argument) : undefined), slotType));
+            // (a boxed `any` argument goes in as the value itself: the callee's parameter is typed, see `Value.rawSlot`)
+            const slotArgument = boxingEnabled(context) && isValuePointer(emitted.output.type)
+                ? callValueFunction(context, 'rawSlot', [emitted.output], slotType)
+                : concreteForSlot(context, emitted.output, typeContext ? getSemanticType(typeContext, argument) : undefined);
+            args.push(convertArgument(context, slotArgument, slotType));
         }
         const result = callClosure(context, closure, slotType, args.map((arg, i) => ({ name: slotName(i), type: slotType })), args, asPointer(context, object, jsObjectPointer))!;
         // the slot, read as a number and as a boolean, and the kind the closure declared
@@ -216,11 +243,24 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             slotValue = { kind: 'ssa', name: slot, type: { kind: 'ptr', to: resultType } };
             instructions().push({ kind: 'store', value: undefinedFor(resultType), ptr: slotValue });
         }
-        if (present)
+        // `a.m?.(x)` on a plain object: the method may be missing (a property read, not a call target known at compile time)
+        const testsCallee = !!(expression as { optionalCallee?: boolean }).optionalCallee && !!expression.source && !!present
+            && source.type.kind === 'ptr' && source.type.to.kind === 'struct' && source.type.to.name === 'class.JSObject'
+            && typeof calleeName(expression) === 'string';
+        if (testsCallee)
+        {
+            const calleeLabel = context.nextLabel('optcall_callee');
+            instructions().push({ kind: 'condbr', condition: present!, thenLabel: calleeLabel, elseLabel: endLabel }, { kind: 'label', text: calleeLabel });
+            const callee = readProperty(context, source, calleeName(expression)!, closurePointer);
+            instructions().push({ kind: 'condbr', condition: emitTruthiness(callee, context)!, thenLabel: bodyLabel, elseLabel: endLabel }, { kind: 'label', text: bodyLabel });
+        }
+        else if (present)
             instructions().push({ kind: 'condbr', condition: present, thenLabel: bodyLabel, elseLabel: endLabel }, { kind: 'label', text: bodyLabel });
         if (expression.source)
             context.precomputed.set(expression.source as object, source);
+        const wasOptional = expression.optional;
         expression.optional = false;
+        (expression as { chainGuarded?: boolean }).chainGuarded = true;
         let result: CompilerResult;
         try
         {
@@ -228,7 +268,8 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         }
         finally
         {
-            expression.optional = true;
+            expression.optional = wasOptional;
+            (expression as { chainGuarded?: boolean }).chainGuarded = false;
             if (expression.source)
                 context.precomputed.delete(expression.source as object);
         }
@@ -247,6 +288,9 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
 
     emit(expression: Located & (CallExpression<any, any>), context: LLVMCodeGenContext, walker: ILLVMEmitPlugin): CompilerResult
     {
+        // `a?.b.m(args)`: the `?.` guards the rest of the chain
+        if (expression.source && guardedByChain(expression))
+            return this.emitOptionalCall(expression, context, walker);
         // `o[key](args)`: the callee is looked up by a name computed at run time (the runtime's dynamic call)
         if (expression.source && !['const'].includes((expression.method as { type?: string }).type ?? '') && (expression.method as { type?: string }).type !== 'function-declaration')
             return this.emitDynamicCall(expression, context, walker);
@@ -409,7 +453,12 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         let virtualSlot = -1;
         const argValues: LLVMIRValue[] = [];
         if (staticClassName)
-            emittedMethodName = `${staticClassName}.${methodName}`;
+        {
+            // a static method that shares its name with an instance method of the same class is emitted as `Class.name$static`
+            const staticOwner = lookupRegisteredClass(staticClassName);
+            const clashes = staticOwner?.native === false && staticOwner.instanceType.kind === 'object' && staticOwner.instanceType.properties.has(methodName) && staticOwner.staticType.kind === 'object' && staticOwner.staticType.properties.has(methodName);
+            emittedMethodName = `${staticClassName}.${methodName}${clashes ? '$static' : ''}`;
+        }
         if (sourceValue && expression.source)
         {
             // a string literal receiver (`"a/b".split("/")`) is an ECMAScriptString object like any string value
@@ -658,9 +707,7 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
 
         if (restParameter)
         {
-            const arrayType = restParameter.type.kind === 'typeRef'
-                ? restParameter.type.typeArgs?.[0]
-                : undefined;
+            const arrayType = restElementSemantic(restParameter.type);
             const loweredElementType = arrayType && typeContext
                 ? lowerSemanticType(arrayType, typeContext)
                 : undefined;
@@ -743,7 +790,7 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
                 return emitted ?? context.reportRecoverableError(`Failed to emit argument ${i} of '${methodName}'`, expression.loc);
             if (restIndex >= 0 && i >= restIndex)
             {
-                const elementSemantic = declaredType.parameters[restIndex]!.type.kind === 'typeRef' ? (declaredType.parameters[restIndex]!.type as { typeArgs?: Type<any>[] }).typeArgs?.[0] : undefined;
+                const elementSemantic = restElementSemantic(declaredType.parameters[restIndex]!.type);
                 const loweredElement = elementSemantic ? lowerSemanticType(elementSemantic, typeContext) : undefined;
                 let element = concreteForSlot(context, emitted.output, typeContext ? getSemanticType(typeContext, argument) : undefined);
                 if (loweredElement?.kind === 'native' && isValuePointer(loweredElement.native) && !isValuePointer(element.type))
@@ -764,7 +811,7 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
 
         if (restIndex >= 0)
         {
-            const elementSemantic = declaredType.parameters[restIndex]!.type.kind === 'typeRef' ? (declaredType.parameters[restIndex]!.type as { typeArgs?: Type<any>[] }).typeArgs?.[0] : undefined;
+            const elementSemantic = restElementSemantic(declaredType.parameters[restIndex]!.type);
             const loweredElement = elementSemantic ? lowerSemanticType(elementSemantic, typeContext) : undefined;
             args.push(emitArrayValues(context, restValues, loweredElement?.kind === 'native' ? loweredElement.native : restValues[0]?.type));
         }
@@ -908,7 +955,7 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         if (restIndex >= 0)
         {
             const restType = calleeSemantic.parameters[restIndex]!.type;
-            const elementSemantic = restType.kind === 'typeRef' ? restType.typeArgs?.[0] : undefined;
+            const elementSemantic = restElementSemantic(restType);
             const loweredElement = elementSemantic ? lowerSemanticType(elementSemantic, typeContext) : undefined;
             args.push(emitArrayValues(context, restValues, loweredElement?.kind === 'native' ? loweredElement.native : restValues[0]?.type));
         }

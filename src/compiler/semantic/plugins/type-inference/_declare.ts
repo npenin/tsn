@@ -1,6 +1,6 @@
 import type { ClassDeclaration, Program } from '../../../../parser/statements/index.js';
 import { StringClassType, type ClassType, type ObjectType, type Type } from './_types.js';
-import { baseClassName, lookupRegisteredClass, registerClassModule, registerClassType, registerTypeAliasType, registerTypeAliasParams } from './_inheritance.js';
+import { baseClassName, lookupRegisteredClass, registerClassModule, registerClassType, registerTypeAliasType, registerTypeAliasParams, markBoxedGenerics } from './_inheritance.js';
 
 /**
  * The DECLARATION view of a module: the type of an exported class / interface / enum / function built from its
@@ -126,6 +126,9 @@ function declareExportUnguarded(program: Program, name: string, depth: number, i
     if (declaration.statementKind === 'interface-declaration')
     {
         const interfaceTypes = (declaration as unknown as { types?: { name: string }[] }).types;
+        // generic values of an interface are tagged boxes, like those of a plain class (see the inference of the interface)
+        if (interfaceTypes?.length)
+            markBoxedGenerics(declaration, interfaceTypes as { name?: unknown }[]);
         if (interfaceTypes?.length)
             registerTypeAliasParams(name, interfaceTypes.map(param => param.name));
         const interfaceDeclaration = declaration as unknown as { properties: { name: string; type: Type<any>; optional: boolean; readonly: boolean }[]; methods: { name: string; parameters: { name: unknown; declaredType?: Type<any>; optional?: boolean; rest?: boolean }[]; returnType?: Type<any> }[] };
@@ -157,6 +160,10 @@ function declareExportUnguarded(program: Program, name: string, depth: number, i
         const bind = (type: Type<any> | undefined): Type<any> | undefined => type && bindReferences(type, name, targetName => declareExport(program, targetName, depth + 1, imported) ?? imported?.(targetName), 0);
         for (const property of interfaceDeclaration.properties)
             properties.set(property.name, { optional: property.optional, readonly: property.readonly, type: bind(property.type) });
+        // a generic method of an interface (`pass<T>(output: T)`) is implemented by plain classes: its values are tagged boxes there
+        for (const method of interfaceDeclaration.methods as unknown as { generic?: { name?: unknown }[] }[])
+            if (method.generic?.length)
+                markBoxedGenerics(method, method.generic);
         for (const method of interfaceDeclaration.methods)
         {
             const signature = functionSignature(method) as Type<any> & { parameters?: { type: Type<any> }[]; returnType?: Type<any> };
@@ -258,6 +265,27 @@ function declareClass(program: Program, declaration: ClassDeclaration<any>, dept
         (method.static ? staticProperties : properties).set(method.name, { optional: false, readonly: false, type: functionSignature(method as never, declaration.name) });
     for (const accessor of declaration.accessors)
         (accessor.static ? staticProperties : properties).set(accessor.name, { optional: false, readonly: accessor.kind === 'get', type: accessor.type });
+
+    // the accessor table (what the full inference of the class builds): reads and writes of `x` are calls of `__get_x` / `__set_x`
+    const accessorTable = new Map<string, { get: boolean; set: boolean; static: boolean }>();
+    for (const accessor of declaration.accessors)
+    {
+        if (!accessor.body)
+            continue;
+        const entry = accessorTable.get(accessor.name) ?? { get: false, set: false, static: accessor.static };
+        entry[accessor.kind] = true;
+        accessorTable.set(accessor.name, entry);
+        (accessor.static ? staticProperties : properties).set(`__${accessor.kind}_${accessor.name}`, {
+            optional: false, readonly: false,
+            type: functionSignature({ parameters: accessor.kind === 'set' ? (accessor.parameters ?? []) : [], returnType: accessor.kind === 'get' ? accessor.type : { kind: 'primitive', name: 'void' } } as never, declaration.name),
+        });
+    }
+    if (accessorTable.size || (base?.kind === 'class' && base.accessors))
+    {
+        self.accessors = new Map([...(base?.kind === 'class' ? base.accessors ?? new Map() : new Map()).entries()].filter(([, a]) => !a.static));
+        for (const [name, accessor] of accessorTable)
+            self.accessors.set(name, accessor);
+    }
 
     self.superClass = base?.kind === 'class' ? base : undefined;
     const constructorSignature = declaration.constructor
@@ -371,6 +399,24 @@ export function bindReferences(type: Type<any>, selfName: string, resolve: (name
             const members = type.members.map(member => bindReferences(member, selfName, resolve, level + 1));
             return members.some((member, index) => member !== type.members[index]) ? { ...type, members } as Type<any> : type;
         }
+        case 'object':
+        {
+            // `{ tokenType?: TokenTypes }`: the types of the properties name declarations of the defining module too
+            let changed = false;
+            const properties = new Map<string | number | Symbol, { type: Type<any> } & Record<string, unknown>>();
+            for (const [key, descriptor] of type.properties as unknown as Map<string | number | Symbol, { type: Type<any> } & Record<string, unknown>>)
+            {
+                const bound = descriptor.type ? bindReferences(descriptor.type, selfName, resolve, level + 1) : descriptor.type;
+                if (bound !== descriptor.type)
+                {
+                    changed = true;
+                    properties.set(key, { ...descriptor, type: bound });
+                }
+                else
+                    properties.set(key, descriptor);
+            }
+            return changed ? { ...type, properties } as unknown as Type<any> : type;
+        }
         default:
             return type;
     }
@@ -389,6 +435,8 @@ export function bindUnionMembers(type: Type<any>, selfName: string, resolve: (na
     {
         if (member.kind === 'union' || member.kind === 'intersection')
             return bindUnionMembers(member, selfName, resolve, level + 1);
+        if (member.kind === 'object')
+            return bindReferences(member, selfName, resolve, level + 1);
         if (member.kind !== 'typeRef')
             return member;
         // `FunctionType<Kind>`: the reference stays (it carries the arguments), its target is bound

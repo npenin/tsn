@@ -90,7 +90,10 @@ export class ForStatementEmitPlugin extends LLVMEmitPlugin<Located & ForStatemen
         const bodyScopeBlock = context.getScopeBlock(statement.body);
         if (bodyScopeBlock && bodyScopeBlock !== block)
             block.instructions.push(...bodyScopeBlock.instructions);
-        block.instructions.push({ kind: 'br', label: incLabel });
+        // a body that ends with `return` / `break` / `continue` already left the block: a branch after it would open an unnamed block
+        const bodyEnd = block.instructions.at(-1)?.kind;
+        if (bodyEnd !== 'ret' && bodyEnd !== 'br' && bodyEnd !== 'condbr')
+            block.instructions.push({ kind: 'br', label: incLabel });
 
         block.instructions.push({ kind: 'label', text: incLabel });
         if (statement.increment)

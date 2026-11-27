@@ -12,7 +12,64 @@ import { augmentResults } from '../../../../pipeline/runner.js';
 import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
 import type { ConstantExpression } from '../../../../parser/expressions/constant-expression.js';
 import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
+import { isTypeParamName } from '../../../semantic/plugins/type-inference/_inheritance.js';
 import { getActiveSemanticVariableType, getInferredLLVMType, getSemanticType, lookupProperty, lowerSemanticType } from './inferred-type.js';
+
+/**
+ * The type of `name` in `type`, looking through references this phase cannot resolve by scope (a name imported with `import type`
+ * only is never bound here): the modules already loaded export it. Objects, classes, aliases, intersections and unions of those.
+ */
+function findMemberAcrossModules(context: LLVMTypeInferenceContext, type: Type<LLVMIRType> | undefined, name: string, depth = 0, explicitOnly = false): Type<LLVMIRType> | undefined
+{
+    if (!type || depth > 8)
+        return undefined;
+    switch (type.kind)
+    {
+        case 'object':
+            return type.properties.get(name)?.type ?? (explicitOnly ? undefined : type.indexSignature?.valueType);
+        case 'class':
+            return type.instanceType.kind === 'object' ? type.instanceType.properties.get(name)?.type : undefined;
+        case 'generic':
+            return findMemberAcrossModules(context, type.base, name, depth + 1, explicitOnly);
+        case 'typeRef':
+        {
+            let resolved: Type<LLVMIRType> | undefined = type.base;
+            if (!resolved && type.name)
+            {
+                if (type.modulePath)
+                    resolved = context.modules.get(type.modulePath)?.output?.exports[type.name];
+                if (!resolved && !isTypeParamName(type.name))
+                    for (const module of context.modules.values())
+                    {
+                        resolved = module.output?.exports[type.name];
+                        if (resolved)
+                            break;
+                    }
+            }
+            return resolved && resolved !== type ? findMemberAcrossModules(context, resolved, name, depth + 1, explicitOnly) : undefined;
+        }
+        case 'intersection':
+        case 'union':
+        {
+            for (const part of type.members)
+            {
+                const found = findMemberAcrossModules(context, part, name, depth + 1, explicitOnly || type.kind === 'intersection');
+                if (found)
+                    return found;
+            }
+            if (type.kind === 'intersection' && !explicitOnly)
+                for (const part of type.members)
+                {
+                    const found = findMemberAcrossModules(context, part, name, depth + 1);
+                    if (found)
+                        return found;
+                }
+            return undefined;
+        }
+        default:
+            return undefined;
+    }
+}
 
 export class LLVMTypeInferenceMemberExpressionWalkerPlugin
 
@@ -38,7 +95,8 @@ export class LLVMTypeInferenceMemberExpressionWalkerPlugin
 
             let semanticMemberType: Type<LLVMIRType> | undefined;
             const semanticTypeArgs = sourceType?.kind === 'typeRef' ? sourceType.typeArgs : undefined;
-            while (sourceType?.kind === 'typeRef' && sourceType.base)
+            // (a generic alias applied to its arguments, `InfixOperator<N, E>`, stands for what it expands to: its members are found there)
+            while ((sourceType?.kind === 'typeRef' || sourceType?.kind === 'generic') && sourceType.base)
                 sourceType = sourceType.base;
 
             // `a as A & { x?: T }`: the member is looked up in each part
@@ -88,6 +146,25 @@ export class LLVMTypeInferenceMemberExpressionWalkerPlugin
                 semanticMemberType = sourceType.indexSignature?.valueType;
             }
 
+            // a named type this phase cannot resolve (`import type` only): look it up in the loaded modules
+            let foundAcrossModules = false;
+            if (!semanticMemberType && expression.member.type === ExpressionType.ConstantExpression
+                && typeof (expression.member as ConstantExpression<string | number>).value === 'string')
+            {
+                const original = getSemanticType(context, expression.source);
+                if (original && (original.kind === 'typeRef' || original.kind === 'generic' || original.kind === 'union' || original.kind === 'intersection'))
+                {
+                    const found = findMemberAcrossModules(context, original, (expression.member as ConstantExpression<string>).value);
+                    // (only plain data members are typed here: strings, numbers, booleans; methods are called through their own signature)
+                    const isPlainData = (candidate: Type<LLVMIRType>): boolean => candidate.kind === 'primitive' && ['string', 'number', 'boolean', 'undefined', 'null'].includes(candidate.name) || candidate.kind === 'literal'
+                        || candidate.kind === 'union' && candidate.members.every(isPlainData);
+                    if (found && isPlainData(found))
+                    {
+                        semanticMemberType = found;
+                        foundAcrossModules = true;
+                    }
+                }
+            }
             const llvmSourceType = getInferredLLVMType(context, expression.source);
             if (!semanticMemberType)
             {
@@ -150,6 +227,7 @@ export class LLVMTypeInferenceMemberExpressionWalkerPlugin
                 && llvmSourceType.native.to.kind === 'opaque';
             const inferredType = isOpaquePointerIndex
                 ? { kind: 'native' as const, native: i8Type }
+                : foundAcrossModules && semanticMemberType ? lowerSemanticType(semanticMemberType, context) ?? getInferredLLVMType(context, expression)
                 : getInferredLLVMType(context, expression)
                 ?? (semanticMemberType ? lowerSemanticType(semanticMemberType, context) : undefined);
             if (!inferredType)

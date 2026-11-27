@@ -631,10 +631,32 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
         if (!result.success)
             return result as unknown as PipelineRunResult<MaybeLocated & T>;
 
-        if (result.output && 'type' in result.output && result.output.type === 'comment')
+        // the slot holds a boxed value (written through the generic PipelineContext): read it as `any`
+        const resultAny: any = result;
+        const output: any = resultAny.output;
+        if (output && 'type' in output && output.type === 'comment')
             return result as unknown as PipelineRunResult<MaybeLocated & T>;
 
-        return this.parsePostFix(source, context, minPrecedence, result.output! as unknown as MaybeLocated & T);
+        return this.parsePostFix(source, context, minPrecedence, output as MaybeLocated & T);
+    }
+
+    /** the registered plugin of this class (a class given by value: host only) */
+    private findRegisteredByClass<TOutput extends MaybeLocated>(plugin: ParserPluginConstructor<ParserPlugin<TOutput, TNative>>): ParserPlugin<TOutput, TNative> | undefined
+    {
+        return Array.from(this.plugins).find(candidate => candidate.constructor === plugin) as ParserPlugin<TOutput, TNative> | undefined;
+    }
+
+    /** the registered plugin that is `plugin` (a loop with plain pointer comparison: the natively compiled dialect has no iterator helpers) */
+    private findRegisteredInstance(plugin: object): object | undefined
+    {
+        const registered = this.pluginList();
+        for (let index = 0; index < registered.length; index++)
+        {
+            const candidate = registered[index]!;
+            if (candidate === plugin)
+                return candidate;
+        }
+        return undefined;
     }
 
     canParseWith<TOutput extends MaybeLocated>(
@@ -645,15 +667,32 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
         previous?: TOutput
     ): PipelineRunResult<ParserPlugin<TOutput, TNative> | undefined>
     {
-        const registeredPlugin = typeof plugin === 'function'
-            ? Array.from(this.plugins).find(candidate => candidate.constructor === plugin)
-            : this.plugins.has(plugin as any) ? plugin : undefined;
+        if (typeof plugin === 'function')
+        {
+            const byClass = this.findRegisteredByClass<TOutput>(plugin);
+            if (!byClass)
+                return context.reportUnrecoverableError(`Parser plugin '${plugin.name}' is not registered`, source.getPosition());
+            return this.canParseInstance<TOutput>(byClass, source, context, minPrecedence, previous);
+        }
+        return this.canParseInstance<TOutput>(plugin as ParserPlugin<TOutput, TNative>, source, context, minPrecedence, previous);
+    }
+
+    /** `canParseWith` for a plugin given as the registered instance (what the natively compiled dialect passes: a class is not a value there) */
+    canParseInstance<TOutput extends MaybeLocated>(
+        plugin: ParserPlugin<TOutput, TNative>,
+        source: StringCursor,
+        context: ParseContext,
+        minPrecedence: number = 0,
+        previous?: TOutput
+    ): PipelineRunResult<ParserPlugin<TOutput, TNative> | undefined>
+    {
+        const registeredPlugin = this.findRegisteredInstance(plugin) as ParserPlugin<TOutput, TNative> | undefined;
 
         if (!registeredPlugin)
-            return context.reportUnrecoverableError(`Parser plugin '${typeof plugin === 'function' ? plugin.name : plugin.constructor.name}' is not registered`, source.getPosition());
+            return context.reportUnrecoverableError(`Parser plugin is not registered`, source.getPosition());
 
-        if (typeof registeredPlugin.parse !== 'function')
-            return context.reportUnrecoverableError(`Parser plugin '${registeredPlugin.constructor.name}' cannot parse input`, source.getPosition());
+        if (!('parse' in (registeredPlugin as object)))
+            return context.reportUnrecoverableError(`Parser plugin cannot parse input`, source.getPosition());
 
         return context.pass(registeredPlugin.can_parse(source, context, this, previous, minPrecedence) ? registeredPlugin as ParserPlugin<TOutput, TNative> : undefined);
     }
@@ -666,16 +705,33 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
         previous?: TOutput
     ): PipelineRunResult<TOutput>
     {
+        if (typeof plugin === 'function')
+        {
+            const byClass = this.findRegisteredByClass<TOutput>(plugin);
+            if (!byClass)
+                return context.reportUnrecoverableError(`Parser plugin '${plugin.name}' is not registered`, source.getPosition()) as unknown as PipelineRunResult<TOutput>;
+            return this.parseInstance<TOutput>(byClass, source, context, minPrecedence, previous);
+        }
+        return this.parseInstance<TOutput>(plugin as ParserPlugin<TOutput, TNative>, source, context, minPrecedence, previous);
+    }
+
+    /** `parseWith` for a plugin given as the registered instance */
+    parseInstance<TOutput extends MaybeLocated>(
+        plugin: ParserPlugin<TOutput, TNative>,
+        source: StringCursor,
+        context: ParseContext,
+        minPrecedence: number = 0,
+        previous?: TOutput
+    ): PipelineRunResult<TOutput>
+    {
         // forced dispatch: the plugin must be registered, but its can_parse is deliberately not consulted
-        const registeredPlugin = typeof plugin === 'function'
-            ? Array.from(this.plugins).find(candidate => candidate.constructor === plugin)
-            : this.plugins.has(plugin as any) ? plugin : undefined;
+        const registeredPlugin = this.findRegisteredInstance(plugin) as ParserPlugin<TOutput, TNative> | undefined;
 
         if (!registeredPlugin)
-            return context.reportUnrecoverableError(`Parser plugin '${typeof plugin === 'function' ? plugin.name : plugin.constructor.name}' is not registered`, source.getPosition()) as unknown as PipelineRunResult<TOutput>;
+            return context.reportUnrecoverableError(`Parser plugin is not registered`, source.getPosition()) as unknown as PipelineRunResult<TOutput>;
 
-        if (typeof registeredPlugin.parse !== 'function')
-            return context.reportUnrecoverableError(`Parser plugin '${registeredPlugin.constructor.name}' cannot parse input`, source.getPosition()) as unknown as PipelineRunResult<TOutput>;
+        if (!('parse' in (registeredPlugin as object)))
+            return context.reportUnrecoverableError(`Parser plugin cannot parse input`, source.getPosition()) as unknown as PipelineRunResult<TOutput>;
 
         return registeredPlugin.parse(source, context, this, previous, minPrecedence) as PipelineRunResult<TOutput>;
     }
@@ -688,15 +744,22 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
             source.skipWhitespaceAndComments(context.tokens);
             // Find a postfix operator that can parse here
             const postfixPlugin = this.findPostfixPlugin(source, context, minPrecedence, left);
-            if (!postfixPlugin.success || !postfixPlugin.output)
+            // (the `output` slots hold tagged boxes, written through the generic `pass`: read as `any`)
+            const postfixHolder: any = postfixPlugin;
+            const postfixOutput: any = postfixHolder.output;
+            if (!postfixPlugin.success || !postfixOutput)
                 break;
 
-            const parsed = postfixPlugin.output.parse(source, context, this, left, minPrecedence);
-            if (!parsed.success || !parsed.output)
+            const parsed = postfixOutput.parse(source, context, this, left, minPrecedence) as PipelineRunResult<any>;
+            if (!parsed.success)
+                return context;
+            const parsedHolder: any = parsed;
+            const parsedOutput: any = parsedHolder.output;
+            if (!parsedOutput)
                 return context;
 
-            if (!('kind' in parsed.output) || parsed.output !== 'comment')
-                left = parsed.output as T;
+            if (!('kind' in parsedOutput) || parsedOutput !== 'comment')
+                left = parsedOutput as T;
         }
         return context.pass(left);
     }
@@ -926,7 +989,13 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
             options.loader.initializeOptions(options as CompilationOptions<TNative>);
         }
         if (options?.loader)
-            this.registerPlugins(options.loader.phasedRegistries.parse?.plugins as unknown as ParserPlugin<LocatedASTNode, TNative>[] ?? []);
+        {
+            // (a plain loop over `pluginList()`: a `Set` read as an array has no shape the natively compiled dialect can iterate)
+            const loaderRegistry = options.loader.phasedRegistries.parse;
+            const loaderPlugins = loaderRegistry ? loaderRegistry.pluginList() : [];
+            for (let pluginIndex = 0; pluginIndex < loaderPlugins.length; pluginIndex++)
+                this.registerPlugin(loaderPlugins[pluginIndex] as unknown as ParserPlugin<LocatedASTNode, TNative>);
+        }
         if (this.identifier && !this.identifier.global)
             this.identifier = new RegExp(this.identifier, 'g' + this.identifier.flags);
         if (!this.endOfStatement.global)
@@ -1109,7 +1178,8 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
             return asFailure(augmentResults(context, plugin));
 
         // const span = source.getPosition();
-        const parseResult = plugin.output!.parse(source, context, walker ?? this, previous);
+        // (typed: a property of an `any` value is a tagged box, the result object's own fields are not)
+        const parseResult = plugin.output!.parse(source, context, walker ?? this, previous) as PipelineRunResult<any>;
         if (!parseResult.success || !parseResult.output)
             return context//.reportUnrecoverableError(`Plugin ${plugin.output!.constructor.name} failed to parse`, source.getPosition());
 

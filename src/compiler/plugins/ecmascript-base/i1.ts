@@ -21,7 +21,7 @@ const unaryFunction = {
     returnType: i1
 } satisfies FunctionType<LLVMIRType>;
 
-export const i1Operators = [
+export const i1Operators: Operator<any, ExpressionLite>[] = [
     {
         ...binaryFunction, operator: '&&',
         tokenType: 'operator',

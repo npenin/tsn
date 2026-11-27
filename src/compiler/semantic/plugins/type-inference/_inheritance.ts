@@ -240,6 +240,20 @@ export function registerTypeAliasParams(name: string, params: string[]): void
     registeredAliasParams.set(name, params);
 }
 
+/**
+ * binds an alias / interface type parameter in a substitution environment. The declaration may have been renamed in place
+ * (`K` -> `K$box`, see `markBoxedGenerics`) after its parameter names were registered, or the other way round: both spellings are bound.
+ */
+export function bindAliasParam<T>(env: Map<string, T>, param: string, argument: T): void
+{
+    env.set(param, argument);
+    for (const suffix of [BOXED_SUFFIX, OBJECT_SUFFIX])
+        if (param.endsWith(suffix))
+            env.set(param.slice(0, -suffix.length), argument);
+        else
+            env.set(param + suffix, argument);
+}
+
 export function lookupTypeAliasParams(name: string): string[] | undefined
 {
     return registeredAliasParams.get(name);

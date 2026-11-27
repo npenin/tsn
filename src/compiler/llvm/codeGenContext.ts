@@ -108,7 +108,7 @@ export class LLVMCodeGenContext extends CodeGenContextImpl<LLVMIRBasicBlock, LLV
     /** the function running this module's non-constant initializers before `main` (created on first use) */
     moduleInitBlock: LLVMIRBasicBlock | undefined;
     /** the `try` blocks being emitted (innermost last): `hasHandler` ones must pop their handler on `return` */
-    tryStack: { hasHandler: boolean }[] = [];
+    tryStack: { hasHandler: boolean; finallyBody?: unknown; loopDepth: number }[] = [];
     /** Return type of the function whose body is being emitted (return statements convert to it). */
     currentReturnType: LLVMIRType | undefined;
     pluginTypes = ['codegen', 'emit'] as any;
@@ -130,10 +130,16 @@ export class LLVMCodeGenContext extends CodeGenContextImpl<LLVMIRBasicBlock, LLV
         this.sourceFileName = (executedPhases.parse! as ParseContext).sourceFileName!;
     }
 
+    /**
+     * While positive, entering a scope that was already emitted opens a new block instead of the old one (a `finally` block is emitted
+     * once per way out of its `try`: the instructions of the earlier emissions must not pile up in the blocks inside it).
+     */
+    freshScopeBlocks = 0;
+
     enterScope(statement: LocatedASTNode): Scope<LLVMIRType>
     {
         const scope = super.enterScope(statement);
-        if (this.scopeBlocks.has(scope))
+        if (this.scopeBlocks.has(scope) && this.freshScopeBlocks === 0)
             this.currentBlock = this.scopeBlocks.get(scope)!;
         else
         {
@@ -169,6 +175,12 @@ export class LLVMCodeGenContext extends CodeGenContextImpl<LLVMIRBasicBlock, LLV
         const outer = this.currentLoopLabels;
         const breakDepth = this.dropScopes.length;
         this.loopLabels.push({ breakLabel, continueLabel, breakDepth, continueDepth: outer?.continueLabel === continueLabel ? outer.continueDepth : breakDepth });
+    }
+
+    /** how many loops (and switches) are being emitted: a `try` records it to know which ones `break` / `continue` leave */
+    get loopDepth(): number
+    {
+        return this.loopLabels.length;
     }
 
     popLoopLabels(): void

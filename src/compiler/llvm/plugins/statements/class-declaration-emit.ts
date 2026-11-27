@@ -252,7 +252,7 @@ export class ClassDeclarationEmitPlugin
             if (returnType?.kind !== 'native')
                 return context.reportRecoverableError(`Unable to determine LLVM return type for method '${method.name}'`, method.loc);
 
-            const methodName = `${classDecl.name}.${method.name}`;
+            const methodName = `${classDecl.name}.${method.name}${method.static && !classDecl.modifiers?.isNative && classDecl.methods.some(other => !other.static && other.name === method.name) ? '$static' : ''}`;
             if (context.module?.functions.some(func => func.name === methodName))
                 continue;
 
@@ -331,11 +331,14 @@ export class ClassDeclarationEmitPlugin
             }
 
             const outerReturnType = context.currentReturnType;
+            const outerTries = context.tryStack;
+            context.tryStack = [];
             context.currentReturnType = llvmVoidType;
             const result = walker.emit(classDecl.constructor.body as Located & BlockStatement<Located & Statement>, context, walker);
             context.currentReturnType = outerReturnType;
             leaveParameterDrops(context, walker, classDecl.loc);
             context.dropScopes = outerDropScopesConstructor;
+            context.tryStack = outerTries;
 
             const lastInstr = context.currentBlock!.instructions.at(-1);
             if (lastInstr?.kind !== 'ret')
@@ -359,7 +362,7 @@ export class ClassDeclarationEmitPlugin
             // an abstract method declares a slot of the class but emits nothing
             if (!method.body)
                 continue;
-            const methodName = `${classDecl.name}.${method.name}`;
+            const methodName = `${classDecl.name}.${method.name}${method.static && !classDecl.modifiers?.isNative && classDecl.methods.some(other => !other.static && other.name === method.name) ? '$static' : ''}`;
             const methodParameterTypes = method.parameters.map(param =>
                 getParameterNativeType(context, method, String(param.name)));
             if (methodParameterTypes.some(type => !type))
@@ -419,11 +422,14 @@ export class ClassDeclarationEmitPlugin
             }
 
             const outerReturnType = context.currentReturnType;
+            const outerTries = context.tryStack;
+            context.tryStack = [];
             context.currentReturnType = returnType.native;
             const result = walker.emit(method.body as Located & BlockStatement<Located & Statement>, context, walker);
             context.currentReturnType = outerReturnType;
             leaveParameterDrops(context, walker, method.loc);
             context.dropScopes = outerDropScopesMethod;
+            context.tryStack = outerTries;
 
             const lastInstr = context.currentBlock!.instructions.at(-1);
             if (lastInstr?.kind !== 'ret')

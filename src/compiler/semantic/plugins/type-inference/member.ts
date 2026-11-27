@@ -10,7 +10,7 @@ import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
 import { anyType, numberType, stringType, unknownType, type ClassType, type Type, type TypeReference } from './_types.js';
 import { isAssignableTo, isImplicitlyConvertible, substituteTypeParams } from './_type-match.js';
-import { isTypeParamName, lookupObjectConstraint } from './_inheritance.js';
+import { bindAliasParam, isTypeParamName, lookupObjectConstraint, lookupTypeAliasParams } from './_inheritance.js';
 import { declareFromAnyModule } from './_declare.js';
 import type { SourceSpan } from '../../../../parser/types.js';
 import { ArrayClassType, StringClassType, RegExpClassType } from './_types.js'
@@ -296,9 +296,22 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                 return undefined;
             }
             case 'typeRef': {
-                const resolved: Type<any> | undefined = type.base ?? (type.modulePath
+                let resolved: Type<any> | undefined = type.base ?? (type.modulePath
                     ? context.modules.get(type.modulePath)?.output?.exports[type.name!]
                     : type.name ? context.lookupVariable(type.name)?.type : undefined);
+                // `Result<Node>`: a generic interface applied to its arguments has its members with the parameters bound
+                if (resolved && type.typeArgs?.length)
+                {
+                    const ownerName = type.name ?? (type.base?.kind === 'typeRef' ? type.base.name : undefined);
+                    const params = ownerName ? lookupTypeAliasParams(ownerName) : undefined;
+                    const declared = resolved.kind === 'typeRef' && !resolved.base && resolved.name ? context.lookupVariable(resolved.name)?.type : resolved;
+                    if (params?.length && declared?.kind === 'object')
+                    {
+                        const env = new Map<string, Type<any>>();
+                        params.forEach((param, i) => { if (type.typeArgs![i]) bindAliasParam(env, param, type.typeArgs![i]!); });
+                        resolved = substituteTypeParams(declared, env);
+                    }
+                }
                 return resolved && resolved !== type ? TypeInferenceMemberExpressionWalkerPlugin.findMemberQuietly(resolved, member, context, depth + 1, explicitOnly) : undefined;
             }
             case 'intersection':
@@ -558,6 +571,17 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                 // `Array<number>` named without a base: bind the class's type parameters to the reference's arguments
                 if (classType?.kind === 'class' && classType.typeParams?.length && sourceType.typeArgs?.length)
                     classType = context.resolveGenericOf!(classType, sourceType.typeArgs);
+                // a generic interface applied to its arguments (`MatchingOperator<K, InfixOperator<K>>`): its members with the parameters bound
+                else if (classType?.kind === 'object' && sourceType.typeArgs?.length && sourceType.name)
+                {
+                    const interfaceParams = lookupTypeAliasParams(sourceType.name);
+                    if (interfaceParams?.length)
+                    {
+                        const env = new Map<string, Type<any>>();
+                        interfaceParams.forEach((param, i) => { if (sourceType.typeArgs![i]) bindAliasParam(env, param, sourceType.typeArgs![i]!); });
+                        classType = substituteTypeParams(classType, env);
+                    }
+                }
 
                 return TypeInferenceMemberExpressionWalkerPlugin.getMember(classType, member, context, loc, isStaticAccess);
             }

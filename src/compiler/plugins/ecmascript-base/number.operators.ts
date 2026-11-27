@@ -33,7 +33,7 @@ const comparisonFunction = {
     returnType: booleanType
 } satisfies FunctionType<LLVMIRType>;
 
-export const numberOperators = [
+export const numberOperators: Operator<any, ExpressionLite>[] = [
 
     {
         ...binaryFunction, operator: '+',

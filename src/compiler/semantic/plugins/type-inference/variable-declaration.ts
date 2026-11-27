@@ -1,3 +1,5 @@
+import { adoptDeclaredTypeArguments } from './_contextual.js';
+import { contextualizeObjectLiteral } from './_implicit-casts.js';
 import type { TypeInferenceAnalyzer } from '../type-inference.js';
 import type { VariableDeclaration } from '../../../../parser/statements/index.js';
 import type { TypeInferenceContext } from '../type-inference.js';
@@ -44,6 +46,8 @@ export const BaseFactory = function <TNative>()
             }
 
             const declaredType = statement.declaredType;
+            adoptDeclaredTypeArguments(context, statement.initializer as ExpressionLite | undefined, declaredType as Type<any> | undefined);
+            contextualizeObjectLiteral(statement.initializer as ExpressionLite | undefined, declaredType as Type<any> | undefined, context);
             let inferredType = declaredType
                 ?? (statement.initializer ? context.getType(statement.initializer) : undefined)
                 // `let x;` (no annotation, no value): whatever is assigned later

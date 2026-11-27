@@ -65,6 +65,9 @@ export class TernaryEmitPlugin extends LLVMEmitPlugin<Located & TernaryExpressio
             if (operandType.kind === 'double' || operandType.kind === 'float')
                 // `undefined` for a number is NaN: present = ordered
                 context.currentBlock!.instructions.push({ kind: 'fcmp', result: present, type: operandType, cond: 'ord', left: condition.output, right: condition.output });
+            else if (operandType.kind === 'i1')
+                // a boolean has no value of its own for `undefined` (it reads as false): `-1` would be `true`
+                context.currentBlock!.instructions.push({ kind: 'icmp', result: present, type: operandType, cond: 'eq', left: condition.output, right: condition.output });
             else
             {
                 const missingValue: LLVMIRValue = operandType.kind === 'ptr'
@@ -113,11 +116,17 @@ export class TernaryEmitPlugin extends LLVMEmitPlugin<Located & TernaryExpressio
         const floatBranch = [trueValue, falseValue.output].find(v => isFloat(v.type));
         if (floatBranch && !isFloat(resultType))
             resultType = floatBranch.type;
-        if (trueValue.type.kind !== resultType.kind)
+        // a result typed `unknown` / `any` / a union (a tagged box) whose branch is a concrete value (`readIdentifier() ?? ''`): box it
+        const boxesBranches = boxingEnabled(context) && isValuePointer(resultType);
+        if (boxesBranches && !isValuePointer(trueValue.type))
+            trueValue = convertArgument(context, trueValue, resultType);
+        else if (trueValue.type.kind !== resultType.kind)
             trueValue = coerceNumeric(trueValue, resultType, context) ?? trueValue;
-        const falseOutput = falseValue.output.type.kind !== resultType.kind
-            ? coerceNumeric(falseValue.output, resultType, context) ?? falseValue.output
-            : falseValue.output;
+        const falseOutput = boxesBranches && !isValuePointer(falseValue.output.type)
+            ? convertArgument(context, falseValue.output, resultType)
+            : falseValue.output.type.kind !== resultType.kind
+                ? coerceNumeric(falseValue.output, resultType, context) ?? falseValue.output
+                : falseValue.output;
 
         const ssa = context.nextSSA();
         const selectInstruction: LLVMIRSelect = {

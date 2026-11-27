@@ -1,3 +1,4 @@
+import { guardedByChain } from './optional-chain.js';
 import { LLVMEmitPlugin, type CompilerResult, type IEmitPlugin, type ILLVMEmitPlugin, type LLVMOutput, type LLVMTypeInferenceContext } from '../../emit-plugin.js';
 
 import { MemberExpression } from '../../../../parser/expressions/member-expression.js';
@@ -13,10 +14,11 @@ import type { ExpressionLite } from '../../../../parser/expressions/index.js';
 import { functionProps, isFunctionValue, classOf, callMethod, callAccessor, emitDynamicKey, asPlainObject, asPointer, emitSingletonAccessor, plainClassOf, readProperty, readPropertyByKey } from '../statements/plain-class.js';
 import { undefinedFor, convertResult, isTypeParameter, isBoxedTypeParameter } from '../erasure.js';
 import { boxingEnabled, callValueFunction, isValuePointer, valuePointer } from '../value-emit.js';
-import { erasedSlotType, getSemanticType } from '../type-inference/inferred-type.js';
+import { erasedSlotType, getActiveSemanticVariableType, getSemanticType } from '../type-inference/inferred-type.js';
 import { ensureFunctionDeclared, emitMethodCallOn } from '../statements/vtable.js';
-import { lookupRegisteredClass } from '../../../semantic/plugins/type-inference/_inheritance.js';
+import { isBoxedTypeParamName, lookupRegisteredClass } from '../../../semantic/plugins/type-inference/_inheritance.js';
 import { emitTruthiness } from '../../truthiness.js';
+import { closurePointer } from '../statements/closure.js';
 import { coerceNumeric } from '../../numeric-coerce.js';
 import { cast, fromSlot, slotType } from '../slots.js';
 import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
@@ -64,7 +66,9 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
         if (present)
             instructions().push({ kind: 'condbr', condition: present, thenLabel: bodyLabel, elseLabel: endLabel }, { kind: 'label', text: bodyLabel });
         context.precomputed.set(expression.source as object, source);
+        const wasOptional = expression.optional;
         expression.optional = false;
+        (expression as { chainGuarded?: boolean }).chainGuarded = true;
         let result: CompilerResult;
         try
         {
@@ -72,7 +76,8 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
         }
         finally
         {
-            expression.optional = true;
+            expression.optional = wasOptional;
+            (expression as { chainGuarded?: boolean }).chainGuarded = false;
             context.precomputed.delete(expression.source as object);
         }
         if (!result.success || !result.output || !isValue(result.output))
@@ -111,6 +116,55 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
     }
 
     /**
+     * `result.output` where `output` is declared with a type parameter of a generic interface (`PipelineRunResult<T>`, marked `T$box`): generic code
+     * and object literals store a tagged box in that slot, whatever the argument is at this use.
+     */
+    private readsGenericSlot(expression: Located & MemberExpression<any, any, any>, name: string, context: LLVMCodeGenContext): boolean
+    {
+        if (!boxingEnabled(context))
+            return false;
+        const typeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext | undefined;
+        let source = typeContext ? getSemanticType(typeContext, expression.source as ASTNode as LocatedASTNode) : undefined;
+        let declared: Type<any> | undefined = undefined;
+        // (no `return` in the loop body: the natively compiled dialect numbers the instruction after it wrongly)
+        for (let depth = 0; source && depth < 6 && !declared; depth++)
+        {
+            if (source.kind === 'typeRef' || source.kind === 'generic')
+            {
+                // a name nothing bound (an interface of this or another module): the scope knows it
+                let unresolved = source.kind === 'typeRef' && !source.base && source.name && typeContext ? getActiveSemanticVariableType(typeContext, source.name) : undefined;
+                // an interface imported with `import type` only is not bound in this phase: the loaded modules export it
+                if ((!unresolved || unresolved.kind !== 'object') && source.kind === 'typeRef' && !source.base && source.name && typeContext)
+                    for (const module of typeContext.modules.values())
+                    {
+                        const exported = module.output?.exports[source.name];
+                        if (exported?.kind === 'object')
+                        {
+                            unresolved = exported;
+                            break;
+                        }
+                    }
+                source = (source.base ?? unresolved) as typeof source | undefined;
+            }
+            else if (source.kind === 'object')
+            {
+                declared = source.properties.get(name)?.type;
+                source = undefined;
+            }
+            else
+                source = undefined;
+        }
+        if (declared?.kind === 'union')
+        {
+            const present = declared.members.filter(member => !(member.kind === 'primitive' && (member.name === 'undefined' || member.name === 'null')));
+            if (present.length === 1)
+                declared = present[0];
+        }
+        // (the parameters of an interface are marked `T$box` but not registered by name: the suffix decides)
+        return !!declared && (declared.kind === 'typeParam' || declared.kind === 'typeRef' && !declared.base && !declared.typeArgs?.length) && isBoxedTypeParamName((declared as { name?: string }).name);
+    }
+
+    /**
      * `o[k]` / `o["a"]` read through the index signature of a record whose values are `unknown` / `any`: the slot holds a tagged box, whatever
      * type narrowing gives the expression (`t["a"] = "x"` narrows the read to string). The declared type decides the slot representation.
      */
@@ -123,8 +177,12 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
         // `Record<K, V>` arrives as a reference to the generic alias: its value type is the second argument
         let valueType: Type<any> | undefined;
         let properties: ReadonlyMap<unknown, unknown> = new Map();
+        // whether the receiver's type is (a reference to) a `Record`: only then is an `any` access type a statement about its values
+        let namesRecord = false;
         for (let depth = 0; source && depth < 6 && !valueType; depth++)
         {
+            if (source.kind === 'typeRef' && source.name === 'Record')
+                namesRecord = true;
             if (source.kind === 'object')
             {
                 valueType = source.indexSignature?.valueType;
@@ -138,7 +196,7 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
                 break;
         }
         // an alias whose arguments were not kept (`Record<string, unknown>` seen through its generic): the type of the access itself, when not narrowed
-        if (!valueType || valueType.kind === 'typeRef' || valueType.kind === 'typeParam')
+        if (namesRecord && (!valueType || valueType.kind === 'typeRef' || valueType.kind === 'typeParam'))
         {
             const own = typeContext ? getSemanticType(typeContext, expression as unknown as LocatedASTNode) : undefined;
             if (own?.kind === 'primitive' && (own.name === 'unknown' || own.name === 'any'))
@@ -168,7 +226,7 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
 
     emit(expression: Located & (MemberExpression<any, any, any>), context: LLVMCodeGenContext, walker: ILLVMEmitPlugin): CompilerResult
     {
-        if (expression.optional)
+        if (expression.optional || guardedByChain(expression))
             return this.emitOptional(expression, context, walker);
         const isIndexAccess = expression.member.type !== ExpressionType.ConstantExpression
             || typeof (expression.member as ConstantExpression<unknown>).value !== 'string';
@@ -221,8 +279,29 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
             // a field declared with a type parameter of a plain class holds a tagged box: read it as such, then convert to what this use site sees
             if (plainClass?.instanceType.kind === 'object' && isBoxedTypeParameter(plainClass.instanceType.properties.get(name)?.type))
                 return context.pass(convertResult(context, readProperty(context, plainSource, name, valuePointer), expected));
-            if (this.readsBoxedSlot(expression, context))
+            if (this.readsBoxedSlot(expression, context) || this.readsGenericSlot(expression, name, context))
                 return context.pass(convertResult(context, readProperty(context, plainSource, name, valuePointer), expected));
+            // an object whose class the inference could not name may still define the property as an accessor (`__get_name` on its prototype)
+            if (anonymousObject && !functionSource && !plainClass && !name.startsWith('__') && expected.kind !== 'void')
+            {
+                const instructions = () => context.currentBlock!.instructions;
+                const getter = readProperty(context, plainSource, `__get_${name}`, closurePointer);
+                const present = emitTruthiness(getter, context);
+                if (present)
+                {
+                    const slot = context.nextSSA();
+                    instructions().push({ kind: 'alloca', result: slot, type: expected });
+                    const slotPointer: LLVMIRValue = { kind: 'ssa', name: slot, type: { kind: 'ptr', to: expected } };
+                    const accessorLabel = context.nextLabel('getter_call'), plainLabel = context.nextLabel('getter_plain'), doneLabel = context.nextLabel('getter_done');
+                    instructions().push({ kind: 'condbr', condition: present, thenLabel: accessorLabel, elseLabel: plainLabel }, { kind: 'label', text: accessorLabel });
+                    const viaAccessor = convertResult(context, callAccessor(context, plainSource, '__get_', name, expected, [])!, expected);
+                    instructions().push({ kind: 'store', value: viaAccessor, ptr: slotPointer }, { kind: 'br', label: doneLabel }, { kind: 'label', text: plainLabel });
+                    instructions().push({ kind: 'store', value: readProperty(context, plainSource, name, expected), ptr: slotPointer }, { kind: 'br', label: doneLabel }, { kind: 'label', text: doneLabel });
+                    const loaded = context.nextSSA();
+                    instructions().push({ kind: 'load', result: loaded, type: expected, ptr: slotPointer });
+                    return context.pass({ kind: 'ssa', name: loaded, type: expected });
+                }
+            }
             return context.pass(readProperty(context, plainSource, name, expected));
         }
 

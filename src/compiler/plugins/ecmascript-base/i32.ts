@@ -18,15 +18,15 @@ const common = {
     parameters: params,
 } as const;
 
-const arithmetic = (operator: string, precedence: number, commutative: boolean, follow?: RegExp) => ({
-    ...common, operator, precedence, commutative, associative: commutative, returnType: i32, assignable: true, ...(follow ? { follow } : {}),
-});
-const comparison = (operator: string, precedence: number, commutative: boolean) => ({
-    ...common, operator, precedence, commutative, associative: false, returnType: i1,
-});
+const arithmetic = (operator: string, precedence: number, commutative: boolean, follow?: RegExp): Operator<any, ExpressionLite> => ({
+    ...common, tokenType: 'operator', operator, precedence, commutative, associative: commutative, returnType: i32, assignable: true, ...(follow ? { follow } : {}),
+} as unknown as Operator<any, ExpressionLite>);
+const comparison = (operator: string, precedence: number, commutative: boolean): Operator<any, ExpressionLite> => ({
+    ...common, tokenType: 'operator', operator, precedence, commutative, associative: false, returnType: i1,
+} as unknown as Operator<any, ExpressionLite>);
 
 /** Signed 32-bit integer operators (`i32` values, e.g. libc results and `as i32` casts). */
-export const i32Operators = [
+export const i32Operators: Operator<any, ExpressionLite>[] = [
     arithmetic('+', 60, true, /(?!\+)/),
     arithmetic('-', 60, false, /(?!-)/),
     arithmetic('*', 70, true),

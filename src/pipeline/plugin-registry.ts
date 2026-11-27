@@ -79,7 +79,7 @@ export class PluginRegistry<TPhase extends PhaseName,
                 let line = source.getLine();
                 // line = line.split('\n')[0]!;
                 return context.reportUnrecoverableError(`${line}
-${'^'.padStart(position.column)}
+${caretAt(position.column)}
 No plugin handled the input (${source.char}) at phase ${this.phase}`, position);
             }
             else if (typeof expression == 'object' && expression && 'type' in expression)
@@ -133,4 +133,14 @@ function describeNode(node: unknown): string
     const candidate = node as { type?: unknown; statementKind?: unknown; kind?: unknown; name?: unknown; operator?: unknown };
     const parts = [candidate.statementKind, candidate.type, candidate.kind, candidate.operator, candidate.name].filter(part => typeof part === 'string');
     return parts.length ? parts.join(':') : `{${Object.keys(node).slice(0, 6).join(',')}}`;
+}
+
+/** `^` preceded by `column - 1` spaces (a loop: the natively compiled string runtime has no `padStart` that tolerates a missing column) */
+function caretAt(column: number | undefined): string
+{
+    let text = '';
+    const count = column === undefined || column !== column ? 1 : column;
+    for (let i = 1; i < count; i++)
+        text = text + ' ';
+    return text + '^';
 }

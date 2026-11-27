@@ -28,8 +28,10 @@ const exportToken = new Token('export');
 export function toTokenModifiers<T extends string>(modifiers: Modifiers<T>): string[]
 {
     const names: string[] = [];
-    for (const [key, flag] of Object.entries(modifiers))
-        if (key.startsWith('is') && flag)
+    // (a `for in` over the record: the natively compiled dialect has no `Object.entries`)
+    const flags = modifiers as unknown as Record<string, boolean | undefined>;
+    for (const key in flags)
+        if (key.startsWith('is') && flags[key])
             names.push(key.charAt(2).toLowerCase() + key.substring(3));
     return names;
 }
@@ -254,7 +256,7 @@ export class VariableDeclarationPlugin<TNative> implements ParserWalkerPlugin<Lo
                 return context.reportUnrecoverableError('No variable declaration could be parsed');
 
             const declarationEnd = source.getPosition();
-            declarations.push(...expandDestructuring({
+            const expanded = expandDestructuring({
                 statementKind: 'variable-declaration',
                 name: decl.output.name,
                 mutable,
@@ -264,7 +266,10 @@ export class VariableDeclarationPlugin<TNative> implements ParserWalkerPlugin<Lo
                 declaredType: decl.output.declaredType,
                 initializer: decl.output.initializer,
                 loc: { start: nextStart, end: declarationEnd }
-            } as Located & VariableDeclaration<TNative>));
+            } as Located & VariableDeclaration<TNative>);
+            // (a loop: the natively compiled dialect has no call spread)
+            for (let expandedIndex = 0; expandedIndex < expanded.length; expandedIndex++)
+                declarations.push(expanded[expandedIndex]!);
 
             source.skipWhitespaceAndComments(context.tokens);
             if (!source.read(','))

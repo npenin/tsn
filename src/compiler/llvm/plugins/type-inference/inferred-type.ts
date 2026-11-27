@@ -101,6 +101,19 @@ function exportedByName(context: LLVMTypeInferenceContext, name: string): Type<L
     return undefined;
 }
 
+// An alias of plain values (`type Associativity = 'left' | 'right'`) named in a module that never imported it (an `import type` is not bound here).
+function exportedAliasByName(context: LLVMTypeInferenceContext, name: string): Type<LLVMIRType> | undefined
+{
+    for (const module of context.modules.values())
+    {
+        const exported = module.output?.exports[name];
+        // plain-value aliases, unions of any members, and generic aliases (`type Target<T> = string | Pattern<T>`: expanded by the reference's arguments)
+        if (exported && (exported.kind === 'literal' || exported.kind === 'union' || exported.kind === 'generic'))
+            return exported;
+    }
+    return undefined;
+}
+
 /** The representation of a value whose static type is a type parameter: a pointer-sized slot. */
 export const erasedSlotType: LLVMIRType = { kind: 'ptr', to: { kind: 'i8' } };
 const erasedSlot: Type<LLVMIRType> = { kind: 'native', native: erasedSlotType };
@@ -179,7 +192,7 @@ export function lowerSemanticType(
             if (!found)
                 found = getActiveSemanticVariableType(context, `#${referenceName}`);
             if (!found && !isTypeParamName(referenceName))
-                found = exportedByName(context, referenceName);
+                found = exportedByName(context, referenceName) ?? exportedAliasByName(context, referenceName);
             resolvedType = found ?? resolvedType;
         }
         else

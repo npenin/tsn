@@ -1,8 +1,10 @@
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
-import { i32Type, i8Type, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { f64Type, i1Type, i32Type, i64Type, i8Type, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import { emitCall, castArrayValue } from '../parser/array-emit.js';
 import { fromSlot, slotType, toSlot } from '../slots.js';
 import { convertArgument, convertResult, isSlotType } from '../erasure.js';
+import { boxingEnabled, callValueFunction, isValuePointer } from '../value-emit.js';
+import { coerceNumeric } from '../../numeric-coerce.js';
 
 /**
  * Function values (lambdas, function expressions, callbacks) are closures: a heap object
@@ -188,6 +190,42 @@ export function callClosure(context: LLVMCodeGenContext, closure: LLVMIRValue, r
         func: { kind: 'ssa', name: (callee as { name: string }).name, type: callee.type },
         args: [environment, ...slotArgs], type: slotReturn,
     });
+    if (result && boxingEnabled(context) && isValuePointer(returnType))
+    {
+        // the signature says `any` but the closure may be the implementation of a more precise one (`parse(..)` of a plugin returns its result
+        // object itself): the closure's own return kind tells how to box what came back
+        const slot: LLVMIRValue = { kind: 'ssa', name: result, type: slotReturn };
+        const bits = context.nextSSA();
+        context.currentBlock!.instructions.push({ kind: 'cast', op: 'ptrtoint', result: bits, value: slot, toType: i64Type });
+        const asNumber = context.nextSSA();
+        context.currentBlock!.instructions.push({ kind: 'cast', op: 'bitcast', result: asNumber, value: { kind: 'ssa', name: bits, type: i64Type }, toType: f64Type });
+        const asFlag = context.nextSSA();
+        context.currentBlock!.instructions.push({ kind: 'icmp', result: asFlag, type: i64Type, cond: 'ne', left: { kind: 'ssa', name: bits, type: i64Type }, right: { kind: 'const-int', value: 0, type: i64Type } });
+        const kind = closureReturnKind(context, closure);
+        const kindNumber: LLVMIRValue = coerceNumeric(kind, f64Type, context) ?? kind;
+        return callValueFunction(context, 'fromDynamic', [kindNumber, slot, { kind: 'ssa', name: asNumber, type: f64Type }, { kind: 'ssa', name: asFlag, type: i1Type }], returnType);
+    }
+    if (result && returnType.kind === 'i1' && slotReturn.kind !== 'void')
+    {
+        // a caller that wants a boolean (`some(g => g.items.length)`) may be handed a closure that returns a number: that one is truthy unless 0 / NaN
+        const asBoolean = convertResult(context, { kind: 'ssa', name: result, type: slotReturn }, returnType);
+        const slot: LLVMIRValue = { kind: 'ssa', name: result, type: slotReturn };
+        const bits = context.nextSSA();
+        context.currentBlock!.instructions.push({ kind: 'cast', op: 'ptrtoint', result: bits, value: slot, toType: i64Type });
+        const asNumber = context.nextSSA();
+        context.currentBlock!.instructions.push({ kind: 'cast', op: 'bitcast', result: asNumber, value: { kind: 'ssa', name: bits, type: i64Type }, toType: f64Type });
+        const numberTruth = context.nextSSA();
+        context.currentBlock!.instructions.push({ kind: 'fcmp', result: numberTruth, type: f64Type, cond: 'one', left: { kind: 'ssa', name: asNumber, type: f64Type }, right: { kind: 'const-float', value: 0, type: f64Type } });
+        const kind = closureReturnKind(context, closure);
+        const isNumber = context.nextSSA();
+        context.currentBlock!.instructions.push({ kind: 'icmp', result: isNumber, type: i32Type, cond: 'eq', left: kind, right: { kind: 'const-int', value: 2, type: i32Type } });
+        const chosen = context.nextSSA();
+        context.currentBlock!.instructions.push({
+            kind: 'select', result: chosen, condition: { kind: 'ssa', name: isNumber, type: i1Type },
+            trueValue: { kind: 'ssa', name: numberTruth, type: i1Type }, falseValue: asBoolean, type: i1Type,
+        });
+        return { kind: 'ssa', name: chosen, type: i1Type };
+    }
     return result ? convertResult(context, { kind: 'ssa', name: result, type: slotReturn }, returnType) : undefined;
 }
 

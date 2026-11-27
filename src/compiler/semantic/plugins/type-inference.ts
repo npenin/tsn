@@ -64,7 +64,7 @@ import { collectPendingDeclarations } from './type-inference/_pending.js';
 import { TypeInferenceTryStatementPlugin } from './type-inference/try.js';
 import { TypeInferenceInterfaceDeclarationPlugin, activateNamedTypes, resolveDeclared } from './type-inference/interface.js';
 import { TypeInferenceTypeAliasDeclarationPlugin } from './type-inference/type-alias.js';
-import { lookupTypeAliasParams } from "./type-inference/_inheritance.js";
+import { bindAliasParam, lookupTypeAliasParams } from "./type-inference/_inheritance.js";
 import { declareFromAnyModule } from './type-inference/_declare.js';
 import { findOverload, findOverloadFor, setLookupCastOperators, specializeClass, specializeFunction, specializeTypeRef, substituteTypeParams } from "./type-inference/_type-match.js";
 import type { CompiledModuleInfo, ImportResolverContext } from "./resolve-import/root.js";
@@ -342,7 +342,7 @@ class InferenceSemanticContext<TNative> extends SemanticContext<'inferType', TNa
                     if (params?.length)
                     {
                         const env = new Map<string, Type<TNative>>();
-                        params.forEach((param, i) => { if (args[i]) env.set(param, args[i] as Type<TNative>); });
+                        params.forEach((param, i) => { if (args[i]) bindAliasParam(env, param, args[i] as Type<TNative>); });
                         return substituteTypeParams(func.base, env) as TType1;
                     }
                 }
@@ -354,13 +354,16 @@ class InferenceSemanticContext<TNative> extends SemanticContext<'inferType', TNa
                     const typeArgs = args.length ? args as Type<TNative>[] : func.typeArgs;
                     if (named?.kind === 'class' && named.typeParams?.length && typeArgs?.length)
                         return specializeClass(named, typeArgs) as TType1;
+                    // a generic alias applied to its arguments (`MatchingOperator<K, O>` = `{ operators: O[] }`), the alias declared in another module
+                    if (named?.kind === 'generic' && named.base && typeArgs?.length)
+                        return substituteTypeParams(named.base, new Map(named.typeParams.map((param, i) => [(param as TypeParam<TNative>).name, (typeArgs[i] ?? (param as TypeParam<TNative>).default ?? ({ kind: 'primitive', name: 'any' } as Type<TNative>)) as Type<TNative>] as const))) as TType1;
                     // a generic interface applied to its arguments (`PipelineRunResult<X>`)
                     const interfaceParams = lookupTypeAliasParams(func.name);
                     const declared = named?.kind === 'object' ? named : resolveDeclared(semantic as never, func as never) as Type<TNative> | undefined;
                     if (declared?.kind === 'object' && interfaceParams?.length && typeArgs?.length)
                     {
                         const env = new Map<string, Type<TNative>>();
-                        interfaceParams.forEach((param, i) => { if (typeArgs[i]) env.set(param, typeArgs[i]!); });
+                        interfaceParams.forEach((param, i) => { if (typeArgs[i]) bindAliasParam(env, param, typeArgs[i]!); });
                         return substituteTypeParams(declared, env) as TType1;
                     }
                 }

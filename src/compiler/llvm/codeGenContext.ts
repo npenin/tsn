@@ -3,6 +3,7 @@
  * Manages state during LLVM IR code generation.
  */
 
+import type { DropEntry } from './plugins/ownership/drops.js';
 import { type LLVMIRModule, type LLVMIRFunction, type LLVMIRBasicBlock, type LLVMIRInstruction, type LLVMIRType, type LLVMIRParameter, type LLVMIRStructType, type LLVMIRValue } from '../../llvm-adapter/llvm-ir-ast.js';
 import { CompilationTarget, type CompilationOptions } from '../types.js';
 import { nextSSA } from '../../llvm-adapter/ssa.js';
@@ -117,7 +118,7 @@ export class LLVMCodeGenContext extends CodeGenContextImpl<LLVMIRBasicBlock, LLV
     private readonly scopeBlocks: Map<Scope<LLVMIRType>, LLVMIRBasicBlock> = new Map();  // Track the IR block associated with each scope
     private readonly loopLabels: Array<{ breakLabel: string; continueLabel: string; breakDepth: number; continueDepth: number }> = [];
     /** per block of the function being emitted (innermost last): the owned locals to release when leaving it */
-    dropScopes: string[][] = [];
+    dropScopes: DropEntry[][] = [];
     // public currentModule: string = '';  // Track current module for name mangling
 
     constructor(public currentBlock: LLVMIRBasicBlock | null, options: CompilationOptions<LLVMIRType>, public readonly module: LLVMIRModule, scopes: ScopeInit<LLVMIRType>, executedPhases: { [key in PhaseName]?: PipelineContext<key> })

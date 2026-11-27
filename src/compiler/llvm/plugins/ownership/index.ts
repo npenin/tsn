@@ -1,5 +1,5 @@
 /**
- * Ownership Extension (stage 1: syntax only)
+ * Ownership, part of the LLVM backend: a target with a garbage collector (JavaScript, MSIL) has no use for it.
  *
  * `owned` is a scope modifier, like `async`: it marks the enclosing declaration as an ownership scope.
  *
@@ -11,23 +11,23 @@
  *
  *     let b = move a;
  *
- * In an owned scope a bare use of a native-class object moves it, and using it afterwards is an error; instances of a
- * `copy native class` are duplicated instead. Locals that cannot be shared are freed at scope end, and `drop a` frees
- * early. Borrows and `clone` only evaluate to their operand for now. See `ownership-analysis.ts` and OWNERSHIP_PLAN.md.
+ * A bare use of a class instance (native, or of an `owned` plain class) moves it, and using it afterwards is an error; instances of a `copy native class`
+ * are duplicated instead. Borrows are checked, and locals that cannot be shared are freed at scope end (`drop a` frees
+ * early). `clone` only evaluates to its operand for now. Code that is not `owned` is not checked.
+ * See `analysis.ts`, `boundary.ts` and OWNERSHIP_PLAN.md.
  */
 
-import type { Extension } from '../shared/extension-loader.js';
-import type { ParserPlugin } from '../shared/parser-plugin.js';
-import type { Parser } from '../parser/parser.js';
-import type { LocatedASTNode } from '../shared/extensions.js';
-import { Token } from '../parser/helpers/token.js';
-import type { PipelineContext, PipelineRunResult } from '../pipeline/types.js';
-import { PrefixPlugin } from '../parser/plugins/prefix-plugin.js';
-import type { ParseContext } from '../parser/parser.js';
-import type { Operator } from '../compiler/semantic/plugins/type-inference/_types.js';
-import { isInModifierScope } from '../shared/modifier-scope.js';
-import { operatorPlugin } from '../shared/operator-registry.js';
-import { analyseOwnership } from '../compiler/semantic/ownership-analysis.js';
+import type { ParserPlugin } from '../../../../shared/parser-plugin.js';
+import type { Parser } from '../../../../parser/parser.js';
+import type { CompilerExtension, LocatedASTNode } from '../../../../shared/extensions.js';
+import { Token } from '../../../../parser/helpers/token.js';
+import type { PipelineContext, PipelineRunResult } from '../../../../pipeline/types.js';
+import { PrefixPlugin } from '../../../../parser/plugins/prefix-plugin.js';
+import type { ParseContext } from '../../../../parser/parser.js';
+import type { Operator } from '../../../semantic/plugins/type-inference/_types.js';
+import { isInModifierScope } from '../../../../shared/modifier-scope.js';
+import { operatorPluginOf } from '../../../../shared/operator-registry.js';
+import { analyseOwnership } from './analysis.js';
 
 export const OWNED_MODIFIER = 'Owned';
 export const COPY_MODIFIER = 'Copy';
@@ -131,26 +131,10 @@ export class OwnershipPhaseRoot
     }
 }
 
-export const OwnershipExtension: Extension<any> = {
-    metadata: {
-        name: 'ownership',
-        version: '0.1.0',
-        description: 'Rust-style ownership: `owned` scopes and operators (syntax only for now)',
-    },
-    // After type inference and before the target: the analysis sees the user's AST before any backend lowering rewrites it
-    // (better spans, no desugared moves). `before-target` is the shared anchor, so this extension names no backend phase
-    // and works with any backend that starts after the anchor. Without the anchor the slot would depend on registration order.
-    phases: [
-        { name: 'inferType', enabled: true },
-        { name: 'ownership', enabled: true },
-        { name: 'before-target', enabled: true },
-    ],
-    plugins: [
-        new OwnedModifierPlugin(),
-        operatorPlugin(...ownershipOperators),
-        new OwnedOperatorPlugin(),
-        new OwnershipPhaseRoot(),
-    ],
-};
-
-export default OwnershipExtension;
+/** What `createLLVMExtension` registers; the `ownership` phase itself is placed in its `phases`. */
+export const ownershipPlugins: CompilerExtension<any>[] = [
+    new OwnedModifierPlugin(),
+    operatorPluginOf(ownershipOperators),
+    new OwnedOperatorPlugin(),
+    new OwnershipPhaseRoot(),
+];

@@ -58,12 +58,13 @@ src/
       plugins/type-inference/*.ts       One plugin per node kind (binary, call, member, class, if, …)
       plugins/resolve-import/root.ts    Root of 'resolveImport' phase; multi-file compilation
       plugins/{expressions,parser,statements,operators}/  Generic "walker" plugins (traversal)
-      ownership.ts, walkers/            Ownership/lifetime/borrow analyzers (phases exist but DISABLED)
+      ownership.ts, walkers/            Old ownership/lifetime/borrow analyzers: DEAD, see llvm/plugins/ownership/
     llvm/
       codeGenerator.ts       Root of 'emit' phase (LLVMCodeGenerator)
       codeGenContext.ts      LLVMCodeGenContext: SSA, labels, blocks, variables, name mangling
       lowering.ts            Root of 'llvm-lower' phase + lowering plugins
       emit-plugin.ts         LLVMEmitPlugin base class
+      plugins/ownership/     `owned` code: modifier and operators (index), checks (analysis, boundary), drops (llvm-backend.md 9.8)
       plugins/type-inference.ts + type-inference/  Root of 'llvmInferType' (semantic Type -> LLVM type)
       plugins/stdlib-usage.ts, string-usage.ts      Roots of 'llvm-stdlib-usage' / 'llvm-string-usage'
       plugins/stdlib-handler.ts   StandardLibraries table (std:libc, node:fs, …)
@@ -97,7 +98,7 @@ A compile is a sequence of **phases**. Phase names are listed in `PhaseName` (`s
 
 ```
 parse | resolveImport | inferType | llvm-lower | llvm-stdlib-usage | llvm-string-usage |
-ownership | lifetime | borrow-checker | llvmInferType | emit | llvm-serialize | serialize | walk
+ownership | before-target | lifetime | borrow-checker | llvmInferType | emit | llvm-serialize | serialize | walk
 ```
 
 `walk` is not a real phase. It is the name of the **generic traversal** that every phase can fall back on (see 4.3).
@@ -177,9 +178,9 @@ cli.ts main()
 - If no extension declares phases, the fallback is `['parse','inferType','emit']`.
 - The LLVM extension (`src/extensions/llvm.ts`) declares this order. Disabled phases are dropped:
 
-  **`parse → resolveImport → inferType → llvm-lower → llvm-stdlib-usage → llvm-string-usage → llvmInferType → emit`**
+  **`parse → resolveImport → inferType → ownership → before-target → llvm-lower → llvm-stdlib-usage → llvm-string-usage → llvmInferType → emit`**
 
-  `ownership`, `lifetime` and `borrow-checker` are declared but `enabled: false`.
+  `lifetime` and `borrow-checker` are declared but `enabled: false`. `before-target` is an anchor between analyses and the backend, with nothing of its own.
 - `llvm-serialize` is **not** part of this list. `llvmSerialize()` in `src/index.ts` (or `compileToLLVM` in tests) calls it afterwards.
 
 ### 5.2 Root plugin for each phase
@@ -188,6 +189,7 @@ cli.ts main()
 | parse | `Parser` | `src/parser/parser.ts` | `cli.ts` / tests (`loader.registerPlugin(parser)`) |
 | resolveImport | `ImportResolverAnalyzer` | `src/compiler/semantic/plugins/resolve-import/root.ts` | TypeScriptExtension |
 | inferType | `TypeInferenceAnalyzer` (semantic) | `src/compiler/semantic/plugins/type-inference.ts` | TypeScriptExtension |
+| ownership | `OwnershipPhaseRoot` | `src/compiler/llvm/plugins/ownership/index.ts` | LLVM extension |
 | llvm-lower | `LLVMLoweringAnalyzer` | `src/compiler/llvm/lowering.ts` | LLVM extension |
 | llvm-stdlib-usage | `LLVMStdlibUsageAnalyzer` | `src/compiler/llvm/plugins/stdlib-usage.ts` | LLVM extension |
 | llvm-string-usage | `LLVMStringUsageAnalyzer` | `src/compiler/llvm/plugins/string-usage.ts` | LLVM extension |

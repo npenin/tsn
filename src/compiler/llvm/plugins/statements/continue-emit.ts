@@ -5,7 +5,7 @@ import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 
 import type { ContinueStatement, Statement } from '../../../../parser/statements/index.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
-import { emitDrops } from './drops.js';
+import { emitDrops } from '../ownership/drops.js';
 
 export class ContinueStatementEmitPlugin extends LLVMEmitPlugin<Located & ContinueStatement>
 {

@@ -13,7 +13,6 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '../..');
 const cli = path.resolve(here, '../cli.js');
-const ownershipExtension = path.resolve(here, '../extensions/ownership.js');
 const hasToolchain = spawnSync('llc', ['--version']).status === 0 && spawnSync('clang', ['--version']).status === 0;
 
 let dir: string;
@@ -22,7 +21,7 @@ after(() => { fs.rmSync(dir, { recursive: true, force: true }); });
 
 const prelude = `native class Vec { x: i32; y: i32; }
 copy native class Point { x: i32; y: i32; }
-function keep(v: Vec): i32 { return v.x; }
+owned function keep(v: Vec): i32 { return v.x; }
 function use(p: Point): i32 { p.x = 100 as i32; return p.x; }
 `;
 const main = 'function main(): i32 { return 0 as i32; }\n';
@@ -33,7 +32,7 @@ function build(source: string, ...args: string[]): { ok: boolean, output: string
     const out = path.join(dir, 'out');
     fs.writeFileSync(input, source);
     fs.rmSync(out, { force: true });
-    const result = spawnSync(process.execPath, [cli, input, '-o', out, '-e', ownershipExtension, ...args], { encoding: 'utf8', cwd: repoRoot });
+    const result = spawnSync(process.execPath, [cli, input, '-o', out, ...args], { encoding: 'utf8', cwd: repoRoot });
     return { ok: result.status === 0, output: (result.stdout ?? '') + (result.stderr ?? ''), out };
 }
 
@@ -175,7 +174,7 @@ describe('moves and copies, native run', { skip: !hasToolchain }, () =>
     drop u;
     return a.x;
 }
-function main(): i32 { let i: i32 = 0 as i32; while (i < (1000 as i32)) { f(i); i = i + (1 as i32); } return f(7 as i32); }
+owned function main(): i32 { let i: i32 = 0 as i32; while (i < (1000 as i32)) { f(i); i = i + (1 as i32); } return f(7 as i32); }
 `, '-t', process.arch === 'arm64' ? 'arm64' : 'x64');
         assert.ok(result.ok, result.output);
         assert.equal(spawnSync(result.out).status, 7);

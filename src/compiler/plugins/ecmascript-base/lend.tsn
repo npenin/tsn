@@ -1,0 +1,73 @@
+///<reference path="../../../llvm.d.ts" />
+
+'use native';
+
+import { puts, abort } from 'std:libc';
+
+// A handle that holds an owned value on behalf of code that is not `owned` (OWNERSHIP_PLAN.md, section 4).
+//
+// This class is trusted: it is not checked, and the ownership analysis knows it by name. It checks the callbacks given
+// to it and has the value destroyed on `release`. Code that is not `owned` reaches the value only through callbacks.
+// The handle itself is never freed (it may have been copied around); once emptied, using it aborts.
+
+export native class Lend<T>
+{
+    private value: T;
+    private full: boolean;
+
+    constructor(value: T)
+    {
+        this.value = value;
+        this.full = true;
+    }
+
+    /** calls owned code, and keeps what it returns */
+    static run<T>(make: () => T): Lend<T>
+    {
+        return new Lend<T>(make());
+    }
+
+    /** wraps a value owned code gives up: `Lend.of(move x)` */
+    static of<T>(value: T): Lend<T>
+    {
+        return new Lend<T>(value);
+    }
+
+    /** runs a callback on a readonly borrow of the value, and keeps what it returns */
+    public with<R>(use: (value: T) => R): Lend<R>
+    {
+        this.check();
+        return new Lend<R>(use(this.value));
+    }
+
+    /** the same on an exclusive borrow */
+    public withMut<R>(use: (value: T) => R): Lend<R>
+    {
+        this.check();
+        return new Lend<R>(use(this.value));
+    }
+
+    /** moves the value out (owned code only) */
+    public take(): T
+    {
+        this.check();
+        this.full = false;
+        return this.value;
+    }
+
+    /** destroys the value; the ownership extension calls the destructor of `T` before this */
+    public release(): void
+    {
+        this.check();
+        this.full = false;
+    }
+
+    private check(): void
+    {
+        if (!this.full)
+        {
+            puts("Lend: used after take() or release()");
+            abort();
+        }
+    }
+}

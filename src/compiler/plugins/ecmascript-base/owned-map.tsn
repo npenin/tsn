@@ -1,0 +1,132 @@
+///<reference path="../../../llvm.d.ts" />
+
+'use native';
+
+import { free } from 'std:libc';
+
+// Owned objects under keys only known at run time (OWNERSHIP_PLAN.md, section 4, "Owned JSObjects").
+//
+// This class is trusted: it is not checked, and the ownership analysis knows it by name. A map has one owner and is
+// destroyed with the values it holds; a value goes in by being given up, is read by borrowing it from the map, and comes
+// out with `take`. Lookup is linear.
+
+/** the layout of an array (`ECMAScriptArray`), to free one */
+export class MapTable
+{
+    data: ptr;
+    length: u32;
+}
+
+export native class OwnedMap<K, V>
+{
+    private keys: K[];
+    private values: V[];
+
+    constructor()
+    {
+        this.keys = [];
+        this.values = [];
+    }
+
+    public size(): i32
+    {
+        return this.keys.length as i32;
+    }
+
+    public has(key: K): boolean
+    {
+        return this.find(key) >= 0;
+    }
+
+    /** a readonly borrow of the value under `key`; null when there is none */
+    public get(key: K): V
+    {
+        const index = this.find(key);
+        if (index < 0)
+            return undefined as V;
+        return this.values[index];
+    }
+
+    /** the same, to change the value */
+    public getMut(key: K): V
+    {
+        const index = this.find(key);
+        if (index < 0)
+            return undefined as V;
+        return this.values[index];
+    }
+
+    /** takes the value over; the one that was under `key` is destroyed */
+    public set(key: K, value: V): void
+    {
+        const index = this.find(key);
+        if (index < 0)
+        {
+            this.keys.push(key);
+            this.values.push(value);
+        }
+        else
+        {
+            this.discard(this.values[index]);
+            this.values[index] = value;
+        }
+    }
+
+    /** gives the value up to the caller; null when there is none */
+    public take(key: K): V
+    {
+        const index = this.find(key);
+        if (index < 0)
+            return undefined as V;
+        const value = this.values[index];
+        this.removeAt(index);
+        return value;
+    }
+
+    /** destroys the value under `key`, if any */
+    public remove(key: K): boolean
+    {
+        const index = this.find(key);
+        if (index < 0)
+            return false;
+        this.discard(this.values[index]);
+        this.removeAt(index);
+        return true;
+    }
+
+    public drop(): void
+    {
+        for (let i = 0; i < this.values.length; i++)
+            this.discard(this.values[i]);
+        const keys = this.keys as ptr as MapTable;
+        const values = this.values as ptr as MapTable;
+        free(keys.data);
+        free(keys as ptr);
+        free(values.data);
+        free(values as ptr);
+    }
+
+    private find(key: K): number
+    {
+        for (let i = 0; i < this.keys.length; i++)
+            if (this.keys[i] === key)
+                return i;
+        return 0 - 1;
+    }
+
+    private removeAt(index: number): void
+    {
+        for (let i = index; i < this.keys.length - 1; i++)
+        {
+            this.keys[i] = this.keys[i + 1];
+            this.values[i] = this.values[i + 1];
+        }
+        this.keys.pop();
+        this.values.pop();
+    }
+
+    /** destroys a value: the ownership extension writes the body, for the `V` of the module */
+    private discard(value: V): void
+    {
+    }
+}

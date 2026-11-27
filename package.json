@@ -20,7 +20,6 @@
     "./core-statements": "./dist/extensions/core-statements.js",
     "./typescript": "./dist/extensions/typescript.js",
     "./llvm": "./dist/extensions/llvm.js",
-    "./ownership": "./dist/extensions/ownership.js",
     "./extensions": "./dist/extensions/index.js",
     "./language-service": "./dist/language-service.js"
   },

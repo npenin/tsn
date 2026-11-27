@@ -1,3 +1,4 @@
+import { emitDestructor, emitLibraryDestruction, enterParameterDrops, leaveParameterDrops } from '../ownership/drops.js';
 import { arrayClassName } from '../../../runtime-classes.js';
 import { LLVMEmitPlugin, type CompilerResult } from '../../emit-plugin.js';
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
@@ -316,6 +317,9 @@ export class ClassDeclarationEmitPlugin
                 ssa: 'this',
             });
             const assignedInConstructor = assignedNames(classDecl.constructor.body);
+            const outerDropScopesConstructor = context.dropScopes;
+            context.dropScopes = [];
+            enterParameterDrops(context, classDecl.constructor.parameters, assignedInConstructor);
             for (let constructorParameterIndex = 0; constructorParameterIndex < constructorParameters.length; constructorParameterIndex++)
             {
                 const param = constructorParameters[constructorParameterIndex]!;
@@ -330,6 +334,8 @@ export class ClassDeclarationEmitPlugin
             context.currentReturnType = llvmVoidType;
             const result = walker.emit(classDecl.constructor.body as Located & BlockStatement<Located & Statement>, context, walker);
             context.currentReturnType = outerReturnType;
+            leaveParameterDrops(context, walker, classDecl.loc);
+            context.dropScopes = outerDropScopesConstructor;
 
             const lastInstr = context.currentBlock!.instructions.at(-1);
             if (lastInstr?.kind !== 'ret')
@@ -398,6 +404,9 @@ export class ClassDeclarationEmitPlugin
                 });
             }
             const assignedInMethod = assignedNames(method.body);
+            const outerDropScopesMethod = context.dropScopes;
+            context.dropScopes = [];
+            enterParameterDrops(context, method.parameters, assignedInMethod);
             const methodParameters = method.parameters;
             for (let methodParameterIndex = 0; methodParameterIndex < methodParameters.length; methodParameterIndex++)
             {
@@ -413,6 +422,8 @@ export class ClassDeclarationEmitPlugin
             context.currentReturnType = returnType.native;
             const result = walker.emit(method.body as Located & BlockStatement<Located & Statement>, context, walker);
             context.currentReturnType = outerReturnType;
+            leaveParameterDrops(context, walker, method.loc);
+            context.dropScopes = outerDropScopesMethod;
 
             const lastInstr = context.currentBlock!.instructions.at(-1);
             if (lastInstr?.kind !== 'ret')
@@ -440,6 +451,9 @@ export class ClassDeclarationEmitPlugin
 
             context.exitScope(method.body);
         }
+
+        emitDestructor(context, classDecl, thisStruct);
+        emitLibraryDestruction(context, classDecl, thisStruct);
 
         const semantic = semanticClass(context, classDecl.name);
         if (plain && semantic)

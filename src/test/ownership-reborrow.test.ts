@@ -13,7 +13,6 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '../..');
 const cli = path.resolve(here, '../cli.js');
-const ownershipExtension = path.resolve(here, '../extensions/ownership.js');
 const hasToolchain = spawnSync('llc', ['--version']).status === 0 && spawnSync('clang', ['--version']).status === 0;
 
 let dir: string;
@@ -46,7 +45,7 @@ function build(source: string, ...args: string[]): { ok: boolean, output: string
     const out = path.join(dir, 'out');
     fs.writeFileSync(input, source);
     fs.rmSync(out, { force: true });
-    const result = spawnSync(process.execPath, [cli, input, '-o', out, '-e', ownershipExtension, ...args], { encoding: 'utf8', cwd: repoRoot });
+    const result = spawnSync(process.execPath, [cli, input, '-o', out, ...args], { encoding: 'utf8', cwd: repoRoot });
     return { ok: result.status === 0, output: (result.stdout ?? '') + (result.stderr ?? ''), out };
 }
 
@@ -157,7 +156,7 @@ describe('reborrows and methods, native run', { skip: !hasToolchain }, () =>
     r.selfMut().push(r.len());
     return a.self().sum + a.len();
 }
-function main(): i32 { let i: i32 = 0 as i32; while (i < (1000 as i32)) { f(i); i = i + (1 as i32); } return f(2 as i32); }
+owned function main(): i32 { let i: i32 = 0 as i32; while (i < (1000 as i32)) { f(i); i = i + (1 as i32); } return f(2 as i32); }
 `, '-t', process.arch === 'arm64' ? 'arm64' : 'x64');
         assert.ok(result.ok, result.output);
         // sum: 2 + 1 + 1 + 3 + 4 = 11, len: 5

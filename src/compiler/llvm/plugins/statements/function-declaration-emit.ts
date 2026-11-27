@@ -1,4 +1,5 @@
 
+import { enterParameterDrops, leaveParameterDrops } from '../ownership/drops.js';
 import { declareValueTypeIfUsed } from '../value-emit.js';
 import { LLVMEmitPlugin, type CompilerResult, type LLVMTypeInferenceContext } from '../../emit-plugin.js';
 import type { Expression } from '../../../../parser/expressions/expression.js';
@@ -93,6 +94,7 @@ export class FunctionDeclarationEmitPlugin
 
 
         const assigned = assignedNames(statement.body);
+        enterParameterDrops(context, statement.parameters, assigned);
         for (let i = 0; i < statement.parameters.length; i++)
         {
             const param = statement.parameters[i]!;
@@ -103,6 +105,7 @@ export class FunctionDeclarationEmitPlugin
         context.currentReturnType = returnNative;
         const bodyResult = walker.emit(statement.body as Located & BlockStatement, context, walker);
         context.currentReturnType = outerReturnType;
+        leaveParameterDrops(context, walker, statement.loc);
 
         // Ensure function ends with a return
         const lastInstr = context.currentBlock!.instructions.at(-1);

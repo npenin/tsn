@@ -4,7 +4,7 @@ import type { BlockStatement, Statement } from '../../../../parser/statements/in
 import type { LLVMIRBasicBlock } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
-import { emitDrops } from './drops.js';
+import { dropEntry, emitDrops, type DropEntry } from '../ownership/drops.js';
 
 export class BraceBlockStatementEmitPlugin
     extends LLVMEmitPlugin<Located & BlockStatement<Located & Statement>>
@@ -19,7 +19,7 @@ export class BraceBlockStatementEmitPlugin
         const enclosing = context.currentBlock;
         context.enterScope(statement);
         const block = context.currentBlock!;
-        const drops: string[] = [];
+        const drops: DropEntry[] = [];
         context.dropScopes.push(drops);
         try
         {
@@ -27,8 +27,9 @@ export class BraceBlockStatementEmitPlugin
             {
                 augmentResults(context, walker?.emit(stmt, context, walker));
                 // live from here on: an earlier `return` must not release it
-                if ((stmt as { ownershipDrop?: boolean }).ownershipDrop)
-                    drops.push((stmt as unknown as { name: string }).name);
+                const owned = dropEntry(stmt);
+                if (owned)
+                    drops.push(owned);
             }
             const last = context.currentBlock!.instructions.at(-1)?.kind;
             if (drops.length && last !== 'ret' && last !== 'br' && last !== 'unreachable')

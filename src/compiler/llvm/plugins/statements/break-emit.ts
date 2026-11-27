@@ -4,7 +4,7 @@ import type { Parser } from '../../../../parser/parser.js';
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 import type { BreakStatement, Statement } from '../../../../parser/statements/index.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
-import { emitDrops } from './drops.js';
+import { emitDrops } from '../ownership/drops.js';
 
 export class BreakStatementEmitPlugin extends LLVMEmitPlugin<Located & BreakStatement>
 {

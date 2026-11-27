@@ -9,7 +9,7 @@ Update the checkboxes and the "Decision log" as work lands.
 
 ## 1. Goal
 
-Add an opt-in extension, `src/extensions/ownership.ts`, that introduces ownership keywords (`move`, `borrow`, `clone`, `drop`, plus the existing `readonly`). A compile-time analysis checks them and the backend inserts `free` calls. Native-class instances are then released deterministically.
+Add ownership to the LLVM backend (D9), opt-in per declaration through `owned`, introducing ownership keywords (`move`, `borrow`, `clone`, `drop`, plus the existing `readonly`). A compile-time analysis checks them and the backend inserts `free` calls. Native-class instances are then released deterministically.
 
 Constraints from `AGENTS.md`:
 - Rule 4: no core edits (`compiler.ts`, `parser.ts`, `runner.ts`). Everything is a plugin or operator declaration registered in the extension bundle.
@@ -35,6 +35,8 @@ Constraints from `AGENTS.md`:
 | D6 | **`owned` is contagious, like `async`.** Only owned code may call owned code. Non-owned code reaches owned code through `Lend<T>`, the equivalent of a `Promise`. See section 4 ("The owned boundary and `Lend<T>`"). | **decided** (direction), `Lend` API is a proposal |
 | D7 | **A bare use moves.** In an owned scope, using a non-copy object by value (`let b = a`, `f(a)`, `return a`) moves it; writing `move` is optional. Comparisons, conditions and field access only look at it. (User choice, 2026-11-26.) | **decided** |
 | D8 | **The borrow of `this` is inferred.** A method that writes through `this`, or calls something that does, borrows it exclusively; otherwise readonly. (User choice, 2026-11-26.) | **decided** |
+| D10 | **Destructible classes have one owner, enforced.** For a class with `drop()` or owned fields, what could create a second pointer is an error, not a silent leak. Other classes keep leaking when unsure. (User choice, 2026-11-27.) | **decided** |
+| D9 | **Ownership is part of the LLVM extension.** A garbage-collected target (JavaScript, MSIL) has no use for it. Code in `src/compiler/llvm/plugins/ownership/`, registered by `createLLVMExtension`. (User, 2026-11-27.) | **decided** |
 | D5 | **No `&` operator.** Words only. `borrow readonly` is a shared read-only borrow and plain `borrow` is an exclusive mutable one. The safe form is the longer one, and `readonly` is an existing keyword. (Decided by the user: `&` clashes with bitwise-and. The `readonly` swap was decided on 2026-11-26.) | **decided** |
 
 ## 4. Surface syntax
@@ -225,26 +227,46 @@ class Foo { owned run(): void {} }  // a single method
   - Two-phase: the receiver is only reserved while the arguments are evaluated. An argument may read it, not change or move it. Method receivers only.
   - Followed methods: `owned` instance methods of native classes of the same module, without inheritance, overloading or `async`. Any other call keeps the old behaviour (the owner leaks; an error on a borrow parameter). A method of a field (`this.name.toString()`) is allowed and counts as changing the object.
   - Limits: no disjoint field borrows. A field value taken without `borrow` (`return this.child`, `f(a.child)`) is not tracked, which stage 5 must close before owned fields are dropped. Constructors are still assumed not to keep `this`.
-- [ ] 4e. Diagnostics that name the owners involved and the conflicting points.
+- [x] 4e. Diagnostics that name the owners involved and the conflicting points. (2026-11-27, `src/test/ownership-diagnostics.test.ts`)
+  - After the first line, a message lists where the reference was made, where it was ended (and through which other reference) and ends at the use; a move says how the value left. A conflict from an earlier turn of a loop says so.
+  - `drop` is now reported as `dropped`, not `moved`.
+  - Limits: the extra points are lines of the message text (the diagnostic has one location). After a join of two paths, only one of the conflicts is described.
 
 ### Stage 5: fields, `drop()`, `clone`, closures
-- [ ] Contagion check: a non-owned scope calling an `owned` function is an error. Owned calling non-owned only with copy values or `Lend`.
-- [ ] `Lend<T>` dialect class (`.tsn`): `run`, `with`, `withMut`, `take`, `release`, and `lend(move x)`. Opaque to non-owned code.
-- [ ] Entry point exception: `owned function main`.
+
+**5a. The owned boundary** (done 2026-11-27, `src/test/ownership-boundary.test.ts`)
+- [x] Contagion check: a non-owned scope calling an `owned` function is an error. Owned calling non-owned only with copy values or `Lend`.
+  - Non-owned code cannot name an owned function, create an instance of an owned class, or call an owned method (`src/compiler/semantic/ownership-boundary.ts`).
+  - Owned code cannot give a non-copy native instance (a local or a `new`) to a non-owned function of the module or to `std:libc`.
+- [x] Entry point exception: `owned function main`.
+- Limits: one module only (an imported owned function is not recognised). Without types in non-owned code, a receiver's class comes from its declared type or from `new`. Non-owned constructors and methods, closures, array literals and fields (`f(a.child)`) can still be given owned values: the value is then never freed.
+
+**5b. `Lend`** (done 2026-11-27 after merging cross-module generics, `src/test/ownership-lend.test.ts`)
+- [x] `Lend<T>` dialect class (`ecmascript-base/lend.tsn`, available by name): `run`, `of` (the proposed `lend(move x)`), `with`, `withMut`, `take`, `release`. Opaque to code that is not owned. The class is trusted and known by name to `ownership/lend.ts`. Callbacks are owned functions of the module, given by name; on an owned `T` their parameter is `borrow readonly T` (`with`) or `borrow T` (`withMut`). `release()` destroys a destructible `T`; using an emptied handle aborts.
+  - Differs from the proposal: `run` takes no arguments for the callback; there is no `using`. A `T` that is not destructible is never freed, and neither is the handle.
+  - Limits: `private` is not enforced by the type checker and the receiver's class is only known from a local, a declared type or a chain, so a handle kept in a field or an array can be reached into. Checks are per module: a `T` declared in another module is not destroyed by `release()`.
 - [ ] Warning for an identifiable leaked `Lend` (never released, passed on or returned).
-- [ ] Owned fields are dropped recursively.
-- [ ] Owned plain classes: drop glue for `JSObject` instances (free property storage, never the prototype). Needs a read of `statements/plain-class.ts`, `js-object.tsn` and the `plain*` branches in member, call, binary and instantiate emit.
-- [ ] Owned-scope errors for dynamic owned writes and prototype mutation.
-- [ ] `OwnedMap<K, V>` dialect class: owned values stored under dynamic keys, drop glue drops each value.
-- [ ] User `drop()` hook.
-- [ ] `clone`.
-- [ ] Closure capture by move.
-- [ ] Arrays of owned values.
+
+**5c. Destruction** (done 2026-11-27, `src/test/ownership-destroy.test.ts`)
+- [x] Owned fields are dropped recursively. A field is owned when its type is an `owned native class`.
+- [x] User `drop()` hook: no parameter, no result, runs before the owned fields and `free`.
+- A class with `drop()` or owned fields, and the classes of those fields, are destructible: exactly one owner, anything that may keep a second pointer is an error (D10). Their by-value parameters and results are destroyed too. An owned field is read through `borrow`, never taken out; assigning it destroys the previous object. Backend: `C.__drop(this)`, null-safe.
+- Limits: no way to take an object out of a field (no `take` or swap, so a list cannot be unlinked). No inheritance. Values in a `for` initializer or a `case` clause are never destroyed, nor on a thrown exception. A recursive owned structure is destroyed recursively (deep lists use stack).
+
+**5d. `clone`, closures, arrays**
+- [x] `clone`. (2026-11-27, `src/test/ownership-clone.test.ts`) The class's `clone()` when it has one, else a copy of the bits with owned fields cloned in turn (`C.__clone`). A class with `drop()`, or an owned field that cannot be cloned, needs its own `clone()`. Fields that are not owned are shared by the copy. Not yet: values holding borrows. Cloning a null instance of a class without destructor crashes.
+- [ ] Closure capture by move. Needs a decision: closures are never freed today, so a destructible value moved into one would never be destroyed. It takes closures that own their captures and are destroyed like values.
+- [ ] Arrays of owned values. `ECMAScriptArray` is never freed and its elements are untyped slots; an owned container (a dialect class with drop glue) needs generic classes and functions to be monomorphized (see 5b).
+
+**5e. Plain classes**
+- [x] Owned plain classes (2026-11-27, `src/test/ownership-plain.test.ts`). Instances are followed like native ones; `C.__drop` runs `drop()`, destroys owned fields, then `JSObject.release` frees the property tables and the object, never the prototype. Same rules (D10) and `drop()` support as native classes. `clone` needs the class's own `clone()`. Limits: values boxed into slots are not freed; the runtime `push` leaks a temporary array on each new property (not an ownership matter).
+- [x] Dynamic owned writes and prototype mutation: nothing to add. The type checker already rejects `a[k] = v`, undeclared properties, `__proto__` and `prototype` writes on a typed plain instance. Writes through an `any` view are not followed (the value escapes, so it is not freed).
+- [x] `OwnedMap<K, V>` dialect class (2026-11-27, `ecmascript-base/owned-map.tsn`, available by name, `src/test/ownership-map.test.ts`): `set`, `get` / `getMut` (borrows of the map), `take`, `remove`, `has`, `size`. `V` is an owned, non-copy class, which becomes destructible; the map has one owner and destroys its values. Trusted like `Lend`, known to `ownership/owned-map.ts`. Limits: linear lookup; `get` of a missing key is null, unchecked; no iteration; per module.
 
 ### Stage 6: docs
-- [ ] Update `agent-guide/extensions-recipes.md` (section 10 table).
-- [ ] Add `examples/ownership.tsn`.
-- [ ] Update `AGENTS.md` if a new rule is needed.
+- [x] Update `agent-guide/extensions-recipes.md` (section 10 table). Also `architecture.md` (phase list) and `llvm-backend.md` (new section 9.8). (2026-11-27)
+- [x] Add `examples/ownership.tsn`.
+- [x] Update `AGENTS.md` if a new rule is needed. No new rule; one line about `owned`.
 
 ## 7. Testing approach
 
@@ -315,6 +337,8 @@ Read on 2026-11-25. File paths are relative to the repo root.
 - 2026-11-25: Stage 0 reading done. Found dead ownership scaffolding (disabled phases and analyzers). Decision: replace it, do not extend it, and ask before removing it from `llvm.ts`. Contextual keywords need a new mechanism (none exists). Drops are emitted through override plugins.
 - 2026-11-25: D5 decided. No `&` operator. Use `borrow` and `borrow mut`. (Superseded by the 2026-11-26 entry below.)
 - 2026-11-26: D7 decided (user). A bare by-value use of a non-copy object is an implicit move, not an error.
+- 2026-11-27: D10 decided (user). Errors, not leaks, for classes that need destruction.
+- 2026-11-27: D9 decided (user). Ownership moves into the LLVM extension; there is no `compiler/ownership` extension any more, and `src/compiler/semantic/ownership-*.ts` paths in the notes above are now under `src/compiler/llvm/plugins/ownership/`. The dead `OwnershipAnalyzer` is no longer registered (its file is still there). `before-target` stays, though nothing depends on it from another extension now.
 - 2026-11-26: D8 decided (user). Whether a method borrows `this` exclusively or readonly is inferred from its body; nothing is written on the method.
 - 2026-11-26: Borrow syntax swapped (user): `borrow readonly` is the shared read-only borrow and plain `borrow` is the exclusive mutable one. The `mut` keyword is dropped. `borrow readonly T` is implicitly copy, `borrow T` never is. The safe form is the longer, explicit one.
 - 2026-11-26: Phase ordering settled, then revised at the user's request: no dependency on a target phase. New no-op anchor phase `before-target` (root in the base extension). ownership sits between `inferType` and it; `llvm-lower` is placed after it in `llvm.ts`. The extension no longer requires LLVM.

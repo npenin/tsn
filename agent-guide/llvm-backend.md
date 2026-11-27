@@ -45,3 +45,13 @@ Converts each node's semantic `Type` (read from `executedPhases.inferType`) into
 
 ### 9.7 Native output (`cli.ts`)
 The CLI writes `out.ll`, plus one `.ll` per imported module named after its relative path with `/` replaced by `_`. It then runs `llc -filetype=obj -mtriple=<arch>-apple-macos|…-linux-gnu|…-linux-musl` and links with `clang` (or `musl-gcc`, Linux only) into `-o` (default `a.out`) **in the current directory**. With `-t web`, it writes a `.wat` file and tries `wat2wasm`.
+
+### 9.8 Ownership (`src/compiler/llvm/plugins/ownership/`)
+Part of the LLVM extension, because a garbage-collected target has no use for it. `owned` is a scope modifier; inside it `move`, `borrow`, `borrow readonly`, `clone` and `drop` are operators. Design and decisions: `OWNERSHIP_PLAN.md`. Example: `examples/ownership.tsn`.
+- `analysis.ts` (phase `ownership`) checks moves and borrows, and only **marks** the AST: `ownershipDrop`, `ownershipUse`, `ownershipRelease`, `ownershipReleaseField`, `ownershipClone` (plus `ownershipGlue`), and `ownershipDestroy` on classes. `boundary.ts` keeps non-owned code out of owned code.
+- `drops.ts` turns the marks into IR from the emit plugins: `free`, or `C.__drop` / `C.__clone` written with the class. `context.dropScopes` holds what each scope releases; `return`, `break` and `continue` emit them.
+- A release may be emitted for a local that was moved out: the move stores null, and `free` and `__drop` ignore null.
+- Classes with `drop()` or owned fields have exactly one owner (anything else is an error). Other classes are not freed when they might be shared.
+- Checks are per module. Without `owned`, `copy` or borrow fields, the pass does nothing.
+- `Lend<T>` (`ecmascript-base/lend.tsn`) is how other code holds owned values. It is trusted code known by name: `lend.ts` reads the names the generics rewrite gives its calls (`Lend$$run$T`, `Lend$T$$with$R`), `boundary.ts` enforces its rules, and `emitLendRelease` adds the destructor of `T` to `Lend$T.release`.
+- `OwnedMap<K, V>` (`ecmascript-base/owned-map.tsn`) is trusted in the same way (`owned-map.ts`): its methods are followed by name, and the backend writes the body of its `discard(value)`.

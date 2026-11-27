@@ -13,14 +13,13 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '../..');
 const cli = path.resolve(here, '../cli.js');
-const ownershipExtension = path.resolve(here, '../extensions/ownership.js');
 
 let dir: string;
 before(() => { dir = fs.mkdtempSync(path.join(repoRoot, 'tmp-ownership-drop-')); });
 after(() => { fs.rmSync(dir, { recursive: true, force: true }); });
 
 const prelude = `native class Vec { x: i32; y: i32; }
-function keep(v: Vec): i32 { return v.x; }
+owned function keep(v: Vec): i32 { return v.x; }
 `;
 const main = 'function main(): i32 { return 0 as i32; }\n';
 
@@ -31,7 +30,7 @@ function compile(body: string, header = 'owned function f(n: i32): i32'): string
     const out = path.join(dir, 'out.ll');
     fs.writeFileSync(input, `${prelude}${header}\n{\n${body}\n}\n${main}`);
     fs.rmSync(out, { force: true });
-    const result = spawnSync(process.execPath, [cli, input, '-o', out, '-e', ownershipExtension], { encoding: 'utf8', cwd: repoRoot });
+    const result = spawnSync(process.execPath, [cli, input, '-o', out], { encoding: 'utf8', cwd: repoRoot });
     assert.equal(result.status, 0, result.stdout + result.stderr);
     const ir = /define [^\n]*@f\([\s\S]*?\n}/.exec(fs.readFileSync(out, 'utf8'))?.[0];
     assert.ok(ir, 'no @f in the output');
@@ -91,11 +90,11 @@ return i;`);
         assert.equal(frees(ir), 1, ir);
     });
 
-    for (const [what, body] of [
-        ['is cloned', 'let a = new Vec(); let b = clone a; return b.x;'],
-        ['is captured by a closure', 'let a = new Vec(); let g = (): i32 => a.x; return g();'],
-    ] as const)
-        it(`leaves alone a local that ${what}`, () => assert.equal(frees(compile(body)), 0));
+    it('leaves alone a local that is captured by a closure', () =>
+        assert.equal(frees(compile('let a = new Vec(); let g = (): i32 => a.x; return g();')), 0));
+
+    it('frees a cloned local and its clone', () =>
+        assert.equal(frees(compile('let a = new Vec(); let b = clone a; return b.x;')), 2));
 
     it('frees nothing outside an owned scope', () =>
     {
@@ -106,9 +105,9 @@ return i;`);
     {
         const input = path.join(dir, 'run.tsn');
         fs.writeFileSync(input, `${prelude}owned function f(n: i32): i32 { let a = new Vec(); a.x = n; return a.x; }
-function main(): i32 { let i: i32 = 0 as i32; while (i < (1000 as i32)) { f(i); i = i + (1 as i32); } return f(7 as i32); }\n`);
+owned function main(): i32 { let i: i32 = 0 as i32; while (i < (1000 as i32)) { f(i); i = i + (1 as i32); } return f(7 as i32); }\n`);
         const exe = path.join(dir, 'run.bin');
-        const built = spawnSync(process.execPath, [cli, input, '-t', process.arch === 'arm64' ? 'arm64' : 'x64', '-o', exe, '-e', ownershipExtension], { encoding: 'utf8', cwd: repoRoot });
+        const built = spawnSync(process.execPath, [cli, input, '-t', process.arch === 'arm64' ? 'arm64' : 'x64', '-o', exe], { encoding: 'utf8', cwd: repoRoot });
         assert.equal(built.status, 0, built.stdout + built.stderr);
         assert.equal(spawnSync(exe).status, 7);
     });

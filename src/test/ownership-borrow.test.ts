@@ -13,7 +13,6 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '../..');
 const cli = path.resolve(here, '../cli.js');
-const ownershipExtension = path.resolve(here, '../extensions/ownership.js');
 const hasToolchain = spawnSync('llc', ['--version']).status === 0 && spawnSync('clang', ['--version']).status === 0;
 
 let dir: string;
@@ -36,7 +35,7 @@ function build(source: string, ...args: string[]): { ok: boolean, output: string
     const out = path.join(dir, 'out');
     fs.writeFileSync(input, source);
     fs.rmSync(out, { force: true });
-    const result = spawnSync(process.execPath, [cli, input, '-o', out, '-e', ownershipExtension, ...args], { encoding: 'utf8', cwd: repoRoot });
+    const result = spawnSync(process.execPath, [cli, input, '-o', out, ...args], { encoding: 'utf8', cwd: repoRoot });
     return { ok: result.status === 0, output: (result.stdout ?? '') + (result.stderr ?? ''), out };
 }
 
@@ -95,7 +94,7 @@ describe('borrows: rejected', () =>
 
     for (const [what, body, message] of [
         ['a move while borrowed', 'let a = new Vec(); let r = borrow readonly a; eat(a); return r.x;', dead('moved')],
-        ['a drop while borrowed', 'let a = new Vec(); let r = borrow readonly a; drop a; return r.x;', dead('moved')],
+        ['a drop while borrowed', 'let a = new Vec(); let r = borrow readonly a; drop a; return r.x;', dead('dropped')],
         ['a write while borrowed readonly', 'let a = new Vec(); let r = borrow readonly a; a.x = n; return r.x;', dead('changed')],
         ['a new value while borrowed', 'let a = new Vec(); let r = borrow readonly a; a = new Vec(); return r.x;', dead('changed')],
         ['a read while borrowed exclusively', 'let a = new Vec(); let r = borrow a; let k = a.x; return r.x + k;', dead('read')],
@@ -141,7 +140,7 @@ describe('borrows, native run', { skip: !hasToolchain }, () =>
     r.y = 1 as i32;
     return peek(borrow readonly a) + a.y;
 }
-function main(): i32 { let i: i32 = 0 as i32; while (i < (1000 as i32)) { f(i); i = i + (1 as i32); } return f(4 as i32); }
+owned function main(): i32 { let i: i32 = 0 as i32; while (i < (1000 as i32)) { f(i); i = i + (1 as i32); } return f(4 as i32); }
 `, '-t', process.arch === 'arm64' ? 'arm64' : 'x64');
         assert.ok(result.ok, result.output);
         assert.equal(spawnSync(result.out).status, 7);

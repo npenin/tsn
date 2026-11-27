@@ -43,7 +43,8 @@ export class TypeNamePlugin<TNative extends string> implements ParserPlugin<Loca
                 context.tokens.push({ start: source.offset - typeId.length, end: source.offset, type: 'keyword' });
             else
                 context.tokens.push({ start: source.offset - typeId.length, end: source.offset, type: 'constant', modifiers: ['readonly'] });
-            return context.pass(BuiltInTypes[typeId as keyof typeof BuiltInTypes]);
+            // (a string-keyed view of the table: a key typed `keyof typeof BuiltInTypes` does not survive native compilation)
+            return context.pass((BuiltInTypes as Record<string, unknown>)[typeId] as Type<TNative>);
         }
         if (typeId === VoidToken.value || typeId === constToken.value)
             context.tokens.push({ start: source.offset - typeId.length, end: source.offset, type: 'keyword' });

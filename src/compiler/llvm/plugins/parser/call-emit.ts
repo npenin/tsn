@@ -453,7 +453,12 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         let virtualSlot = -1;
         const argValues: LLVMIRValue[] = [];
         if (staticClassName)
-            emittedMethodName = `${staticClassName}.${methodName}`;
+        {
+            // a static method that shares its name with an instance method of the same class is emitted as `Class.name$static`
+            const staticOwner = lookupRegisteredClass(staticClassName);
+            const clashes = staticOwner?.native === false && staticOwner.instanceType.kind === 'object' && staticOwner.instanceType.properties.has(methodName) && staticOwner.staticType.kind === 'object' && staticOwner.staticType.properties.has(methodName);
+            emittedMethodName = `${staticClassName}.${methodName}${clashes ? '$static' : ''}`;
+        }
         if (sourceValue && expression.source)
         {
             // a string literal receiver (`"a/b".split("/")`) is an ECMAScriptString object like any string value

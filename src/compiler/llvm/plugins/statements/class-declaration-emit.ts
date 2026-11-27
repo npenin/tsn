@@ -26,6 +26,17 @@ function getParameterNativeType(
     return type?.kind === 'native' ? type : undefined;
 }
 
+/** marks the functions and globals defined here whose name starts with `prefix` as `linkonce_odr` */
+function shareDefinitions(module: LLVMIRModule, prefix: string): void
+{
+    for (const func of module.functions)
+        if (func.name.startsWith(prefix) && func.blocks.length && func.linkage !== 'internal')
+            func.linkage = 'linkonce_odr';
+    for (const global of module.globals)
+        if (global.name.startsWith(prefix) && !global.external && !global.linkage)
+            global.linkage = 'linkonce_odr';
+}
+
 export class ClassDeclarationEmitPlugin
     extends LLVMEmitPlugin<Located & ClassDeclaration<LLVMIRType>>
 {
@@ -59,7 +70,7 @@ export class ClassDeclarationEmitPlugin
                 throw new Error(`Expected native type for property ${prop.name}, got ${propType.kind}`);
             if (propType.native.kind == 'ptr' && propType.native.to.kind === 'struct')
             {
-                const classMatch = propType.native.to.name.match(/^%?class\.([A-Za-z_][A-Za-z0-9_]*)$/);
+                const classMatch = propType.native.to.name.match(/^%?class\.([A-Za-z_$][A-Za-z0-9_$]*)$/);
                 if (classMatch?.[1] && classMatch[1] !== classDecl.name)
                 {
                     referencedClassNames.add(classMatch[1]);
@@ -180,12 +191,20 @@ export class ClassDeclarationEmitPlugin
 
         if (!plain)
         {
-        context.module?.globals.push({
+        const definition: LLVMIRModule['globals'][number] = {
             kind: 'global',
             name: classStructName,
             type: { kind: 'struct', name: classStructName, fields: llvmFieldMap },
             private: isExported
-        });
+        };
+        // a class declared earlier in the module (a generic clone over this one) may have declared the struct
+        // already: a type is defined once, so the definition takes the place of that declaration
+        const globals = context.module?.globals;
+        const declared = globals?.findIndex(global => global.name === classStructName && global.type.kind === 'struct' || global.name === `%${classStructName}` && global.type.kind === 'opaque') ?? -1;
+        if (declared < 0)
+            globals?.push(definition);
+        else
+            globals!.splice(declared, 1, definition);
 
         for (const prop of classDecl.properties.filter(property => property.static))
         {
@@ -448,6 +467,9 @@ export class ClassDeclarationEmitPlugin
                 kind: 'ptr',
                 to: thisStruct,
             });
+        // a clone of an imported generic class: every module that uses it defines it, the linker keeps one
+        if ((classDecl as { sharedLinkage?: boolean }).sharedLinkage)
+            shareDefinitions(context.module, `${classDecl.name}.`);
         return context;
     }
 }

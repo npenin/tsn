@@ -12,9 +12,10 @@ import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import type { TypeInferenceAnalyzer, TypeInferenceContext } from '../type-inference.js';
 import { bindTypeParams } from './call.js';
 import { insertImplicitCast } from './_implicit-casts.js';
-import { baseClassName } from './_inheritance.js';
+import { baseClassName, findClassDeclaration } from './_inheritance.js';
 import { cloneWith, isObject, monomorphizerOf, type MethodTemplate, type Monomorphizer, type Node } from './_monomorphize.js';
 import { widen } from './_narrowing.js';
+import type { ClassTemplate } from './_templates.js';
 import type { Type } from './_types.js';
 
 type Context = TypeInferenceContext<any>;
@@ -61,10 +62,19 @@ function inferPendingClasses(mono: Monomorphizer, context: Context, walker: Walk
 {
     // they can name each other: each is also found on demand by its name
     const pending = (context as { pendingTopLevel?: Map<string, unknown> }).pendingTopLevel;
-    const classes = mono.pendingClasses.splice(0);
-    for (const declaration of classes)
+    // what an imported template needs comes first
+    for (const declaration of mono.pendingImports.splice(0))
     {
+        mono.imported(declaration);
+        inferInProgramScope(declaration, context, walker);
+    }
+    // a clone can need others (`Box<T>` holding an `Inner<T>`): all are made known before any is inferred
+    const classes: Node[] = [];
+    while (mono.pendingClasses.length)
+    {
+        const declaration = mono.pendingClasses.shift()!;
         mono.rewrite(declaration);
+        classes.push(declaration);
         pending?.set(declaration.name as string, declaration);
     }
     for (const declaration of classes)
@@ -82,9 +92,9 @@ function concrete(type: any, mono: Monomorphizer): any
     const plain = widen(type) ?? type;
     if (plain?.kind === 'literal')
         return plain.parent;
-    if (plain?.kind === 'typeRef' && plain.base?.kind === 'class' && plain.typeArgs?.length && mono.classTemplates.has(plain.base.name))
+    if (plain?.kind === 'typeRef' && plain.base?.kind === 'class' && plain.typeArgs?.length && mono.has(plain.base.name))
     {
-        const name = mono.specializeClass(plain.base.name, plain.typeArgs.map((arg: unknown): unknown => concrete(arg, mono)));
+        const name = mono.specializeClass(mono.templateName(plain.base.name), plain.typeArgs.map((arg: unknown): unknown => concrete(arg, mono)));
         if (name)
             return { kind: 'typeRef', name, typeArgs: [] };
     }
@@ -98,10 +108,10 @@ function bind(parameter: any, argument: any, names: Set<string>, bindings: Map<s
         return;
     const actual = widen(argument) ?? argument;
     const templateName = parameter.kind === 'typeRef' && parameter.typeArgs?.length ? parameter.base?.name ?? parameter.name : undefined;
-    if (templateName && mono.classTemplates.has(templateName))
+    if (templateName && mono.has(templateName))
     {
         const made = mono.classes.get((actual.kind === 'class' ? actual.name : actual.base?.name ?? actual.name) as string);
-        if (made?.template === templateName)
+        if (made?.template === mono.templateName(templateName))
         {
             parameter.typeArgs.forEach((typeArg: unknown, i: number) => bind(typeArg, made!.typeArgs[i], names, bindings, mono));
             return;
@@ -249,11 +259,15 @@ export function inferFunctionTemplateCall(expression: Call, context: Context, wa
     const method = methodName(expression);
     if (source.type !== ExpressionType.ParameterExpression || typeof source.name !== 'string' || !method)
         return undefined;
-    const found = mono.methodTemplates.get(source.name)?.get(method);
+    const className = mono.templateName(source.name);
+    const found = mono.methodTemplates.get(className)?.get(method);
     const bound = context.lookupVariable(source.name)?.type;
-    if (!found?.isStatic || bound && bound.kind !== 'class')
+    // (an imported class is bound to a reference to it, not to the class itself)
+    const reference = bound as { kind?: string; name?: unknown; base?: { name?: unknown } } | undefined;
+    const named: unknown = reference?.kind === 'typeRef' ? reference.base?.name ?? reference.name : undefined;
+    if (!found?.isStatic || bound && bound.kind !== 'class' && !(named && mono.templateName(named as string) === className))
         return undefined;
-    return inferTemplateCall({ template: `${source.name}.${method}`, name: `${source.name}$$${method}`, declaration: found.node, classBindings: new Map() }, expression, context, walker, mono);
+    return inferTemplateCall({ template: `${className}.${method}`, name: `${className}$$${method}`, declaration: found.node, classBindings: new Map() }, expression, context, walker, mono);
 }
 
 /** a call of a generic instance method that is a template, on an already inferred receiver; else `undefined` */
@@ -261,7 +275,7 @@ export function inferMethodTemplateCall(expression: Call, context: Context, walk
 {
     const mono = monomorphizer(context);
     const method = methodName(expression);
-    if (!mono?.methodTemplates.size || !method)
+    if (!mono || !method)
         return undefined;
     let type: any = context.getType(receiver);
     type = type && widen(type);
@@ -273,6 +287,7 @@ export function inferMethodTemplateCall(expression: Call, context: Context, walk
     const receiverName: unknown = type?.kind === 'class' ? type.name : type?.kind === 'typeRef' ? type.base?.name ?? type.name : undefined;
     if (typeof receiverName !== 'string')
         return undefined;
+    adoptClone(receiverName, context, walker, mono);
 
     // the class that declares the method: this one or a base
     let className: string | undefined = receiverName;
@@ -302,6 +317,19 @@ export function inferMethodTemplateCall(expression: Call, context: Context, walk
     }, expression, context, walker, mono);
 }
 
+/** a clone made by another module, whose template methods are called here: this module makes it too */
+function adoptClone(name: string, context: Context, walker: Walker, mono: Monomorphizer): void
+{
+    if (mono.classes.has(name) || !name.includes('$'))
+        return;
+    const origin = (findClassDeclaration(context, name) as { monomorphicOrigin?: { template: ClassTemplate; typeArgs: unknown[] } } | undefined)?.monomorphicOrigin;
+    if (!origin?.template.methods.size)
+        return;
+    mono.adopt(origin.template);
+    mono.specializeClass(origin.template.name, origin.typeArgs);
+    inferPendingClasses(mono, context, walker);
+}
+
 function declaredClass(context: Context, name: string): Node | undefined
 {
     const statements = (context as { moduleProgram?: { statements?: unknown[] } }).moduleProgram?.statements ?? [];
@@ -318,7 +346,7 @@ export function needsClassSpecialization(expression: Call, context: Context, wal
 export function specializeInstantiatedClass(expression: Call, context: Context, walker: Walker): void
 {
     const mono = monomorphizer(context)!;
-    const name = walker.getFunctionName(expression.method)!;
+    const name = mono.templateName(walker.getFunctionName(expression.method)!);
     const template = mono.classTemplates.get(name)!;
     const types = template.types as { name: string; default?: unknown }[];
     const names = new Set(types.map(param => param.name));

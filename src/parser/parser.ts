@@ -1168,7 +1168,8 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
             return asFailure(augmentResults(context, plugin));
 
         // const span = source.getPosition();
-        const parseResult = plugin.output!.parse(source, context, walker ?? this, previous);
+        // (typed: a property of an `any` value is a tagged box, the result object's own fields are not)
+        const parseResult = plugin.output!.parse(source, context, walker ?? this, previous) as PipelineRunResult<any>;
         if (!parseResult.success || !parseResult.output)
             return context//.reportUnrecoverableError(`Plugin ${plugin.output!.constructor.name} failed to parse`, source.getPosition());
 

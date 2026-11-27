@@ -55,15 +55,21 @@ export function leaveTries(context: LLVMCodeGenContext, walker: LLVMEmitPlugin, 
             context.tryStack.length = index;
             const block = context.currentBlock!;
             const node = entry.finallyBody as BlockStatement;
-            const result = walker.emit(node as Located & BlockStatement, context, walker);
+            context.freshScopeBlocks++;
+            let result: CompilerResult;
+            try
+            {
+                result = walker.emit(node as Located & BlockStatement, context, walker);
+            }
+            finally
+            {
+                context.freshScopeBlocks--;
+            }
             if (!result.success)
                 return result;
             const scopeBlock = context.getScopeBlock(node as unknown as LocatedASTNode);
             if (scopeBlock && scopeBlock !== block)
-            {
                 block.instructions.push(...scopeBlock.instructions);
-                scopeBlock.instructions.length = 0;
-            }
         }
         return undefined;
     }
@@ -98,7 +104,19 @@ export class TryStatementEmitPlugin extends LLVMEmitPlugin<Located & TryStatemen
             if (!node)
                 return context;
             context.tryStack.push({ hasHandler, ...(runsFinally && statement.finallyBody ? { finallyBody: statement.finallyBody } : {}), loopDepth: context.loopDepth });
-            const result = walker.emit(node as Located & BlockStatement, context, walker);
+            // (a `finally` block was already emitted by every early exit: it gets blocks of its own again)
+            if (runsFinally === false)
+                context.freshScopeBlocks++;
+            let result: CompilerResult;
+            try
+            {
+                result = walker.emit(node as Located & BlockStatement, context, walker);
+            }
+            finally
+            {
+                if (runsFinally === false)
+                    context.freshScopeBlocks--;
+            }
             context.tryStack.pop();
             const scopeBlock = context.getScopeBlock(node as unknown as LocatedASTNode);
             if (scopeBlock && scopeBlock !== parent)

@@ -111,8 +111,22 @@ function throwsAfter(): number
         return 5;
     }
 }
+function lambdaInTry(): number
+{
+    enter();
+    try
+    {
+        const f = (x: number): number => { return x + 1; };
+        return f(1);
+    }
+    finally
+    {
+        leave();
+    }
+}
 export function main(): i32
 {
+    if (lambdaInTry() === 2) puts("lambda");
     if (viaReturn(9) === 2 && viaReturn(0) === 3) puts("return");
     if (viaBreak() === 2) puts("break");
     if (viaContinue() === 3) puts("continue");
@@ -123,6 +137,6 @@ export function main(): i32
     return 0 as i32;
 }
 `);
-        assert.strictEqual(out.trim(), 'return\nbreak\ncontinue\ncatch\nnested\nhandlers\nbalanced');
+        assert.strictEqual(out.trim(), 'lambda\nreturn\nbreak\ncontinue\ncatch\nnested\nhandlers\nbalanced');
     });
 });

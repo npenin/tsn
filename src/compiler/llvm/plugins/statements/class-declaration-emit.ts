@@ -308,9 +308,12 @@ export class ClassDeclarationEmitPlugin
             }
 
             const outerReturnType = context.currentReturnType;
+            const outerTries = context.tryStack;
+            context.tryStack = [];
             context.currentReturnType = llvmVoidType;
             const result = walker.emit(classDecl.constructor.body as Located & BlockStatement<Located & Statement>, context, walker);
             context.currentReturnType = outerReturnType;
+            context.tryStack = outerTries;
 
             const lastInstr = context.currentBlock!.instructions.at(-1);
             if (lastInstr?.kind !== 'ret')
@@ -391,9 +394,12 @@ export class ClassDeclarationEmitPlugin
             }
 
             const outerReturnType = context.currentReturnType;
+            const outerTries = context.tryStack;
+            context.tryStack = [];
             context.currentReturnType = returnType.native;
             const result = walker.emit(method.body as Located & BlockStatement<Located & Statement>, context, walker);
             context.currentReturnType = outerReturnType;
+            context.tryStack = outerTries;
 
             const lastInstr = context.currentBlock!.instructions.at(-1);
             if (lastInstr?.kind !== 'ret')

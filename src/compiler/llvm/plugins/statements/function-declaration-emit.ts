@@ -96,9 +96,12 @@ export class FunctionDeclarationEmitPlugin
         }
 
         const outerReturnType = context.currentReturnType;
+        const outerTries = context.tryStack;
+        context.tryStack = [];
         context.currentReturnType = returnNative;
         const bodyResult = walker.emit(statement.body as Located & BlockStatement, context, walker);
         context.currentReturnType = outerReturnType;
+        context.tryStack = outerTries;
 
         // Ensure function ends with a return
         const lastInstr = context.currentBlock!.instructions.at(-1);
@@ -191,6 +194,8 @@ export class FunctionDeclarationEmitPlugin
 
         const outerBlock = context.currentBlock;
         const outerReturnType = context.currentReturnType;
+        const outerTries = context.tryStack;
+        context.tryStack = [];
         const outerHeapVariables = context.heapVariables;
         context.heapVariables = capturedByLambdas(statement.body);
         let result: CompilerResult = context;
@@ -238,6 +243,7 @@ export class FunctionDeclarationEmitPlugin
             context.exitScope(statement.body);
             context.currentBlock = outerBlock;
             context.currentReturnType = outerReturnType;
+            context.tryStack = outerTries;
             context.heapVariables = outerHeapVariables;
         }
         if (!result.success)

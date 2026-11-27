@@ -127,10 +127,16 @@ export class LLVMCodeGenContext extends CodeGenContextImpl<LLVMIRBasicBlock, LLV
         this.sourceFileName = (executedPhases.parse! as ParseContext).sourceFileName!;
     }
 
+    /**
+     * While positive, entering a scope that was already emitted opens a new block instead of the old one (a `finally` block is emitted
+     * once per way out of its `try`: the instructions of the earlier emissions must not pile up in the blocks inside it).
+     */
+    freshScopeBlocks = 0;
+
     enterScope(statement: LocatedASTNode): Scope<LLVMIRType>
     {
         const scope = super.enterScope(statement);
-        if (this.scopeBlocks.has(scope))
+        if (this.scopeBlocks.has(scope) && this.freshScopeBlocks === 0)
             this.currentBlock = this.scopeBlocks.get(scope)!;
         else
         {

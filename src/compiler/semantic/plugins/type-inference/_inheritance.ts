@@ -2,6 +2,7 @@ import type { ClassDeclaration } from '../../../../parser/statements/index.js';
 import type { Located } from '../../../../shared/extensions.js';
 import type { TypeInferenceContext } from '../type-inference.js';
 import type { ClassType, Type } from './_types.js';
+import { monomorphizerOf } from './_monomorphize.js';
 
 /** `class A extends B<T>`: the base class name, whatever shape the parser gave the `extends` expression. */
 export function baseClassName(classDecl: ClassDeclaration<any>): string | undefined
@@ -35,7 +36,8 @@ export function findClassDeclaration(context: TypeInferenceContext<any>, name: s
                 return declaration as Located & ClassDeclaration<any>;
         }
     }
-    return undefined;
+    // a class monomorphized during this inference run is not in the program yet
+    return monomorphizerOf((context as { moduleProgram?: object }).moduleProgram)?.classes.get(name)?.node as (Located & ClassDeclaration<any>) | undefined;
 }
 
 /** Resolves a (possibly imported, `typeRef`) type to the class it names. */

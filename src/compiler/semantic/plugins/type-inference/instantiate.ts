@@ -9,6 +9,7 @@ import { augmentResults } from '../../../../pipeline/runner.js';
 import { anyType, unknownType, type ClassType, type Type, type TypeReference } from './_types.js';
 import { memberTypeOf } from './member.js';
 import { bindTypeParams } from './call.js';
+import { needsClassSpecialization, specializeInstantiatedClass } from './_generic-calls.js';
 import { resolveTypeReference } from './_implicit-casts.js';
 import { substituteTypeParams } from './_type-match.js';
 import { findClassDeclaration, lookupTypeAliasParams } from './_inheritance.js';
@@ -39,7 +40,10 @@ export class TypeInferenceInstantiateExpressionWalkerPlugin
                 if (sourceResult.success)
                     previous = (sourceResult.output ?? previous) as Located & ExpressionLite | undefined;
             }
-            augmentResults(context, walker.inferType(expression.callExpression.method as ExpressionLite as LocatedASTNode, context, walker, previous));
+            // `new Box(v)` on a class with template methods: its name is only known once the arguments are
+            const specializesClass = needsClassSpecialization(expression.callExpression, context, walker);
+            if (!specializesClass)
+                augmentResults(context, walker.inferType(expression.callExpression.method as ExpressionLite as LocatedASTNode, context, walker, previous));
 
             // An object literal argument whose function members have unannotated parameters (`new Proxy(t, { get(target, key) { .. } })`)
             // takes them from the constructor's parameter type; it is inferred after the other arguments, which may bind type parameters.
@@ -63,6 +67,11 @@ export class TypeInferenceInstantiateExpressionWalkerPlugin
                 augmentResults(context, newArg);
                 if (newArg.output)
                     expression.callExpression.arguments[i] = newArg.output as any;
+            }
+            if (specializesClass)
+            {
+                specializeInstantiatedClass(expression.callExpression, context, walker);
+                augmentResults(context, walker.inferType(expression.callExpression.method as ExpressionLite as LocatedASTNode, context, walker, previous));
             }
             // `new RegExp(re, flags)` copies the pattern of an existing expression: `new RegExp(re.source, flags)`
             if (!expression.callExpression.source && walker.getFunctionName(expression.callExpression.method) === 'RegExp' && expression.callExpression.arguments.length >= 1)

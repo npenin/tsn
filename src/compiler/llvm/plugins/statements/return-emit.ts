@@ -10,6 +10,7 @@ import { callExceptionRuntime } from './try-emit.js';
 import { isValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
+import { emitDrops } from './drops.js';
 
 export class ReturnStatementEmitPlugin
     extends LLVMEmitPlugin<Located & ReturnStatement>
@@ -44,6 +45,8 @@ export class ReturnStatementEmitPlugin
             for (const entry of [...context.tryStack].reverse())
                 if (entry.hasHandler)
                     callExceptionRuntime(context, 'pop', []);
+            // after the value is computed: it may read an owned local
+            emitDrops(context, walker, 0, statement.loc);
             // `return f();` / `return void 0;` in a function returning `void`: the value is dropped
             if (returnType?.kind === 'void')
                 block.instructions.push({ kind: 'ret' });
@@ -58,6 +61,7 @@ export class ReturnStatementEmitPlugin
             for (const entry of [...context.tryStack].reverse())
                 if (entry.hasHandler)
                     callExceptionRuntime(context, 'pop', []);
+            emitDrops(context, walker, 0, statement.loc);
             block.instructions.push({ kind: 'ret' });
         }
         return context;

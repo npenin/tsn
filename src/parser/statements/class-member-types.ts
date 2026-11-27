@@ -19,6 +19,8 @@ export type MemberVisibility = 'public' | 'private' | 'protected';
  */
 export interface ClassProperty<TType> extends PropertyDeclaration<TType>
 {
+    /** `field: borrow readonly T` (shared) / `field: borrow T` (exclusive): set by the constructor from a borrow parameter */
+    borrow?: 'shared' | 'exclusive' | undefined;
     readonly statementKind: 'class-property';
     readonly visibility: MemberVisibility;
     readonly static: boolean;

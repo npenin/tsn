@@ -4,6 +4,7 @@ import type { BlockStatement, Statement } from '../../../../parser/statements/in
 import type { LLVMIRBasicBlock } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
+import { emitDrops } from './drops.js';
 
 export class BraceBlockStatementEmitPlugin
     extends LLVMEmitPlugin<Located & BlockStatement<Located & Statement>>
@@ -18,15 +19,24 @@ export class BraceBlockStatementEmitPlugin
         const enclosing = context.currentBlock;
         context.enterScope(statement);
         const block = context.currentBlock!;
+        const drops: string[] = [];
+        context.dropScopes.push(drops);
         try
         {
             for (const stmt of statement.statements)
             {
                 augmentResults(context, walker?.emit(stmt, context, walker));
+                // live from here on: an earlier `return` must not release it
+                if ((stmt as { ownershipDrop?: boolean }).ownershipDrop)
+                    drops.push((stmt as unknown as { name: string }).name);
             }
+            const last = context.currentBlock!.instructions.at(-1)?.kind;
+            if (drops.length && last !== 'ret' && last !== 'br' && last !== 'unreachable')
+                emitDrops(context, walker, context.dropScopes.length - 1, statement.loc);
         }
         finally
         {
+            context.dropScopes.pop();
             // an exception inside must not be hidden by a scope mismatch
             context.exitScope(statement);
             // The block has its own scope block: move its code where the statement appears. Emptied, so that a

@@ -5,6 +5,7 @@ import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 
 import type { ContinueStatement, Statement } from '../../../../parser/statements/index.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
+import { emitDrops } from './drops.js';
 
 export class ContinueStatementEmitPlugin extends LLVMEmitPlugin<Located & ContinueStatement>
 {
@@ -13,11 +14,12 @@ export class ContinueStatementEmitPlugin extends LLVMEmitPlugin<Located & Contin
         return 'statementKind' in expression && expression.statementKind === 'continue';
     }
 
-    emit(statement: ContinueStatement, context: LLVMCodeGenContext): CompilerResult
+    emit(statement: ContinueStatement, context: LLVMCodeGenContext, walker: LLVMEmitPlugin): CompilerResult
     {
         const loop = context.currentLoopLabels;
         if (!loop)
             return context.reportRecoverableError('Continue statement is not inside a loop', statement.loc);
+        emitDrops(context, walker, loop.continueDepth, statement.loc);
         context.currentBlock!.instructions.push({ kind: 'br', label: loop.continueLabel });
         return context;
     }

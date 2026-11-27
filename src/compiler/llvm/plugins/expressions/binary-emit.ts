@@ -12,6 +12,7 @@ import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
 import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
 import type { ClassType } from '../../../semantic/plugins/type-inference/_types.js';
 import { convertResult } from '../erasure.js';
+import { releaseLocal } from '../statements/drops.js';
 import { functionProps, isFunctionValue, emitInstanceOf, asPlainObject, emitHasProperty, callMethod, classOf, callAccessor, emitDynamicKey, emitSingletonAccessor, plainClassOf, writeProperty, writePropertyByKey } from '../statements/plain-class.js';
 import { concreteForSlot, convertArgument, isTypeParameter, isBoxedTypeParameter } from '../erasure.js';
 import { erasedSlotType } from '../type-inference/inferred-type.js';
@@ -396,6 +397,11 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
             return rightResult;
         if (!isValue(rightResult.output))
             return context.reportRecoverableError('Assignment value did not produce an LLVM value', expression.loc);
+
+        // the ownership analysis: the previous value goes away, after the new one is computed
+        const released = (expression as { ownershipRelease?: string }).ownershipRelease;
+        if (released)
+            releaseLocal(context, walker, released, (expression as { loc?: unknown }).loc);
 
         let pointer: LLVMIRValue | undefined;
         let targetType: LLVMIRType | undefined;

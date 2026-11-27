@@ -16,6 +16,7 @@ import type { Located, MaybeLocated } from '../../../shared/extensions.js';
 import type { Type } from '../../semantic/plugins/type-inference/_types.js';
 import { augmentResults } from '../../../pipeline/runner.js';
 import { ExpressionType, ParameterExpression } from '../../../parser/expressions/index.js';
+import { parseInModifierScope } from '../../../shared/modifier-scope.js';
 
 
 const ClassToken = new Token('class');
@@ -236,7 +237,7 @@ export class ClassDeclarationPlugin<TNative> implements ParserWalkerPlugin<Locat
             if (source.char === '}') break;
 
             // Parse a class member using the plugins
-            const member = parser.parse<Located & (ClassProperty<Type<TNative>> | ClassMethod<TNative> | ClassAccessor<Type<TNative>>)>(source, context, parser);
+            const member = parseInModifierScope(parser, modifiers, () => parser.parse<Located & (ClassProperty<Type<TNative>> | ClassMethod<TNative> | ClassAccessor<Type<TNative>>)>(source, context, parser));
 
             if (!member.success)
             {

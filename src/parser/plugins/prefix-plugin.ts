@@ -48,6 +48,17 @@ export class PrefixPlugin<TExpression extends Located & ExpressionLite = Located
         return composer.walk(expression.operand, context, composer);
     }
 
+    /** The mode whose prefix operators apply here, or `undefined` when none do. A subclass can have its own set. */
+    protected operatorMode(context: ParseContext, _parser: Parser<TType>): string | undefined
+    {
+        return context.currentMode;
+    }
+
+    clearCache(): void
+    {
+        this.cachedOperators = undefined;
+    }
+
     private cachedOperators: { offset: number, result: MatchingOperator<TType, PrefixOperator<TType, ExpressionLite>>[] | undefined } | undefined;
 
     getMatches()
@@ -59,7 +70,10 @@ export class PrefixPlugin<TExpression extends Located & ExpressionLite = Located
     {
         if (previous) return false; // prefix operator must not have a left operand
 
-        const allMatches = this.operators?.can_parse<PrefixOperator<TType, ExpressionLite>>(source, context.currentMode);
+        const mode = this.operatorMode(context, parser);
+        if (mode === undefined)
+            return false;
+        const allMatches = this.operators?.can_parse<PrefixOperator<TType, ExpressionLite>>(source, mode);
         if (allMatches?.length == 0)
             return false;
 

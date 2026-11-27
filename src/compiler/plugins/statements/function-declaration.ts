@@ -17,15 +17,17 @@ import { BuiltInTypes, unknownType, type Type, type TypeParam } from '../../sema
 import type { AssignmentExpression } from '../../../parser/expressions/assignment-expression.js';
 import type { ParserWalkerPlugin } from '../../../shared/parser-plugin.js';
 import { parseModifiers, type Modifiers } from './class-member-utils.js';
+import { parseInModifierScope } from '../../../shared/modifier-scope.js';
 import { augmentResults } from '../../../pipeline/index.js';
 import { BraceBlockStatementPlugin } from './block-statement.js';
 import { TypeDefinitionGenericPlugin } from '../../../parser/plugins/type-definition/generic-plugin.js';
 import { VariableDeclarationPlugin } from './variable-declaration.js';
+import { parseBorrowPrefix, type BorrowSyntax } from '../../../shared/borrow-syntax.js';
 
 const token = new Token('function');
 const async = new Token('async');
 
-export type FunctionSignatureParseResult<TNative> = PipelineRunResult<{ typeParams: TypeParam<TNative>[] | undefined, parameters: ParameterDeclaration<TNative>[]; returnType: Type<TNative> | undefined }>;
+export type FunctionSignatureParseResult<TNative> = PipelineRunResult<{ typeParams: TypeParam<TNative>[] | undefined, parameters: ParameterDeclaration<TNative>[]; returnType: Type<TNative> | undefined; returnBorrow?: BorrowSyntax | undefined }>;
 
 export class FunctionDeclarationPlugin<TNative> implements ParserWalkerPlugin<Located & FunctionDeclaration<TNative>, TNative>
 {
@@ -72,7 +74,7 @@ export class FunctionDeclarationPlugin<TNative> implements ParserWalkerPlugin<Lo
 
         source.skipWhitespaceAndComments(context.tokens);
 
-        const parametersResult = FunctionDeclarationPlugin.parseParams(source, context, parser);
+        const parametersResult = parseInModifierScope(parser, modifiers, () => FunctionDeclarationPlugin.parseParams<TNative>(source, context, parser));
         if (!parametersResult.success)
             return asFailure(parametersResult);
         const parameters = parametersResult.output!;
@@ -81,9 +83,11 @@ export class FunctionDeclarationPlugin<TNative> implements ParserWalkerPlugin<Lo
 
         // Optional return type
         let returnType: Type<TNative> | undefined;
+        let returnBorrow: BorrowSyntax | undefined;
         if (source.read(':'))
         {
             source.skipWhitespaceAndComments(context.tokens);
+            returnBorrow = parseInModifierScope(parser, modifiers, () => parseBorrowPrefix(source, context, parser));
 
             const returnTypeResult = parser.parseType(source, context, 1);
             if (!returnTypeResult.success || !returnTypeResult.output)
@@ -99,7 +103,7 @@ export class FunctionDeclarationPlugin<TNative> implements ParserWalkerPlugin<Lo
         const blockPlugin = Array.from(parser.plugins).find(candidate => candidate instanceof BraceBlockStatementPlugin);
         if (!blockPlugin)
             return context.reportUnrecoverableError(`Parser plugin 'BraceBlockStatementPlugin' is not registered`, source.getPosition()) as never;
-        const bodyResult = parser.parseWith(blockPlugin as never, source, context);
+        const bodyResult = parseInModifierScope(parser, modifiers, () => parser.parseWith(blockPlugin as never, source, context));
         context.exitMode('statements')
         if (!bodyResult.success || !bodyResult.output)
             return asFailure<FunctionDeclaration<TNative>>(bodyResult);
@@ -122,6 +126,7 @@ export class FunctionDeclarationPlugin<TNative> implements ParserWalkerPlugin<Lo
             isAsync: modifiers.isAsync ?? false,
             isOwned: modifiers.isOwned ?? false,
             returnType: returnType,
+            ...(returnBorrow ? { returnBorrow } : {}),
             body: body as Located & BlockStatement,
             exported: false,
             generic: gen?.output?.kind === 'generic' ? gen?.output?.typeParams : undefined,
@@ -142,7 +147,7 @@ export class FunctionDeclarationPlugin<TNative> implements ParserWalkerPlugin<Lo
         context: ParseContext,
         parser: Parser<TNative>,
         options?: { name?: string | undefined, allowReadonly?: boolean; allowMemberVisibility?: boolean; parent?: ClassDeclaration<TNative>; parseReturnType?: boolean }
-    ): PipelineRunResult<{ typeParams: TypeParam<TNative>[] | undefined, parameters: ParameterDeclaration<TNative>[]; returnType: Type<TNative> | undefined }>
+    ): PipelineRunResult<{ typeParams: TypeParam<TNative>[] | undefined, parameters: ParameterDeclaration<TNative>[]; returnType: Type<TNative> | undefined; returnBorrow?: BorrowSyntax | undefined }>
     {
         let gen: PipelineRunResult<MaybeLocated & Type<TNative>> | undefined;
         if (options?.name)
@@ -213,7 +218,7 @@ export class FunctionDeclarationPlugin<TNative> implements ParserWalkerPlugin<Lo
                     let rest = source.read('...');
                     if (rest) source.skipWhitespaceAndComments(context.tokens);
 
-                    let decl: PipelineRunResult<{ optional: boolean, name: VariableDeclarationTarget<TNative>, declaredType: Type<TNative> | undefined, initializer: ExpressionLite | undefined }>;
+                    let decl: PipelineRunResult<{ optional: boolean, name: VariableDeclarationTarget<TNative>, declaredType: Type<TNative> | undefined, initializer: ExpressionLite | undefined, borrow?: 'shared' | 'exclusive' | undefined }>;
 
                     decl = VariableDeclarationPlugin.parse(source, context, parser, memberVisibility!);
 
@@ -243,6 +248,7 @@ export class FunctionDeclarationPlugin<TNative> implements ParserWalkerPlugin<Lo
                         name: decl.output.name,
                         type: 'parameter-declaration',
                         declaredType: decl?.output.declaredType,
+                        ...(decl.output.borrow ? { borrow: decl.output.borrow } : {}),
                         mutable: !memberVisibility?.isReadonly,
                         optional: decl.output.optional,
                         exported: false,
@@ -277,9 +283,11 @@ export class FunctionDeclarationPlugin<TNative> implements ParserWalkerPlugin<Lo
         source.skipWhitespaceAndComments(context.tokens);
 
         let returnType: Type<TNative> | undefined;
+        let returnBorrow: BorrowSyntax | undefined;
         if (options?.parseReturnType !== false && source.read(':'))
         {
             source.skipWhitespaceAndComments(context.tokens);
+            returnBorrow = parseBorrowPrefix(source, context, parser);
             const returnTypeResult = parser.parseType(source, context);
             if (!returnTypeResult.success || !returnTypeResult.output)
                 return asFailure(returnTypeResult);
@@ -287,7 +295,7 @@ export class FunctionDeclarationPlugin<TNative> implements ParserWalkerPlugin<Lo
         }
 
         source.skipWhitespaceAndComments(context.tokens);
-        return context.pass({ typeParams: gen?.output?.kind === 'generic' ? gen.output.typeParams : undefined, parameters, returnType });
+        return context.pass({ typeParams: gen?.output?.kind === 'generic' ? gen.output.typeParams : undefined, parameters, returnType, returnBorrow });
     }
 
     public static parseParams<TNative>(source: StringCursor, context: ParseContext, parser: Parser<TNative>, parseGeneric?: boolean): PipelineRunResult<ParameterDeclaration<TNative>[]>

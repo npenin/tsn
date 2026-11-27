@@ -18,6 +18,7 @@ import type { Type } from '../../semantic/plugins/type-inference/_types.js';
 import { augmentResults, type PipelineRunResult } from '../../../pipeline/index.js';
 import type { BinaryExpression } from '../../../parser/expressions/binary-expression.js';
 import type { Modifiers } from './class-member-utils.js';
+import { parseBorrowPrefix } from '../../../shared/borrow-syntax.js';
 
 const letToken = new Token('let');
 export const constToken = new Token('const');
@@ -72,7 +73,7 @@ export class VariableDeclarationPlugin<TNative> implements ParserWalkerPlugin<Lo
         // return letToken.can_parse(frozen, /\s/) || constToken.can_parse(frozen, /\s/);
     }
 
-    public static parse<TNative>(source: StringCursor, context: ParseContext, parser: Parser<TNative>, modifiers?: Modifiers<'Readonly' | 'Optional'>): PipelineRunResult<{ optional: boolean, name: VariableDeclarationTarget<TNative>, declaredType: Type<TNative> | undefined, initializer: ExpressionLite | undefined }>
+    public static parse<TNative>(source: StringCursor, context: ParseContext, parser: Parser<TNative>, modifiers?: Modifiers<'Readonly' | 'Optional'>): PipelineRunResult<{ optional: boolean, name: VariableDeclarationTarget<TNative>, declaredType: Type<TNative> | undefined, initializer: ExpressionLite | undefined, borrow?: 'shared' | 'exclusive' | undefined }>
     {
 
         // Parse name
@@ -127,10 +128,14 @@ export class VariableDeclarationPlugin<TNative> implements ParserWalkerPlugin<Lo
 
         // Optional type annotation
         let declaredType: Type<TNative> | undefined;
+        let borrow: 'shared' | 'exclusive' | undefined;
         if (source.read(':'))
         {
             context.tokens.push({ start: source.offset - 1, end: source.offset, type: 'operator' })
             source.skipWhitespaceAndComments(context.tokens);
+            const borrowed = parseBorrowPrefix(source, context, parser);
+            if (borrowed)
+                borrow = borrowed.exclusive ? 'exclusive' : 'shared';
             const declaredTypeResult = parser.parseType(source, context);
             if (!declaredTypeResult.success || !declaredTypeResult.output)
                 return asFailure(declaredTypeResult);
@@ -150,7 +155,7 @@ export class VariableDeclarationPlugin<TNative> implements ParserWalkerPlugin<Lo
             initializer = initializerResult.output;
         }
 
-        return context.pass({ name, declaredType, initializer, optional });
+        return context.pass({ name, declaredType, initializer, optional, borrow });
     }
 
     parse(source: StringCursor, context: ParseContext, parser: Parser<TNative>, previous?: ExpressionLite | Statement)

@@ -20,6 +20,7 @@ import { augmentResults } from '../../../pipeline/index.js';
 import type { ConstantExpression } from '../../../parser/expressions/index.js';
 import { augmentResults as augmentWalkResults } from '../../../pipeline/runner.js';
 import { Token } from '../../../parser/helpers/token.js';
+import { parseInModifierScope } from '../../../shared/modifier-scope.js';
 
 export class ClassMethodPlugin<TNative = string> implements ParserWalkerPlugin<Located & ClassMethod<TNative>, TNative>
 {
@@ -57,7 +58,7 @@ export class ClassMethodPlugin<TNative = string> implements ParserWalkerPlugin<L
 
         view.skipWhitespaceAndComments(context.tokens);
 
-        parseModifiers(view, context, { visibility: true, customModifiers: parser.modifiersByScope.get('class-method') });
+        const lookAheadModifiers = parseModifiers(view, context, { visibility: true, customModifiers: parser.modifiersByScope.get('class-method') });
 
         view.skipWhitespaceAndComments(context.tokens);
 
@@ -90,7 +91,7 @@ export class ClassMethodPlugin<TNative = string> implements ParserWalkerPlugin<L
         view.skipWhitespaceAndComments(context.tokens);
 
         const ccontext = context.clone();
-        const signature = FunctionDeclarationPlugin.parseFunctionSignature(view, ccontext, parser, { name: identifier, allowReadonly: identifier === 'constructor', allowMemberVisibility: identifier === 'constructor' });
+        const signature = parseInModifierScope(parser, lookAheadModifiers, () => FunctionDeclarationPlugin.parseFunctionSignature<TNative>(view, ccontext, parser, { name: identifier, allowReadonly: identifier === 'constructor', allowMemberVisibility: identifier === 'constructor' }));
 
         if (signature.success)
         {
@@ -157,7 +158,7 @@ export class ClassMethodPlugin<TNative = string> implements ParserWalkerPlugin<L
             source.offset = this.cachedSignature.loc.end.offset;
         }
         else
-            signature = FunctionDeclarationPlugin.parseFunctionSignature(source, context, parser, { name, allowReadonly: name === 'constructor', allowMemberVisibility: name === 'constructor' });
+            signature = parseInModifierScope(parser, modifiers, () => FunctionDeclarationPlugin.parseFunctionSignature<TNative>(source, context, parser, { name, allowReadonly: name === 'constructor', allowMemberVisibility: name === 'constructor' }));
         if (!signature.success)
             return signature;
 
@@ -209,7 +210,7 @@ export class ClassMethodPlugin<TNative = string> implements ParserWalkerPlugin<L
         let body: Located & BlockStatement | undefined;
         if (!source.read(';') && !modifiers.isAbstract)
         {
-            const bodyResult = new BraceBlockStatementPlugin<TNative>().parse(source, context, parser)
+            const bodyResult = parseInModifierScope(parser, modifiers, () => new BraceBlockStatementPlugin<TNative>().parse(source, context, parser));
             // Parse body
             // const bodyResult = asStatement(parser.parseStatement(source, context), context);
             if (!bodyResult.success || !bodyResult.output)
@@ -222,8 +223,10 @@ export class ClassMethodPlugin<TNative = string> implements ParserWalkerPlugin<L
             type: 'function-declaration',
             name,
             isAsync: modifiers.isAsync ?? false,
+            isOwned: modifiers.isOwned ?? false,
             parameters: implementation.output!.parameters,
             returnType: implementation.output!.returnType,
+            ...(implementation.output!.returnBorrow ? { returnBorrow: implementation.output!.returnBorrow } : {}),
             generic: implementation.output?.typeParams,
             body: body,
             visibility: modifiers.visibility ?? 'public',

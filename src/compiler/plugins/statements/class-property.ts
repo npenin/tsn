@@ -15,6 +15,7 @@ import type { Type } from '../../semantic/plugins/type-inference/_types.js';
 import { augmentResults } from '../../../pipeline/runner.js';
 import { Token } from '../../../parser/helpers/token.js';
 import { toTokenModifiers } from './variable-declaration.js';
+import { parseBorrowPrefix } from '../../../shared/borrow-syntax.js';
 
 export class ClassPropertyPlugin<TNative = string> implements ParserWalkerPlugin<Located & ClassProperty<Type<TNative>>, TNative>
 {
@@ -96,7 +97,7 @@ export class ClassPropertyPlugin<TNative = string> implements ParserWalkerPlugin
 
         const optional = source.read('?');
 
-        const property: Located & Partial<ClassProperty<Type<TNative>>> = {
+        const property: Located & Partial<ClassProperty<Type<TNative>>> & { borrow?: 'shared' | 'exclusive' } = {
             statementKind: 'class-property',
             name,
             optional,
@@ -111,6 +112,10 @@ export class ClassPropertyPlugin<TNative = string> implements ParserWalkerPlugin
         if (source.read(':'))
         {
             source.skipWhitespaceAndComments(context.tokens);
+            // a field holding a borrow: only in `owned` classes
+            const borrowed = parseBorrowPrefix(source, context, parser);
+            if (borrowed)
+                property.borrow = borrowed.exclusive ? 'exclusive' : 'shared';
             const typeResult = parser.parseType(source, context);
             if (!typeResult.success || !typeResult.output)
                 return typeResult;

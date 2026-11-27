@@ -27,6 +27,9 @@ export class FunctionDeclarationEmitPlugin
         // variables of this function that closures capture live on the heap
         const outerHeapVariables = context.heapVariables;
         context.heapVariables = capturedByLambdas(statement.body);
+        // a `return` in this function releases its own locals only
+        const outerDropScopes = context.dropScopes;
+        context.dropScopes = [];
         try
         {
             return this.emitFunction(statement, context, walker);
@@ -34,6 +37,7 @@ export class FunctionDeclarationEmitPlugin
         finally
         {
             context.heapVariables = outerHeapVariables;
+            context.dropScopes = outerDropScopes;
         }
     }
 

@@ -33,6 +33,8 @@ Constraints from `AGENTS.md`:
 | D3 | **Ownership is independent of native vs. plain.** `owned class` works for both native structs and plain `JSObject` classes. Dropping an owned `JSObject` drops its declared owned fields, then frees its own property storage. It never frees the prototype, which belongs to the program (`static`). The only boundary is owned vs. non-owned code (D6), plus the restrictions in section 4 ("Owned JSObjects"). | **decided** (dynamic writes: see section 4) |
 | D4 | **`copy` is user-visible, as a declaration modifier.** `owned copy native class Vec2 { x: f32; y: f32 }`. Primitives, `ptr` and shared `borrow readonly T` are implicitly copy. `borrow T` is never copy. A `copy` class needs only copy fields and no `drop()`, applies to `native` classes only, and is copied bitwise instead of moved. See section 4 ("Copy types"). | **decided** (spelling `copy` confirmed) |
 | D6 | **`owned` is contagious, like `async`.** Only owned code may call owned code. Non-owned code reaches owned code through `Lend<T>`, the equivalent of a `Promise`. See section 4 ("The owned boundary and `Lend<T>`"). | **decided** (direction), `Lend` API is a proposal |
+| D7 | **A bare use moves.** In an owned scope, using a non-copy object by value (`let b = a`, `f(a)`, `return a`) moves it; writing `move` is optional. Comparisons, conditions and field access only look at it. (User choice, 2026-11-26.) | **decided** |
+| D8 | **The borrow of `this` is inferred.** A method that writes through `this`, or calls something that does, borrows it exclusively; otherwise readonly. (User choice, 2026-11-26.) | **decided** |
 | D5 | **No `&` operator.** Words only. `borrow readonly` is a shared read-only borrow and plain `borrow` is an exclusive mutable one. The safe form is the longer one, and `readonly` is an existing keyword. (Decided by the user: `&` clashes with bitwise-and. The `readonly` swap was decided on 2026-11-26.) | **decided** |
 
 ## 4. Surface syntax
@@ -176,27 +178,53 @@ class Foo { owned run(): void {} }  // a single method
 - [x] `src/extensions/ownership.ts` with metadata and `OwnedModifierPlugin` (registers the modifier only).
 - [x] Add the `./ownership` entry to the `exports` map in `package.json` and export it from `src/extensions/index.ts`.
 - [x] Register the `owned` modifier on function, class and method scopes. Parsing works and everything is a no-op. (`function-declaration.ts` now passes `parser.modifiersByScope.get('function')` to `parseModifiers` and sets `isOwned` on the node. `FunctionSignature.isOwned` added.)
-- [ ] Register `move`/`borrow`/`clone`/`drop` (and `borrow readonly`) as contextual operators, only active inside an `owned` scope.
+- [x] Register `move`/`borrow`/`clone`/`drop` (and `borrow readonly`) as contextual operators, only active inside an `owned` scope. (2026-11-26: operators are data in the parsing mode `owned-expressions`; `OwnedOperatorPlugin` extends `PrefixPlugin`; declaration plugins mark body parsing with `src/shared/modifier-scope.ts`. Each one evaluates to its operand for now. Limits: an operand must follow after whitespace, so `drop (x)` is still a call; `borrow readonly` takes exactly one space; nested functions inherit `owned`. Arrow functions with `owned` of their own are not handled. Type-position `borrow` is stage 4.)
 - [x] Parse test (`src/test/ownership-parse.test.ts`, 4 tests: function, class and method, identifier use, rejected without the extension).
 - [x] Phase ordering check (2026-11-26): see section 8.2. A second extension can place `ownership` anywhere, by declaring the neighbouring phases. Pinned between `inferType` and the `before-target` anchor, no backend phase named. Test: `src/test/ownership-phase.test.ts`.
 - [x] Minimal root plugin `OwnershipPhaseRoot` (pass-through), so the phase runs end to end.
 
 ### Stage 2: scope-end drops
-- [ ] Ownership attribute on types.
-- [ ] Emit `free` for owned locals at scope exit, including on `return`.
-- [ ] IR test: `free` appears at scope end and on early return.
+- [ ] Ownership attribute on types. (Not needed for drops; do it with moves in stage 3.)
+- [x] Emit `free` for owned locals at scope exit, including on `return`, `break` and `continue`. (2026-11-26)
+  - The analysis (now `src/compiler/semantic/ownership-analysis.ts`) marks declarations (`ownershipDrop`) in the `ownership` phase; `llvm/plugins/statements/drops.ts` emits the calls. The statement emit plugins call it directly instead of being overridden (section 8.4): it is a no-op when nothing is marked.
+  - **Conservative until borrows exist:** only locals of a class declared in the same module that this function created. Stage 3 replaced the first escape check (see below for what still leaks).
+  - Assumes a constructor does not keep `this`. Imported classes, inherited fields and exceptions leak.
+- [x] IR test: `free` appears at scope end and on early return (`src/test/ownership-drop.test.ts`, with a native run).
 
 ### Stage 3: moves
-- [ ] `copy` modifier: parse, field and `drop()` checks, copy-on-use semantics instead of move.
-- [ ] `move` operator and the use-after-move error.
-- [ ] Drop flags for conditional moves.
-- [ ] Tests for loops, branches and early return.
+- [x] `copy` modifier: parse, field and `drop()` checks, copy-on-use semantics instead of move. (2026-11-26. Fields must be numbers, booleans or `ptr`: a field of another copy class is rejected for now, as the bitwise copy would share it.)
+- [x] `move` operator and the use-after-move error. A bare by-value use (`let b = a`, `f(a)`, `return a`) is an implicit move (D7).
+- [x] Drop flags for conditional moves. (The slot is set to null on a move, and `free(null)` does nothing.)
+- [x] Tests for loops, branches and early return (`src/test/ownership-move.test.ts`).
+- Analysis: `src/compiler/semantic/ownership-analysis.ts` (replaces `drop-analysis.ts`). `drop a` as a statement frees early.
+- Limits: a moved-in parameter or a call result is never freed (non-owned callers are not excluded until the stage 5 contagion check). A method call, closure, `borrow` or `clone` stops the release. Shadowed names are not checked. A local from a call is checked only if its type is declared. Reading a copy-class value out of a field does not copy it. Imported classes are not checked.
 
 ### Stage 4: borrows and lifetimes
-- [ ] 4a. `borrow readonly` / `borrow` operators and parameter types. Region inference within one function (non-lexical). Exclusivity rule. Error on moving out of a borrow.
-- [ ] 4b. `borrow(x, y) readonly T` in return types: parse, elision, checking a body against the list, dependency propagation through calls. Returning borrows.
-- [ ] 4c. Borrows in fields (`owned class View { src: borrow readonly Vec }`): per-value dependency sets, and drop-check (a value holding a borrow must not outlive its owner).
-- [ ] 4d. Reborrows, two-phase borrows (`v.push(v.len())`), borrows through `this`.
+- [x] 4a. `borrow readonly` / `borrow` operators and parameter types. Region inference within one function (non-lexical). Exclusivity rule. Error on moving out of a borrow. (2026-11-26, `src/test/ownership-borrow.test.ts`)
+  - Parameter types parse in `variable-declaration.ts` (only inside `owned`): the declared type stays `T`, the parameter records `borrow`.
+  - No region sets: a conflicting use of an owner invalidates the references to it, and the error is reported at the next use of the reference. This accepts the same programs as non-lexical lifetimes, but points at the later use, not at the conflict (4e).
+  - A borrow goes to a `let`, an assignment, or a `borrow` parameter of an owned function of the same module. Storing or returning one is an error until 4b / 4c.
+  - Not yet (4d): borrowing a borrow into a `let`, a method call on a reference (an error on a borrow parameter), two-phase borrows. A method call on an owner counts as a change.
+  - An owner that was only borrowed is still freed.
+  - Limits: `borrow` of a field is not tracked (the owner just leaks); `let r: borrow T;` without a value is not a reference; a reference to a `copy` class aliases like any other, and is copied when passed by value.
+- [x] 4b. `borrow(x, y) readonly T` in return types: parse, elision, checking a body against the list, dependency propagation through calls. Returning borrows. (2026-11-26, `src/test/ownership-return-borrow.test.ts`)
+  - Parse: `src/shared/borrow-syntax.ts`, recorded as `returnBorrow` on the declaration.
+  - A body may only return references into the listed `borrow` parameters. A call's result borrows what was borrowed for those parameters; it can be held, passed on, read, or (if exclusive) written. `c ? borrow a : borrow b` is a reference to either.
+  - A shared result from an exclusive argument leaves the owner readable (more permissive than Rust, still safe: nothing can write while it is used).
+  - Not yet: `borrow(this)` and methods returning a borrow (4d), `borrow(static)`, borrowing a field, imported functions, taking a copy-class result by value.
+- [x] 4c. Borrows in fields (`owned class View { src: borrow readonly Vec }`): per-value dependency sets, and drop-check (a value holding a borrow must not outlive its owner). (2026-11-26, `src/test/ownership-borrow-field.test.ts`)
+  - `owned native class` only. Each borrow field is set by a top-level `this.f = <borrow parameter>` of the constructor, and nowhere else.
+  - A new instance depends on what was borrowed for those parameters. The dependency follows moves between locals, references to the value, reads of the field and borrows returned from it. The field is not freed with the value.
+  - A value holding borrows can only be kept in a local or lent. Passing, returning or storing it is an error for now.
+  - Coarse: one dependency set per value, treated as exclusive if any field is. A method call on such a value keeps what it borrows from being freed.
+  - Not yet: parameter-property fields (`constructor(public src: borrow T)`), plain classes, non-`owned` code constructing these classes.
+- [x] 4d. Reborrows, two-phase borrows (`v.push(v.len())`), borrows through `this`. (2026-11-26, `src/test/ownership-reborrow.test.ts`)
+  - `borrow r` of a reference makes a child: using the child leaves `r` usable; a conflicting use of `r` or of the owner ends the child. `borrow a.field` (a field holding a native object) borrows all of `a`.
+  - A method borrows `this`, exclusively when its body needs it (D8). `borrow(this)` in return types; elided when there is no `borrow` parameter. A followed method cannot keep `this`, so calling it no longer stops the owner from being freed.
+  - Behaviour change: such a method that stores, captures or returns `this` (without a `borrow` return type) is now an error.
+  - Two-phase: the receiver is only reserved while the arguments are evaluated. An argument may read it, not change or move it. Method receivers only.
+  - Followed methods: `owned` instance methods of native classes of the same module, without inheritance, overloading or `async`. Any other call keeps the old behaviour (the owner leaks; an error on a borrow parameter). A method of a field (`this.name.toString()`) is allowed and counts as changing the object.
+  - Limits: no disjoint field borrows. A field value taken without `borrow` (`return this.child`, `f(a.child)`) is not tracked, which stage 5 must close before owned fields are dropped. Constructors are still assumed not to keep `this`.
 - [ ] 4e. Diagnostics that name the owners involved and the conflicting points.
 
 ### Stage 5: fields, `drop()`, `clone`, closures
@@ -286,5 +314,7 @@ Read on 2026-11-25. File paths are relative to the repo root.
 - 2026-11-25: `Lend` API confirmed as proposed. An unreleased `Lend` leaks, with a best-effort compiler warning.
 - 2026-11-25: Stage 0 reading done. Found dead ownership scaffolding (disabled phases and analyzers). Decision: replace it, do not extend it, and ask before removing it from `llvm.ts`. Contextual keywords need a new mechanism (none exists). Drops are emitted through override plugins.
 - 2026-11-25: D5 decided. No `&` operator. Use `borrow` and `borrow mut`. (Superseded by the 2026-11-26 entry below.)
+- 2026-11-26: D7 decided (user). A bare by-value use of a non-copy object is an implicit move, not an error.
+- 2026-11-26: D8 decided (user). Whether a method borrows `this` exclusively or readonly is inferred from its body; nothing is written on the method.
 - 2026-11-26: Borrow syntax swapped (user): `borrow readonly` is the shared read-only borrow and plain `borrow` is the exclusive mutable one. The `mut` keyword is dropped. `borrow readonly T` is implicitly copy, `borrow T` never is. The safe form is the longer, explicit one.
 - 2026-11-26: Phase ordering settled, then revised at the user's request: no dependency on a target phase. New no-op anchor phase `before-target` (root in the base extension). ownership sits between `inferType` and it; `llvm-lower` is placed after it in `llvm.ts`. The extension no longer requires LLVM.

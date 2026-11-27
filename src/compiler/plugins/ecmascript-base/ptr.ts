@@ -26,7 +26,7 @@ export const ptrOperators = ['===', '==', '!==', '!='].map((operator): Operator<
     precedence: 45,
     associativity: 'left',
     parsingModes: ['expressions'],
-}));
+} as unknown as Operator<LLVMIRType, ExpressionLite>));
 
 /**
  * Object identity (`a === b` on two values of the same class type). Declared generic so that the exact

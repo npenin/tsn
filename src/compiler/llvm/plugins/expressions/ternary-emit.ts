@@ -65,6 +65,9 @@ export class TernaryEmitPlugin extends LLVMEmitPlugin<Located & TernaryExpressio
             if (operandType.kind === 'double' || operandType.kind === 'float')
                 // `undefined` for a number is NaN: present = ordered
                 context.currentBlock!.instructions.push({ kind: 'fcmp', result: present, type: operandType, cond: 'ord', left: condition.output, right: condition.output });
+            else if (operandType.kind === 'i1')
+                // a boolean has no value of its own for `undefined` (it reads as false): `-1` would be `true`
+                context.currentBlock!.instructions.push({ kind: 'icmp', result: present, type: operandType, cond: 'eq', left: condition.output, right: condition.output });
             else
             {
                 const missingValue: LLVMIRValue = operandType.kind === 'ptr'

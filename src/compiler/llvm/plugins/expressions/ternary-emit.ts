@@ -116,11 +116,17 @@ export class TernaryEmitPlugin extends LLVMEmitPlugin<Located & TernaryExpressio
         const floatBranch = [trueValue, falseValue.output].find(v => isFloat(v.type));
         if (floatBranch && !isFloat(resultType))
             resultType = floatBranch.type;
-        if (trueValue.type.kind !== resultType.kind)
+        // a result typed `unknown` / `any` / a union (a tagged box) whose branch is a concrete value (`readIdentifier() ?? ''`): box it
+        const boxesBranches = boxingEnabled(context) && isValuePointer(resultType);
+        if (boxesBranches && !isValuePointer(trueValue.type))
+            trueValue = convertArgument(context, trueValue, resultType);
+        else if (trueValue.type.kind !== resultType.kind)
             trueValue = coerceNumeric(trueValue, resultType, context) ?? trueValue;
-        const falseOutput = falseValue.output.type.kind !== resultType.kind
-            ? coerceNumeric(falseValue.output, resultType, context) ?? falseValue.output
-            : falseValue.output;
+        const falseOutput = boxesBranches && !isValuePointer(falseValue.output.type)
+            ? convertArgument(context, falseValue.output, resultType)
+            : falseValue.output.type.kind !== resultType.kind
+                ? coerceNumeric(falseValue.output, resultType, context) ?? falseValue.output
+                : falseValue.output;
 
         const ssa = context.nextSSA();
         const selectInstruction: LLVMIRSelect = {

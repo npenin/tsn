@@ -16,7 +16,7 @@ import { undefinedFor, convertResult, isTypeParameter, isBoxedTypeParameter } fr
 import { boxingEnabled, callValueFunction, isValuePointer, valuePointer } from '../value-emit.js';
 import { erasedSlotType, getActiveSemanticVariableType, getSemanticType } from '../type-inference/inferred-type.js';
 import { ensureFunctionDeclared, emitMethodCallOn } from '../statements/vtable.js';
-import { lookupRegisteredClass } from '../../../semantic/plugins/type-inference/_inheritance.js';
+import { isBoxedTypeParamName, lookupRegisteredClass } from '../../../semantic/plugins/type-inference/_inheritance.js';
 import { emitTruthiness } from '../../truthiness.js';
 import { closurePointer } from '../statements/closure.js';
 import { coerceNumeric } from '../../numeric-coerce.js';
@@ -132,7 +132,18 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
             if (source.kind === 'typeRef' || source.kind === 'generic')
             {
                 // a name nothing bound (an interface of this or another module): the scope knows it
-                const unresolved = source.kind === 'typeRef' && !source.base && source.name && typeContext ? getActiveSemanticVariableType(typeContext, source.name) : undefined;
+                let unresolved = source.kind === 'typeRef' && !source.base && source.name && typeContext ? getActiveSemanticVariableType(typeContext, source.name) : undefined;
+                // an interface imported with `import type` only is not bound in this phase: the loaded modules export it
+                if ((!unresolved || unresolved.kind !== 'object') && source.kind === 'typeRef' && !source.base && source.name && typeContext)
+                    for (const module of typeContext.modules.values())
+                    {
+                        const exported = module.output?.exports[source.name];
+                        if (exported?.kind === 'object')
+                        {
+                            unresolved = exported;
+                            break;
+                        }
+                    }
                 source = (source.base ?? unresolved) as typeof source | undefined;
             }
             else if (source.kind === 'object')
@@ -149,7 +160,8 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
             if (present.length === 1)
                 declared = present[0];
         }
-        return isBoxedTypeParameter(declared);
+        // (the parameters of an interface are marked `T$box` but not registered by name: the suffix decides)
+        return !!declared && (declared.kind === 'typeParam' || declared.kind === 'typeRef' && !declared.base && !declared.typeArgs?.length) && isBoxedTypeParamName((declared as { name?: string }).name);
     }
 
     /**

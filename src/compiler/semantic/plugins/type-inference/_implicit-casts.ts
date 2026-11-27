@@ -181,8 +181,8 @@ export function insertImplicitCast<Kind>(
     const source = resolveTypeReference(sourceType, context);
     const target = resolveTypeReference(targetType, context);
     // an object literal flowing into a declared type keeps it: its properties are stored the way that type declares them (a union is a tagged box)
-    if (target && (expression as { newType?: string }).newType === '{')
-        (expression as { contextualType?: Type<Kind> }).contextualType = target;
+    if (target && ((expression as { newType?: string }).newType === '{' || (expression as { newType?: string }).newType === '['))
+        contextualizeObjectLiteral(expression, targetType, context);
     if (!source || !target || isAssignableTo(source, target))
         return expression;
 

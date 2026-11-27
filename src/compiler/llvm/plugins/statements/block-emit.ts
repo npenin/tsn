@@ -15,6 +15,7 @@ export class BraceBlockStatementEmitPlugin
 
     emit(statement: Located & BlockStatement<Located & Statement>, context: LLVMCodeGenContext, walker: LLVMEmitPlugin): CompilerResult<LLVMIRBasicBlock>
     {
+        const enclosing = context.currentBlock;
         context.enterScope(statement);
         const block = context.currentBlock!;
         try
@@ -28,6 +29,15 @@ export class BraceBlockStatementEmitPlugin
         {
             // an exception inside must not be hidden by a scope mismatch
             context.exitScope(statement);
+            // The block has its own scope block: move its code where the statement appears. Emptied, so that a
+            // parent merging its body's scope block (`if`, loops, `try`) finds nothing to duplicate.
+            // A function body is already in the enclosing block (its scope was entered by the function).
+            if (enclosing && enclosing !== block)
+            {
+                for (const instruction of block.instructions)
+                    enclosing.instructions.push(instruction);
+                block.instructions.length = 0;
+            }
         }
         return context.pass(block);
     }

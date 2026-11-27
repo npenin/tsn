@@ -17,7 +17,7 @@ import { NumberRuntimeMarker, numberRuntimeType } from '../../../plugins/ecmascr
 import { widen, wrapNarrow } from './_narrowing.js';
 import { narrowKeyOf } from '../../../plugins/serialize/index.js';
 import { exportOfModule } from './_declare.js';
-import { findClassDeclaration, resolveClassType, lookupTypeAliasParams, lookupRegisteredAlias } from './_inheritance.js';
+import { bindAliasParam, findClassDeclaration, resolveClassType, lookupTypeAliasParams, lookupRegisteredAlias } from './_inheritance.js';
 import { declareFromAnyModule } from './_declare.js';
 import { resolveDeclared } from './interface.js';
 import { resolveImportedFunction } from './class.js';
@@ -675,7 +675,7 @@ export function expandFunctionAlias(context: TypeInferenceContext<Type<any>>, re
     if (target?.kind !== 'function')
         return undefined;
     const env = new Map<string, Type<any>>();
-    params.forEach((param, index) => { if (reference.typeArgs?.[index]) env.set(param, reference.typeArgs[index]!); });
+    params.forEach((param, index) => { if (reference.typeArgs?.[index]) bindAliasParam(env, param, reference.typeArgs[index]!); });
     return substituteTypeParams(target, env);
 }
 
@@ -718,7 +718,7 @@ function inferSuperCall(expression: Located & CallExpression<any, any>, context:
             {
                 const args = (useArgs ?? callback.typeArgs) as Type<any>[];
                 const env = new Map<string, Type<any>>();
-                alias.forEach((param, k) => { if (args[k]) env.set(param, baseBindings.size ? substituteTypeParams(args[k]!, baseBindings) : args[k]!); });
+                alias.forEach((param, k) => { if (args[k]) bindAliasParam(env, param, baseBindings.size ? substituteTypeParams(args[k]!, baseBindings) : args[k]!); });
                 callback = substituteTypeParams(target, env);
             }
         }

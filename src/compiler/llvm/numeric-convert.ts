@@ -53,6 +53,19 @@ export function coercePlain(value: LLVMIRValue, targetType: LLVMIRType, context:
         context.currentBlock!.instructions.push({ kind: 'cast', op: unsignedInt(value.type) ? 'uitofp' : 'sitofp', result, value, toType: targetType });
         return { kind: 'ssa', name: result, type: targetType };
     }
+    // a number used as a boolean is truthy when it is neither zero nor NaN (a cast would read `4` as `false`)
+    if (targetType.kind === 'i1' && isFloat(value.type))
+    {
+        const result = context.nextSSA();
+        context.currentBlock!.instructions.push({ kind: 'fcmp', result, type: value.type, cond: 'one', left: value, right: { kind: 'const-float', value: 0, type: value.type } });
+        return { kind: 'ssa', name: result, type: targetType };
+    }
+    if (targetType.kind === 'i1' && integerWidth(value.type) !== undefined && integerWidth(value.type)! > 1)
+    {
+        const result = context.nextSSA();
+        context.currentBlock!.instructions.push({ kind: 'icmp', result, type: value.type, cond: 'ne', left: value, right: { kind: 'const-int', value: 0, type: value.type } });
+        return { kind: 'ssa', name: result, type: targetType };
+    }
     if (isFloat(value.type) && integerWidth(targetType) !== undefined)
     {
         const result = context.nextSSA();

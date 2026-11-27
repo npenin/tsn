@@ -124,8 +124,12 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
         // `Record<K, V>` arrives as a reference to the generic alias: its value type is the second argument
         let valueType: Type<any> | undefined;
         let properties: ReadonlyMap<unknown, unknown> = new Map();
+        // whether the receiver's type is (a reference to) a `Record`: only then is an `any` access type a statement about its values
+        let namesRecord = false;
         for (let depth = 0; source && depth < 6 && !valueType; depth++)
         {
+            if (source.kind === 'typeRef' && source.name === 'Record')
+                namesRecord = true;
             if (source.kind === 'object')
             {
                 valueType = source.indexSignature?.valueType;
@@ -139,7 +143,7 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
                 break;
         }
         // an alias whose arguments were not kept (`Record<string, unknown>` seen through its generic): the type of the access itself, when not narrowed
-        if (!valueType || valueType.kind === 'typeRef' || valueType.kind === 'typeParam')
+        if (namesRecord && (!valueType || valueType.kind === 'typeRef' || valueType.kind === 'typeParam'))
         {
             const own = typeContext ? getSemanticType(typeContext, expression as unknown as LocatedASTNode) : undefined;
             if (own?.kind === 'primitive' && (own.name === 'unknown' || own.name === 'any'))

@@ -1,6 +1,6 @@
 import type { ClassDeclaration, Program } from '../../../../parser/statements/index.js';
 import { StringClassType, type ClassType, type ObjectType, type Type } from './_types.js';
-import { baseClassName, lookupRegisteredClass, registerClassModule, registerClassType, registerTypeAliasType, registerTypeAliasParams } from './_inheritance.js';
+import { baseClassName, lookupRegisteredClass, registerClassModule, registerClassType, registerTypeAliasType, registerTypeAliasParams, markBoxedGenerics } from './_inheritance.js';
 
 /**
  * The DECLARATION view of a module: the type of an exported class / interface / enum / function built from its
@@ -157,6 +157,10 @@ function declareExportUnguarded(program: Program, name: string, depth: number, i
         const bind = (type: Type<any> | undefined): Type<any> | undefined => type && bindReferences(type, name, targetName => declareExport(program, targetName, depth + 1, imported) ?? imported?.(targetName), 0);
         for (const property of interfaceDeclaration.properties)
             properties.set(property.name, { optional: property.optional, readonly: property.readonly, type: bind(property.type) });
+        // a generic method of an interface (`pass<T>(output: T)`) is implemented by plain classes: its values are tagged boxes there
+        for (const method of interfaceDeclaration.methods as unknown as { generic?: { name?: unknown }[] }[])
+            if (method.generic?.length)
+                markBoxedGenerics(method, method.generic);
         for (const method of interfaceDeclaration.methods)
         {
             const signature = functionSignature(method) as Type<any> & { parameters?: { type: Type<any> }[]; returnType?: Type<any> };

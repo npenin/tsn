@@ -3,7 +3,7 @@ import type { InterfaceDeclaration } from '../../../../parser/statements/index.j
 import type { TypeInferenceContext, TypeInferenceAnalyzer } from '../type-inference.js';
 import { extendWalker } from '../../../../pipeline/types.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
-import { registerTypeAliasParams } from './_inheritance.js';
+import { markBoxedGenerics, registerTypeAliasParams } from './_inheritance.js';
 import { StringClassType, type ObjectType, type PropertyDescriptor, type Type } from './_types.js';
 import { setNamedTypeResolver, substituteTypeParams } from './_type-match.js';
 
@@ -51,6 +51,10 @@ export class TypeInferenceInterfaceDeclarationPlugin
             }
             for (const property of statement.properties)
                 properties.set(property.name, { optional: property.optional, readonly: property.readonly, type: property.type });
+            // a generic method of an interface (`pass<T>(output: T)`) is implemented by plain classes: its values are tagged boxes there
+            for (const method of statement.methods as unknown as { generic?: { name?: unknown }[] }[])
+                if (method.generic?.length)
+                    markBoxedGenerics(method, method.generic);
             for (const method of statement.methods as unknown as { name: string; parameters: { name: unknown; declaredType?: Type<any>; optional?: boolean; rest?: boolean }[]; returnType?: Type<any> }[])
                 properties.set(method.name, {
                     optional: false, readonly: true,

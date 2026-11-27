@@ -394,6 +394,8 @@ function desugarFieldInitializers(classDecl: Located & ClassDeclaration<Type<any
         visibility: 'public',
         static: false,
         loc: classDecl.loc,
+        // made only to run the field initializers: with a base class it must forward to `super(...)` first
+        synthesizedForInitializers: true,
     };
 }
 
@@ -476,10 +478,10 @@ function inheritFromBase(classDecl: Located & ClassDeclaration<Type<any>>, conte
         properties.unshift(...inherited as unknown as ClassProperty<Type<any>>[]);
         void own;
 
-        if (!classDecl.constructor && baseDecl.constructor)
+        if ((!classDecl.constructor || isSynthesizedForInitializers(classDecl)) && baseDecl.constructor)
             (classDecl as { constructor: unknown }).constructor = forwardingConstructor(classDecl, baseDecl);
     }
-    if (baseDecl && !isNative && !classDecl.constructor && baseDecl.constructor)
+    if (baseDecl && !isNative && (!classDecl.constructor || isSynthesizedForInitializers(classDecl)) && baseDecl.constructor)
         (classDecl as { constructor: unknown }).constructor = forwardingConstructor(classDecl, baseDecl);
     return { type: baseType };
 }
@@ -552,9 +554,15 @@ function desugarAccessors(classDecl: Located & ClassDeclaration<Type<any>>): Map
     return accessors;
 }
 
-/** a constructor taking the base constructor's parameters and forwarding them to `super(...)` */
+function isSynthesizedForInitializers(classDecl: Located & ClassDeclaration<Type<any>>): boolean
+{
+    return !!(classDecl.constructor as { synthesizedForInitializers?: boolean } | undefined)?.synthesizedForInitializers;
+}
+
+/** a constructor taking the base constructor's parameters and forwarding them to `super(...)` (then running the class's own field initializers) */
 function forwardingConstructor(classDecl: Located & ClassDeclaration<Type<any>>, baseDecl: Located & ClassDeclaration<any>): unknown
 {
+    const initializers = isSynthesizedForInitializers(classDecl) ? [...classDecl.constructor!.body!.statements] : [];
     const parameters = baseDecl.constructor!.parameters.map(parameter => ({ ...parameter }));
     const loc = classDecl.loc;
     const superCall = Object.assign(new CallExpression(
@@ -567,7 +575,7 @@ function forwardingConstructor(classDecl: Located & ClassDeclaration<Type<any>>,
         name: 'constructor',
         isAsync: false,
         parameters,
-        body: { statementKind: 'block', statements: [{ statementKind: 'expression', expression: superCall, loc }], loc },
+        body: { statementKind: 'block', statements: [{ statementKind: 'expression', expression: superCall, loc }, ...initializers], loc },
         visibility: 'public',
         static: false,
         loc,

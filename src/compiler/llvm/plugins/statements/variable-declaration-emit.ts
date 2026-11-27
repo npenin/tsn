@@ -1,3 +1,4 @@
+import { undefinedFor } from '../erasure.js';
 import { LLVMEmitPlugin, type CompilerResult } from '../../emit-plugin.js';
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 import type { VariableDeclaration } from '../../../../parser/statements/index.js';
@@ -120,10 +121,12 @@ export class VariableDeclarationEmitPlugin
             return context;
         }
 
-        if (initial)
+        // `let x: T | undefined;` reads as `undefined` until assigned (not the garbage of a fresh stack slot)
+        const stored = initial ?? (!decl.initializer && type.kind !== 'void' && type.kind !== 'opaque' ? undefinedFor(type) : undefined);
+        if (stored)
             block.instructions.push({
                 kind: 'store',
-                value: initial,
+                value: stored,
                 ptr: { kind: 'ssa', name: context.getVariableSSA(decl.name)!, type: { kind: 'ptr', to: type } }
             });
         return context;

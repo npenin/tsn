@@ -25,7 +25,7 @@ function narrowKeyOfOperand(operand: ExpressionLite): string | undefined
 import { resolveDeclared, resolveNamed } from './interface.js';
 import { applyFacts, factsOf, wrapNarrow, widen, type NarrowingFact } from './_narrowing.js';
 import { unionOf } from './_type-match.js';
-import { insertImplicitCast } from './_implicit-casts.js';
+import { contextualizeObjectLiteral, insertImplicitCast } from './_implicit-casts.js';
 import { NumberRuntimeMarker, numberRuntimeType } from '../../../plugins/ecmascript-base/number-runtime.js';
 import { ecmascriptStringType } from '../../../plugins/ecmascript-base/string.operators.js';
 
@@ -65,7 +65,12 @@ export class TypeInferenceBinaryExpressionWalkerPlugin
                 let rightFacts: NarrowingFact<any>[] = [];
 
                 if (expression.overloads?.every(op => op.type === 'infix' && !op.commutative && op.parameters[1]?.parsingMode === 'type'))
+                {
                     context.setType(expression.right, expression.right as unknown as Type<any>);
+                    // `{ .. } as T` / `{ .. } satisfies T`: the literal keeps the representations T declares for its properties
+                    if (expression.operator === 'as' || expression.operator === 'satisfies')
+                        contextualizeObjectLiteral(expression.left, expression.right as unknown as Type<any>, context);
+                }
                 else
                 {
                     const scopeNode = expression.right;

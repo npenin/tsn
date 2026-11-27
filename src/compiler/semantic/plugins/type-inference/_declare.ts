@@ -126,6 +126,9 @@ function declareExportUnguarded(program: Program, name: string, depth: number, i
     if (declaration.statementKind === 'interface-declaration')
     {
         const interfaceTypes = (declaration as unknown as { types?: { name: string }[] }).types;
+        // generic values of an interface are tagged boxes, like those of a plain class (see the inference of the interface)
+        if (interfaceTypes?.length)
+            markBoxedGenerics(declaration, interfaceTypes as { name?: unknown }[]);
         if (interfaceTypes?.length)
             registerTypeAliasParams(name, interfaceTypes.map(param => param.name));
         const interfaceDeclaration = declaration as unknown as { properties: { name: string; type: Type<any>; optional: boolean; readonly: boolean }[]; methods: { name: string; parameters: { name: unknown; declaredType?: Type<any>; optional?: boolean; rest?: boolean }[]; returnType?: Type<any> }[] };

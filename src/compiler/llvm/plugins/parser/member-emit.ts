@@ -14,9 +14,9 @@ import type { ExpressionLite } from '../../../../parser/expressions/index.js';
 import { functionProps, isFunctionValue, classOf, callMethod, callAccessor, emitDynamicKey, asPlainObject, asPointer, emitSingletonAccessor, plainClassOf, readProperty, readPropertyByKey } from '../statements/plain-class.js';
 import { undefinedFor, convertResult, isTypeParameter, isBoxedTypeParameter } from '../erasure.js';
 import { boxingEnabled, callValueFunction, isValuePointer, valuePointer } from '../value-emit.js';
-import { erasedSlotType, getSemanticType } from '../type-inference/inferred-type.js';
+import { erasedSlotType, getActiveSemanticVariableType, getSemanticType } from '../type-inference/inferred-type.js';
 import { ensureFunctionDeclared, emitMethodCallOn } from '../statements/vtable.js';
-import { lookupRegisteredClass } from '../../../semantic/plugins/type-inference/_inheritance.js';
+import { isBoxedTypeParamName, lookupRegisteredClass } from '../../../semantic/plugins/type-inference/_inheritance.js';
 import { emitTruthiness } from '../../truthiness.js';
 import { closurePointer } from '../statements/closure.js';
 import { coerceNumeric } from '../../numeric-coerce.js';
@@ -113,6 +113,55 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
         const result = context.nextSSA();
         context.currentBlock!.instructions.push({ kind: 'load', result, type, ptr: { kind: 'var', name: globalName, type: { kind: 'ptr', to: type } } });
         return context.pass({ kind: 'ssa', name: result, type });
+    }
+
+    /**
+     * `result.output` where `output` is declared with a type parameter of a generic interface (`PipelineRunResult<T>`, marked `T$box`): generic code
+     * and object literals store a tagged box in that slot, whatever the argument is at this use.
+     */
+    private readsGenericSlot(expression: Located & MemberExpression<any, any, any>, name: string, context: LLVMCodeGenContext): boolean
+    {
+        if (!boxingEnabled(context))
+            return false;
+        const typeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext | undefined;
+        let source = typeContext ? getSemanticType(typeContext, expression.source as ASTNode as LocatedASTNode) : undefined;
+        let declared: Type<any> | undefined = undefined;
+        // (no `return` in the loop body: the natively compiled dialect numbers the instruction after it wrongly)
+        for (let depth = 0; source && depth < 6 && !declared; depth++)
+        {
+            if (source.kind === 'typeRef' || source.kind === 'generic')
+            {
+                // a name nothing bound (an interface of this or another module): the scope knows it
+                let unresolved = source.kind === 'typeRef' && !source.base && source.name && typeContext ? getActiveSemanticVariableType(typeContext, source.name) : undefined;
+                // an interface imported with `import type` only is not bound in this phase: the loaded modules export it
+                if ((!unresolved || unresolved.kind !== 'object') && source.kind === 'typeRef' && !source.base && source.name && typeContext)
+                    for (const module of typeContext.modules.values())
+                    {
+                        const exported = module.output?.exports[source.name];
+                        if (exported?.kind === 'object')
+                        {
+                            unresolved = exported;
+                            break;
+                        }
+                    }
+                source = (source.base ?? unresolved) as typeof source | undefined;
+            }
+            else if (source.kind === 'object')
+            {
+                declared = source.properties.get(name)?.type;
+                source = undefined;
+            }
+            else
+                source = undefined;
+        }
+        if (declared?.kind === 'union')
+        {
+            const present = declared.members.filter(member => !(member.kind === 'primitive' && (member.name === 'undefined' || member.name === 'null')));
+            if (present.length === 1)
+                declared = present[0];
+        }
+        // (the parameters of an interface are marked `T$box` but not registered by name: the suffix decides)
+        return !!declared && (declared.kind === 'typeParam' || declared.kind === 'typeRef' && !declared.base && !declared.typeArgs?.length) && isBoxedTypeParamName((declared as { name?: string }).name);
     }
 
     /**
@@ -230,7 +279,7 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
             // a field declared with a type parameter of a plain class holds a tagged box: read it as such, then convert to what this use site sees
             if (plainClass?.instanceType.kind === 'object' && isBoxedTypeParameter(plainClass.instanceType.properties.get(name)?.type))
                 return context.pass(convertResult(context, readProperty(context, plainSource, name, valuePointer), expected));
-            if (this.readsBoxedSlot(expression, context))
+            if (this.readsBoxedSlot(expression, context) || this.readsGenericSlot(expression, name, context))
                 return context.pass(convertResult(context, readProperty(context, plainSource, name, valuePointer), expected));
             // an object whose class the inference could not name may still define the property as an accessor (`__get_name` on its prototype)
             if (anonymousObject && !functionSource && !plainClass && !name.startsWith('__') && expected.kind !== 'void')

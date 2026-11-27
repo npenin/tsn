@@ -23,6 +23,10 @@ export class TypeInferenceInterfaceDeclarationPlugin
         {
             const exported = (node as { statementKind?: string }).statementKind === 'export-declaration';
             const statement = (exported ? (node as unknown as { declaration: Located & InterfaceDeclaration<Type<any>> }).declaration : node) as Located & InterfaceDeclaration<Type<any>>;
+            // `interface Result<T> { output?: T }`: generic values are stored by plain (generic) code, which keeps them as tagged boxes:
+            // the parameters are marked like those of a plain class (`T` -> `T$box`), once, before the members are read
+            if (statement.types?.length)
+                markBoxedGenerics(statement, statement.types as { name?: unknown }[]);
             const properties = new Map<string | number | Symbol, PropertyDescriptor<any>>();
             let indexSignature: ObjectType<any>['indexSignature'];
 

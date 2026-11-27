@@ -232,7 +232,7 @@ export class ClassDeclarationEmitPlugin
             if (returnType?.kind !== 'native')
                 return context.reportRecoverableError(`Unable to determine LLVM return type for method '${method.name}'`, method.loc);
 
-            const methodName = `${classDecl.name}.${method.name}`;
+            const methodName = `${classDecl.name}.${method.name}${method.static && !classDecl.modifiers?.isNative && classDecl.methods.some(other => !other.static && other.name === method.name) ? '$static' : ''}`;
             if (context.module?.functions.some(func => func.name === methodName))
                 continue;
 
@@ -337,7 +337,7 @@ export class ClassDeclarationEmitPlugin
             // an abstract method declares a slot of the class but emits nothing
             if (!method.body)
                 continue;
-            const methodName = `${classDecl.name}.${method.name}`;
+            const methodName = `${classDecl.name}.${method.name}${method.static && !classDecl.modifiers?.isNative && classDecl.methods.some(other => !other.static && other.name === method.name) ? '$static' : ''}`;
             const methodParameterTypes = method.parameters.map(param =>
                 getParameterNativeType(context, method, String(param.name)));
             if (methodParameterTypes.some(type => !type))

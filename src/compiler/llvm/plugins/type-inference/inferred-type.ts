@@ -107,7 +107,8 @@ function exportedAliasByName(context: LLVMTypeInferenceContext, name: string): T
     for (const module of context.modules.values())
     {
         const exported = module.output?.exports[name];
-        if (exported && (exported.kind === 'literal' || exported.kind === 'union' && exported.members.every(member => member.kind === 'literal' || member.kind === 'primitive')))
+        // plain-value aliases, unions of any members, and generic aliases (`type Target<T> = string | Pattern<T>`: expanded by the reference's arguments)
+        if (exported && (exported.kind === 'literal' || exported.kind === 'union' || exported.kind === 'generic'))
             return exported;
     }
     return undefined;

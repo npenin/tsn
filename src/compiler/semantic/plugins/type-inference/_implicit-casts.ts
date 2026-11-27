@@ -91,7 +91,7 @@ function declaredPropertyOf<Kind>(type: Type<Kind> | undefined, name: string, co
     // a member of a union that this module never imported (`ImplicitOperator` inside `Operator`): the module that declares it
     if (resolved?.kind === 'typeRef' && !resolved.base && resolved.name && !resolved.modulePath)
         resolved = declareFromAnyModule(context as never, resolved.name) as Type<Kind> | undefined ?? resolved;
-    if (!resolved || depth > 6)
+    if (!resolved || depth > 14)
         return undefined;
     switch (resolved.kind)
     {
@@ -132,6 +132,13 @@ export function contextualizeObjectLiteral<Kind>(expression: ExpressionLite | un
 {
     if (!expression || !targetType || depth > 4)
         return;
+    // `{ .. } as unknown as T`: the outermost cast names what the literal is stored as
+    const cast = expression as { type?: string; operator?: string; left?: ExpressionLite };
+    if (cast.type === 'binary' && (cast.operator === 'as' || cast.operator === 'satisfies') && cast.left)
+    {
+        contextualizeObjectLiteral(cast.left, targetType, context, depth + 1);
+        return;
+    }
     const literal = expression as { newType?: string; init?: { member?: { name?: unknown; value?: unknown }; source?: ExpressionLite }[]; contextualType?: Type<Kind> };
     if (literal.newType === '{')
     {
@@ -181,8 +188,8 @@ export function insertImplicitCast<Kind>(
     const source = resolveTypeReference(sourceType, context);
     const target = resolveTypeReference(targetType, context);
     // an object literal flowing into a declared type keeps it: its properties are stored the way that type declares them (a union is a tagged box)
-    if (target && (expression as { newType?: string }).newType === '{')
-        (expression as { contextualType?: Type<Kind> }).contextualType = target;
+    if (target && ((expression as { newType?: string }).newType === '{' || (expression as { newType?: string }).newType === '['))
+        contextualizeObjectLiteral(expression, targetType, context);
     if (!source || !target || isAssignableTo(source, target))
         return expression;
 

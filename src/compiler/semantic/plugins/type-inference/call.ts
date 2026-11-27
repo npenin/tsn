@@ -655,7 +655,10 @@ export class TypeInferenceCallExpressionWalkerPlugin
                     const restType = restIndex >= 0 && i >= restIndex ? callableParameters[restIndex]!.type : undefined;
                     const isArrayReference = restType?.kind === 'typeRef' && restType.typeArgs?.length === 1
                         && (restType.name === 'Array' || !!restType.name?.endsWith('[]') || restType.base?.kind === 'class' && restType.base.name === 'Array');
-                    const expectedType = restType ? (isArrayReference ? (restType as { typeArgs: Type<any>[] }).typeArgs[0] : undefined) : callableParameters[i]?.type;
+                    const expectedType = restType
+                        ? (isArrayReference ? (restType as { typeArgs: Type<any>[] }).typeArgs[0]
+                            : restType.kind === 'class' && restType.name === 'Array' ? restType.appliedTypeArgs?.[0] : undefined)
+                        : callableParameters[i]?.type;
                     expression.arguments[i] = insertImplicitCast(
                         argument,
                         context.getType(argument),

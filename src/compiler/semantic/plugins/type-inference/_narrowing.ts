@@ -93,7 +93,7 @@ function typeofNarrowFact(negated: boolean, key: PropertyKey | undefined, tag: T
     return negated ? { key: operandKey, whenTrue: whenFalse, whenFalse: whenTrue } : { key: operandKey, whenTrue, whenFalse };
 }
 
-export const narrowingOperators = [
+export const narrowingOperators: Operator<any, ExpressionLite>[] = [
     {
         operator: 'keyof',
         tokenType: 'keyword',
@@ -322,7 +322,7 @@ export const narrowingOperators = [
         returnType: { kind: 'conditional', checkType: { kind: 'typeRef', name: 'T' }, extendsType: undefinedType, trueType: BuiltInTypes.true, falseType: BuiltInTypes.false },
         // narrow: (leftType, _rightType, leftKey) => leftKey ? absenceFact(leftKey, leftType, false) : undefined,
     },
-] satisfies Operator<any, ExpressionLite>[]
+]
 
 /** `x instanceof C` true-branch: keep union members assignable to `target`.
  *  Falls back to `target` itself if nothing in the union qualifies (the

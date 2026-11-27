@@ -296,9 +296,22 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                 return undefined;
             }
             case 'typeRef': {
-                const resolved: Type<any> | undefined = type.base ?? (type.modulePath
+                let resolved: Type<any> | undefined = type.base ?? (type.modulePath
                     ? context.modules.get(type.modulePath)?.output?.exports[type.name!]
                     : type.name ? context.lookupVariable(type.name)?.type : undefined);
+                // `Result<Node>`: a generic interface applied to its arguments has its members with the parameters bound
+                if (resolved && type.typeArgs?.length)
+                {
+                    const ownerName = type.name ?? (type.base?.kind === 'typeRef' ? type.base.name : undefined);
+                    const params = ownerName ? lookupTypeAliasParams(ownerName) : undefined;
+                    const declared = resolved.kind === 'typeRef' && !resolved.base && resolved.name ? context.lookupVariable(resolved.name)?.type : resolved;
+                    if (params?.length && declared?.kind === 'object')
+                    {
+                        const env = new Map<string, Type<any>>();
+                        params.forEach((param, i) => { if (type.typeArgs![i]) bindAliasParam(env, param, type.typeArgs![i]!); });
+                        resolved = substituteTypeParams(declared, env);
+                    }
+                }
                 return resolved && resolved !== type ? TypeInferenceMemberExpressionWalkerPlugin.findMemberQuietly(resolved, member, context, depth + 1, explicitOnly) : undefined;
             }
             case 'intersection':

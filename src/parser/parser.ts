@@ -631,10 +631,13 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
         if (!result.success)
             return result as unknown as PipelineRunResult<MaybeLocated & T>;
 
-        if (result.output && 'type' in result.output && result.output.type === 'comment')
+        // the slot holds a boxed value (written through the generic PipelineContext): read it as `any`
+        const resultAny: any = result;
+        const output: any = resultAny.output;
+        if (output && 'type' in output && output.type === 'comment')
             return result as unknown as PipelineRunResult<MaybeLocated & T>;
 
-        return this.parsePostFix(source, context, minPrecedence, result.output! as unknown as MaybeLocated & T);
+        return this.parsePostFix(source, context, minPrecedence, output as MaybeLocated & T);
     }
 
     /** the registered plugin of this class (a class given by value: host only) */

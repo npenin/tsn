@@ -38,6 +38,21 @@ function calleeName(expression: CallExpression<any, any>): string | undefined
     return typeof method.name === 'string' ? method.name : typeof method.value === 'string' ? method.value : undefined;
 }
 
+/**
+ * The element type of a rest parameter. Written `...xs: X[]` it is an array reference (`Array<X>`, element in `typeArgs[0]`);
+ * the built-in `Array.push(...items: T)` carries the element itself, which may be a generic reference too (`Entry<K>`),
+ * whose own type arguments are not the element.
+ */
+function restElementSemantic(type: Type<any>): Type<any> | undefined
+{
+    if (type.kind !== 'typeRef')
+        return undefined;
+    const isArrayReference = type.name === 'Array' || !!type.name?.endsWith('[]') || (type.base?.kind === 'class' && type.base.name === 'Array');
+    if (isArrayReference)
+        return type.typeArgs?.[0];
+    return type.typeArgs?.length || type.base ? type : undefined;
+}
+
 export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<any, any>>
 {
     can_walk(expression: ExpressionLite | Statement): expression is Located & (CallExpression<any, any>)
@@ -680,9 +695,7 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
 
         if (restParameter)
         {
-            const arrayType = restParameter.type.kind === 'typeRef'
-                ? restParameter.type.typeArgs?.[0]
-                : undefined;
+            const arrayType = restElementSemantic(restParameter.type);
             const loweredElementType = arrayType && typeContext
                 ? lowerSemanticType(arrayType, typeContext)
                 : undefined;
@@ -765,7 +778,7 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
                 return emitted ?? context.reportRecoverableError(`Failed to emit argument ${i} of '${methodName}'`, expression.loc);
             if (restIndex >= 0 && i >= restIndex)
             {
-                const elementSemantic = declaredType.parameters[restIndex]!.type.kind === 'typeRef' ? (declaredType.parameters[restIndex]!.type as { typeArgs?: Type<any>[] }).typeArgs?.[0] : undefined;
+                const elementSemantic = restElementSemantic(declaredType.parameters[restIndex]!.type);
                 const loweredElement = elementSemantic ? lowerSemanticType(elementSemantic, typeContext) : undefined;
                 let element = concreteForSlot(context, emitted.output, typeContext ? getSemanticType(typeContext, argument) : undefined);
                 if (loweredElement?.kind === 'native' && isValuePointer(loweredElement.native) && !isValuePointer(element.type))
@@ -786,7 +799,7 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
 
         if (restIndex >= 0)
         {
-            const elementSemantic = declaredType.parameters[restIndex]!.type.kind === 'typeRef' ? (declaredType.parameters[restIndex]!.type as { typeArgs?: Type<any>[] }).typeArgs?.[0] : undefined;
+            const elementSemantic = restElementSemantic(declaredType.parameters[restIndex]!.type);
             const loweredElement = elementSemantic ? lowerSemanticType(elementSemantic, typeContext) : undefined;
             args.push(emitArrayValues(context, restValues, loweredElement?.kind === 'native' ? loweredElement.native : restValues[0]?.type));
         }
@@ -930,7 +943,7 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         if (restIndex >= 0)
         {
             const restType = calleeSemantic.parameters[restIndex]!.type;
-            const elementSemantic = restType.kind === 'typeRef' ? restType.typeArgs?.[0] : undefined;
+            const elementSemantic = restElementSemantic(restType);
             const loweredElement = elementSemantic ? lowerSemanticType(elementSemantic, typeContext) : undefined;
             args.push(emitArrayValues(context, restValues, loweredElement?.kind === 'native' ? loweredElement.native : restValues[0]?.type));
         }

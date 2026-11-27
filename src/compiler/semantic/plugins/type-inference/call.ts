@@ -17,6 +17,7 @@ import { NumberRuntimeMarker, numberRuntimeType } from '../../../plugins/ecmascr
 import { widen, wrapNarrow } from './_narrowing.js';
 import { narrowKeyOf } from '../../../plugins/serialize/index.js';
 import { exportOfModule } from './_declare.js';
+import { inferFunctionTemplateCall, inferMethodTemplateCall } from './_generic-calls.js';
 import { findClassDeclaration, resolveClassType, lookupTypeAliasParams, lookupRegisteredAlias } from './_inheritance.js';
 import { declareFromAnyModule } from './_declare.js';
 import { resolveDeclared } from './interface.js';
@@ -59,6 +60,10 @@ export class TypeInferenceCallExpressionWalkerPlugin
             if (!expression.source && (expression.method as { name?: unknown }).name === 'super')
                 return inferSuperCall(expression, context, walker);
 
+            // `f(g)` / `Box.map(b, g)` on a generic function / static method specialized per call
+            const specialized = inferFunctionTemplateCall(expression, context, walker);
+            if (specialized)
+                return specialized;
             // `ns.f(...)` on a namespace import: a call of the aliased import `ns.f`
             const namespaced = namespaceMember(expression.source as ExpressionLite | undefined, expression.method as ExpressionLite, context);
             if (namespaced)
@@ -258,6 +263,13 @@ export class TypeInferenceCallExpressionWalkerPlugin
                     expression.source = marker as any;
                     previous = marker;
                 }
+            }
+            // `box.with(g)` on a generic method specialized per call
+            if (previous)
+            {
+                const method = inferMethodTemplateCall(expression, context, walker, previous);
+                if (method)
+                    return method;
             }
             // `xs.indexOf(x)` / `xs.includes(x)` -> `xs.findIndex(v => v === x)` / `xs.some(v => v === x)`
             // `xs.join(sep)` -> `xs.reduce((a, v, i) => (i === 0 ? "" : a + sep) + v, "")`

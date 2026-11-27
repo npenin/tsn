@@ -624,11 +624,19 @@ export class TypeInferenceAnalyzer<TNative>
         const statements = program.statements as unknown as unknown[];
         if (statements?.some(isInterface))
             statements.splice(0, statements.length, ...statements.filter(isInterface), ...statements.filter(statement => !isInterface(statement)));
-        monomorphizeNativeGenerics(program as { statements?: unknown[] });
+        const monomorphizer = monomorphizeNativeGenerics(program as { statements?: unknown[] });
+        // the generic functions to specialize are called through their hoisted binding
+        for (const name of monomorphizer.functionTemplates.keys())
+        {
+            const hoisted = context.lookupVariable(name);
+            if (hoisted)
+                hoisted.type = { ...hoisted.type, monomorphicTemplate: name } as unknown as Type<TNative>;
+        }
         (context as { pendingTopLevel?: unknown }).pendingTopLevel = collectPendingDeclarations(program, true);
         // the module being inferred: a declaration that comes later in the file (an alias before the interfaces it names) is built from it on demand
         (context as { moduleProgram?: unknown }).moduleProgram = program;
         const result = super.walk(program, context, this);
+        monomorphizer.commit(program as { statements?: unknown[] });
 
         // if (enterScope)
         context.exitScope(program);

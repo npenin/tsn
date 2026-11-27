@@ -62,4 +62,9 @@ Narrowing information **travels inside the type**, as `{ kind:'narrow', of: <rea
 - **plain `class Foo`**: ECMAScript semantics. Instance = `JSObject` (js-object.tsn) with a prototype chain; methods live on
   `Foo.__proto()`, statics on `Foo.__ctor()`; member access is a run-time lookup. Code: `statements/plain-class.ts`
   and the `plain*` branches in member-emit / call-emit / binary-emit / instantiate-emit. `ClassType.native === false`.
+- Monomorphization (`semantic/.../_monomorphize.ts`): generic native classes are cloned per type argument list before
+  inference. Generic functions and native-class methods that erasure would break (a callback parameter over `T`, or a use
+  of `Box<T>`) are cloned at their call sites during inference (`_generic-calls.ts`); a method becomes a free function
+  taking `this` (static dispatch). Same module and non-exported only; they need a written return type. Callbacks typed
+  through a function-type alias are not detected.
 - Never mix them: a plain class's instances are never read through a struct layout. See SELF_HOST_PLAN.md for details and gaps.

@@ -1,0 +1,102 @@
+/**
+ * ECMAScript conformance cases. Each one is compiled to a native executable and its stdout is compared
+ * with what Node prints for the SAME source, so no expected output is written by hand.
+ *
+ * `known` records how a case fails today. When you fix one, the suite fails until you delete its `known`
+ * (and it fails too if a case starts failing in another way). Keep one feature per case: use a feature
+ * with its own case (a boolean in a template, `**`, ...) only in that case.
+ */
+export type Failure = 'compile-error' | 'crash' | 'wrong-output';
+
+export interface ConformanceCase
+{
+    name: string;
+    /** body of `main()` */
+    main: string;
+    /** module-level declarations */
+    decls?: string;
+    known?: Failure;
+}
+
+export const cases: Record<string, ConformanceCase[]> = {
+    'operators and coercion': [
+        { name: 'division and remainder', main: 'const a = 7; const b = 2; console.log(`${a / b} ${-7 % 3}`);' },
+        { name: 'exponentiation', main: 'const a = 5; console.log(`${a ** 2}`);', known: 'compile-error' },
+        { name: 'left shift', main: 'console.log(`${1 << 4}`);', known: 'compile-error' },
+        { name: 'signed right shift', main: 'console.log(`${-16 >> 2}`);', known: 'compile-error' },
+        { name: 'unsigned right shift', main: 'console.log(`${-1 >>> 28}`);', known: 'compile-error' },
+        { name: 'bitwise and, or, not', main: 'console.log(`${(6 & 3) | 8} ${~5}`);', known: 'compile-error' },
+        { name: 'empty string is falsy', main: 'const s: string = ""; console.log(s ? "truthy" : "falsy");', known: 'wrong-output' },
+        { name: 'boolean in a template', main: 'const n = 1; console.log(`${n > 0}`);', known: 'compile-error' },
+        { name: 'runtime typeof', decls: 'function f(x: unknown) { return typeof x; }', main: 'console.log(`${f(1)} ${f("a")} ${f({})}`);' },
+        { name: 'optional chain and nullish coalescing', main: 'const o: { p?: { q?: number } } = {}; console.log(`${o.p?.q ?? 9}`);' },
+    ],
+    'statements': [
+        { name: 'labelled continue and break', main: 'let n = 0; outer: for (let i = 0; i < 3; i++) { for (let j = 0; j < 3; j++) { if (j === 1) continue outer; if (i === 2) break outer; n += 1; } } console.log(`${n}`);', known: 'compile-error' },
+        { name: 'for-in over an object', main: 'const o = { a: 1, b: 2 }; for (const k in o) console.log(k);', known: 'compile-error' },
+        { name: 'try, catch and finally', main: 'try { throw new Error("boom"); } catch (e) { console.log(e.message); } finally { console.log("fin"); }' },
+    ],
+    'destructuring and spread': [
+        { name: 'object destructuring', main: 'const o = { a: 1, b: 2 }; const { a, b } = o; console.log(`${a + b}`);' },
+        { name: 'destructuring default', main: 'const o: { x?: number } = {}; const { x = 5 } = o; console.log(`${x}`);', known: 'compile-error' },
+        { name: 'object rest', main: 'const o = { a: 1, b: 2 }; const { a, ...rest } = o; console.log(`${a} ${rest.b}`);', known: 'compile-error' },
+        { name: 'array spread', main: 'const x = [1, 2]; const y = [...x, 3]; console.log(`${y.length}`);' },
+        { name: 'call spread', decls: 'function f(a: number, b: number) { return a + b; }', main: 'const x: [number, number] = [1, 2]; console.log(`${f(...x)}`);', known: 'compile-error' },
+    ],
+    'functions': [
+        { name: 'closure over a mutated local', decls: 'function make() { let n = 0; return () => { n += 1; return n; }; }', main: 'const f = make(); f(); console.log(`${f()}`);' },
+        { name: 'module-level const read by a function', decls: 'const n = 3;\nfunction f() { return n; }', main: 'console.log(`${f()}`);' },
+        { name: 'Function.prototype.call', decls: 'function f(x: number) { return x; }', main: 'console.log(`${f.call(null, 3)}`);', known: 'compile-error' },
+        { name: 'Function.prototype.bind', decls: 'class A { v: number = 4; m(): number { return this.v; } }', main: 'const a = new A(); const f = a.m.bind(a); console.log(`${f()}`);', known: 'compile-error' },
+        { name: 'arguments object', decls: 'function f(a: number, b: number) { return arguments.length; }', main: 'console.log(`${f(1, 2)}`);', known: 'compile-error' },
+    ],
+    'classes': [
+        { name: 'inheritance and super', decls: 'class A { hi() { return "a"; } }\nclass B extends A { hi() { return super.hi() + "b"; } }', main: 'console.log(new B().hi());' },
+        { name: 'instanceof', decls: 'class A {}', main: 'const a = new A(); if (a instanceof A) console.log("yes");' },
+        { name: 'annotated getter', decls: 'class A { v: number = 2; get d(): number { return this.v * 2; } }', main: 'const a = new A(); console.log(`${a.d}`);' },
+        { name: 'unannotated getter', decls: 'class A { private v = 2; get d() { return this.v * 2; } }', main: 'console.log(`${new A().d}`);', known: 'compile-error' },
+        { name: 'static members', decls: 'class A { static n = 3; static f() { return A.n; } }', main: 'console.log(`${A.f()}`);' },
+        { name: '#private field', decls: 'class A { #v = 7; get() { return this.#v; } }', main: 'console.log(`${new A().get()}`);', known: 'compile-error' },
+        { name: 'this in an arrow inside a method', decls: 'class A { v = 4; m() { return [1].map(x => x + this.v)[0]; } }', main: 'console.log(`${new A().m()}`);' },
+    ],
+    'iteration and async': [
+        { name: 'generator', decls: 'function* g() { yield 1; yield 2; }', main: 'for (const v of g()) console.log(`${v}`);', known: 'compile-error' },
+        { name: 'custom Symbol.iterator', decls: 'class R { [Symbol.iterator]() { let i = 0; return { next: () => ({ done: i >= 2, value: i++ }) }; } }', main: 'for (const v of new R()) console.log(`${v}`);', known: 'compile-error' },
+        { name: 'async and await', decls: 'async function one() { return 1; }\nasync function run() { console.log(`${await one()}`); }', main: 'run();', known: 'compile-error' },
+        { name: 'Promise.then', main: 'Promise.resolve(1).then(v => console.log(`${v}`));', known: 'compile-error' },
+        { name: 'setTimeout', main: 'setTimeout(() => console.log("t"), 1);', known: 'compile-error' },
+    ],
+    'dynamic values': [
+        { name: 'read a number property of any', main: 'const o: any = { b: 1 }; console.log(`${o.b}`);', known: 'crash' },
+        { name: 'read a nested property of any', main: 'const o: any = { a: { b: 1 } }; console.log(`${o.a.b + 1}`);', known: 'crash' },
+    ],
+    'arrays, strings and collections': [
+        { name: 'map, filter, join', main: 'const a: number[] = [3, 1, 2]; console.log(a.map(x => x * 2).filter(x => x > 2).join(","));' },
+        { name: 'splice and reverse', main: 'const a = [1, 2, 3]; a.splice(1, 1); console.log(a.reverse().join(","));' },
+        { name: 'default sort', main: 'const a = [10, 9, 1]; a.sort(); console.log(a.join(","));', known: 'crash' },
+        { name: 'sort with a comparator', main: 'const a = [10, 9, 1]; a.sort((x, y) => x - y); console.log(a.join(","));' },
+        { name: 'trim, case, pad, repeat', main: 'console.log("  Ab ".trim().toUpperCase().padStart(4, "-") + "xyz".repeat(2));' },
+        { name: 'length of a non-ASCII string', main: 'console.log(`${"é€".length}`);' },
+        { name: 'Map and Set', main: 'const m = new Map<string, number>(); m.set("a", 1); const s = new Set<number>(); s.add(1); s.add(1); console.log(`${m.get("a")} ${s.size}`);' },
+    ],
+    'numbers': [
+        { name: 'Math functions', main: 'console.log(`${Math.floor(1.5)} ${Math.max(1, 2)} ${Math.sqrt(16)} ${Math.sin(0)}`);' },
+        { name: 'shortest round-trip number formatting', main: 'console.log(`${0.1 + 0.2} ${1 / 3}`);', known: 'wrong-output' },
+        { name: 'parseFloat', main: 'console.log(`${parseFloat("1.5")}`);', known: 'compile-error' },
+        { name: 'Number(string)', main: 'console.log(`${Number("2.5")}`);', known: 'wrong-output' },
+    ],
+    'built-ins': [
+        { name: 'console.log of several values', main: 'console.log("a", 1, true);' },
+        { name: 'console.log of an object', main: 'console.log({ a: 1 });', known: 'wrong-output' },
+        { name: 'JSON.stringify', main: 'console.log(JSON.stringify({ a: 1 }));', known: 'wrong-output' },
+        { name: 'JSON.parse', main: 'const o: any = JSON.parse("{\\"a\\":1}"); console.log(`${o.a}`);', known: 'compile-error' },
+        { name: 'Symbol', main: 'const s = Symbol("a"); console.log(s.toString());', known: 'compile-error' },
+        { name: 'BigInt', main: 'const b = 10n; console.log(`${b}`);', known: 'compile-error' },
+        { name: 'Date', main: 'console.log(`${new Date(0).getUTCFullYear()}`);', known: 'compile-error' },
+        { name: 'Float64Array', main: 'const a = new Float64Array(2); a[0] = 1.5; console.log(`${a[0]}`);', known: 'compile-error' },
+        { name: 'WeakRef', main: 'const o = { a: 1 }; const r = new WeakRef(o); console.log(`${r.deref()!.a}`);', known: 'compile-error' },
+    ],
+    'memory': [
+        { name: '3 million short-lived strings', main: 'let t = 0; for (let i = 0; i < 3000000; i++) { const s = "x" + i; t += 1; } console.log(`${t}`);', known: 'crash' },
+    ],
+};

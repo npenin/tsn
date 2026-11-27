@@ -122,6 +122,9 @@ anonymous objects have no `constructor` (`({}).constructor.name` crashes).
    Also done on the way: `in` / `delete` unbox an `unknown` / `object` operand (`asPlainObject`), so `'kind' in value` works on narrowed unknowns (it silently returned the key before); generic FUNCTIONS get `T$obj` like classes.
 4. Scope gate: the runtime is pulled in ONLY when the `typescript` extension (`compiler/typescript`) is used to compile a program. Programs built without it carry no runtime, no `Proxy`, no dynamic-call table. So: register the runtime from that extension bundle, never from the core.
 
+5. Progress is measured by `src/test/conformance/` (`pnpm build && pnpm conformance`): one small program per feature, compared with Node.
+   Failing cases carry `known` in `cases.ts`; delete it when you fix one. Add a case before working on a new feature.
+
 ## Pending: language / backend gaps
 - `any`/`unknown`: JSObject slots untagged for properties read through an `unknown` receiver (`o.x`, `o[k]`, `in`, `Object.entries` on unknown data);
   generic `T` values untagged; `puts(v)` right after a narrowing to string needs a temp; reads of `Array<union>` elements untagged.

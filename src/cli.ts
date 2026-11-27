@@ -372,8 +372,6 @@ async function handleLLVMOutput(ir: LLVMIRModule, options: CLIOptions, modules: 
 
 async function handleNativeOutput(ir: LLVMIRModule, options: CLIOptions, modules: Map<string, PipelineRunResult<{ ir: LLVMIRModule }>>): Promise<void>
 {
-    const llFile = 'out.ll';
-    const objFile = 'out.o';
     const exeFile = options.output ?? 'a.out';
 
     // Write IR
@@ -383,11 +381,6 @@ async function handleNativeOutput(ir: LLVMIRModule, options: CLIOptions, modules
         console.error(`Serialization failed: ${serialized.diagnostics.map(x => formatAnalysisError(x)).join(', ')}`);
         return;
     }
-    await fs.writeFile(llFile, serialized.output!);
-
-    // Write imported modules
-    const modulePathOfFile = new Map<string, string>();
-    const moduleLlFiles = writeModuleOutputs(modules, options.loader!, process.cwd(), options.source, modulePathOfFile);
 
     // Detect architecture
     const arch = os.arch() === 'arm64' ? 'arm64' : 'x86_64';
@@ -400,16 +393,26 @@ async function handleNativeOutput(ir: LLVMIRModule, options: CLIOptions, modules
         ? `${arch}-apple-macos`
         : `${arch}-unknown-linux-gnu`;
 
+    // Intermediates are private to this invocation: concurrent builds may share a working directory
+    const buildDir = await fs.mkdtemp(path.join(os.tmpdir(), 'tsn-build-'));
+    const llFile = path.join(buildDir, 'out.ll');
+    const objFile = path.join(buildDir, 'out.o');
+    await fs.writeFile(llFile, serialized.output!);
+
+    // Write imported modules
+    const modulePathOfFile = new Map<string, string>();
+    const moduleLlFiles = writeModuleOutputs(modules, options.loader!, buildDir, options.source, modulePathOfFile);
+
     // Compile with llc
     console.log('Compiling to object file...');
-    await runCommand(`llc -filetype=obj -mtriple=${triple} ${llFile} -o ${objFile}`);
+    await runCommand(`llc -filetype=obj -mtriple=${triple} "${llFile}" -o "${objFile}"`);
 
     const moduleObjFiles: string[] = [];
     for (const moduleLl of moduleLlFiles)
     {
         const moduleObj = moduleLl.replace(/\.ll$/i, '.o');
         moduleObjFiles.push(moduleObj);
-        await runCommand(`llc -filetype=obj -mtriple=${triple} ${moduleLl} -o ${moduleObj}`);
+        await runCommand(`llc -filetype=obj -mtriple=${triple} "${moduleLl}" -o "${moduleObj}"`);
     }
 
     // Link with clang
@@ -440,9 +443,12 @@ async function handleNativeOutput(ir: LLVMIRModule, options: CLIOptions, modules
             visitModule(modulePath);
     for (const modulePath of objectOfModule.keys())
         visitModule(modulePath);
-    const allObjects = [...orderedObjects, objFile].join(' ');
+    const allObjects = [...orderedObjects, objFile].map(object => `"${object}"`).join(' ');
     const linker = runtime === 'musl' ? 'musl-gcc' : 'clang';
     await runCommand(`${linker} ${allObjects} -o ${exeFile}`);
+
+    // Reached only on success: a failed build leaves its intermediates for inspection
+    await fs.rm(buildDir, { recursive: true, force: true });
 
     console.log(`Generated executable: ${exeFile}`);
 

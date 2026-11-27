@@ -102,7 +102,11 @@ export class ClassDeclarationPlugin<TNative> implements ParserWalkerPlugin<Locat
         modifiers.visibility = exported ? 'public' : modifiers.visibility;
         // a `'use native';` directive at the top of a file makes every class in it native (for files that must stay valid TypeScript)
         if (!modifiers.isNative && source.nativeDirective)
+        {
             modifiers.isNative = true;
+            // (told apart from a written `native`: such a file keeps its exported generic classes erased)
+            (modifiers as { nativeByDirective?: boolean }).nativeByDirective = true;
+        }
         source.skipWhitespaceAndComments(context.tokens);
 
         if (!ClassToken.parse(source))

@@ -11,14 +11,20 @@
  * during inference, where inferred arguments are known (see `_generic-calls.ts`). A method becomes a free function
  * whose first parameter is `this` (static dispatch: an overridden method is left alone).
  *
- * Runs on the AST of one module before inference. Limits: templates must be declared in the same module and
- * not exported; a template function / method needs a written return type; a generic function used as a value is
- * left erased. Class type arguments must be concrete and, for `new Box(5)` with no explicit arguments, the erased
- * template is used (kept when it is not fully specialized), except for classes with template methods.
+ * An exported generic class written `native class` is instantiated by the modules that import it too: see
+ * `_templates.ts`. Its clones are written in each module that uses them and merged by the linker, so they are
+ * told apart by the names of their type arguments only.
+ *
+ * Runs on the AST of one module before inference. Limits: template functions must be declared in the same module
+ * and not exported, and so must a class that is not generic for its template methods; a template function / method
+ * needs a written return type; a generic function used as a value is left erased. Class type arguments must be
+ * concrete and, for `new Box(5)` with no explicit arguments, the erased template is used (kept when it is not fully
+ * specialized), except for exported classes and classes with template methods.
  */
 
+import { relative, dirname } from 'node:path';
 import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
-import { baseClassName } from './_inheritance.js';
+import { declaredName, dependenciesOf, listedExports, templatesOf, type ClassTemplate, type ImportSpecifierNode, type TemplateHost } from './_templates.js';
 import { formatType } from './_type-match.js';
 
 export type Node = Record<string, unknown>;
@@ -108,7 +114,7 @@ export function cloneWith(value: unknown, bindings: Map<string, unknown>, memo =
 }
 
 /** calls `found` on every node under `root` until it returns true */
-function some(root: unknown, found: (node: Node) => boolean): boolean
+export function some(root: unknown, found: (node: Node) => boolean): boolean
 {
     const seen = new Set<object>();
     const visit = (value: unknown): boolean =>
@@ -129,7 +135,7 @@ function namesAny(root: unknown, names: Set<string>): boolean
 }
 
 /** whether erasing the type parameters of this generic function / method would break it (see the file comment) */
-function needsMonomorphization(declaration: Node, classTemplates: Map<string, unknown>): boolean
+export function needsMonomorphization(declaration: Node, classTemplates: { has(name: string): boolean }): boolean
 {
     const generic = declaration.generic as { name: string }[] | undefined;
     if (!generic?.length || !declaration.returnType || !declaration.body)
@@ -146,13 +152,6 @@ function needsMonomorphization(declaration: Node, classTemplates: Map<string, un
         const name = node.kind === 'typeRef' ? base?.name : method?.name;
         return typeof name === 'string' && classTemplates.has(name) && namesAny(node.typeArgs, names);
     });
-}
-
-/** the names listed by `export { a, b }` statements */
-function listedExports(statements: unknown[]): Set<string>
-{
-    return new Set(statements.flatMap(statement => isObject(statement) && statement.statementKind === 'export-declaration'
-        ? ((statement.exports ?? []) as { name: string }[]).map(specifier => specifier.name) : []));
 }
 
 function functionDeclarationOf(statement: unknown): Node | undefined
@@ -177,6 +176,12 @@ function usedAsValue(root: unknown, name: string): boolean
     return some(root, node => node.type === ExpressionType.ParameterExpression && node.name === name && !callees.has(node));
 }
 
+/** whether something under `root` still names `name`: as a type, a value or after `new` */
+function usesName(root: unknown, name: string): boolean
+{
+    return some(root, node => (node.kind === 'typeRef' || node.type === ExpressionType.ParameterExpression) && node.name === name);
+}
+
 export interface MethodTemplate
 {
     node: Node;
@@ -185,7 +190,7 @@ export interface MethodTemplate
 
 export class Monomorphizer
 {
-    /** untouched copies of the generic native classes of the module */
+    /** untouched copies of the generic native classes of the module, and of the imported ones it can instantiate */
     readonly classTemplates = new Map<string, Node>();
     readonly functionTemplates = new Map<string, Node>();
     /** template methods by the name of the class that declares them (removed from its declaration) */
@@ -196,6 +201,10 @@ export class Monomorphizer
     readonly functions = new Map<string, Node>();
     /** classes made during inference, still to be inferred */
     readonly pendingClasses: Node[] = [];
+    /** imports the clones of imported templates need, added during inference and still to be inferred */
+    readonly pendingImports: Node[] = [];
+    /** templates that cannot be instantiated here, to report */
+    readonly errors: string[] = [];
 
     private params = new Set<string>();
     private readonly unkeyable = new Map<string, number>();
@@ -205,41 +214,59 @@ export class Monomorphizer
     private readonly classAnchors = new Map<string, unknown>();
     private readonly lateClasses: { template: string; node: Node }[] = [];
     private readonly lateFunctions: Node[] = [];
+    /** the templates in use, and where each comes from */
+    private readonly adopted = new Map<string, ClassTemplate>();
+    /** local name of an imported template -> its declared name */
+    private readonly aliases = new Map<string, string>();
+    private path = '';
+    private program: { statements?: unknown[] } = {};
+    private host: TemplateHost | undefined;
 
     /** runs once per program: the templates are taken out of it, and the explicit uses of class templates specialized */
-    prepare(program: { statements?: unknown[] }): void
+    prepare(program: { statements?: unknown[] }, path: string, host: TemplateHost | undefined): void
     {
         const statements = program.statements;
         if (this.prepassDone || !statements)
             return;
+        this.path = path;
+        this.program = program;
+        this.host = host;
+        const own = templatesOf(program, path, host);
         this.params = declaredTypeParams(program);
 
-        const templates = new Map<string, { node: Node; statement: unknown }>();
-        for (const statement of statements)
+        for (const template of own.classes.values())
+            this.adopt(template);
+        for (const [local, template] of own.imported)
+            this.adopt(template, local);
+        // an imported template is not a value of its module: only its clones are (a copy: the module is still linked)
+        for (const statement of statements as Node[])
+            if (statement.statementKind === 'import-declaration')
+                statement.imports = (statement.imports as ImportSpecifierNode[]).map(specifier => own.imported.has(specifier.alias ?? specifier.name) ? { ...specifier, typeOnly: true } : specifier);
+        for (const [name, methods] of own.methods)
         {
-            const declaration = classDeclarationOf(statement);
-            const modifiers = declaration?.modifiers as { isNative?: boolean } | undefined;
-            if (declaration && modifiers?.isNative && Array.isArray(declaration.types) && declaration.types.length && typeof declaration.name === 'string' && statement === declaration)
-                templates.set(declaration.name, { node: declaration, statement });
+            const declaration = statements.map(classDeclarationOf).find(candidate => candidate?.name === name)!;
+            declaration.methods = (declaration.methods as Node[]).filter(method => !methods.has(method.name as string));
+            if (!own.classes.has(name))
+                this.methodTemplates.set(name, methods);
         }
 
         const exported = listedExports(statements);
-        this.takeMethodTemplates(statements, templates, exported);
         for (const statement of [...statements])
         {
             const declaration = functionDeclarationOf(statement);
             const name = declaration?.name as string;
-            if (!declaration || declaration.exported || exported.has(name) || !needsMonomorphization(declaration, templates)
+            if (!declaration || declaration.exported || exported.has(name) || !needsMonomorphization(declaration, this)
                 || statements.filter(other => functionDeclarationOf(other)?.name === name).length > 1 || usedAsValue(statements, name))
                 continue;
             this.functionTemplates.set(name, declaration);
             statements.splice(statements.indexOf(statement), 1);
         }
 
-        for (const [name, template] of templates)
-            this.classTemplates.set(name, cloneWith(template.node, new Map()) as Node);
+        const templates = new Map<string, unknown>();
+        for (const name of own.classes.keys())
+            templates.set(name, statements.find(statement => classDeclarationOf(statement)?.name === name));
 
-        const others = statements.filter(statement => ![...templates.values()].some(template => template.statement === statement));
+        const others = statements.filter(statement => ![...templates.values()].includes(statement));
         this.rewrite(others);
         const specialized: Node[] = [];
         while (this.pendingClasses.length)
@@ -249,53 +276,109 @@ export class Monomorphizer
             specialized.push(clone);
         }
 
-        for (const [name, template] of templates)
+        const clonesOf = (name: string): Node[] => specialized.filter(clone => this.classes.get(clone.name as string)!.template === name);
+        for (const [name, statement] of templates)
         {
-            const index = statements.indexOf(template.statement);
-            const clones = specialized.filter(clone => this.classes.get(clone.name as string)!.template === name);
-            // the erased template goes away: its generic members may not compile without a concrete `T`
-            if (clones.length)
+            const index = statements.indexOf(statement);
+            const clones = clonesOf(name);
+            // the erased template goes away: its generic members may not compile without a concrete `T`. An exported
+            // one is instantiated by its importers, so it is only kept for a use of it left here
+            if (clones.length || own.classes.get(name)!.shared && !usesName(statements.filter(other => other !== statement), name))
+            {
+                const before = statements[index - 1];
                 statements.splice(index, 1, ...clones);
-            this.classAnchors.set(name, clones.at(-1) ?? template.statement);
+                this.classAnchors.set(name, clones.at(-1) ?? before);
+            }
+            else
+                this.classAnchors.set(name, statement);
         }
+        // the clones of imported templates, and what they import, go first
+        const imports = this.pendingImports.splice(0);
+        const foreign = [...this.adopted.keys()].filter(name => !templates.has(name));
+        const clones = foreign.flatMap(clonesOf);
+        statements.unshift(...imports, ...clones);
+        for (const name of foreign)
+            this.classAnchors.set(name, clonesOf(name).at(-1) ?? clones.at(-1) ?? imports.at(-1));
         this.prepassDone = true;
     }
 
-    /** moves the methods to specialize per call out of the (non-exported native) classes */
-    private takeMethodTemplates(statements: unknown[], classTemplates: Map<string, unknown>, exported: Set<string>): void
+    /** makes a template (declared here or elsewhere) known under `local` */
+    adopt(template: ClassTemplate, local = template.name): void
     {
-        const classes = statements.map(classDeclarationOf).filter((declaration): declaration is Node => !!declaration);
-        for (const statement of statements)
+        const name = template.name;
+        if (local !== name)
+            this.aliases.set(local, name);
+        if (this.adopted.has(name))
+            return;
+        this.adopted.set(name, template);
+        this.classTemplates.set(name, template.node);
+        if (template.methods.size)
+            this.methodTemplates.set(name, template.methods);
+        for (const param of declaredTypeParams([template.node, ...[...template.methods.values()].map(method => method.node)]))
+            this.params.add(param);
+        if (template.module.program !== this.program)
+            this.importDependencies(template);
+    }
+
+    private importDependencies(template: ClassTemplate): void
+    {
+        const { templates, imports, unreachable } = dependenciesOf(template);
+        for (const { local, template: other } of templates)
+            this.adopt(other, local);
+        for (const name of unreachable)
+            this.errors.push(`The generic class '${template.name}' is instantiated by the modules that use it: its module must export '${name}'`);
+        const statements = (this.program.statements ?? []) as Node[];
+        for (const { from, specifier } of imports)
         {
-            const declaration = classDeclarationOf(statement);
-            const modifiers = declaration?.modifiers as { isNative?: boolean } | undefined;
-            if (!declaration || statement !== declaration || !modifiers?.isNative || (declaration.implements as unknown[] | undefined)?.length || exported.has(declaration.name as string))
-                continue;
-            const name = declaration.name as string;
-            const methods = declaration.methods as Node[];
-            const taken = new Map<string, MethodTemplate>();
-            for (const method of methods)
+            const local = specifier.alias ?? specifier.name;
+            // a specifier is written from the module of the template: a file is written again from here
+            let source = from;
+            if (from === template.module.path || from.startsWith('.'))
             {
-                const isStatic = !!method.static;
-                const methodName = method.name as string;
-                if (!needsMonomorphization(method, classTemplates)
-                    || methods.filter(other => other.name === methodName).length > 1
-                    || some(method.body, node => node.type === ExpressionType.ParameterExpression && (node.name === 'super' || isStatic && node.name === 'this'))
-                    || !isStatic && classes.some(other => baseClassName(other as never) === name && (other.methods as Node[]).some(own => own.name === methodName)))
-                    continue;
-                taken.set(methodName, { node: method, isStatic });
+                const target = from === template.module.path ? from : template.module.host?.load(template.module.path, from)?.path ?? from;
+                const path = relative(dirname(this.path), target).replace(/\.(tsn|ts|js)$/, '');
+                source = path.startsWith('.') ? path : `./${path}`;
             }
-            if (!taken.size)
+            const bound = [...statements, ...this.pendingImports].find(statement => statement.statementKind === 'import-declaration'
+                && (statement.imports as ImportSpecifierNode[]).some(other => (other.alias ?? other.name) === local));
+            if (bound)
                 continue;
-            declaration.methods = methods.filter(method => !taken.has(method.name as string));
-            this.methodTemplates.set(name, taken);
+            if (statements.some(statement => declaredName(statement) === local))
+            {
+                this.errors.push(`The generic class '${template.name}' uses '${local}' of its module, which this module declares too`);
+                continue;
+            }
+            this.pendingImports.push({ statementKind: 'import-declaration', from: source, imports: [{ ...specifier }], loc: template.node.loc });
+            this.host?.link(source, specifier);
         }
     }
 
-    /** `new Box(x)` has to be specialized when `Box` has template methods: those need the type arguments */
+    /** an import added during inference joins the program */
+    imported(declaration: Node): void
+    {
+        this.program.statements!.unshift(declaration);
+    }
+
+    /** the declared name of the class template `name` refers to here */
+    templateName(name: string): string
+    {
+        return this.aliases.get(name) ?? name;
+    }
+
+    /** `has` for `needsMonomorphization` */
+    has(name: string): boolean
+    {
+        return this.classTemplates.has(this.templateName(name));
+    }
+
+    /**
+     * `new Box(x)` has to be specialized when `Box` has template methods (those need the type arguments), or is
+     * exported (there may be no erased `Box` to use)
+     */
     hasInstanceTemplates(name: string): boolean
     {
-        return this.classTemplates.has(name) && [...this.methodTemplates.get(name)?.values() ?? []].some(template => !template.isStatic);
+        const template = this.templateName(name);
+        return !!this.adopted.get(template)?.shared || this.classTemplates.has(template) && [...this.methodTemplates.get(template)?.values() ?? []].some(method => !method.isStatic);
     }
 
     /** a stable textual key for a type argument, also for the ones that cannot be written as a name (unions, ..) */
@@ -342,6 +425,10 @@ export class Monomorphizer
             const clone = cloneWith(template, bindings) as Node;
             clone.name = mangled;
             clone.types = undefined;
+            const origin = this.adopted.get(name)!;
+            // other modules can make the same clone, and call its template methods on a value they are given
+            if (origin.shared)
+                Object.assign(clone, { sharedLinkage: true, monomorphicOrigin: { template: origin, typeArgs } });
             this.classes.set(mangled, { template: name, typeArgs, node: clone });
             this.pendingClasses.push(clone);
             if (this.prepassDone)
@@ -377,6 +464,7 @@ export class Monomorphizer
         for (const { template, node } of this.lateClasses.splice(0))
         {
             const anchor = this.classAnchors.get(template);
+            // (no anchor: at the start)
             statements.splice(statements.indexOf(anchor) + 1, 0, node);
             this.classAnchors.set(template, node);
         }
@@ -412,9 +500,9 @@ export class Monomorphizer
                     visit(child);
             // `Box<number>` as a type
             const base = value.base as Node | undefined;
-            if (value.kind === 'typeRef' && isObject(base) && base.kind === 'typeRef' && typeof base.name === 'string' && this.classTemplates.has(base.name) && Array.isArray(value.typeArgs) && value.typeArgs.length)
+            if (value.kind === 'typeRef' && isObject(base) && base.kind === 'typeRef' && typeof base.name === 'string' && this.has(base.name) && Array.isArray(value.typeArgs) && value.typeArgs.length)
             {
-                const mangled = this.specializeClass(base.name, value.typeArgs);
+                const mangled = this.specializeClass(this.templateName(base.name), value.typeArgs);
                 if (mangled)
                 {
                     value.base = undefined;
@@ -426,10 +514,10 @@ export class Monomorphizer
             }
             // `new Box<number>(..)`
             const method = value.method as Node | undefined;
-            if (value.source === null && isObject(method) && typeof method.name === 'string' && this.classTemplates.has(method.name) && Array.isArray(value.typeArgs) && value.typeArgs.length
+            if (value.source === null && isObject(method) && typeof method.name === 'string' && this.has(method.name) && Array.isArray(value.typeArgs) && value.typeArgs.length
                 && 'arguments' in value && instantiations.has(value))
             {
-                const mangled = this.specializeClass(method.name, value.typeArgs);
+                const mangled = this.specializeClass(this.templateName(method.name), value.typeArgs);
                 if (mangled)
                 {
                     method.name = mangled;
@@ -449,11 +537,11 @@ export function monomorphizerOf(program: object | undefined): Monomorphizer | un
     return program ? monomorphizers.get(program) : undefined;
 }
 
-export function monomorphizeNativeGenerics(program: { statements?: unknown[] }): Monomorphizer
+export function monomorphizeNativeGenerics(program: { statements?: unknown[] }, path: string, host: TemplateHost | undefined): Monomorphizer
 {
     let monomorphizer = monomorphizers.get(program);
     if (!monomorphizer)
         monomorphizers.set(program, monomorphizer = new Monomorphizer());
-    monomorphizer.prepare(program);
+    monomorphizer.prepare(program, path, host);
     return monomorphizer;
 }

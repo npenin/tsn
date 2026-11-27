@@ -744,15 +744,22 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
             source.skipWhitespaceAndComments(context.tokens);
             // Find a postfix operator that can parse here
             const postfixPlugin = this.findPostfixPlugin(source, context, minPrecedence, left);
-            if (!postfixPlugin.success || !postfixPlugin.output)
+            // (the `output` slots hold tagged boxes, written through the generic `pass`: read as `any`)
+            const postfixHolder: any = postfixPlugin;
+            const postfixOutput: any = postfixHolder.output;
+            if (!postfixPlugin.success || !postfixOutput)
                 break;
 
-            const parsed = postfixPlugin.output.parse(source, context, this, left, minPrecedence);
-            if (!parsed.success || !parsed.output)
+            const parsed = postfixOutput.parse(source, context, this, left, minPrecedence) as PipelineRunResult<any>;
+            if (!parsed.success)
+                return context;
+            const parsedHolder: any = parsed;
+            const parsedOutput: any = parsedHolder.output;
+            if (!parsedOutput)
                 return context;
 
-            if (!('kind' in parsed.output) || parsed.output !== 'comment')
-                left = parsed.output as T;
+            if (!('kind' in parsedOutput) || parsedOutput !== 'comment')
+                left = parsedOutput as T;
         }
         return context.pass(left);
     }

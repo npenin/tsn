@@ -1,3 +1,4 @@
+import { adoptDeclaredTypeArguments } from './_contextual.js';
 import { TypeInferenceMemberExpressionWalkerPlugin } from './member.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
@@ -78,6 +79,8 @@ export class TypeInferenceBinaryExpressionWalkerPlugin
                             expression.right = right.output as Located & ExpressionLite;
 
                         rightFacts = factsOf(context.getType(expression.right));
+                        if (expression.operator === '=')
+                            adoptDeclaredTypeArguments(context, expression.right, context.getType(expression.left));
                     }
                     finally
                     {

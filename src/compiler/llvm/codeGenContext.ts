@@ -107,7 +107,7 @@ export class LLVMCodeGenContext extends CodeGenContextImpl<LLVMIRBasicBlock, LLV
     /** the function running this module's non-constant initializers before `main` (created on first use) */
     moduleInitBlock: LLVMIRBasicBlock | undefined;
     /** the `try` blocks being emitted (innermost last): `hasHandler` ones must pop their handler on `return` */
-    tryStack: { hasHandler: boolean }[] = [];
+    tryStack: { hasHandler: boolean; finallyBody?: unknown; loopDepth: number }[] = [];
     /** Return type of the function whose body is being emitted (return statements convert to it). */
     currentReturnType: LLVMIRType | undefined;
     pluginTypes = ['codegen', 'emit'] as any;
@@ -163,6 +163,12 @@ export class LLVMCodeGenContext extends CodeGenContextImpl<LLVMIRBasicBlock, LLV
     pushLoopLabels(breakLabel: string, continueLabel: string): void
     {
         this.loopLabels.push({ breakLabel, continueLabel });
+    }
+
+    /** how many loops (and switches) are being emitted: a `try` records it to know which ones `break` / `continue` leave */
+    get loopDepth(): number
+    {
+        return this.loopLabels.length;
     }
 
     popLoopLabels(): void

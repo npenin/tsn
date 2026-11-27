@@ -6,7 +6,7 @@ import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 import type { ReturnStatement, Statement } from '../../../../parser/statements/index.js';
 import { boxingEnabled, isValuePointer } from '../value-emit.js';
 import { coerceNumeric } from '../../numeric-coerce.js';
-import { callExceptionRuntime } from './try-emit.js';
+import { leaveTries } from './try-emit.js';
 import { isValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
@@ -41,9 +41,9 @@ export class ReturnStatementEmitPlugin
                 ? coerceNumeric(value.output, returnType, context) ?? value.output
                 : value.output;
             // leaving a `try` by returning removes its exception handlers
-            for (const entry of [...context.tryStack].reverse())
-                if (entry.hasHandler)
-                    callExceptionRuntime(context, 'pop', []);
+            const left = leaveTries(context, walker, 0);
+            if (left)
+                return left;
             // `return f();` / `return void 0;` in a function returning `void`: the value is dropped
             if (returnType?.kind === 'void')
                 block.instructions.push({ kind: 'ret' });
@@ -55,9 +55,9 @@ export class ReturnStatementEmitPlugin
         }
         else
         {
-            for (const entry of [...context.tryStack].reverse())
-                if (entry.hasHandler)
-                    callExceptionRuntime(context, 'pop', []);
+            const left = leaveTries(context, walker, 0);
+            if (left)
+                return left;
             block.instructions.push({ kind: 'ret' });
         }
         return context;

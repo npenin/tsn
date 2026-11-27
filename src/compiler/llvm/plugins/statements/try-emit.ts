@@ -35,6 +35,52 @@ export function emitThrow(context: LLVMCodeGenContext, value: LLVMIRValue): void
     callExceptionRuntime(context, 'raise', [slot]);
 }
 
+/**
+ * Leaves the `try` blocks from the innermost down to index `downTo` of the try stack (by `return`, `break` or `continue`): each
+ * one removes its exception handler and runs its `finally` block inline. The stack is cut while a `finally` is emitted (a `return`
+ * inside it only leaves the blocks outside it) and restored afterwards.
+ */
+export function leaveTries(context: LLVMCodeGenContext, walker: LLVMEmitPlugin, downTo: number): CompilerResult | undefined
+{
+    const saved = [...context.tryStack];
+    try
+    {
+        for (let index = saved.length - 1; index >= downTo; index--)
+        {
+            const entry = saved[index]!;
+            if (entry.hasHandler)
+                callExceptionRuntime(context, 'pop', []);
+            if (!entry.finallyBody)
+                continue;
+            context.tryStack.length = index;
+            const block = context.currentBlock!;
+            const node = entry.finallyBody as BlockStatement;
+            const result = walker.emit(node as Located & BlockStatement, context, walker);
+            if (!result.success)
+                return result;
+            const scopeBlock = context.getScopeBlock(node as unknown as LocatedASTNode);
+            if (scopeBlock && scopeBlock !== block)
+            {
+                block.instructions.push(...scopeBlock.instructions);
+                scopeBlock.instructions.length = 0;
+            }
+        }
+        return undefined;
+    }
+    finally
+    {
+        context.tryStack.length = 0;
+        context.tryStack.push(...saved);
+    }
+}
+
+/** the index of the first try block entered inside the innermost loop: the ones `break` / `continue` leave */
+export function firstTryOfLoop(context: LLVMCodeGenContext): number
+{
+    const index = context.tryStack.findIndex(entry => entry.loopDepth >= context.loopDepth);
+    return index < 0 ? context.tryStack.length : index;
+}
+
 export class TryStatementEmitPlugin extends LLVMEmitPlugin<Located & TryStatement>
 {
     can_emit(node: LocatedASTNode): node is Located & TryStatement
@@ -47,11 +93,11 @@ export class TryStatementEmitPlugin extends LLVMEmitPlugin<Located & TryStatemen
         const parent = context.currentBlock!;
         const push = (...instructions: LLVMIRBasicBlock['instructions']): void => { parent.instructions.push(...instructions); };
         const ssa = (type: LLVMIRType): { name: string; value: LLVMIRValue } => { const name = context.nextSSA(); return { name, value: { kind: 'ssa', name, type } }; };
-        const emitBlock = (node: BlockStatement | undefined, hasHandler: boolean): CompilerResult =>
+        const emitBlock = (node: BlockStatement | undefined, hasHandler: boolean, runsFinally: boolean = true): CompilerResult =>
         {
             if (!node)
                 return context;
-            context.tryStack.push({ hasHandler });
+            context.tryStack.push({ hasHandler, ...(runsFinally && statement.finallyBody ? { finallyBody: statement.finallyBody } : {}), loopDepth: context.loopDepth });
             const result = walker.emit(node as Located & BlockStatement, context, walker);
             context.tryStack.pop();
             const scopeBlock = context.getScopeBlock(node as unknown as LocatedASTNode);
@@ -110,7 +156,7 @@ export class TryStatementEmitPlugin extends LLVMEmitPlugin<Located & TryStatemen
                         mutable: true, isParameter: true, ssa: (value as { name: string }).name, exported: false,
                     } as never);
                 }
-                context.tryStack.push({ hasHandler: false });
+                context.tryStack.push({ hasHandler: false, ...(statement.finallyBody ? { finallyBody: statement.finallyBody } : {}), loopDepth: context.loopDepth });
                 result = walker.emit(statement.catchBody as Located & BlockStatement, context, walker);
                 context.tryStack.pop();
                 const bodyBlock = context.getScopeBlock(statement.catchBody as unknown as LocatedASTNode);
@@ -138,7 +184,7 @@ export class TryStatementEmitPlugin extends LLVMEmitPlugin<Located & TryStatemen
         push({ kind: 'label', text: afterLabel });
         if (statement.finallyBody)
         {
-            result = emitBlock(statement.finallyBody, false);
+            result = emitBlock(statement.finallyBody, false, false);
             if (!result.success)
                 return result;
         }

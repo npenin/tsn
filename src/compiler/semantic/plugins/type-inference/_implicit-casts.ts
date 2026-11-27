@@ -83,6 +83,16 @@ export function convertToIterable<Kind>(
     return call as unknown as ExpressionLite;
 }
 
+/** an object literal stored into a declared type (a `return`, a typed variable) keeps it: see `insertImplicitCast` */
+export function contextualizeObjectLiteral<Kind>(expression: ExpressionLite | undefined, targetType: Type<Kind> | undefined, context: TypeInferenceContext<Kind>): void
+{
+    if (!expression || !targetType || (expression as { newType?: string }).newType !== '{')
+        return;
+    const target = resolveTypeReference(targetType, context);
+    if (target)
+        (expression as { contextualType?: Type<Kind> }).contextualType = target;
+}
+
 export function insertImplicitCast<Kind>(
     expression: ExpressionLite,
     sourceType: Type<Kind> | undefined,

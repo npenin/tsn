@@ -14,7 +14,7 @@ const comparisonFunction = {
 } satisfies FunctionType<LLVMIRType>;
 
 /** Pointer identity comparison (`a === b`), used by the runtime (Map / Set keys). */
-export const ptrOperators = ['===', '==', '!==', '!='].map(operator => ({
+export const ptrOperators = ['===', '==', '!==', '!='].map((operator): Operator<LLVMIRType, ExpressionLite> => ({
     ...comparisonFunction,
     operator,
     tokenType: 'operator',
@@ -26,13 +26,13 @@ export const ptrOperators = ['===', '==', '!==', '!='].map(operator => ({
     precedence: 45,
     associativity: 'left',
     parsingModes: ['expressions'],
-})) as Operator<LLVMIRType, ExpressionLite>[];
+}));
 
 /**
  * Object identity (`a === b` on two values of the same class type). Declared generic so that the exact
  * overloads (number, string, ...) keep winning over it.
  */
-export const identityOperators = ['===', '==', '!==', '!='].map(operator => ({
+export const identityOperators = ['===', '==', '!==', '!='].map((operator): Operator<LLVMIRType, ExpressionLite> => ({
     kind: 'function',
     operator,
     parameters: [
@@ -52,4 +52,4 @@ export const identityOperators = ['===', '==', '!==', '!='].map(operator => ({
     precedence: 45,
     associativity: 'left',
     parsingModes: ['expressions'],
-})) as unknown as Operator<LLVMIRType, ExpressionLite>[];
+} as unknown as Operator<LLVMIRType, ExpressionLite>));

@@ -650,10 +650,16 @@ export class TypeInferenceCallExpressionWalkerPlugin
                         expression.arguments[i] = iterable as never;
                         continue;
                     }
+                    // an argument in the rest position is an element of the rest parameter's array type
+                    const restIndex = callableParameters.findIndex(parameter => parameter.rest);
+                    const restType = restIndex >= 0 && i >= restIndex ? callableParameters[restIndex]!.type : undefined;
+                    const isArrayReference = restType?.kind === 'typeRef' && restType.typeArgs?.length === 1
+                        && (restType.name === 'Array' || !!restType.name?.endsWith('[]') || restType.base?.kind === 'class' && restType.base.name === 'Array');
+                    const expectedType = restType ? (isArrayReference ? (restType as { typeArgs: Type<any>[] }).typeArgs[0] : undefined) : callableParameters[i]?.type;
                     expression.arguments[i] = insertImplicitCast(
                         argument,
                         context.getType(argument),
-                        callableParameters[i]?.type,
+                        expectedType,
                         context,
                     ) as never;
                 }

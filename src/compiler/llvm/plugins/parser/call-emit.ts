@@ -1,3 +1,4 @@
+import { guardedByChain } from './optional-chain.js';
 import type { CompilerResult, ILLVMEmitPlugin, LLVMEmitPlugin } from '../../emit-plugin.js';
 import { bytePointer } from '../statements/closure-types.js';
 import { ConstantExpression } from '../../../../parser/expressions/constant-expression.js';
@@ -257,7 +258,9 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             instructions().push({ kind: 'condbr', condition: present, thenLabel: bodyLabel, elseLabel: endLabel }, { kind: 'label', text: bodyLabel });
         if (expression.source)
             context.precomputed.set(expression.source as object, source);
+        const wasOptional = expression.optional;
         expression.optional = false;
+        (expression as { chainGuarded?: boolean }).chainGuarded = true;
         let result: CompilerResult;
         try
         {
@@ -265,7 +268,8 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         }
         finally
         {
-            expression.optional = true;
+            expression.optional = wasOptional;
+            (expression as { chainGuarded?: boolean }).chainGuarded = false;
             if (expression.source)
                 context.precomputed.delete(expression.source as object);
         }
@@ -284,6 +288,9 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
 
     emit(expression: Located & (CallExpression<any, any>), context: LLVMCodeGenContext, walker: ILLVMEmitPlugin): CompilerResult
     {
+        // `a?.b.m(args)`: the `?.` guards the rest of the chain
+        if (expression.source && guardedByChain(expression))
+            return this.emitOptionalCall(expression, context, walker);
         // `o[key](args)`: the callee is looked up by a name computed at run time (the runtime's dynamic call)
         if (expression.source && !['const'].includes((expression.method as { type?: string }).type ?? '') && (expression.method as { type?: string }).type !== 'function-declaration')
             return this.emitDynamicCall(expression, context, walker);

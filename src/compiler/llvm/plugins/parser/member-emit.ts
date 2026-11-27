@@ -1,3 +1,4 @@
+import { guardedByChain } from './optional-chain.js';
 import { LLVMEmitPlugin, type CompilerResult, type IEmitPlugin, type ILLVMEmitPlugin, type LLVMOutput, type LLVMTypeInferenceContext } from '../../emit-plugin.js';
 
 import { MemberExpression } from '../../../../parser/expressions/member-expression.js';
@@ -65,7 +66,9 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
         if (present)
             instructions().push({ kind: 'condbr', condition: present, thenLabel: bodyLabel, elseLabel: endLabel }, { kind: 'label', text: bodyLabel });
         context.precomputed.set(expression.source as object, source);
+        const wasOptional = expression.optional;
         expression.optional = false;
+        (expression as { chainGuarded?: boolean }).chainGuarded = true;
         let result: CompilerResult;
         try
         {
@@ -73,7 +76,8 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
         }
         finally
         {
-            expression.optional = true;
+            expression.optional = wasOptional;
+            (expression as { chainGuarded?: boolean }).chainGuarded = false;
             context.precomputed.delete(expression.source as object);
         }
         if (!result.success || !result.output || !isValue(result.output))
@@ -173,7 +177,7 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
 
     emit(expression: Located & (MemberExpression<any, any, any>), context: LLVMCodeGenContext, walker: ILLVMEmitPlugin): CompilerResult
     {
-        if (expression.optional)
+        if (expression.optional || guardedByChain(expression))
             return this.emitOptional(expression, context, walker);
         const isIndexAccess = expression.member.type !== ExpressionType.ConstantExpression
             || typeof (expression.member as ConstantExpression<unknown>).value !== 'string';

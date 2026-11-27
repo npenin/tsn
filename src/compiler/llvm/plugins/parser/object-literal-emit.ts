@@ -12,6 +12,33 @@ import { asPlainObject, asPointer, emitDynamicKey, ensureJSObjectRuntime, jsObje
 import { ensureFunctionDeclared } from '../statements/vtable.js';
 
 /** `{ x: 1, y: 2 }`: a plain object (JSObject with no prototype) whose properties are set one by one */
+/** the declared type of property `key` in the contextual type of a literal: an object type, or a union / intersection of them */
+function declaredPropertyType(type: Type<any> | undefined, key: string, depth = 0): Type<any> | undefined
+{
+    if (!type || depth > 6)
+        return undefined;
+    switch (type.kind)
+    {
+        case 'object':
+            return type.properties.get(key)?.type;
+        case 'typeRef':
+            return declaredPropertyType(type.base, key, depth + 1);
+        case 'generic':
+            return declaredPropertyType(type.base, key, depth + 1);
+        case 'intersection':
+        case 'union':
+            for (const member of type.members)
+            {
+                const found = declaredPropertyType(member, key, depth + 1);
+                if (found)
+                    return found;
+            }
+            return undefined;
+        default:
+            return undefined;
+    }
+}
+
 export class ObjectLiteralEmitPlugin extends LLVMEmitPlugin<Located & NewExpression<any>>
 {
     can_emit(node: LocatedASTNode): node is Located & NewExpression<any>
@@ -79,7 +106,7 @@ export class ObjectLiteralEmitPlugin extends LLVMEmitPlugin<Located & NewExpress
             const semantic = typeContext ? getSemanticType(typeContext, entry.source as unknown as LocatedASTNode) : undefined;
             // a property the contextual type declares as a union / `any` holds a tagged box
             const declared = (expression as { contextualType?: Type<any> }).contextualType;
-            const declaredProperty = declared?.kind === 'object' ? declared.properties.get(key)?.type : undefined;
+            const declaredProperty = (expression as { declaredPropertyTypes?: Map<string, Type<any>> }).declaredPropertyTypes?.get(key) ?? declaredPropertyType(declared, key);
             const declaredLowered = declaredProperty ? lowerSemanticType(declaredProperty, typeContext) : undefined;
             const boxed = declaredLowered?.kind === 'native' && isValuePointer(declaredLowered.native) ? boxValue(context, valueResult.output) : undefined;
             let storedValue: LLVMIRValue = valueResult.output;

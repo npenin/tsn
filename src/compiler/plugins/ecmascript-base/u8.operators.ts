@@ -33,7 +33,7 @@ const comparisonFunction = {
     returnType: i1
 } satisfies FunctionType<LLVMIRType>;
 
-export const u8Operators = [
+export const u8Operators: Operator<any, ExpressionLite>[] = [
 
     {
         ...binaryFunction, operator: '+',

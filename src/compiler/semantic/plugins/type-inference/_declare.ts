@@ -396,6 +396,24 @@ export function bindReferences(type: Type<any>, selfName: string, resolve: (name
             const members = type.members.map(member => bindReferences(member, selfName, resolve, level + 1));
             return members.some((member, index) => member !== type.members[index]) ? { ...type, members } as Type<any> : type;
         }
+        case 'object':
+        {
+            // `{ tokenType?: TokenTypes }`: the types of the properties name declarations of the defining module too
+            let changed = false;
+            const properties = new Map<string | number | Symbol, { type: Type<any> } & Record<string, unknown>>();
+            for (const [key, descriptor] of type.properties as unknown as Map<string | number | Symbol, { type: Type<any> } & Record<string, unknown>>)
+            {
+                const bound = descriptor.type ? bindReferences(descriptor.type, selfName, resolve, level + 1) : descriptor.type;
+                if (bound !== descriptor.type)
+                {
+                    changed = true;
+                    properties.set(key, { ...descriptor, type: bound });
+                }
+                else
+                    properties.set(key, descriptor);
+            }
+            return changed ? { ...type, properties } as unknown as Type<any> : type;
+        }
         default:
             return type;
     }
@@ -414,6 +432,8 @@ export function bindUnionMembers(type: Type<any>, selfName: string, resolve: (na
     {
         if (member.kind === 'union' || member.kind === 'intersection')
             return bindUnionMembers(member, selfName, resolve, level + 1);
+        if (member.kind === 'object')
+            return bindReferences(member, selfName, resolve, level + 1);
         if (member.kind !== 'typeRef')
             return member;
         // `FunctionType<Kind>`: the reference stays (it carries the arguments), its target is bound

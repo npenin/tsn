@@ -24,7 +24,7 @@ const unaryFunction = {
     returnType: booleanType
 } satisfies FunctionType<LLVMIRType>;
 
-export const booleanOperators = [
+export const booleanOperators: Operator<any, ExpressionLite>[] = [
     {
         ...binaryFunction,
         operator: '&&',

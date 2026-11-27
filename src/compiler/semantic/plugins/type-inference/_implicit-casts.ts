@@ -1,3 +1,4 @@
+import { declareFromAnyModule } from './_declare.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 import { UnaryExpression } from '../../../../parser/expressions/unary-expression.js';
 import { CallExpression } from '../../../../parser/expressions/call-expression.js';
@@ -83,14 +84,88 @@ export function convertToIterable<Kind>(
     return call as unknown as ExpressionLite;
 }
 
-/** an object literal stored into a declared type (a `return`, a typed variable) keeps it: see `insertImplicitCast` */
-export function contextualizeObjectLiteral<Kind>(expression: ExpressionLite | undefined, targetType: Type<Kind> | undefined, context: TypeInferenceContext<Kind>): void
+/** the declared type of property `name` in an object type, a union or intersection of them, or a reference to one */
+function declaredPropertyOf<Kind>(type: Type<Kind> | undefined, name: string, context: TypeInferenceContext<Kind>, depth = 0): Type<Kind> | undefined
 {
-    if (!expression || !targetType || (expression as { newType?: string }).newType !== '{')
+    let resolved = resolveTypeReference(type, context);
+    // a member of a union that this module never imported (`ImplicitOperator` inside `Operator`): the module that declares it
+    if (resolved?.kind === 'typeRef' && !resolved.base && resolved.name && !resolved.modulePath)
+        resolved = declareFromAnyModule(context as never, resolved.name) as Type<Kind> | undefined ?? resolved;
+    if (!resolved || depth > 6)
+        return undefined;
+    switch (resolved.kind)
+    {
+        case 'object':
+            return resolved.properties.get(name)?.type ?? undefined;
+        case 'generic':
+            return declaredPropertyOf(resolved.base, name, context, depth + 1);
+        case 'intersection':
+        case 'union':
+            for (const member of resolved.members)
+            {
+                const found = declaredPropertyOf(member, name, context, depth + 1);
+                if (found)
+                    return found;
+            }
+            return undefined;
+        default:
+            return undefined;
+    }
+}
+
+/** the element type of an array type */
+function declaredElementOf<Kind>(type: Type<Kind> | undefined, context: TypeInferenceContext<Kind>): Type<Kind> | undefined
+{
+    if (type?.kind === 'typeRef' && type.typeArgs?.length === 1 && (type.name === 'Array' || type.name?.endsWith('[]') || type.base?.kind === 'class' && type.base.name === 'Array'))
+        return type.typeArgs[0];
+    const resolved = resolveTypeReference(type, context);
+    if (resolved?.kind === 'class' && resolved.name === 'Array' && resolved.appliedTypeArgs?.length === 1)
+        return resolved.appliedTypeArgs[0];
+    return undefined;
+}
+
+/**
+ * An object literal stored into a declared type (a `return`, a typed variable, an element of a typed array) keeps it: its properties are
+ * stored the way that type declares them (a union is a tagged box). Literals nested in it get the declared types of their properties.
+ */
+export function contextualizeObjectLiteral<Kind>(expression: ExpressionLite | undefined, targetType: Type<Kind> | undefined, context: TypeInferenceContext<Kind>, depth = 0): void
+{
+    if (!expression || !targetType || depth > 4)
         return;
-    const target = resolveTypeReference(targetType, context);
-    if (target)
-        (expression as { contextualType?: Type<Kind> }).contextualType = target;
+    const literal = expression as { newType?: string; init?: { member?: { name?: unknown; value?: unknown }; source?: ExpressionLite }[]; contextualType?: Type<Kind> };
+    if (literal.newType === '{')
+    {
+        const target = resolveTypeReference(targetType, context);
+        if (!target)
+            return;
+        literal.contextualType = target;
+        const declaredTypes = new Map<string, Type<Kind>>();
+        (literal as { declaredPropertyTypes?: Map<string, Type<Kind>> }).declaredPropertyTypes = declaredTypes;
+        for (const entry of literal.init ?? [])
+        {
+            const key = typeof entry.member?.name === 'string' ? entry.member.name : typeof entry.member?.value === 'string' ? entry.member.value : undefined;
+            if (key === undefined)
+                continue;
+            let declaredProperty = declaredPropertyOf(target, key, context);
+            // an alias named in the declaring module only (`tokenType: TokenTypes`): the backend cannot look it up, so it is expanded here
+            if (declaredProperty?.kind === 'typeRef' && !declaredProperty.base && declaredProperty.name && !declaredProperty.typeArgs?.length && !declaredProperty.modulePath)
+            {
+                const expanded = context.lookupVariable(declaredProperty.name)?.type ?? declareFromAnyModule(context as never, declaredProperty.name);
+                if (expanded && (expanded.kind === 'union' || expanded.kind === 'literal' || expanded.kind === 'primitive'))
+                    declaredProperty = expanded as Type<Kind>;
+            }
+            if (declaredProperty)
+                declaredTypes.set(key, declaredProperty);
+            contextualizeObjectLiteral(entry.source, declaredProperty, context, depth + 1);
+        }
+    }
+    else if (literal.newType === '[')
+    {
+        const element = declaredElementOf(targetType, context);
+        if (element)
+            for (const entry of literal.init ?? [])
+                contextualizeObjectLiteral(entry.source, element, context, depth + 1);
+    }
 }
 
 export function insertImplicitCast<Kind>(

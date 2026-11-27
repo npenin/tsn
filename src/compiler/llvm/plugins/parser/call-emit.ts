@@ -31,6 +31,13 @@ import { typesEqual } from '../../../semantic/plugins/type-inference/_type-match
 import { getActiveSemanticVariableType, getSemanticType, lowerSemanticType, resolveLLVMTypeReference } from '../type-inference/inferred-type.js';
 import { arrayElementType, emitArrayValues } from './array-emit.js';
 
+/** the name of the method a call expression calls by name (`a.m()`: a constant, `m()`: a parameter expression) */
+function calleeName(expression: CallExpression<any, any>): string | undefined
+{
+    const method = expression.method as { name?: unknown; value?: unknown };
+    return typeof method.name === 'string' ? method.name : typeof method.value === 'string' ? method.value : undefined;
+}
+
 export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<any, any>>
 {
     can_walk(expression: ExpressionLite | Statement): expression is Located & (CallExpression<any, any>)
@@ -220,7 +227,18 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             slotValue = { kind: 'ssa', name: slot, type: { kind: 'ptr', to: resultType } };
             instructions().push({ kind: 'store', value: undefinedFor(resultType), ptr: slotValue });
         }
-        if (present)
+        // `a.m?.(x)` on a plain object: the method may be missing (a property read, not a call target known at compile time)
+        const testsCallee = !!(expression as { optionalCallee?: boolean }).optionalCallee && !!expression.source && !!present
+            && source.type.kind === 'ptr' && source.type.to.kind === 'struct' && source.type.to.name === 'class.JSObject'
+            && typeof calleeName(expression) === 'string';
+        if (testsCallee)
+        {
+            const calleeLabel = context.nextLabel('optcall_callee');
+            instructions().push({ kind: 'condbr', condition: present!, thenLabel: calleeLabel, elseLabel: endLabel }, { kind: 'label', text: calleeLabel });
+            const callee = readProperty(context, source, calleeName(expression)!, closurePointer);
+            instructions().push({ kind: 'condbr', condition: emitTruthiness(callee, context)!, thenLabel: bodyLabel, elseLabel: endLabel }, { kind: 'label', text: bodyLabel });
+        }
+        else if (present)
             instructions().push({ kind: 'condbr', condition: present, thenLabel: bodyLabel, elseLabel: endLabel }, { kind: 'label', text: bodyLabel });
         if (expression.source)
             context.precomputed.set(expression.source as object, source);

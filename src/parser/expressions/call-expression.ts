@@ -17,6 +17,8 @@ export class CallExpression<T, TMethod extends keyof T> extends Expression
     public readonly arguments: Expressions[];
     /** explicit type arguments: `f<string>(x)`, `new Map<string, number>()` */
     public typeArgs?: unknown[] | undefined;
+    /** `a.m?.(x)`: the method itself must be present (for `a?.m(x)` only the receiver is tested) */
+    public optionalCallee?: boolean | undefined;
 
     /**
      * Creates an instance of CallExpression.

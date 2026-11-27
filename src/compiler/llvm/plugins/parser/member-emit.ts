@@ -17,6 +17,7 @@ import { erasedSlotType, getSemanticType } from '../type-inference/inferred-type
 import { ensureFunctionDeclared, emitMethodCallOn } from '../statements/vtable.js';
 import { lookupRegisteredClass } from '../../../semantic/plugins/type-inference/_inheritance.js';
 import { emitTruthiness } from '../../truthiness.js';
+import { closurePointer } from '../statements/closure.js';
 import { coerceNumeric } from '../../numeric-coerce.js';
 import { cast, fromSlot, slotType } from '../slots.js';
 import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
@@ -223,6 +224,27 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
                 return context.pass(convertResult(context, readProperty(context, plainSource, name, valuePointer), expected));
             if (this.readsBoxedSlot(expression, context))
                 return context.pass(convertResult(context, readProperty(context, plainSource, name, valuePointer), expected));
+            // an object whose class the inference could not name may still define the property as an accessor (`__get_name` on its prototype)
+            if (anonymousObject && !functionSource && !plainClass && !name.startsWith('__') && expected.kind !== 'void')
+            {
+                const instructions = () => context.currentBlock!.instructions;
+                const getter = readProperty(context, plainSource, `__get_${name}`, closurePointer);
+                const present = emitTruthiness(getter, context);
+                if (present)
+                {
+                    const slot = context.nextSSA();
+                    instructions().push({ kind: 'alloca', result: slot, type: expected });
+                    const slotPointer: LLVMIRValue = { kind: 'ssa', name: slot, type: { kind: 'ptr', to: expected } };
+                    const accessorLabel = context.nextLabel('getter_call'), plainLabel = context.nextLabel('getter_plain'), doneLabel = context.nextLabel('getter_done');
+                    instructions().push({ kind: 'condbr', condition: present, thenLabel: accessorLabel, elseLabel: plainLabel }, { kind: 'label', text: accessorLabel });
+                    const viaAccessor = convertResult(context, callAccessor(context, plainSource, '__get_', name, expected, [])!, expected);
+                    instructions().push({ kind: 'store', value: viaAccessor, ptr: slotPointer }, { kind: 'br', label: doneLabel }, { kind: 'label', text: plainLabel });
+                    instructions().push({ kind: 'store', value: readProperty(context, plainSource, name, expected), ptr: slotPointer }, { kind: 'br', label: doneLabel }, { kind: 'label', text: doneLabel });
+                    const loaded = context.nextSSA();
+                    instructions().push({ kind: 'load', result: loaded, type: expected, ptr: slotPointer });
+                    return context.pass({ kind: 'ssa', name: loaded, type: expected });
+                }
+            }
             return context.pass(readProperty(context, plainSource, name, expected));
         }
 

@@ -171,7 +171,15 @@ export function emitDeleteProperty(context: LLVMCodeGenContext, object: LLVMIRVa
 /** `object[key] = value` with a runtime key (`key` is a C string pointer) */
 export function writePropertyByKey(context: LLVMCodeGenContext, object: LLVMIRValue, key: LLVMIRValue, value: LLVMIRValue, semantic: Type<any> | undefined): void
 {
-    call(context, 'JSObject.set', [asPointer(context, object, jsObjectPointer), key, convertArgument(context, concreteForSlot(context, value, semantic), bytePointer)]);
+    call(context, 'JSObject.set', [asPointer(context, object, jsObjectPointer), key, slotValueOf(context, value, semantic)]);
+}
+
+/** a value going into a property slot: the `undefined` literal is the null slot (an integer -1 would read back as a pointer) */
+function slotValueOf(context: LLVMCodeGenContext, value: LLVMIRValue, semantic: Type<any> | undefined): LLVMIRValue
+{
+    if ((value as { undefinedLiteral?: boolean }).undefinedLiteral)
+        return { kind: 'const-null', type: bytePointer };
+    return convertArgument(context, concreteForSlot(context, value, semantic), bytePointer);
 }
 
 /** the C string of a runtime string value used as a property key */
@@ -188,7 +196,7 @@ export function emitDynamicKey(context: LLVMCodeGenContext, key: LLVMIRValue): L
 /** `object.name = value` on a plain class instance: defines / overwrites the own property */
 export function writeProperty(context: LLVMCodeGenContext, object: LLVMIRValue, name: string, value: LLVMIRValue, semantic: Type<any> | undefined): void
 {
-    call(context, 'JSObject.set', [asPointer(context, object, jsObjectPointer), emitKey(context, name), convertArgument(context, concreteForSlot(context, value, semantic), bytePointer)]);
+    call(context, 'JSObject.set', [asPointer(context, object, jsObjectPointer), emitKey(context, name), slotValueOf(context, value, semantic)]);
 }
 
 /**

@@ -259,6 +259,27 @@ function declareClass(program: Program, declaration: ClassDeclaration<any>, dept
     for (const accessor of declaration.accessors)
         (accessor.static ? staticProperties : properties).set(accessor.name, { optional: false, readonly: accessor.kind === 'get', type: accessor.type });
 
+    // the accessor table (what the full inference of the class builds): reads and writes of `x` are calls of `__get_x` / `__set_x`
+    const accessorTable = new Map<string, { get: boolean; set: boolean; static: boolean }>();
+    for (const accessor of declaration.accessors)
+    {
+        if (!accessor.body)
+            continue;
+        const entry = accessorTable.get(accessor.name) ?? { get: false, set: false, static: accessor.static };
+        entry[accessor.kind] = true;
+        accessorTable.set(accessor.name, entry);
+        (accessor.static ? staticProperties : properties).set(`__${accessor.kind}_${accessor.name}`, {
+            optional: false, readonly: false,
+            type: functionSignature({ parameters: accessor.kind === 'set' ? (accessor.parameters ?? []) : [], returnType: accessor.kind === 'get' ? accessor.type : { kind: 'primitive', name: 'void' } } as never, declaration.name),
+        });
+    }
+    if (accessorTable.size || (base?.kind === 'class' && base.accessors))
+    {
+        self.accessors = new Map([...(base?.kind === 'class' ? base.accessors ?? new Map() : new Map()).entries()].filter(([, a]) => !a.static));
+        for (const [name, accessor] of accessorTable)
+            self.accessors.set(name, accessor);
+    }
+
     self.superClass = base?.kind === 'class' ? base : undefined;
     const constructorSignature = declaration.constructor
         ? functionSignature({ ...(declaration.constructor as never as { parameters: never[] }), returnType: self } as never)

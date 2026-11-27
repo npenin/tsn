@@ -96,10 +96,17 @@ export class FunctionDeclarationPlugin<TNative> implements ParserWalkerPlugin<Lo
         // Body
         context.enterMode('statements')
         // the registered block plugin, found by `instanceof` (a class is not a value in the dialect)
-        const blockPlugin = Array.from(parser.plugins).find(candidate => candidate instanceof BraceBlockStatementPlugin);
+        let blockPlugin: object | undefined;
+        const registeredPlugins = parser.pluginList();
+        for (let pluginIndex = 0; pluginIndex < registeredPlugins.length; pluginIndex++)
+            if (registeredPlugins[pluginIndex] instanceof BraceBlockStatementPlugin)
+            {
+                blockPlugin = registeredPlugins[pluginIndex];
+                break;
+            }
         if (!blockPlugin)
             return context.reportUnrecoverableError(`Parser plugin 'BraceBlockStatementPlugin' is not registered`, source.getPosition()) as never;
-        const bodyResult = parser.parseWith(blockPlugin as never, source, context);
+        const bodyResult = parser.parseInstance(blockPlugin as never, source, context);
         context.exitMode('statements')
         if (!bodyResult.success || !bodyResult.output)
             return asFailure<FunctionDeclaration<TNative>>(bodyResult);
@@ -150,17 +157,24 @@ export class FunctionDeclarationPlugin<TNative> implements ParserWalkerPlugin<Lo
             context.enterMode('type-definition')
             try
             {
-                const genPlugin = Array.from(parser.plugins).find(candidate => candidate instanceof TypeDefinitionGenericPlugin);
+                let genPlugin: object | undefined;
+                const registeredPlugins = parser.pluginList();
+                for (let pluginIndex = 0; pluginIndex < registeredPlugins.length; pluginIndex++)
+                    if (registeredPlugins[pluginIndex] instanceof TypeDefinitionGenericPlugin)
+                    {
+                        genPlugin = registeredPlugins[pluginIndex];
+                        break;
+                    }
                 if (!genPlugin)
                     return context.reportUnrecoverableError(`Parser plugin 'TypeDefinitionGenericPlugin' is not registered`, source.getPosition()) as never;
-                const hasGen = parser.canParseWith<MaybeLocated & Type<TNative>>(genPlugin as any, source, context, 1, { kind: 'typeRef', name: options.name });
+                const hasGen = parser.canParseInstance<MaybeLocated & Type<TNative>>(genPlugin as any, source, context, 1, { kind: 'typeRef', name: options.name });
 
                 augmentResults(context, hasGen);
                 if (!hasGen.canContinue)
                     return context;
                 if (hasGen.output)
                 {
-                    gen = parser.parseWith(hasGen.output!, source, context, 1, { kind: 'typeRef', name: options.name });
+                    gen = parser.parseInstance(hasGen.output!, source, context, 1, { kind: 'typeRef', name: options.name });
                     augmentResults(context, gen);
                     if (!gen.canContinue)
                         return context;

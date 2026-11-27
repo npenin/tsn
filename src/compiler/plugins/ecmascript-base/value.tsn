@@ -122,9 +122,14 @@ export class Value
     /** the pointer inside a boxed string / object / function (null for anything else) */
     static toPointer(value: Value): ptr
     {
-        if (Value.tagOf(value) < 3)
+        const tag = Value.tagOf(value);
+        if (tag === 1 || tag === 2)
             return undefined as ptr;
-        return value.ref;
+        if (tag >= 3 && tag <= 8)
+            return value.ref;
+        // not a tag: the first word of a raw object (a pointer, read as a double it is tiny) or null: a slot that holds the object itself
+        // (a typed object stored where generic code later reads an `any`) is the pointer
+        return value as ptr;
     }
 
     static strictEquals(left: Value, right: Value): boolean

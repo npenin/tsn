@@ -14,7 +14,7 @@ import type { ExpressionLite } from '../../../../parser/expressions/index.js';
 import { functionProps, isFunctionValue, classOf, callMethod, callAccessor, emitDynamicKey, asPlainObject, asPointer, emitSingletonAccessor, plainClassOf, readProperty, readPropertyByKey } from '../statements/plain-class.js';
 import { undefinedFor, convertResult, isTypeParameter, isBoxedTypeParameter } from '../erasure.js';
 import { boxingEnabled, callValueFunction, isValuePointer, valuePointer } from '../value-emit.js';
-import { erasedSlotType, getSemanticType } from '../type-inference/inferred-type.js';
+import { erasedSlotType, getActiveSemanticVariableType, getSemanticType } from '../type-inference/inferred-type.js';
 import { ensureFunctionDeclared, emitMethodCallOn } from '../statements/vtable.js';
 import { lookupRegisteredClass } from '../../../semantic/plugins/type-inference/_inheritance.js';
 import { emitTruthiness } from '../../truthiness.js';
@@ -113,6 +113,39 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
         const result = context.nextSSA();
         context.currentBlock!.instructions.push({ kind: 'load', result, type, ptr: { kind: 'var', name: globalName, type: { kind: 'ptr', to: type } } });
         return context.pass({ kind: 'ssa', name: result, type });
+    }
+
+    /**
+     * `result.output` where `output` is declared with a type parameter of a generic interface (`PipelineRunResult<T>`, marked `T$box`): generic code
+     * and object literals store a tagged box in that slot, whatever the argument is at this use.
+     */
+    private readsGenericSlot(expression: Located & MemberExpression<any, any, any>, name: string, context: LLVMCodeGenContext): boolean
+    {
+        if (!boxingEnabled(context))
+            return false;
+        const typeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext | undefined;
+        let source = typeContext ? getSemanticType(typeContext, expression.source as ASTNode as LocatedASTNode) : undefined;
+        for (let depth = 0; source && depth < 6; depth++)
+        {
+            if (source.kind === 'typeRef' || source.kind === 'generic')
+            {
+                // a name nothing bound (an interface of this or another module): the scope knows it
+                const unresolved = source.kind === 'typeRef' && !source.base && source.name && typeContext ? getActiveSemanticVariableType(typeContext, source.name) : undefined;
+                source = (source.base ?? unresolved) as typeof source | undefined;
+                continue;
+            }
+            if (source.kind !== 'object')
+                return false;
+            let declared: Type<any> | undefined = source.properties.get(name)?.type;
+            if (declared?.kind === 'union')
+            {
+                const present = declared.members.filter(member => !(member.kind === 'primitive' && (member.name === 'undefined' || member.name === 'null')));
+                if (present.length === 1)
+                    declared = present[0];
+            }
+            return isBoxedTypeParameter(declared);
+        }
+        return false;
     }
 
     /**
@@ -230,7 +263,7 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
             // a field declared with a type parameter of a plain class holds a tagged box: read it as such, then convert to what this use site sees
             if (plainClass?.instanceType.kind === 'object' && isBoxedTypeParameter(plainClass.instanceType.properties.get(name)?.type))
                 return context.pass(convertResult(context, readProperty(context, plainSource, name, valuePointer), expected));
-            if (this.readsBoxedSlot(expression, context))
+            if (this.readsBoxedSlot(expression, context) || this.readsGenericSlot(expression, name, context))
                 return context.pass(convertResult(context, readProperty(context, plainSource, name, valuePointer), expected));
             // an object whose class the inference could not name may still define the property as an accessor (`__get_name` on its prototype)
             if (anonymousObject && !functionSource && !plainClass && !name.startsWith('__') && expected.kind !== 'void')

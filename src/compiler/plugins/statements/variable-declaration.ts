@@ -27,8 +27,10 @@ const exportToken = new Token('export');
 export function toTokenModifiers<T extends string>(modifiers: Modifiers<T>): string[]
 {
     const names: string[] = [];
-    for (const [key, flag] of Object.entries(modifiers))
-        if (key.startsWith('is') && flag)
+    // (a `for in` over the record: the natively compiled dialect has no `Object.entries`)
+    const flags = modifiers as unknown as Record<string, boolean | undefined>;
+    for (const key in flags)
+        if (key.startsWith('is') && flags[key])
             names.push(key.charAt(2).toLowerCase() + key.substring(3));
     return names;
 }

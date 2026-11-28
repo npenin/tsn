@@ -1,4 +1,5 @@
 import { classStructName } from '../../../semantic/plugins/type-inference/_inheritance.js';
+import { isComputedCallee } from '../../../semantic/plugins/type-inference/call.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
 import type { CallExpression } from '../../../../parser/expressions/call-expression.js';
@@ -142,7 +143,7 @@ export class LLVMTypeInferenceCallExpressionWalkerPlugin
             {
                 // a lambda called where it is written (`((a) => ...)(x)`) or the function another call gives (`make()(x)`):
                 // the callee is inferred here, the call has the type of its result
-                if (['function-declaration', ExpressionType.CallExpression].includes((expression.method as { type?: unknown }).type as string))
+                if (isComputedCallee(expression.method))
                 {
                     augmentResults(context, walker.llvmInferType(expression.method as ASTNode as LocatedASTNode, context, walker));
                     const semanticCall = getSemanticType(context, expression);

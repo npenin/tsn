@@ -254,9 +254,10 @@ export function contextualizeLambdas<Kind>(expression: ExpressionLite | undefine
     }
     else if (node.newType === '[')
     {
+        // a tuple declares each position, an array all of them at once
+        const resolved = resolveTypeReference(targetType, context);
         const element = declaredElementOf(targetType, context);
-        for (const entry of node.init ?? [])
-            contextualizeLambdas(entry.source, element, context, depth + 1);
+        node.init?.forEach((entry, index) => contextualizeLambdas(entry.source, resolved?.kind === 'tuple' ? resolved.elements[index]?.type : element, context, depth + 1));
     }
 }
 

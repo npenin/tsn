@@ -108,6 +108,8 @@ export class TypeInferenceCallExpressionWalkerPlugin
             if (unsupported)
                 return context.reportRecoverableError(unsupported, expression.loc);
 
+            calleeFromElement(expression, context, walker);
+
             // `f(g)` / `Box.map(b, g)` on a generic function / static method specialized per call
             const specialized = inferFunctionTemplateCall(expression, context, walker);
             if (specialized)
@@ -519,8 +521,8 @@ export class TypeInferenceCallExpressionWalkerPlugin
                 const f = context.lookupVariable(functionName);
                 let type = f?.type;
                 // a lambda called where it is written (`((a) => ...)(x)`): its own inferred type
-                // the same for the function another call gives (`make(1)()`)
-                if ((expression.method as { type?: unknown }).type === 'function-declaration' || (expression.method as { type?: unknown }).type === ExpressionType.CallExpression)
+                // the same for the function another call gives (`make(1)()`) or an array holds (`fs[0]()`)
+                if (isComputedCallee(expression.method))
                     type = context.getType(expression.method as ExpressionLite) ?? type;
                 if (type?.kind === 'typeRef')
                 {
@@ -895,6 +897,36 @@ function calleeSignature(expression: CallExpression<any, any>, context: TypeInfe
 
 
 
+
+/** a callee that is itself an expression giving the function, not the name of one */
+export function isComputedCallee(method: unknown): boolean
+{
+    const type = (method as { type?: unknown }).type;
+    return type === 'function-declaration' || type === ExpressionType.CallExpression || type === ExpressionType.MemberExpression;
+}
+
+/** `fs[0](x)` / `fs[i](x)` parse as the call of a method of `fs`: on an array, the callee is the element */
+function calleeFromElement(expression: any, context: TypeInferenceContext<any>, walker: TypeInferenceAnalyzer<any>): void
+{
+    const key = expression.method as { type?: unknown; value?: unknown; name?: unknown };
+    const numeric = typeof key.value === 'number';
+    if (!expression.source || !numeric && key.type === ExpressionType.ConstantExpression)
+        return;
+    augmentResults(context, walker.inferType(expression.source as ASTNode as LocatedASTNode, context, walker));
+    const sourceType = widen(context.getType(expression.source as ExpressionLite));
+    if (!sourceType || sourceType.kind !== 'tuple' && !isArrayLike(sourceType))
+        return;
+    if (!numeric && key.type === ExpressionType.ParameterExpression)
+    {
+        let index = widen(context.lookupVariable(String(key.name))?.type);
+        if (index?.kind === 'literal')
+            index = index.parent;
+        if (index?.kind !== 'primitive' || index.name !== 'number')
+            return;
+    }
+    expression.method = Object.assign(new MemberExpression(expression.source, expression.method, false), { loc: expression.loc });
+    expression.source = undefined;
+}
 
 /** an array reference or class; a union of them (the same member read through several union parts) counts too */
 function isArrayLike(type: Type<any>): boolean

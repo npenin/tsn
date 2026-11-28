@@ -71,17 +71,31 @@ export class NewPlugin<TType = string> implements ParserPlugin<Located & Instant
         {
             return context.reportUnrecoverableError(`Expected call expression after 'new'`, source.getPosition());
         }
-        // `new A().m().n`: `new` binds to the innermost call on the left spine (`A()`), the rest applies to the new object
-        const spine: { source?: unknown; type?: string }[] = [];
-        for (let node = call.output as { source?: unknown; type?: string } | undefined; node && (node.type === 'call' || node.type === 'member'); node = node.source as typeof node)
+        // `new A().m().n` / `new A().make()(1)`: `new` binds to the innermost call on the left spine (`A()`), the rest applies to the new object.
+        // A call of a call result has no receiver: the spine goes on through its callee.
+        type Link = { source?: unknown; method?: unknown; type?: string };
+        const spine: Link[] = [];
+        const keys: string[] = [];
+        let node = call.output as unknown as Link | undefined;
+        while (node && (node.type === 'call' || node.type === 'member'))
+        {
             spine.push(node);
+            const callee = node.method as Link | undefined;
+            const key = node.type === 'call' && !node.source && callee?.type === 'call' ? 'method' : 'source';
+            keys.push(key);
+            node = (key === 'method' ? callee : node.source) as Link | undefined;
+        }
         let deepestCall = -1;
-        spine.forEach((node, index) => { if (node.type === 'call') deepestCall = index; });
+        spine.forEach((link, index) => { if (link.type === 'call') deepestCall = index; });
         const end = source.getPosition();
         if (deepestCall > 0)
         {
             const inner = spine[deepestCall] as unknown as Located & CallExpression<any, any>;
-            (spine[deepestCall - 1] as { source?: unknown }).source = Object.assign(new InstantiateExpression(inner), { loc: { start, end: inner.loc?.end ?? end } });
+            const created = Object.assign(new InstantiateExpression(inner), { loc: { start, end: inner.loc?.end ?? end } });
+            if (keys[deepestCall - 1] === 'method')
+                spine[deepestCall - 1]!.method = created;
+            else
+                spine[deepestCall - 1]!.source = created;
             return context.pass(call.output as unknown as Located & InstantiateExpression);
         }
         const callExpr = call.output as Located & (CallExpression<any, any>);

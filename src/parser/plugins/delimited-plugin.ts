@@ -161,6 +161,9 @@ export class DelimitedPlugin<TNative = string> extends CachedParserPlugin<Matchi
             return context.reportUnrecoverableError(`Delimited operator '${operator.operator}' has too many parts`, source.getPosition());
         if (!result.loc)
             result.loc = { start, end: source.getPosition() };
+        // an operator that ends where its last part ends has no end without parts (`f()`): it ends here
+        else if (!result.loc.end)
+            result.loc.end = source.getPosition();
         return context.pass(result);
     }
 

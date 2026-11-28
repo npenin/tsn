@@ -617,7 +617,11 @@ main().catch(err =>
 {
     if (err instanceof Error)
     {
-        console.error('Fatal error:', err.stack ?? err.message);
+        // an internal error wraps what failed: its message says where, the cause says what in the compiler
+        if (err.cause instanceof Error)
+            console.error('Fatal error:', `${err.message}\n\nCaused by: ${err.cause.stack ?? err.cause.message}`);
+        else
+            console.error('Fatal error:', err.stack ?? err.message);
     } else
     {
         console.error('Fatal error:', err);

@@ -913,7 +913,19 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
             source.skipWhitespaceAndComments(context.tokens);
             if (source.eof) break;
 
-            const statement = this.parseInMode<Statement>('declaration', source, context, undefined, 0);
+            let statement: PipelineRunResult<Statement>;
+            try
+            {
+                statement = this.parseInMode<Statement>('declaration', source, context, undefined, 0);
+            }
+            catch (error)
+            {
+                // (diagnostics are reported, not thrown: what is thrown here is a bug of the compiler)
+                const at = source.getPosition();
+                const failure = new Error(`Internal compiler error while parsing ${context.sourceFileName}:${at.line}:${at.column} (a bug in the compiler, not in your code): ${(error as Error).message}`);
+                (failure as any).cause = error;
+                throw failure;
+            }
             augmentResults(context, statement);
             if (!statement.success)
                 return context;

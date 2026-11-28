@@ -328,7 +328,7 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         if (!sourceSemanticType && sourceName && typeContext)
             sourceSemanticType = getActiveSemanticVariableType(typeContext, sourceName);
         // `xs: any[]` is a reference with its type argument: resolving it to the class drops the argument
-        const receiverTypeArguments = sourceSemanticType?.kind === 'typeRef' ? sourceSemanticType.typeArgs : undefined;
+        let receiverTypeArguments = sourceSemanticType?.kind === 'typeRef' ? sourceSemanticType.typeArgs : undefined;
         if (typeContext)
             sourceSemanticType = resolveLLVMTypeReference(typeContext, sourceSemanticType);
         // `x?.m()` on `T | undefined`: the method of `T` (the absence was tested before the call)
@@ -336,7 +336,12 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         {
             const present = sourceSemanticType.members.filter(member => !(member.kind === 'primitive' && (member.name === 'undefined' || member.name === 'null')));
             if (present.length === 1)
+            {
+                // (`string[] | undefined`: the type arguments are those of the member that is present)
+                if (present[0]!.kind === 'typeRef')
+                    receiverTypeArguments = present[0]!.typeArgs;
                 sourceSemanticType = typeContext ? resolveLLVMTypeReference(typeContext, present[0]) : present[0];
+            }
         }
         const calledMethod = expression.method as unknown as { type: unknown; value?: unknown; name?: string };
         let methodName: string | undefined = undefined;

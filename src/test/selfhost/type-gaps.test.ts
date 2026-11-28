@@ -253,6 +253,19 @@ function drop(pending: Map<string, number> | undefined, all: Map<string, number>
         assert.equal(out, '1\n0\n1\n');
     });
 
+    it('`includes` / `indexOf` called with `?.` on an array that may be undefined', () =>
+    {
+        const out = runProgram(program(`
+function f(got: string[] | undefined): string
+{
+    const a = got?.includes('a');
+    const b = got?.includes('b' + 'c');
+    const d = got?.indexOf('b' + 'c');
+    return (a ? 'A' : 'a') + (b ? 'B' : 'b') + d!.toString();
+}`, `    puts(f(['a', 'bc']));`));
+        assert.equal(out, 'AB1\n');
+    });
+
     it('a check on a member path (`t.parent.kind`) narrows that path, inside a narrowed switch case', () =>
     {
         const out = runProgram(program(`

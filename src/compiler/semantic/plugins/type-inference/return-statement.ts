@@ -6,7 +6,7 @@ import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
 import { voidType, type Type } from './_types.js';
 import type { ExpressionLite } from '../../../../parser/expressions/index.js';
-import { contextualizeObjectLiteral } from './_implicit-casts.js';
+import { contextualizeLambdas, contextualizeObjectLiteral } from './_implicit-casts.js';
 
 export class TypeInferenceReturnStatementWalkerPlugin
 
@@ -29,6 +29,7 @@ export class TypeInferenceReturnStatementWalkerPlugin
 
             if (statement.value)
             {
+                contextualizeLambdas(statement.value as ExpressionLite, currentFunction?.returnTypes[0], context);
                 const valueResult = walker.inferType(statement.value as LocatedASTNode, context, walker);
                 augmentResults(context, valueResult);
                 // operators with a `replace` hook (`x++`, `+=`, `??`) return a new node

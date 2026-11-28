@@ -50,6 +50,7 @@ export const cases: Record<string, ConformanceCase[]> = {
         { name: 'Function.prototype.bind', decls: 'class A { v: number = 4; m(): number { return this.v; } }', main: 'const a = new A(); const f = a.m.bind(a); console.log(`${f()}`);' },
         { name: 'call and bind on methods', decls: 'class A { v: number = 4; add(a: number, b: number) { return this.v + a + b; } later() { return this.add.bind(this, 1); } static twice(x: number) { return x * 2; } }', main: 'const a = new A(); const b = new A(); b.v = 10; const g = a.later(); a.v = 100; console.log(`${a.add.call(b, 1, 2)} ${g(2)} ${A.twice.call(null, 4)} ${A.twice.bind(null, 5)()}`);' },
         { name: 'call and bind on functions', decls: 'function f(x: number, y: number) { return x * y; }', main: 'const g = f.bind(null, 3); console.log(`${g(4)} ${f.call(null, 2, 5)}`);' },
+        { name: 'arrow parameters typed by what holds the arrow', decls: 'class P { cb: (x: number) => number = x => x + 100; other: (x: number) => number; constructor() { this.other = x => x + 200; } }\ninterface O { f: (x: number) => number }', main: 'let g: (x: number) => number = x => x + 1; const o: O = { f: x => x + 2 }; const p = new P(); console.log(`${g(1)} ${o.f(1)} ${p.cb(1)} ${p.other(1)}`); g = x => x + 3; console.log(`${g(1)}`);' },
         { name: 'arguments object', decls: 'function f(a: number, b: number) { return arguments.length; }', main: 'console.log(`${f(1, 2)}`);', known: 'compile-error' },
     ],
     'classes': [

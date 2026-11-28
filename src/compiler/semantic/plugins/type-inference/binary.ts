@@ -25,7 +25,7 @@ function narrowKeyOfOperand(operand: ExpressionLite): string | undefined
 import { resolveDeclared, resolveNamed } from './interface.js';
 import { applyFacts, factsOf, wrapNarrow, widen, type NarrowingFact } from './_narrowing.js';
 import { unionOf } from './_type-match.js';
-import { contextualizeObjectLiteral, insertImplicitCast } from './_implicit-casts.js';
+import { contextualizeLambdas, contextualizeObjectLiteral, insertImplicitCast } from './_implicit-casts.js';
 import { NumberRuntimeMarker, numberRuntimeType } from '../../../plugins/ecmascript-base/number-runtime.js';
 import { ecmascriptStringType } from '../../../plugins/ecmascript-base/string.operators.js';
 
@@ -78,6 +78,8 @@ export class TypeInferenceBinaryExpressionWalkerPlugin
                         applyFacts(context, scopeNode, leftFacts, shortCircuit);
                     try
                     {
+                        if (expression.operator === '=')
+                            contextualizeLambdas(expression.right, context.getType(expression.left), context);
                         let right = walker.inferType(expression.right, context, walker);
                         augmentResults(context, right);
                         if (right.success && right.output)

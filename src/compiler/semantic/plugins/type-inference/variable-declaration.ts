@@ -1,6 +1,6 @@
 import { arrayElementOf } from './_types.js';
 import { adoptDeclaredTypeArguments } from './_contextual.js';
-import { contextualizeObjectLiteral } from './_implicit-casts.js';
+import { contextualizeLambdas, contextualizeObjectLiteral } from './_implicit-casts.js';
 import type { TypeInferenceAnalyzer } from '../type-inference.js';
 import type { VariableDeclaration } from '../../../../parser/statements/index.js';
 import type { TypeInferenceContext } from '../type-inference.js';
@@ -42,6 +42,7 @@ export const BaseFactory = function <TNative>()
                 });
             if (statement.initializer)
             {
+                contextualizeLambdas(statement.initializer as ExpressionLite, statement.declaredType as Type<any> | undefined, context);
                 const initializer = walker.inferType(statement.initializer, context, walker);
                 augmentResults(context, initializer)
                 if (initializer.success && initializer.output)

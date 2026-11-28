@@ -1,4 +1,5 @@
 import { anyType, ArrayClassType } from './_types.js';
+import { expandFunctionAlias } from './call.js';
 import { declareFromAnyModule } from './_declare.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 import { UnaryExpression } from '../../../../parser/expressions/unary-expression.js';
@@ -203,6 +204,59 @@ export function contextualizeObjectLiteral<Kind>(expression: ExpressionLite | un
         if (element)
             for (const entry of literal.init ?? [])
                 contextualizeObjectLiteral(entry.source, element, context, depth + 1);
+    }
+}
+
+/**
+ * `const f: (x: number) => number = x => x + 1`: parameters without annotation take the types of what the arrow is stored into
+ * (also for arrows held by an object or array literal). To run before the value is inferred.
+ */
+export function contextualizeLambdas<Kind>(expression: ExpressionLite | undefined, targetType: Type<Kind> | undefined, context: TypeInferenceContext<Kind>, depth = 0): void
+{
+    if (!expression || !targetType || depth > 4)
+        return;
+    const node = expression as { type?: string; name?: unknown; operator?: string; left?: ExpressionLite; newType?: string; init?: { member?: { name?: unknown; value?: unknown }; source?: ExpressionLite }[]; parameters?: { declaredType?: Type<Kind> }[] };
+    if (node.type === 'function-declaration')
+    {
+        if (typeof node.name !== 'string' || !node.name.startsWith('anonymous<') || node.parameters?.every(parameter => parameter.declaredType))
+            return;
+        // an optional callback (`hook?: (x) => y`): the function it holds
+        const present = targetType.kind === 'union' ? targetType.members.filter(member => !(member.kind === 'primitive' && (member.name === 'undefined' || member.name === 'null'))) : [targetType];
+        if (present.length !== 1)
+            return;
+        let expected: Type<Kind> | undefined = present[0];
+        if (expected?.kind === 'typeRef' && !expected.base && expected.name)
+            expected = (expandFunctionAlias(context as never, { name: expected.name, typeArgs: (expected.typeArgs ?? []) as never }) as Type<Kind> | undefined) ?? expected;
+        expected = resolveTypeReference(expected, context);
+        if (expected?.kind !== 'function')
+            return;
+        const wanted = expected.parameters;
+        node.parameters?.forEach((parameter, index) =>
+        {
+            const type = wanted[index]?.type;
+            // a parameter that learns nothing (generic, `unknown`, nothing) stays unannotated: it is then an `any`.
+            // So does one facing a `...rest`: what it receives is one element or the packed array, as the call decides.
+            if (!parameter.declaredType && type && !(wanted[index] as { rest?: boolean }).rest && type.kind !== 'typeParam'
+                && !(type.kind === 'primitive' && ['void', 'never', 'any', 'unknown'].includes(type.name)))
+                parameter.declaredType = type;
+        });
+    }
+    else if (node.newType === '{')
+    {
+        const target = resolveTypeReference(targetType, context);
+        if (target)
+            for (const entry of node.init ?? [])
+            {
+                const key = typeof entry.member?.name === 'string' ? entry.member.name : typeof entry.member?.value === 'string' ? entry.member.value : undefined;
+                if (key !== undefined)
+                    contextualizeLambdas(entry.source, declaredPropertyOf(target, key, context), context, depth + 1);
+            }
+    }
+    else if (node.newType === '[')
+    {
+        const element = declaredElementOf(targetType, context);
+        for (const entry of node.init ?? [])
+            contextualizeLambdas(entry.source, element, context, depth + 1);
     }
 }
 

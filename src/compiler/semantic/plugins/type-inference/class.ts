@@ -1,4 +1,5 @@
 import { adoptRuntimeArrayMembers } from './_runtime-array.js';
+import { contextualizeLambdas } from './_implicit-casts.js';
 import { bindReferences } from './_declare.js';
 import { resolveDeclared } from './interface.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
@@ -169,6 +170,8 @@ export class TypeInferenceClassDeclarationPlugin
             {
                 if ((prop as { inherited?: boolean }).inherited || (prop as { synthetic?: boolean }).synthetic)
                     continue;
+                // (before anything infers the initializer)
+                contextualizeLambdas(prop.initializer as unknown as ExpressionLite | undefined, prop.type as Type<any> | undefined, context);
                 augmentResults(context, composer.inferType(prop as Located & ClassProperty<Type<any>>, context, composer))
                 // `private count = 0;`: no annotation, the type is the initializer's (widened unless readonly, as in TypeScript)
                 if (!prop.type && prop.initializer)

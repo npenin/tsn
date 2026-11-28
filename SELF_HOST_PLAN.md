@@ -122,9 +122,15 @@ anonymous objects have no `constructor` (`({}).constructor.name` crashes).
    Also done on the way: `in` / `delete` unbox an `unknown` / `object` operand (`asPlainObject`), so `'kind' in value` works on narrowed unknowns (it silently returned the key before); generic FUNCTIONS get `T$obj` like classes.
 4. Scope gate: the runtime is pulled in ONLY when the `typescript` extension (`compiler/typescript`) is used to compile a program. Programs built without it carry no runtime, no `Proxy`, no dynamic-call table. So: register the runtime from that extension bundle, never from the core.
 
+5. Progress is measured by `src/test/conformance/` (`pnpm build && pnpm conformance`): one small program per feature, compared with Node.
+   Failing cases carry `known` in `cases.ts`; delete it when you fix one. Add a case before working on a new feature.
+
 ## Pending: language / backend gaps
-- `any`/`unknown`: JSObject slots untagged for properties read through an `unknown` receiver (`o.x`, `o[k]`, `in`, `Object.entries` on unknown data);
-  generic `T` values untagged; `puts(v)` right after a narrowing to string needs a temp; reads of `Array<union>` elements untagged.
+- Boxed values (decided and done for objects): `Value` is NaN-boxed (offset variant, layout in `value.tsn`) and every `JSObject` property slot holds one.
+  STILL RAW: array / collection elements (`o.a[1]` through `any` reads garbage), closure arguments of dynamic calls (`Value.rawSlot`; hence the transitional
+  rule "a bare pointer reads as an object"), generic `T` slots. `Record<string, i32>` through `Object.values` yields double bits. No GC; a conservative one
+  would need custom marking for tagged pointers. Box / unbox are calls into `value.tsn`, the only holder of the layout; `-O` inlines them (link time optimization), a build without it pays them.
+- `any`: `puts(v)` right after a narrowing to string needs a temp; reads of `Array<union>` elements untagged.
 - Contextual type for object literals in `const x: T = {..}`, `return {..}`, assignments to union-typed fields, class field initializers (only call args now).
 - Classes: `super.method()`, abstract methods, interfaces as runtime values, static accessors, getters on static members, interop typed `Foo` <-> struct.
 - Plain objects: dynamic keys on class instances, `in` / `delete` with runtime keys, `o[k] += 1`, number keys, property order guarantees.

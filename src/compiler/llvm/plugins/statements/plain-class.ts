@@ -1,7 +1,8 @@
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 import { utf8Bytes } from '../../../../shared/utf8.js';
 import { llvmTypesEqual } from '../type-inference/_type-match.js';
-import { declareValueTypeIfUsed } from '../value-emit.js';
+import { boxingEnabled, boxValue, declareValueTypeIfUsed, ensureValueType, isValuePointer, valuePointer } from '../value-emit.js';
+import { cast } from '../slots.js';
 import { i32Type, i8Type, llvmVoidType, type LLVMIRBasicBlock, type LLVMIRFunction, type LLVMIRModule, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { ClassType } from '../../../semantic/plugins/type-inference/_types.js';
 import { lookupRegisteredAlias, lookupRegisteredClass } from '../../../semantic/plugins/type-inference/_inheritance.js';
@@ -135,14 +136,34 @@ export function functionProps(context: LLVMCodeGenContext, closure: LLVMIRValue)
 export function readProperty(context: LLVMCodeGenContext, object: LLVMIRValue, name: string, expected: LLVMIRType): LLVMIRValue
 {
     const slot = call(context, 'JSObject.get', [asPointer(context, object, jsObjectPointer), emitKey(context, name)])!;
-    return convertResult(context, slot, expected);
+    return fromPropertySlot(context, slot, expected);
 }
 
 /** `object[key]` with a runtime key (`key` is a C string pointer) */
 export function readPropertyByKey(context: LLVMCodeGenContext, object: LLVMIRValue, key: LLVMIRValue, expected: LLVMIRType): LLVMIRValue
 {
     const slot = call(context, 'JSObject.get', [asPointer(context, object, jsObjectPointer), key])!;
-    return convertResult(context, slot, expected);
+    return fromPropertySlot(context, slot, expected);
+}
+
+/**
+ * A property slot always holds a boxed value (`value.tsn`), whatever type it was written with: an `any` reader takes it as is,
+ * a typed reader unboxes it. So the representation never depends on who reads.
+ */
+function fromPropertySlot(context: LLVMCodeGenContext, slot: LLVMIRValue, expected: LLVMIRType): LLVMIRValue
+{
+    if (!boxingEnabled(context))
+        return convertResult(context, slot, expected);
+    ensureValueType(context);
+    const boxed = cast(context, 'bitcast', slot, valuePointer);
+    return isValuePointer(expected) ? boxed : convertResult(context, boxed, expected);
+}
+
+/** `value` as the contents of a property slot: boxed */
+function toPropertySlot(context: LLVMCodeGenContext, value: LLVMIRValue): LLVMIRValue
+{
+    const boxed = boxingEnabled(context) ? boxValue(context, value) : undefined;
+    return boxed ? cast(context, 'bitcast', boxed, bytePointer) : convertArgument(context, value, bytePointer);
 }
 
 /** a value typed `object` / `unknown` that is a plain object: a tagged box is unboxed, a raw pointer reinterpreted; undefined for anything else */
@@ -177,9 +198,9 @@ export function writePropertyByKey(context: LLVMCodeGenContext, object: LLVMIRVa
 /** a value going into a property slot: the `undefined` literal is the null slot (an integer -1 would read back as a pointer) */
 function slotValueOf(context: LLVMCodeGenContext, value: LLVMIRValue, semantic: Type<any> | undefined): LLVMIRValue
 {
-    if ((value as { undefinedLiteral?: boolean }).undefinedLiteral)
+    if ((value as { undefinedLiteral?: boolean }).undefinedLiteral && !(value as { nullLiteral?: boolean }).nullLiteral)
         return { kind: 'const-null', type: bytePointer };
-    return convertArgument(context, concreteForSlot(context, value, semantic), bytePointer);
+    return toPropertySlot(context, concreteForSlot(context, value, semantic));
 }
 
 /** the C string of a runtime string value used as a property key */
@@ -322,10 +343,10 @@ export function emitPlainClassSupport(
                 continue;
             // a closure flagged as a method: called through a property it receives the receiver as `this`
             const closure = emitMethodClosure(context, { name: fn.name, returnType: fn.returnType, parameters: fn.parameters });
-            call(context, 'JSObject.set', [prototype, emitKey(context, method), asPointer(context, closure, bytePointer)]);
+            call(context, 'JSObject.set', [prototype, emitKey(context, method), toPropertySlot(context, closure)]);
         }
         // `x.constructor` is the constructor object (`x.constructor.name` is the class name)
-        call(context, 'JSObject.set', [prototype, emitKey(context, 'constructor'), asPointer(context, emitSingletonAccessor(context, className, '__ctor'), bytePointer)]);
+        call(context, 'JSObject.set', [prototype, emitKey(context, 'constructor'), toPropertySlot(context, emitSingletonAccessor(context, className, '__ctor'))]);
     }, baseConstructor);
 
     defineSingleton(context, className, '__ctor', base, constructorObject =>

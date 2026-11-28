@@ -15,6 +15,9 @@ export function emitTypeofName(context: LLVMCodeGenContext, value: LLVMIRValue, 
     // an `any` / `unknown` box knows its own type at run time
     if (boxingEnabled(context) && isValuePointer(type))
         return callValueFunction(context, 'typeOf', [value], { kind: 'ptr', to: { kind: 'struct', name: 'class.ECMAScriptString', fields: new Map() } });
+    const literal = value as { undefinedLiteral?: boolean; nullLiteral?: boolean };
+    if (literal.undefinedLiteral)
+        return emitECMAScriptStringLiteral(new ConstantExpression(literal.nullLiteral ? 'object' : 'undefined'), context);
     let name = 'object';
     if (type.kind === 'i1')
         name = 'boolean';

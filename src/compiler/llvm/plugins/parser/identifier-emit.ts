@@ -91,7 +91,7 @@ export class IdentifierEmitPlugin implements ILLVMEmitPlugin<Located & Parameter
         }
         if (expression.name === 'undefined')
             // `undefinedLiteral` lets the `any` boxing tell this sentinel from a real -1
-            return context.pass({ kind: 'const-int', value: -1, type: i32Type, undefinedLiteral: true } as LLVMIRValue);
+            return context.pass({ kind: 'const-int', value: -1, type: i32Type, undefinedLiteral: true, nullLiteral: !!(expression as { isNull?: boolean }).isNull } as LLVMIRValue);
 
         const variable = context.lookupVariable<LLVMVariable>(expression.name);
         // an imported function (no value of its own) used as a value is a closure around the function, like a local one

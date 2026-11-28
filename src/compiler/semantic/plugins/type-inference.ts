@@ -53,7 +53,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Program } from '../../../parser/statements/index.js';
 import type { ImportSpecifier } from '../../plugins/statements/import-declaration.js';
-import { anyType, booleanType, BuiltInTypes, neverType, undefinedType, unknownType, voidType, type FunctionType, type ImplicitOperator, type Operator, type Type, type TypeParam } from './type-inference/_types.js';
+import { anyType, booleanType, BuiltInTypes, neverType, undefinedType, unknownType, voidType, type FunctionType, type ImplicitOperator, type Operator, type Type, type TypeParam, numberType, stringType, type PrimitiveType } from './type-inference/_types.js';
 // import { operators as numberOperators } from "../../plugins/ecmascript-base/number.js";
 // import { operators as stringOperators } from "../../plugins/ecmascript-base/string.js";
 // import { operators as booleanOperators } from "../../plugins/ecmascript-base/boolean.js";
@@ -80,6 +80,20 @@ import { parseModifiers, type Modifiers } from "../../plugins/statements/class-m
 import { TypeInferenceSpreadPlugin } from "./type-inference/spread.js";
 import { TypeInferenceEnumDeclarationPlugin } from "./type-inference/enum.js";
 import { TypeInferenceExpressionStatementWalkerPlugin } from "./type-inference/expression-statement.js";
+
+/** the widened type of a parameter's literal default value, known before any body is inferred */
+function constantDefaultType(parameter: { initializer?: { type?: string; value?: unknown } }): PrimitiveType | undefined
+{
+    if (parameter.initializer?.type !== ExpressionType.ConstantExpression)
+        return undefined;
+    switch (typeof parameter.initializer.value)
+    {
+        case 'number': return numberType;
+        case 'string': return stringType;
+        case 'boolean': return booleanType;
+        default: return undefined;
+    }
+}
 
 // ============================================================================
 // Type Inference Analyzer
@@ -635,19 +649,23 @@ export class TypeInferenceAnalyzer<TNative>
             // a plain `function f() {}` statement is parsed as an expression statement holding the declaration
             const declaration = (wrapper.statementKind === 'export-declaration' && wrapper.declaration ? wrapper.declaration
                 : wrapper.statementKind === 'expression' && (wrapper.expression as { type?: string } | undefined)?.type === 'function-declaration' ? wrapper.expression
-                    : statement) as unknown as { type?: string; name?: string; parameters?: { declaredType?: Type<TNative> }[]; returnType?: Type<TNative>; exported?: boolean; generic?: TypeParam<TNative>[] };
+                    : statement) as unknown as { type?: string; name?: string; parameters?: { declaredType?: Type<TNative>; initializer?: { type?: string; value?: unknown } }[]; returnType?: Type<TNative>; exported?: boolean; generic?: TypeParam<TNative>[] };
             if (declaration.type !== 'function-declaration' || typeof declaration.name !== 'string' || context.lookupVariable(declaration.name))
                 continue;
+            const signature = {
+                kind: 'function',
+                // an unannotated `level = 0` takes the type of its default, as the definition will: a caller that sees `unknown` boxes the argument
+                parameters: (declaration.parameters ?? []).map(parameter => ({ ...(parameter as object), type: parameter.declaredType ?? constantDefaultType(parameter) ?? unknownType })) as never,
+                returnType: declaration.returnType ?? voidType,
+                ...(declaration.generic?.length ? { typeParams: declaration.generic } : {}),
+            } as Type<TNative>;
+            // the declaration completes this very object once its parameters are typed (see the function declaration walker)
+            (declaration as { hoistedSignature?: Type<TNative> }).hoistedSignature = signature;
             context.registerVariable({
                 name: declaration.name,
                 exported: !!declaration.exported || wrapper.statementKind === 'export-declaration',
                 mutable: false,
-                type: {
-                    kind: 'function',
-                    parameters: (declaration.parameters ?? []).map(parameter => ({ ...(parameter as object), type: parameter.declaredType ?? unknownType })) as never,
-                    returnType: declaration.returnType ?? voidType,
-                    ...(declaration.generic?.length ? { typeParams: declaration.generic } : {}),
-                } as Type<TNative>,
+                type: signature,
             });
         }
 

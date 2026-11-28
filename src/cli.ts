@@ -165,7 +165,7 @@ Options:
   -o, --output <file>     Output file path
   -t, --target <target>   Compilation target (web, x64, arm64, llvm-ir)
       --runtime <runtime> Native runtime for executable targets (libc, musl)
-  -O, --optimize          Enable optimizations
+  -O, --optimize          Optimize native output (whole program, link time)
   -g, --debug             Include debug information
   -p, --preset <preset>   Extension preset (none, minimal, basic, full)
   -e, --extension <path>  Load additional extension from path
@@ -403,16 +403,22 @@ async function handleNativeOutput(ir: LLVMIRModule, options: CLIOptions, modules
     const modulePathOfFile = new Map<string, string>();
     const moduleLlFiles = writeModuleOutputs(modules, options.loader!, buildDir, options.source, modulePathOfFile);
 
-    // Compile with llc
+    // `-O`: every module becomes bitcode and the link optimizes the whole program, so calls into the runtime (boxing, ...)
+    // are inlined across modules. `musl-gcc` cannot link bitcode, so there each module is only optimized on its own.
+    const lto = !!options.optimize && runtime !== 'musl';
+    const compileObject = (source: string, object: string): Promise<number> => runCommand(lto
+        ? `clang -c -O2 -flto -Wno-override-module --target=${triple} "${source}" -o "${object}"`
+        : `llc ${options.optimize ? '-O2 ' : ''}-filetype=obj -mtriple=${triple} "${source}" -o "${object}"`);
+
     console.log('Compiling to object file...');
-    await runCommand(`llc -filetype=obj -mtriple=${triple} "${llFile}" -o "${objFile}"`);
+    await compileObject(llFile, objFile);
 
     const moduleObjFiles: string[] = [];
     for (const moduleLl of moduleLlFiles)
     {
         const moduleObj = moduleLl.replace(/\.ll$/i, '.o');
         moduleObjFiles.push(moduleObj);
-        await runCommand(`llc -filetype=obj -mtriple=${triple} "${moduleLl}" -o "${moduleObj}"`);
+        await compileObject(moduleLl, moduleObj);
     }
 
     // Link with clang
@@ -445,7 +451,7 @@ async function handleNativeOutput(ir: LLVMIRModule, options: CLIOptions, modules
         visitModule(modulePath);
     const allObjects = [...orderedObjects, objFile].map(object => `"${object}"`).join(' ');
     const linker = runtime === 'musl' ? 'musl-gcc' : 'clang';
-    await runCommand(`${linker} ${allObjects} -o ${exeFile}`);
+    await runCommand(`${linker} ${lto ? '-O2 -flto ' : ''}${allObjects} -o ${exeFile}`);
 
     // Reached only on success: a failed build leaves its intermediates for inspection
     await fs.rm(buildDir, { recursive: true, force: true });

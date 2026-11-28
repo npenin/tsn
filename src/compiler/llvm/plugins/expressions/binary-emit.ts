@@ -109,13 +109,13 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
         const isEquality = ['==', '===', '!=', '!=='].includes(expression.operator);
         if (isEquality && boxingEnabled(context) && (isValuePointer(leftResult.output.type) || isValuePointer(rightResult.output.type)))
         {
-            const isUndefinedLiteral = (operand: unknown): boolean => operand instanceof ParameterExpression && operand.name === 'undefined';
+            const isUndefinedLiteral = (operand: unknown): boolean => operand instanceof ParameterExpression && operand.name === 'undefined' && !(operand as { isNull?: boolean }).isNull;
             const nullValue: LLVMIRValue = { kind: 'const-null', type: valuePointer };
             const left = isUndefinedLiteral(expression.left) ? nullValue : boxValue(context, leftResult.output);
             const right = isUndefinedLiteral(expression.right) ? nullValue : boxValue(context, rightResult.output);
             if (!left || !right)
                 return context.reportRecoverableError(`Operands of '${expression.operator}' cannot be boxed`, expression.loc);
-            const equal = callValueFunction(context, 'strictEquals', [left, right], i1Type);
+            const equal = callValueFunction(context, expression.operator === '==' || expression.operator === '!=' ? 'looseEquals' : 'strictEquals', [left, right], i1Type);
             if (!expression.operator.startsWith('!'))
                 return context.pass(equal);
             const negated = context.nextSSA();

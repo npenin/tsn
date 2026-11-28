@@ -79,8 +79,14 @@ export class TypeInferenceTernaryExpressionWalkerPlugin
             const thirdType = widen(context.resolveGeneric!(context.getType(expression.third)!))!;
             if (!typesEqual(secondType, thirdType))
             {
+                // `c ? 1 : x` with a `number` x is a `number`: taking the literal's type would convert `x` to what holds a `1`
+                const literalOf = (literal: Type<any>, other: Type<any>): boolean => literal.kind === 'literal' && other.kind !== 'literal' && typesEqual(literal.parent, other);
+                if (literalOf(secondType, thirdType))
+                    inferredType = thirdType;
+                else if (literalOf(thirdType, secondType))
+                    inferredType = secondType;
                 // `c ? "a" : "b"` is `"a" | "b"`
-                if (secondType.kind === 'literal' && thirdType.kind === 'literal' && typesEqual(secondType.parent, thirdType.parent))
+                else if (secondType.kind === 'literal' && thirdType.kind === 'literal' && typesEqual(secondType.parent, thirdType.parent))
                     inferredType = unionOf([secondType, thirdType]);
                 else if (isAssignableTo(thirdType, secondType))
                     inferredType = unionOf([thirdType, secondType])

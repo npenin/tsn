@@ -41,7 +41,8 @@ function pointerTag(type: LLVMIRType): number
             return TAG_FUNCTION;
         if (type.to.name.startsWith('class.ECMAScriptArray'))
             return TAG_ARRAY;
-        return TAG_OBJECT;
+        // only a plain object has the property table the runtime can walk: an instance of a `native` class (`Map`) does not
+        return type.to.name === 'class.JSObject' ? TAG_OBJECT : TAG_OTHER;
     }
     return TAG_OTHER;
 }
@@ -73,15 +74,15 @@ function callValue(context: LLVMCodeGenContext, name: string, args: LLVMIRValue[
         throw new Error(`Value runtime function ${name} is not available`);
     // the compiled function knows the real struct type of its result
     const type = declaration.returnType.kind === 'void' ? returnType : declaration.returnType;
-    const result = context.nextSSA();
+    const result = type.kind === 'void' ? undefined : context.nextSSA();
     context.currentBlock!.instructions.push({
         kind: 'call',
-        result,
+        ...(result ? { result } : {}),
         func: { kind: 'var', name: `@Value.${name}`, type: { kind: 'function', returnType: type, parameters: args.map((arg, index) => ({ name: `arg${index}`, type: arg.type })) } },
         args,
         type,
     });
-    return { kind: 'ssa', name: result, type };
+    return { kind: 'ssa', name: result ?? '', type };
 }
 
 /** the typed `value` as a `Value*` (`undefined` is the null pointer) */
@@ -101,6 +102,10 @@ export function boxValue(context: LLVMCodeGenContext, value: LLVMIRValue): LLVMI
     if (value.type.kind === 'ptr' || value.type.kind === 'cstring')
     {
         const raw = value.type.kind === 'ptr' && value.type.to.kind === 'i8' ? value : cast(context, 'bitcast', value, slotType);
+        // a typed array becoming `any`: say in its header what the slots hold
+        const arrayKinds = (value as { arrayKinds?: number }).arrayKinds;
+        if (arrayKinds)
+            callValue(context, 'stampArray', [raw, { kind: 'const-float', value: arrayKinds, type: f64Type }], { kind: 'void' });
         return callValue(context, 'fromPointer', [{ kind: 'const-float', value: pointerTag(value.type), type: f64Type }, raw], valuePointer);
     }
     const number = coercePlain(value, f64Type, context);

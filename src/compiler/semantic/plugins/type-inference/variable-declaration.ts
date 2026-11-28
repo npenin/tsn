@@ -1,3 +1,4 @@
+import { arrayElementOf } from './_types.js';
 import { adoptDeclaredTypeArguments } from './_contextual.js';
 import { contextualizeObjectLiteral } from './_implicit-casts.js';
 import type { TypeInferenceAnalyzer } from '../type-inference.js';
@@ -111,6 +112,7 @@ export const BaseFactory = function <TNative>()
             context.setType(statement, inferredType);
             if (statement.initializer)
             {
+                rememberArrayType(statement.initializer, context.getType(statement.initializer) as Type<any> | undefined);
                 context.setType(statement.initializer, inferredType);
             }
 
@@ -128,4 +130,11 @@ export class LLVMSemanticVariableDeclarationWalkerPlugin
     extends BaseFactory<LLVMIRType>()
 {
 
+}
+
+/** an array expression typed over by what it is stored into (`const a: any = xs`) keeps its own type, for `array-kinds.ts` */
+function rememberArrayType(node: object, type: Type<any> | undefined): void
+{
+    if (type && arrayElementOf(type))
+        (node as { ownArrayType?: Type<any> }).ownArrayType ??= type;
 }

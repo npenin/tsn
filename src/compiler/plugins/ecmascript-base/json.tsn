@@ -1,12 +1,12 @@
 ///<reference path="../../../llvm.d.ts" />
 
-// `JSON`. `parse` builds `any` values. `stringify` has no object serializer yet: it renders a placeholder
-// (typed arrays do not say at run time what they hold).
+// `JSON`. `parse` builds `any` values; `stringify` walks them (inspect.tsn).
 'use native';
 
 import { Uint8Array } from './uint8array.js';
 import { ECMAScriptString } from './string.js';
 import { Error } from './error.js';
+import { JsonWriter } from './inspect.js';
 
 /** one pass over the UTF-8 bytes of a JSON text */
 class JsonReader
@@ -313,8 +313,9 @@ export class JSON
         return new JsonReader(text).document();
     }
 
-    static stringify<T>(value: T): string
+    /** (a `replacer` is not supported) */
+    static stringify(value: any, replacer: any = undefined, space: any = undefined): string
     {
-        return "<json>";
+        return JsonWriter.write(value, space);
     }
 }

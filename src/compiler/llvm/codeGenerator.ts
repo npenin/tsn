@@ -19,6 +19,9 @@ import type { ExpressionLite } from '../../parser/expressions/expression.js';
 import { DefaultPipelineContextWithScope, PhaseHolder, type PipelineContext } from '../../pipeline/index.js';
 import type { VariableInfo } from '../../parser/types.js';
 import type { ExtensionLoader } from '../../shared/extension-loader.js';
+import { describeArray } from './array-kinds.js';
+import { isValue } from '../../llvm-adapter/llvm-ir-ast.js';
+import type { LLVMTypeInferenceContext } from './emit-plugin.js';
 import { installEventLoop, installProcessEntry } from './process-entry.js';
 import { declareClosureTypeIfReferenced } from './plugins/statements/closure-types.js';
 import { AsOperatorEmitPlugin } from './plugins/parser/as-operator-emit.js';
@@ -73,7 +76,12 @@ export class LLVMCodeGenerator extends PhaseHolder<LLVMIRType, 'emit', LLVMCodeG
         if (known)
             return context.pass(known) as unknown as CompilerResult<LLVMOutput>;
         if (!('statementKind' in node) || node.statementKind !== 'program')
-            return super.walk(node, context, composer as any, previous) as unknown as CompilerResult<LLVMOutput>;
+        {
+            const emitted = super.walk(node, context, composer as any, previous) as unknown as CompilerResult<LLVMOutput>;
+            if (emitted.success && isValue(emitted.output))
+                emitted.output = describeArray(emitted.output, node, context, context.executedPhases.llvmInferType as LLVMTypeInferenceContext | undefined);
+            return emitted;
+        }
 
         resetSSA();
 

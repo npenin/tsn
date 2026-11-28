@@ -10,6 +10,7 @@ import { LLVMEmitPlugin, type CompilerResult, type ILLVMEmitPlugin } from '../..
 import { coerceNumeric } from '../../numeric-coerce.js';
 import { fromSlot, slotSize, toSlot } from '../slots.js';
 import { boxingEnabled, isValuePointer, valuePointer } from '../value-emit.js';
+import { slotKind } from '../../array-kinds.js';
 import { arrayStructName } from '../../../runtime-classes.js';
 import { arrayElementOf } from '../../../semantic/plugins/type-inference/_types.js';
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
@@ -20,6 +21,8 @@ const arrayLayout = {
     fields: new Map<string, LLVMIRType>([
         ['data', { kind: 'ptr', to: i8Type }],
         ['length', i32Type],
+        // what the slots hold, set where the array becomes `any` (array-kinds.ts)
+        ['kind', i32Type],
     ]),
 } as const;
 const arrayStructType = () => ({ ...arrayLayout, name: arrayStructName() });
@@ -213,6 +216,11 @@ export function emitArrayValues(
         ptr: emitFieldPointer(context, instance, 1, i32Type),
     });
 
+    // what the slots hold, known here for what the literal was built from (an empty one is described where it becomes `any`)
+    const kinds = values.length ? slotKind(elementType) : 0;
+    if (kinds)
+        context.currentBlock!.instructions.push({ kind: 'store', value: { kind: 'const-int', value: kinds, type: i32Type }, ptr: emitFieldPointer(context, instance, 2, i32Type) });
+
     for (let index = 0; index < values.length; index++)
         storeElement(context, data, { kind: 'const-int', value: index, type: i32Type }, coerceElement(context, values[index]!, elementType));
     return instance;
@@ -247,9 +255,11 @@ export class ArrayEmitPlugin extends LLVMEmitPlugin<Located & NewExpression<any>
             : (firstElement ? context.getType(firstElement) : undefined) ?? i8Type;
         // an empty literal whose element type was never inferred (`void`): no elements yet, keep a pointer-sized slot
         // `["x", 5]`: elements of different types (an unlowerable union) are stored as slots, the layout of a tuple
-        const mixedElements = semanticType?.kind === 'tuple' || semanticType?.kind === 'typeRef' && semanticType.typeArgs?.[0]?.kind === 'union' && !elementType;
+        // a literal built for `any` holds boxes, however mixed its elements are
+        const boxed = !!(expression as { boxedElements?: boolean }).boxedElements && boxingEnabled(context);
+        const mixedElements = !boxed && (semanticType?.kind === 'tuple' || semanticType?.kind === 'typeRef' && semanticType.typeArgs?.[0]?.kind === 'union' && !elementType);
         const isVoidElement = (inferredElementType as { kind: string }).kind === 'void';
-        const loweredElementType = (expression as { boxedElements?: boolean }).boxedElements && boxingEnabled(context) ? valuePointer
+        const loweredElementType = boxed ? valuePointer
             : mixedElements || isVoidElement ? bytePointer : inferredElementType;
         const elementSize = sizeOfElement(loweredElementType);
 
@@ -303,6 +313,10 @@ export class ArrayEmitPlugin extends LLVMEmitPlugin<Located & NewExpression<any>
             value: { kind: 'const-int', value: expression.init.length, type: i32Type },
             ptr: lengthField,
         });
+        // (an empty literal is described where it becomes `any`, once its element type matters)
+        const kinds = mixedElements || !expression.init.length ? 0 : slotKind(loweredElementType);
+        if (kinds)
+            context.currentBlock!.instructions.push({ kind: 'store', value: { kind: 'const-int', value: kinds, type: i32Type }, ptr: emitFieldPointer(context, typedInstance, 2, i32Type) });
 
         for (let index = 0; index < expression.init.length; index++)
         {

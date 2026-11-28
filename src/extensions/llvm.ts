@@ -142,6 +142,8 @@ registerRuntimeModule('ECMAScriptArray', runtimeSource('ecmascript-array.tsn'));
 registerRuntimeModule('Math', runtimeSource('number.tsn'));
 registerRuntimeModule('Number', runtimeSource('number.tsn'));
 registerRuntimeModule('JSON', runtimeSource('json.tsn'));
+registerRuntimeModule('Date', runtimeSource('date.tsn'));
+registerRuntimeModule('WeakRef', runtimeSource('weak-ref.tsn'));
 registerRuntimeModule('EventLoop', runtimeSource('async.tsn'));
 registerRuntimeModule('Promise', runtimeSource('async.tsn'));
 configureArrayClass('ECMAScriptArray');
@@ -168,6 +170,8 @@ registerImplicitImport({ name: 'NaN', from: runtimeSource('number.tsn'), when: '
 const isAsyncFunction = (node: unknown): boolean => (node as { type?: string }).type === 'function-declaration' && !!(node as { isAsync?: boolean }).isAsync;
 registerImplicitImport({ name: 'AsyncTask', from: runtimeSource('async.tsn'), when: 'used', triggeredBy: isAsyncFunction });
 registerImplicitImport({ name: 'Promise', from: runtimeSource('async.tsn'), when: 'used', triggeredBy: isAsyncFunction });
+registerImplicitImport({ name: 'Date', from: runtimeSource('date.tsn'), when: 'used' });
+registerImplicitImport({ name: 'WeakRef', from: runtimeSource('weak-ref.tsn'), when: 'used' });
 registerImplicitImport({ name: 'setTimeout', from: runtimeSource('async.tsn'), when: 'used' });
 registerImplicitImport({ name: 'clearTimeout', from: runtimeSource('async.tsn'), when: 'used' });
 registerImplicitImport({ name: 'JSON', from: runtimeSource('json.tsn'), when: 'used' });

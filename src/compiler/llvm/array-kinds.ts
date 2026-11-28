@@ -1,0 +1,63 @@
+/**
+ * What the slots of an array hold, as a code the runtime can read (`Value.element`, value.tsn). Typed code never needs
+ * it: it is written into the array header only where a typed array becomes `any`. Four bits per level of nesting
+ * (`number[][]` is `array | double << 4`); 0 means the slots are tagged boxes already.
+ */
+import { getSemanticType, lowerSemanticType } from './plugins/type-inference/inferred-type.js';
+import type { LLVMTypeInferenceContext } from './emit-plugin.js';
+import type { LLVMIRType, LLVMIRValue } from '../../llvm-adapter/llvm-ir-ast.js';
+import { arrayElementOf, type Type } from '../semantic/plugins/type-inference/_types.js';
+import { arrayStructName } from '../runtime-classes.js';
+import type { LocatedASTNode } from '../../shared/extensions.js';
+
+enum SlotKind { boxed = 0, double = 1, signed = 2, unsigned = 3, boolean = 4, string = 5, object = 6, array = 7, closure = 8, pointer = 9 }
+
+export function slotKind(type: LLVMIRType): SlotKind
+{
+    switch (type.kind)
+    {
+        case 'double': case 'float': return SlotKind.double;
+        case 'i8': case 'i16': case 'i32': case 'i64': return SlotKind.signed;
+        case 'u8': case 'u16': case 'u32': case 'u64': return SlotKind.unsigned;
+        case 'i1': return SlotKind.boolean;
+        case 'ptr':
+            if (type.to.kind !== 'struct')
+                return SlotKind.pointer;
+            if (type.to.name === 'class.Value')
+                return SlotKind.boxed;
+            if (type.to.name === 'class.ECMAScriptString')
+                return SlotKind.string;
+            if (type.to.name === 'class.Closure')
+                return SlotKind.closure;
+            return type.to.name.startsWith(arrayStructName()) ? SlotKind.array : SlotKind.object;
+        default: return SlotKind.boxed;
+    }
+}
+
+function kindsOf(arrayType: Type<any> | undefined, context: LLVMTypeInferenceContext, depth = 0): number | undefined
+{
+    const element = arrayType ? arrayElementOf(arrayType as never) as Type<any> | undefined : undefined;
+    if (!element || depth > 5)
+        return undefined;
+    const plain = element.kind === 'literal' ? element.parent : element;
+    const lowered = lowerSemanticType(plain as never, context) as { kind: string; name?: string; native?: LLVMIRType } | undefined;
+    // a `number` is a double wherever it is stored in a slot
+    const native = lowered?.kind === 'native' ? lowered.native
+        : plain.kind === 'primitive' && plain.name === 'number' ? { kind: 'double' } as LLVMIRType : undefined;
+    if (!native)
+        return undefined;
+    const kind = slotKind(native);
+    return kind === SlotKind.array ? kind + 16 * (kindsOf(element, context, depth + 1) ?? 0) : kind;
+}
+
+const isArrayPointer = (type: LLVMIRType): boolean => type.kind === 'ptr' && type.to.kind === 'struct' && !!type.to.name?.startsWith(arrayStructName());
+
+/** remembers on an emitted array value what its slots hold (no code: `boxValue` uses it if the value becomes `any`) */
+export function describeArray(value: LLVMIRValue, node: LocatedASTNode, emitting: { executedPhases: unknown }, context: LLVMTypeInferenceContext | undefined): LLVMIRValue
+{
+    // (a literal built for `any` holds boxes, whatever its elements were typed)
+    if (!context || !isArrayPointer(value.type) || (node as { boxedElements?: boolean }).boxedElements)
+        return value;
+    const arrayKinds = kindsOf((node as { ownArrayType?: Type<any> }).ownArrayType ?? getSemanticType(emitting as unknown as LLVMTypeInferenceContext, node as never) as Type<any> | undefined, context);
+    return arrayKinds === undefined ? value : { ...value, arrayKinds } as unknown as LLVMIRValue;
+}

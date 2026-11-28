@@ -16,6 +16,18 @@ export class ECMAScriptArray<T>
 {
     data: ptr;
     length: u32;
+    /** what the slots hold, for a reader that only has `any` (0: tagged boxes) */
+    kind: u32;
+
+    describe(kinds: number): void
+    {
+        this.kind = kinds as u32;
+    }
+
+    kinds(): number
+    {
+        return this.kind as number;
+    }
 
     at(index: number): T
     {

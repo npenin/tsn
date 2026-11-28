@@ -168,14 +168,19 @@ export const TypeScriptExtension: Extension<any> = {
             // binds like the other unary operators: `await a + b` adds to what was awaited
             precedence: 90,
             returnType: anyType,
-            replace(context, exp)
+            replace(context, node)
             {
+                // the hook is handed the unary expression itself, not what it applies to
+                const exp = (node as { type?: string }).type === 'unary' ? (node as unknown as UnaryExpression).operand as typeof node : node;
                 if (!context.functionStack?.at(0)?.modifiers.isAsync)
                     context.reportRecoverableError('await can be used only in the context of async', exp.loc);
                 // what an `async` function's promise is known to hold (see its inference); the rewrite casts to it
-                const awaited = new UnaryExpression(exp, 'await') as UnaryExpression & { awaitedType?: unknown };
+                const awaited = Object.assign(new UnaryExpression(exp, 'await'), { loc: node.loc }) as UnaryExpression & { awaitedType?: unknown };
                 awaited.awaitedType = (context as unknown as { getType(node: unknown): { awaitedType?: unknown } | undefined }).getType(exp)?.awaitedType;
-                return awaited;
+                // the first inference already has to see it: what is done with the value is decided there
+                if (awaited.awaitedType)
+                    (context as unknown as { setType(node: unknown, type: unknown): void }).setType(awaited, awaited.awaitedType);
+                return awaited as never;
             }
         }, {
             operator: '[,]',

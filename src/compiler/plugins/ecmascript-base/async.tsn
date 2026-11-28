@@ -2,6 +2,7 @@
 
 // js-object first: these are plain (prototype based) classes.
 import { JSObject } from './js-object';
+import { Error } from './error';
 import { usleep } from 'std:libc';
 
 // The event loop, timers and `Promise`. Promises hold their value as `any`; the compiler converts it back where it is
@@ -105,38 +106,59 @@ function isPromise(value: any): boolean
 
 export class Promise
 {
-    __done: boolean = false;
+    /** 0 pending, 1 fulfilled, 2 rejected */
+    __state: number = 0;
+    /** the value, or the reason of a rejection */
     __value: any = undefined;
     __waiting: Task[] = [];
 
-    constructor(executor?: (resolve: (value: any) => void) => void)
+    constructor(executor?: (resolve: (value: any) => void, reject: (reason: any) => void) => void)
     {
         if (executor)
-            executor((value: any): void => this.__resolve(value));
+            try
+            {
+                executor((value: any): void => this.__resolve(value), (reason: any): void => this.__reject(reason));
+            }
+            catch (e)
+            {
+                this.__reject(e);
+            }
     }
 
     __resolve(value: any): void
     {
-        if (this.__done)
+        if (this.__state !== 0)
             return;
-        // resolved with a promise: settles when that one does
+        // resolved with a promise: settles like that one
         if (isPromise(value))
         {
             const inner = value as Promise;
-            inner.__whenDone(() => this.__resolve(inner.__value));
+            inner.__whenDone(() => this.__settle(inner.__state, inner.__value));
             return;
         }
-        this.__done = true;
+        this.__settle(1, value);
+    }
+
+    __reject(reason: any): void
+    {
+        this.__settle(2, reason);
+    }
+
+    __settle(state: number, value: any): void
+    {
+        if (this.__state !== 0)
+            return;
+        this.__state = state;
         this.__value = value;
         for (let i = 0; i < this.__waiting.length; i++)
             EventLoop.queue(this.__waiting[i]!.run);
         this.__waiting = [];
     }
 
-    /** runs `run` as a microtask once the promise has its value */
+    /** runs `run` as a microtask once the promise is settled */
     __whenDone(run: () => void): void
     {
-        if (this.__done)
+        if (this.__state !== 0)
             EventLoop.queue(run);
         else
             this.__waiting.push(new Task(run));
@@ -151,10 +173,85 @@ export class Promise
         return promise;
     }
 
-    then(callback: (value: any) => any): Promise
+    static reject(reason: any = undefined): Promise
+    {
+        const promise = new Promise();
+        promise.__reject(reason);
+        return promise;
+    }
+
+    /** the values in order, or the first rejection */
+    static all(promises: Promise[]): Promise
+    {
+        const all = new Promise();
+        const values: any[] = [];
+        let left = promises.length;
+        for (let i = 0; i < promises.length; i++)
+            values.push(undefined);
+        if (left === 0)
+            all.__resolve(values);
+        for (let i = 0; i < promises.length; i++)
+        {
+            const index = i;
+            const promise = promises[i]!;
+            promise.__whenDone(() =>
+            {
+                if (promise.__state === 2)
+                {
+                    all.__reject(promise.__value);
+                    return;
+                }
+                values[index] = promise.__value;
+                left -= 1;
+                if (left === 0)
+                    all.__resolve(values);
+            });
+        }
+        return all;
+    }
+
+    then(onFulfilled?: (value: any) => any, onRejected?: (reason: any) => any): Promise
     {
         const next = new Promise();
-        this.__whenDone(() => next.__resolve(callback(this.__value)));
+        this.__whenDone(() =>
+        {
+            try
+            {
+                if (this.__state === 1 && onFulfilled)
+                    next.__resolve(onFulfilled(this.__value));
+                else if (this.__state === 2 && onRejected)
+                    next.__resolve(onRejected(this.__value));
+                else
+                    next.__settle(this.__state, this.__value);
+            }
+            catch (e)
+            {
+                next.__reject(e);
+            }
+        });
+        return next;
+    }
+
+    catch(onRejected: (reason: any) => any): Promise
+    {
+        return this.then(undefined, onRejected);
+    }
+
+    finally(callback: () => void): Promise
+    {
+        const next = new Promise();
+        this.__whenDone(() =>
+        {
+            try
+            {
+                callback();
+                next.__settle(this.__state, this.__value);
+            }
+            catch (e)
+            {
+                next.__reject(e);
+            }
+        });
         return next;
     }
 }
@@ -164,6 +261,8 @@ export class AsyncTask
 {
     promise: Promise;
     received: any = undefined;
+    /** the awaited promise was rejected: `received` is its reason */
+    failed: boolean = false;
     __step: (task: AsyncTask) => boolean;
 
     constructor(step: (task: AsyncTask) => boolean)
@@ -182,7 +281,14 @@ export class AsyncTask
     resume(): void
     {
         const step = this.__step;
-        step(this);
+        try
+        {
+            step(this);
+        }
+        catch (e)
+        {
+            this.promise.__reject(e);
+        }
     }
 
     /** `await value`: the body goes on, in a later microtask at the earliest, with `received` set */
@@ -191,6 +297,7 @@ export class AsyncTask
         const awaited = Promise.resolve(value);
         awaited.__whenDone(() =>
         {
+            this.failed = awaited.__state === 2;
             this.received = awaited.__value;
             this.resume();
         });

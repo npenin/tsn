@@ -78,6 +78,8 @@ function statement(options: CompilationOptions<any>, text: string, expression?: 
     return holder.statements[0]!;
 }
 
+const errorType = (): unknown => ({ kind: 'typeRef', name: 'Error', typeArgs: [] });
+
 const isAwait = (node: Node): boolean => node['type'] === 'unary' && node['operator'] === 'await';
 
 /** does `node` contain a `yield` or an `await` of this function (not of a function nested in it)? */
@@ -95,8 +97,20 @@ function yields(node: unknown): boolean
     return Object.keys(record).some(key => key !== 'loc' && key !== 'declaredType' && key !== 'elementType' && key !== 'awaitedType' && yields(record[key]));
 }
 
+/** a `finally` that is cut into states: whatever leaves its `try` notes why, runs it, and then goes on */
+interface Finally
+{
+    id: number;
+    state: number;
+    /** the jumps through it, by completion code minus 3 */
+    jumps: { kind: 'break' | 'continue'; loop: Loop }[];
+    returns: boolean;
+}
+
 interface Loop
 {
+    /** how many cut `finally` blocks enclose the loop */
+    finallies: number;
     label: string | undefined;
     breakTo: number;
     continueTo: number;
@@ -109,6 +123,11 @@ class StateMachine
     private current = 0;
     private temporaries = 0;
     private readonly loops: Loop[] = [];
+    private readonly finallies: Finally[] = [];
+    /** per state: the state an exception thrown there goes to (-1: out of the function) */
+    private readonly handlers: number[] = [-1];
+    /** the handler of the states being created */
+    private handler = -1;
     readonly locals = new Map<string, unknown>();
 
     constructor(private readonly options: CompilationOptions<any>, private readonly types: Types, private readonly isAsync: boolean) { }
@@ -146,6 +165,8 @@ class StateMachine
         const resume = this.newState();
         this.add(statement(this.options, '__self.suspend(__E);', node.operand), statement(this.options, `{ __state = ${resume}; return true; }`));
         this.current = resume;
+        // a rejected promise throws where it is awaited
+        this.add(statement(this.options, 'if (__self.failed) { throw (__self.received as Error); }'));
         let received = statement(this.options, `${local} = __self.received;`);
         if (type)
         {
@@ -164,7 +185,32 @@ class StateMachine
 
     private newState(): number
     {
+        this.handlers.push(this.handler);
         return this.states.push([]) - 1;
+    }
+
+    get catches(): boolean
+    {
+        return this.handlers.some(handler => handler >= 0);
+    }
+
+    /** `return`, `break` or `continue` out of the states: through the `finally` blocks in the way */
+    private leave(kind: 'return' | 'break' | 'continue', loop?: Loop, value?: unknown): Node
+    {
+        const through = this.finallies.length > (loop?.finallies ?? 0) ? this.finallies.at(-1) : undefined;
+        if (!through)
+            return kind === 'return' ? this.finish(value) : this.jump(kind === 'break' ? loop!.breakTo : loop!.continueTo);
+        let code = 2;
+        if (kind === 'return')
+            through.returns = true;
+        else
+            code = 3 + through.jumps.push({ kind, loop: loop! }) - 1;
+        const block = statement(this.options, `{ __completion${through.id} = ${code}; __state = ${through.state}; continue __dispatch; }`);
+        if (kind === 'return' && value !== undefined)
+            block['statements'].unshift(statement(this.options, '__returned = __E;', value));
+        if (kind === 'return')
+            this.hoist('__returned', { kind: 'primitive', name: 'any' }, block);
+        return block;
     }
 
     private jump(state: number): Node
@@ -220,14 +266,14 @@ class StateMachine
     {
         const kind = node['statementKind'];
         if (kind === 'return')
-            return this.finish(node['value']);
+            return this.leave('return', undefined, node['value']);
         if (kind === 'break' || kind === 'continue')
         {
             const label = node['label'] as string | undefined;
             if (label !== undefined ? nested.labels.includes(label) : kind === 'break' ? nested.breakable : nested.loop)
                 return node;
             const target = label === undefined ? this.loops.at(-1) : this.loops.findLast(loop => loop.label === label);
-            return target ? this.jump(kind === 'break' ? target.breakTo : target.continueTo) : node;
+            return target ? this.leave(kind, target) : node;
         }
         const isLoop = kind === 'for' || kind === 'while' || kind === 'do-while';
         const inside = {
@@ -309,6 +355,8 @@ class StateMachine
                     this.current = after;
                     return;
                 }
+            case 'try':
+                return this.tryStatement(node);
             case 'while':
             case 'do-while':
                 {
@@ -328,10 +376,80 @@ class StateMachine
         }
     }
 
+    private tryStatement(node: Node): void
+    {
+        const outer = this.handler;
+        const after = this.newState();
+        const record: Finally | undefined = node['finallyBody'] ? { id: this.temporaries++, state: this.newState(), jumps: [], returns: false } : undefined;
+        // an exception on its way through the `finally`
+        let rethrow = outer;
+        if (record)
+        {
+            this.hoist(`__completion${record.id}`, { kind: 'primitive', name: 'number' }, node);
+            this.hoist(`__thrown${record.id}`, errorType(), node);
+            rethrow = this.newState();
+            this.finallies.push(record);
+        }
+        this.handler = rethrow;
+        const caught = node['catchBody'] ? this.newState() : undefined;
+        this.handler = caught ?? rethrow;
+        const body = this.newState();
+        const completed = (): void =>
+        {
+            if (record)
+                this.add(statement(this.options, `__completion${record.id} = 0;`));
+            this.goto(record ? record.state : after);
+        };
+
+        this.goto(body);
+        this.current = body;
+        this.write(node['body']);
+        completed();
+
+        this.handler = rethrow;
+        if (caught !== undefined)
+        {
+            this.current = caught;
+            const variable = node['catchVariable'] as string | undefined;
+            if (variable)
+            {
+                this.hoist(variable, errorType(), node);
+                this.add(statement(this.options, `${variable} = __error;`));
+            }
+            this.write(node['catchBody']);
+            completed();
+        }
+
+        this.handler = outer;
+        if (record)
+        {
+            this.finallies.pop();
+            this.current = rethrow;
+            this.add(statement(this.options, `__thrown${record.id} = __error;`), statement(this.options, `__completion${record.id} = 1;`));
+            this.goto(record.state);
+
+            this.current = record.state;
+            this.write(node['finallyBody']);
+            // what brought execution here goes on
+            const when = (code: number, then: Node): Node =>
+            {
+                const test = statement(this.options, `if (__completion${record.id} === ${code}) { }`);
+                test['thenBranch'].statements.push(then);
+                return test;
+            };
+            this.add(when(1, statement(this.options, `throw __thrown${record.id};`)));
+            if (record.returns)
+                this.add(when(2, this.leave('return', undefined, statement(this.options, '__returned;')['expression'])));
+            record.jumps.forEach((jump, index) => this.add(when(3 + index, this.leave(jump.kind, jump.loop))));
+            this.goto(after);
+        }
+        this.current = after;
+    }
+
     /** the body of a loop, in state `body`, going to `next` when it completes */
     private loop(node: Node, body: number, targets: { breakTo: number; continueTo: number }, next: number): void
     {
-        this.loops.push({ label: node['label'], ...targets });
+        this.loops.push({ label: node['label'], finallies: this.finallies.length, ...targets });
         this.current = body;
         this.write(node['body']);
         this.goto(next);
@@ -405,6 +523,8 @@ class StateMachine
         return this.states.map((body, state) =>
         {
             const test = statement(this.options, `if (__state === ${state}) { }`);
+            if (this.catches)
+                test['thenBranch'].statements.push(statement(this.options, `__catch = ${this.handlers[state]};`));
             test['thenBranch'].statements.push(...body);
             return test;
         });
@@ -461,9 +581,13 @@ export function lowerGenerator(fn: Node, options: CompilationOptions<any>, types
 
     const body = parse(options, `function __template(): void {
         let __state = 0;
+        ${machine.catches ? 'let __catch = -1; let __error: Error;' : ''}
         __HOIST;
         return new ${className}((__self: ${className}): boolean => {
-            __dispatch: while (true) { __STATES; return false; }
+            __dispatch: while (true) { ${machine.catches
+                // an exception inside a cut `try` resumes at its handler
+                ? 'try { __STATES; return false; } catch (__caught) { if (__catch < 0) { throw __caught; } __error = __caught; __state = __catch; }'
+                : '__STATES; return false;'} }
             return false;
         })${isAsync ? '.start()' : ''};
     }`)[0]!;

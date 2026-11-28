@@ -65,6 +65,8 @@ export const cases: Record<string, ConformanceCase[]> = {
         { name: 'async and await', decls: 'async function one() { return 1; }\nasync function run() { console.log(`${await one()}`); }', main: 'run();' },
         { name: 'Promise.then', main: 'Promise.resolve(1).then(v => console.log(`${v}`));' },
         { name: 'setTimeout', main: 'setTimeout(() => console.log("t"), 1);' },
+        { name: 'await inside try and finally', decls: 'async function fail(): Promise<number> { await 0; throw new Error("boom"); }\nasync function run() { for (let i = 0; i < 2; i++) { try { try { await fail(); } finally { await 0; console.log(`fin ${i}`); } } catch (e) { console.log(e.message); continue; } } return 1; }', main: 'run().then(v => console.log("done"));' },
+        { name: 'rejection, catch, finally and Promise.all', decls: 'async function one() { return 1; }', main: 'Promise.reject(new Error("r")).catch(e => console.log("caught")).finally(() => console.log("fin")); Promise.all([one(), one()]).then(v => console.log(`${v.length}`));' },
     ],
     'dynamic values': [
         { name: 'read a number property of any', main: 'const o: any = { b: 1 }; console.log(`${o.b}`);' },

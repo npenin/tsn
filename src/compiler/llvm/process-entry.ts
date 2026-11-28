@@ -4,6 +4,22 @@ const bytePointer: LLVMIRType = { kind: 'ptr', to: { kind: 'i8' } };
 const argvType: LLVMIRType = { kind: 'ptr', to: bytePointer };
 const i32: LLVMIRType = { kind: 'i32' };
 
+/** a program that uses timers or promises runs the event loop before its entry function returns */
+export function installEventLoop(module: LLVMIRModule, entryPoint: string): void
+{
+    const entry = module.functions.find(func => func.name === entryPoint && func.blocks.length > 0);
+    if (!entry)
+        return;
+    const name = '__runEventLoop';
+    const type: LLVMIRType = { kind: 'function', returnType: { kind: 'void' }, parameters: [] };
+    for (const block of entry.blocks)
+        for (let index = 0; index < block.instructions.length; index++)
+            if (block.instructions[index]!.kind === 'ret')
+                block.instructions.splice(index++, 0, { kind: 'call', func: { kind: 'var', name, type }, args: [], type: { kind: 'void' } });
+    if (!module.functions.some(func => func.name === name))
+        module.functions.push({ kind: 'function', name, returnType: { kind: 'void' }, parameters: [], blocks: [], linkage: 'external' });
+}
+
 /**
  * `process.argv` support: the entry function `main()` receives `(argc, argv)` and keeps them in module globals.
  * Two helper functions, `__process_argc()` and `__process_argv_at(i)`, are what the `node:process` shim calls

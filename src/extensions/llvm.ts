@@ -142,6 +142,8 @@ registerRuntimeModule('ECMAScriptArray', runtimeSource('ecmascript-array.tsn'));
 registerRuntimeModule('Math', runtimeSource('number.tsn'));
 registerRuntimeModule('Number', runtimeSource('number.tsn'));
 registerRuntimeModule('JSON', runtimeSource('json.tsn'));
+registerRuntimeModule('EventLoop', runtimeSource('async.tsn'));
+registerRuntimeModule('Promise', runtimeSource('async.tsn'));
 configureArrayClass('ECMAScriptArray');
 // `Map` / `Set` (collections.tsn) compare string keys by content: their constructor takes a trailing `kind` (1 = string keys)
 const stringKeyKind = (typeArguments: readonly unknown[]): number[] =>
@@ -162,6 +164,12 @@ registerImplicitImport({ name: 'Lend', from: runtimeSource('lend.tsn'), when: 'u
 registerImplicitImport({ name: 'Number', from: runtimeSource('number.tsn'), when: 'used' });
 registerImplicitImport({ name: 'Infinity', from: runtimeSource('number.tsn'), when: 'used' });
 registerImplicitImport({ name: 'NaN', from: runtimeSource('number.tsn'), when: 'used' });
+// `async function` becomes code using these two
+const isAsyncFunction = (node: unknown): boolean => (node as { type?: string }).type === 'function-declaration' && !!(node as { isAsync?: boolean }).isAsync;
+registerImplicitImport({ name: 'AsyncTask', from: runtimeSource('async.tsn'), when: 'used', triggeredBy: isAsyncFunction });
+registerImplicitImport({ name: 'Promise', from: runtimeSource('async.tsn'), when: 'used', triggeredBy: isAsyncFunction });
+registerImplicitImport({ name: 'setTimeout', from: runtimeSource('async.tsn'), when: 'used' });
+registerImplicitImport({ name: 'clearTimeout', from: runtimeSource('async.tsn'), when: 'used' });
 registerImplicitImport({ name: 'JSON', from: runtimeSource('json.tsn'), when: 'used' });
 // weak collections hold their keys strongly (nothing is ever freed anyway): the same runtime classes
 registerImplicitImport({ name: 'WeakMap', exportName: 'Map', from: runtimeSource('collections.tsn'), when: 'used' });

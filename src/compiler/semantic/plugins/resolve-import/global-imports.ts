@@ -12,7 +12,7 @@ export function injectHostGlobalImports(program: Located & Program, sourcePath: 
     // runtime sources are compiled as part of the language; only user code and host shims use host globals
     if (sourcePath?.startsWith(runtimeDirectory) && !/\/node-[a-z]+\.tsn$/.test(sourcePath))
         return;
-    for (const { name, exportName, from, when } of implicitImportList())
+    for (const { name, exportName, from, when, triggeredBy } of implicitImportList())
     {
         const declared = program.statements.some(statement => statement.statementKind === 'import-declaration'
             && (statement as { imports?: { name: string; alias?: string }[] }).imports?.some(item => (item.alias ?? item.name) === name));
@@ -35,7 +35,7 @@ export function injectHostGlobalImports(program: Located & Program, sourcePath: 
                 return;
             seen.add(value);
             const candidate = value as { type?: string; kind?: string; name?: unknown };
-            if (candidate.type === 'param' && candidate.name === name)
+            if (candidate.type === 'param' && candidate.name === name || triggeredBy?.(candidate))
                 used = true;
             // `WeakMap` is the runtime `Map`: every mention (value or type) is renamed
             if (exportName && candidate.name === name && (candidate.type === 'param' || candidate.kind === 'typeRef'))

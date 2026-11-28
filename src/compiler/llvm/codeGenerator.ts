@@ -19,7 +19,7 @@ import type { ExpressionLite } from '../../parser/expressions/expression.js';
 import { DefaultPipelineContextWithScope, PhaseHolder, type PipelineContext } from '../../pipeline/index.js';
 import type { VariableInfo } from '../../parser/types.js';
 import type { ExtensionLoader } from '../../shared/extension-loader.js';
-import { installProcessEntry } from './process-entry.js';
+import { installEventLoop, installProcessEntry } from './process-entry.js';
 import { declareClosureTypeIfReferenced } from './plugins/statements/closure-types.js';
 import { AsOperatorEmitPlugin } from './plugins/parser/as-operator-emit.js';
 
@@ -130,6 +130,9 @@ export class LLVMCodeGenerator extends PhaseHolder<LLVMIRType, 'emit', LLVMCodeG
             }
         }
 
+        const compiled = context.options.compiledModules;
+        if (compiled && [...compiled.keys()].some(path => path.endsWith('/ecmascript-base/async.tsn')))
+            installEventLoop(module, entryPoint);
         installProcessEntry(module, entryPoint);
         declareClosureTypeIfReferenced(module);
         // a signature that mentions `Value*` (a plain generic's `T`) needs the type declared

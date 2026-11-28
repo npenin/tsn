@@ -188,6 +188,7 @@ export const StandardLibraries = {
         getcwd: { returnType: { kind: 'cstring' }, parameters: [{ name: 'buffer', type: { kind: 'ptr', to: { kind: 'i8' } } }, { name: 'size', type: { kind: 'i32' } }], name: 'getcwd' },
 
         // Process Control
+        usleep: { returnType: { kind: 'i32' }, parameters: [{ name: 'microseconds', type: { kind: 'i32' } }], name: 'usleep' },
         longjmp: { returnType: { kind: 'void' }, parameters: [{ name: 'env', type: { kind: 'ptr', to: { kind: 'i8' } } }, { name: 'value', type: { kind: 'i32' } }], name: 'longjmp' },
         exit: { returnType: { kind: 'void' }, parameters: [{ name: 'status', type: { kind: 'i32' } }], name: 'exit' },
         abort: { returnType: { kind: 'void' }, parameters: [], name: 'abort' },

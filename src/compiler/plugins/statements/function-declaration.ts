@@ -35,6 +35,7 @@ export class FunctionDeclarationPlugin<TNative> implements ParserWalkerPlugin<Lo
     initializeParser(parser: Parser<TNative>): void
     {
         token.registerKeyword(parser);
+        parser.registerScopedModifier({ modifier: 'Async', token: async }, 'function');
     }
 
     can_parse(source: StringCursor, context: ParseContext, parser: Parser<TNative>, previous?: ExpressionLite): boolean

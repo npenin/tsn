@@ -64,9 +64,14 @@ export class TypeInferenceFunctionDeclarationWalkerPlugin
             // its class has to be a declaration of the module
             if (statement.isGenerator && functionStack.length)
                 return context.reportRecoverableError("A 'function*' is only supported at the top level of a module", statement.loc) as never;
+            // `async` functions are rewritten the same way (an anonymous or nested one is not supported yet)
+            if (statement.isAsync && (functionStack.length || statement.name.startsWith('anonymous<')))
+                return context.reportRecoverableError("An 'async' function is only supported at the top level of a module", statement.loc) as never;
             const yields: Type<any>[] = [];
+            const declaredReturn = statement.returnType;
+            let returned: Type<any>[] = [];
             // a generator's `return` is not the value of a call: the call gives the generator
-            functionStack.push({ name: statement.name, modifiers: { isAsync: statement.isAsync }, returnTypes: [statement.isGenerator ? undefined : statement.returnType], ...(statement.isGenerator ? { isGenerator: true, yields } : {}) });
+            functionStack.push({ name: statement.name, modifiers: { isAsync: statement.isAsync }, returnTypes: [statement.isGenerator || statement.isAsync ? undefined : statement.returnType], ...(statement.isGenerator ? { isGenerator: true, yields } : {}) });
 
             // if (statement.returnType?.internalType)
             // {
@@ -171,7 +176,9 @@ export class TypeInferenceFunctionDeclarationWalkerPlugin
                     augmentResults(context, walker.inferType(stmt as LocatedASTNode, context, walker));
                 }
 
-                if (!statement.isGenerator && !statement.returnType)
+                if (statement.isAsync)
+                    returned = (functionStack.at(-1)?.returnTypes ?? []).filter((type): type is Type<any> => !!type && !(type.kind === 'primitive' && type.name === 'void'));
+                else if (!statement.isGenerator && !statement.returnType)
                 {
                     // no annotation (arrow / function expression): the type of what the body returns, `void` if nothing
                     const returned = (functionStack.at(-1)?.returnTypes ?? []).filter((type): type is Type<any> => !!type && !(type.kind === 'primitive' && type.name === 'void'));
@@ -213,6 +220,37 @@ export class TypeInferenceFunctionDeclarationWalkerPlugin
                     throw error;
                 }
                 Object.assign(statement, { generatorClass: declaration });
+                return walker.inferType(statement as unknown as LocatedASTNode, context, walker) as never;
+            }
+
+            if (statement.isAsync)
+            {
+                const options = (context.executedPhases.resolveImport as unknown as { options: never }).options;
+                const promise = context.lookupVariable('Promise')?.type;
+                if (!promise)
+                    return context.reportRecoverableError("'async' needs the 'Promise' runtime", statement.loc) as never;
+                // what the promise holds: `Promise<T>` as written, else what every `return` gives
+                const written = (declaredReturn as { typeArgs?: Type<any>[] } | undefined)?.typeArgs?.[0];
+                const widened = returned.map(type => type.kind === 'literal' ? type.parent as Type<any> : type);
+                const element = written ?? (widened.length && widened.every(type => type === widened[0] || typesEqual(type, widened[0]!)) ? widened[0] : undefined);
+                const awaitedType = element && !(element.kind === 'primitive' && (element.name === 'void' || element.name === 'any')) ? element : undefined;
+                const result = { ...promise, ...(awaitedType ? { awaitedType } : {}) } as Type<any>;
+                const signature = (statement as { hoistedSignature?: { returnType?: Type<any> } }).hoistedSignature;
+                if (signature)
+                    signature.returnType = result;
+                const bound = context.lookupVariable(statement.name);
+                if (bound?.type.kind === 'function')
+                    bound.type = { ...bound.type, returnType: result };
+                try
+                {
+                    lowerGenerator(statement as unknown as Record<string, any>, options, context as unknown as { getType(node: unknown): unknown });
+                }
+                catch (error)
+                {
+                    if (error instanceof GeneratorLoweringError)
+                        return context.reportRecoverableError(error.message, error.node['loc']) as never;
+                    throw error;
+                }
                 return walker.inferType(statement as unknown as LocatedASTNode, context, walker) as never;
             }
 

@@ -38,6 +38,8 @@ export function arrayStructName(): string
 /** An import that programs get without writing it (a host global such as `process`, or the array class) */
 export interface ImplicitImport
 {
+    /** besides mentions of `name`: syntax the compiler rewrites into code that uses it */
+    triggeredBy?: (node: unknown) => boolean;
     name: string;
     /** the name the module exports it under, when it differs from `name` (`WeakMap` is the runtime `Map`) */
     exportName?: string;

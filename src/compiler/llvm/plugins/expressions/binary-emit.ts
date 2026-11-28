@@ -74,7 +74,9 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
             const operand = walker.emit(expression.left, context, walker);
             if (!operand.success || !isValue(operand.output))
                 return operand.success ? context.reportRecoverableError("Left operand of 'instanceof' did not produce a value", expression.loc) : operand;
-            return context.pass(emitInstanceOf(context, operand.output, cls.name));
+            // an `any` holds its object in a box
+            const boxed = isValuePointer(operand.output.type) ? asPlainObject(context, operand.output) : undefined;
+            return context.pass(emitInstanceOf(context, boxed ?? operand.output, cls.name));
         }
 
         if (expression.operator === 'in')

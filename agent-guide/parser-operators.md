@@ -79,16 +79,19 @@ plugins: [ operatorPlugin(...myOperators) ]
 | Prec | Operators |
 |---|---|
 | 2 | `=` (right-assoc), compound `+=` etc. (copy `=`'s precedence), `=>`, ternary `?:` |
-| 5 | `as`, `satisfies`, `is`, `instanceof`, `??`, `await` (prefix) |
+| 5 | `as`, `satisfies`, `is`, `instanceof`, `??` |
 | 10 | `\|\|` |
 | 15 | `&&` |
 | 20 | `\|` (bitwise, and union in type mode) |
+| 25 | `^` |
 | 30 | `&` (bitwise, and intersection in type mode) |
 | 45 | `==`, `===`, `!=`, `!==`, `keyof` (type prefix) |
 | 50 | `<`, `<=`, `>`, `>=`, `in`, `extends ? :` (type) |
+| 55 | `<<`, `>>`, `>>>` |
 | 60 | `+`, `-` |
 | 70 | `*`, `/`, `%` |
-| 90 | `!` (prefix) |
+| 80 | `**` (right-assoc) |
+| 90 | `!`, `await`, `~` (prefix) |
 | 100 | call `(…)`, index `[…]`, `?.`, `throw` |
 
 Where the declarations live:

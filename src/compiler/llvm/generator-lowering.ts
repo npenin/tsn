@@ -1,5 +1,6 @@
 /**
- * `function*` as a state machine. Each generator gets a class (`__Gen_name`, not generic: its element type is written in)
+ * `function*` and `async function` as state machines (an `async` one is cut at each `await`, run by an `AsyncTask`).
+ * Each generator gets a class (`__Gen_name`, not generic: its element type is written in)
  * and its function becomes:
  *
  *     let __state = 0; let <locals alive across a yield>;
@@ -77,9 +78,9 @@ function statement(options: CompilationOptions<any>, text: string, expression?: 
     return holder.statements[0]!;
 }
 
-const children = (node: Node): unknown[] => Object.values(node);
+const isAwait = (node: Node): boolean => node['type'] === 'unary' && node['operator'] === 'await';
 
-/** does `node` contain a `yield` of this function (not of a function nested in it)? */
+/** does `node` contain a `yield` or an `await` of this function (not of a function nested in it)? */
 function yields(node: unknown): boolean
 {
     if (Array.isArray(node))
@@ -87,11 +88,11 @@ function yields(node: unknown): boolean
     if (!node || typeof node !== 'object')
         return false;
     const record = node as Node;
-    if (record['statementKind'] === 'yield')
+    if (record['statementKind'] === 'yield' || isAwait(record))
         return true;
-    if (record['type'] === 'function-declaration' || !record['statementKind'] && !Array.isArray(record['body']))
+    if (record['type'] === 'function-declaration')
         return false;
-    return children(record).some(yields);
+    return Object.keys(record).some(key => key !== 'loc' && key !== 'declaredType' && key !== 'elementType' && key !== 'awaitedType' && yields(record[key]));
 }
 
 interface Loop
@@ -110,7 +111,50 @@ class StateMachine
     private readonly loops: Loop[] = [];
     readonly locals = new Map<string, unknown>();
 
-    constructor(private readonly options: CompilationOptions<any>, private readonly types: Types) { }
+    constructor(private readonly options: CompilationOptions<any>, private readonly types: Types, private readonly isAsync: boolean) { }
+
+    /** leaving the function: an `async` one settles its promise with what it returns */
+    private finish(value?: unknown): Node
+    {
+        const done = statement(this.options, '{ __state = -1; return false; }');
+        if (this.isAsync)
+            done['statements'].unshift(value === undefined
+                ? statement(this.options, '__self.promise.__resolve(undefined);')
+                : statement(this.options, '__self.promise.__resolve(__E);', value));
+        else if (value !== undefined)
+            done['statements'].unshift(statement(this.options, '__E;', value));
+        return done;
+    }
+
+    /** cuts the state at every `await` under `holder[key]`, leaving the awaited value in a local in its place */
+    private extract(holder: Node, key: string): void
+    {
+        const node = holder[key];
+        if (!node || typeof node !== 'object' || node.type === 'function-declaration' || !yields(node))
+            return;
+        // what these evaluate depends on a value only known once the `await` before them is over
+        if (node.type === 'ternary' || node.type === 'binary' && ['&&', '||', '??'].includes(node.operator))
+            throw new GeneratorLoweringError(`'await' inside '&&', '||', '??' or '?:' is not supported yet`, node);
+        for (const child of Object.keys(node))
+            if (child !== 'loc' && child !== 'awaitedType')
+                this.extract(node, child);
+        if (!isAwait(node))
+            return;
+        const local = `__awaited${this.temporaries++}`;
+        const type = node.awaitedType;
+        this.hoist(local, type ?? { kind: 'primitive', name: 'any' }, node);
+        const resume = this.newState();
+        this.add(statement(this.options, '__self.suspend(__E);', node.operand), statement(this.options, `{ __state = ${resume}; return true; }`));
+        this.current = resume;
+        let received = statement(this.options, `${local} = __self.received;`);
+        if (type)
+        {
+            received = statement(this.options, `${local} = __self.received as __T;`);
+            substitute(received, named('__T', type));
+        }
+        this.add(received);
+        holder[key] = statement(this.options, `${local};`)['expression'];
+    }
 
     private add(...statements: Node[]): void
     {
@@ -132,11 +176,6 @@ class StateMachine
     {
         this.add(this.jump(state));
         this.current = -1;
-    }
-
-    private finish(): Node
-    {
-        return statement(this.options, '{ __state = -1; return false; }');
     }
 
     /** `if (<condition>) goto then; else goto otherwise;` (no condition: always `then`) */
@@ -165,7 +204,10 @@ class StateMachine
 
     private declare(node: Node): void
     {
-        let type = this.types.getType(node);
+        const awaited = node['initializer'] && isAwait(node['initializer']) ? node['initializer'].awaitedType : undefined;
+        if (node['initializer'])
+            this.extract(node, 'initializer');
+        let type = awaited ?? this.types.getType(node);
         if (type?.kind === 'literal')
             type = type.parent;
         this.hoist(node['name'], node['declaredType'] ?? type, node);
@@ -178,7 +220,7 @@ class StateMachine
     {
         const kind = node['statementKind'];
         if (kind === 'return')
-            return this.finish();
+            return this.finish(node['value']);
         if (kind === 'break' || kind === 'continue')
         {
             const label = node['label'] as string | undefined;
@@ -226,6 +268,12 @@ class StateMachine
                 this.write(child);
             return;
         }
+        // the awaits of a statement that evaluates them exactly once, before anything else it does
+        if (kind === 'expression' || kind === 'return' || kind === 'yield' || kind === 'if')
+        {
+            const key = kind === 'expression' ? 'expression' : kind === 'if' ? 'condition' : 'value';
+            this.extract(node, key);
+        }
         if (kind === 'break' || kind === 'continue' || kind === 'return')
         {
             this.add(this.keep(node, { loop: false, breakable: false, labels: [] }));
@@ -237,6 +285,9 @@ class StateMachine
 
         switch (kind)
         {
+            case 'expression':
+                // its `await`s are out: what is left runs in one go
+                return this.add(node);
             case 'yield':
                 {
                     const resume = this.newState();
@@ -264,6 +315,7 @@ class StateMachine
                     const test = this.newState(), body = this.newState(), after = this.newState();
                     this.goto(kind === 'while' ? test : body);
                     this.current = test;
+                    this.extract(node, 'condition');
                     this.branch(node['condition'], body, after);
                     this.loop(node, body, { breakTo: after, continueTo: test }, test);
                     this.current = after;
@@ -272,7 +324,7 @@ class StateMachine
             case 'for':
                 return node['loopType'] === 'of' || node['loopType'] === 'for-of' ? this.forOf(node) : this.forLoop(node);
             default:
-                throw new GeneratorLoweringError(`'yield' inside '${kind}' is not supported yet`, node);
+                throw new GeneratorLoweringError(`'${this.isAsync ? 'await' : 'yield'}' inside '${kind}' is not supported yet`, node);
         }
     }
 
@@ -293,9 +345,12 @@ class StateMachine
         const test = this.newState(), body = this.newState(), increment = this.newState(), after = this.newState();
         this.goto(test);
         this.current = test;
+        this.extract(node, 'condition');
         this.branch(node['condition'], body, after);
         this.loop(node, body, { breakTo: after, continueTo: increment }, increment);
         this.current = increment;
+        if (node['increment'])
+            this.extract(node, 'increment');
         if (node['increment'])
             this.add(statement(this.options, '__E;', node['increment']));
         this.goto(test);
@@ -304,6 +359,7 @@ class StateMachine
 
     private forOf(node: Node): void
     {
+        this.extract(node, 'iterable');
         const iterable = node['iterable'];
         const iterableType = this.types.getType(iterable);
         const element = node['elementType'];
@@ -392,11 +448,13 @@ export function generatorClass(options: CompilationOptions<any>, functionName: s
     return declaration!;
 }
 
-/** rewrites the body of the generator `fn`, whose body was just inferred (`types` knows its locals), in place */
+/** rewrites the body of the generator or `async` function `fn`, just inferred (`types` knows its locals), in place */
 export function lowerGenerator(fn: Node, options: CompilationOptions<any>, types: Types): void
 {
-    const className = generatorClassName(fn['name']);
-    const machine = new StateMachine(options, types);
+    const isAsync = !fn['isGenerator'];
+    const className = isAsync ? 'AsyncTask' : generatorClassName(fn['name']);
+
+    const machine = new StateMachine(options, types, isAsync);
     for (const child of fn['body'].statements)
         machine.write(child);
     const states = machine.dispatch();
@@ -407,7 +465,7 @@ export function lowerGenerator(fn: Node, options: CompilationOptions<any>, types
         return new ${className}((__self: ${className}): boolean => {
             __dispatch: while (true) { __STATES; return false; }
             return false;
-        });
+        })${isAsync ? '.start()' : ''};
     }`)[0]!;
     const template = (body['expression'] ?? body)['body'];
     const hoisted = [...machine.locals].map(([name, type]) =>
@@ -420,8 +478,9 @@ export function lowerGenerator(fn: Node, options: CompilationOptions<any>, types
     fill(template, '__STATES', states);
 
     fn['body'] = template;
-    fn['returnType'] = { kind: 'typeRef', name: className, typeArgs: [] };
+    fn['returnType'] = { kind: 'typeRef', name: isAsync ? 'Promise' : className, typeArgs: [] };
     delete fn['isGenerator'];
+    delete fn['isAsync'];
 }
 
 /** puts the class of each (already rewritten) top-level generator of a module before it */

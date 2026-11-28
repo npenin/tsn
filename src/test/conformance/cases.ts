@@ -62,9 +62,9 @@ export const cases: Record<string, ConformanceCase[]> = {
     'iteration and async': [
         { name: 'generator', decls: 'function* g() { yield 1; yield 2; }', main: 'for (const v of g()) console.log(`${v}`);' },
         { name: 'custom Symbol.iterator', decls: 'class R { [Symbol.iterator]() { let i = 0; return { next: () => ({ done: i >= 2, value: i++ }) }; } }', main: 'for (const v of new R()) console.log(`${v}`);' },
-        { name: 'async and await', decls: 'async function one() { return 1; }\nasync function run() { console.log(`${await one()}`); }', main: 'run();', known: 'compile-error' },
-        { name: 'Promise.then', main: 'Promise.resolve(1).then(v => console.log(`${v}`));', known: 'compile-error' },
-        { name: 'setTimeout', main: 'setTimeout(() => console.log("t"), 1);', known: 'compile-error' },
+        { name: 'async and await', decls: 'async function one() { return 1; }\nasync function run() { console.log(`${await one()}`); }', main: 'run();' },
+        { name: 'Promise.then', main: 'Promise.resolve(1).then(v => console.log(`${v}`));' },
+        { name: 'setTimeout', main: 'setTimeout(() => console.log("t"), 1);' },
     ],
     'dynamic values': [
         { name: 'read a number property of any', main: 'const o: any = { b: 1 }; console.log(`${o.b}`);' },

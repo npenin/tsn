@@ -1,0 +1,213 @@
+///<reference path="../../../llvm.d.ts" />
+
+// js-object first: these are plain (prototype based) classes.
+import { JSObject } from './js-object';
+import { usleep } from 'std:libc';
+
+// The event loop, timers and `Promise`. Promises hold their value as `any`; the compiler converts it back where it is
+// awaited. The program's entry runs the loop before it returns.
+
+class Task
+{
+    run: () => void;
+    constructor(run: () => void) { this.run = run; }
+}
+
+class Timer
+{
+    id: number;
+    due: number;
+    run: () => void;
+    constructor(id: number, due: number, run: () => void)
+    {
+        this.id = id;
+        this.due = due;
+        this.run = run;
+    }
+}
+
+export class EventLoop
+{
+    /** microtasks, in order; `next` is the first one still to run */
+    static tasks: Task[] = [];
+    static next: number = 0;
+    static timers: Timer[] = [];
+    static lastTimer: number = 0;
+    /** milliseconds the loop has slept so far: the time timers are measured from */
+    static now: number = 0;
+
+    static queue(run: () => void): void
+    {
+        EventLoop.tasks.push(new Task(run));
+    }
+
+    static addTimer(run: () => void, delay: number): number
+    {
+        EventLoop.lastTimer += 1;
+        EventLoop.timers.push(new Timer(EventLoop.lastTimer, EventLoop.now + (delay < 1 ? 1 : delay), run));
+        return EventLoop.lastTimer;
+    }
+
+    static removeTimer(id: number): void
+    {
+        for (let i = 0; i < EventLoop.timers.length; i++)
+            if (EventLoop.timers[i]!.id === id)
+            {
+                EventLoop.timers.splice(i, 1);
+                return;
+            }
+    }
+
+    private static runTasks(): void
+    {
+        while (EventLoop.next < EventLoop.tasks.length)
+        {
+            const task = EventLoop.tasks[EventLoop.next]!;
+            EventLoop.next += 1;
+            const run = task.run;
+            run();
+        }
+        EventLoop.tasks = [];
+        EventLoop.next = 0;
+    }
+
+    static run(): void
+    {
+        EventLoop.runTasks();
+        while (EventLoop.timers.length > 0)
+        {
+            // the earliest timer, the first one registered among equals
+            let first = 0;
+            for (let i = 1; i < EventLoop.timers.length; i++)
+                if (EventLoop.timers[i]!.due < EventLoop.timers[first]!.due)
+                    first = i;
+            const timer = EventLoop.timers[first]!;
+            EventLoop.timers.splice(first, 1);
+            if (timer.due > EventLoop.now)
+            {
+                usleep(((timer.due - EventLoop.now) * 1000) as u32);
+                EventLoop.now = timer.due;
+            }
+            const run = timer.run;
+            run();
+            EventLoop.runTasks();
+        }
+    }
+}
+
+/** `instanceof` may only look at a plain object: other values are not objects with a prototype */
+function isPromise(value: any): boolean
+{
+    if (typeof value !== "object" || value === null || value === undefined || Array.isArray(value))
+        return false;
+    return value instanceof Promise;
+}
+
+export class Promise
+{
+    __done: boolean = false;
+    __value: any = undefined;
+    __waiting: Task[] = [];
+
+    constructor(executor?: (resolve: (value: any) => void) => void)
+    {
+        if (executor)
+            executor((value: any): void => this.__resolve(value));
+    }
+
+    __resolve(value: any): void
+    {
+        if (this.__done)
+            return;
+        // resolved with a promise: settles when that one does
+        if (isPromise(value))
+        {
+            const inner = value as Promise;
+            inner.__whenDone(() => this.__resolve(inner.__value));
+            return;
+        }
+        this.__done = true;
+        this.__value = value;
+        for (let i = 0; i < this.__waiting.length; i++)
+            EventLoop.queue(this.__waiting[i]!.run);
+        this.__waiting = [];
+    }
+
+    /** runs `run` as a microtask once the promise has its value */
+    __whenDone(run: () => void): void
+    {
+        if (this.__done)
+            EventLoop.queue(run);
+        else
+            this.__waiting.push(new Task(run));
+    }
+
+    static resolve(value: any = undefined): Promise
+    {
+        if (isPromise(value))
+            return value as Promise;
+        const promise = new Promise();
+        promise.__resolve(value);
+        return promise;
+    }
+
+    then(callback: (value: any) => any): Promise
+    {
+        const next = new Promise();
+        this.__whenDone(() => next.__resolve(callback(this.__value)));
+        return next;
+    }
+}
+
+/** one call of an `async` function: its body, cut at each `await`, runs one step at a time */
+export class AsyncTask
+{
+    promise: Promise;
+    received: any = undefined;
+    __step: (task: AsyncTask) => boolean;
+
+    constructor(step: (task: AsyncTask) => boolean)
+    {
+        this.promise = new Promise();
+        this.__step = step;
+    }
+
+    /** runs the body up to its first `await` */
+    start(): Promise
+    {
+        this.resume();
+        return this.promise;
+    }
+
+    resume(): void
+    {
+        const step = this.__step;
+        step(this);
+    }
+
+    /** `await value`: the body goes on, in a later microtask at the earliest, with `received` set */
+    suspend(value: any): void
+    {
+        const awaited = Promise.resolve(value);
+        awaited.__whenDone(() =>
+        {
+            this.received = awaited.__value;
+            this.resume();
+        });
+    }
+}
+
+export function __runEventLoop(): void
+{
+    EventLoop.run();
+}
+
+export function setTimeout(callback: () => void, delay: number = 0): number
+{
+    return EventLoop.addTimer(callback, delay);
+}
+
+export function clearTimeout(id: number): void
+{
+    EventLoop.removeTimer(id);
+}

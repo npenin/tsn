@@ -166,12 +166,12 @@ export class Value
         const tag = Value.tagOf(value);
         if (tag === 8)
         {
-            const items = value.ref as ECMAScriptArray<ptr>;
+            const items = Value.toPointer(value) as ECMAScriptArray<ptr>;
             return Value.fromNumber(items.length);
         }
         if (tag === 3)
         {
-            const text = value.ref as ECMAScriptString;
+            const text = Value.toPointer(value) as ECMAScriptString;
             return Value.fromNumber(text.length);
         }
         return undefined as Value;

@@ -31,6 +31,7 @@ import { expandFunctionAlias } from '../../../semantic/plugins/type-inference/ca
 import { typesEqual } from '../../../semantic/plugins/type-inference/_type-match.js';
 import { getActiveSemanticVariableType, getSemanticType, lowerSemanticType, resolveLLVMTypeReference } from '../type-inference/inferred-type.js';
 import { arrayElementType, emitArrayValues } from './array-emit.js';
+import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
 
 /** the name of the method a call expression calls by name (`a.m()`: a constant, `m()`: a parameter expression) */
 function calleeName(expression: CallExpression<any, any>): string | undefined
@@ -349,8 +350,8 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             methodName = String(calledMethod.value);
         else if (calledMethod.type === 'param')
             methodName = calledMethod.name;
-        // a lambda called where it is written: the callee expression is the closure itself
-        if (!methodName && !expression.source && (expression.method as { type?: unknown }).type === 'function-declaration')
+        // a lambda called where it is written, or the function another call gives: the callee expression is the closure itself
+        if (!methodName && !expression.source && ['function-declaration', ExpressionType.CallExpression].includes((expression.method as { type?: unknown }).type as string))
             return this.emitClosureCall(expression, 'lambda', context, walker);
         if (!methodName)
             return context.reportRecoverableError(`Only constant method calls can be emitted directly`, expression.loc);
@@ -970,7 +971,7 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         if (!returnType || parameters.some(parameter => !parameter.type))
             return context.reportRecoverableError(`Unable to lower the signature of function value '${name}'`, expression.loc);
 
-        const calleeNode = (expression.method as { type?: unknown }).type === 'function-declaration'
+        const calleeNode = ['function-declaration', ExpressionType.CallExpression].includes((expression.method as { type?: unknown }).type as string)
             ? expression.method as unknown as LocatedASTNode
             : Object.assign(new ParameterExpression(name), { loc: expression.loc }) as unknown as LocatedASTNode;
         const closure = walker.emit(calleeNode, context, walker);

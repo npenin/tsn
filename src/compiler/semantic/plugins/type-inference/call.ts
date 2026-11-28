@@ -22,6 +22,7 @@ import { bindAliasParam, findClassDeclaration, resolveClassType, lookupTypeAlias
 import { declareFromAnyModule } from './_declare.js';
 import { resolveDeclared } from './interface.js';
 import { resolveImportedFunction } from './class.js';
+import { rewriteCallAndBind } from './_function-methods.js';
 import { numberType, anyType, ArrayClassType, booleanType, stringType, unknownType, voidType } from './_types.js';
 import type { ClassDeclaration } from '../../../../parser/statements/index.js';
 
@@ -102,6 +103,10 @@ export class TypeInferenceCallExpressionWalkerPlugin
                 return inferSuperCall(expression, context, walker);
 
             expandTupleSpreads(expression, context);
+
+            const unsupported = rewriteCallAndBind(expression, context, walker);
+            if (unsupported)
+                return context.reportRecoverableError(unsupported, expression.loc);
 
             // `f(g)` / `Box.map(b, g)` on a generic function / static method specialized per call
             const specialized = inferFunctionTemplateCall(expression, context, walker);
@@ -514,7 +519,8 @@ export class TypeInferenceCallExpressionWalkerPlugin
                 const f = context.lookupVariable(functionName);
                 let type = f?.type;
                 // a lambda called where it is written (`((a) => ...)(x)`): its own inferred type
-                if ((expression.method as { type?: unknown }).type === 'function-declaration')
+                // the same for the function another call gives (`make(1)()`)
+                if ((expression.method as { type?: unknown }).type === 'function-declaration' || (expression.method as { type?: unknown }).type === ExpressionType.CallExpression)
                     type = context.getType(expression.method as ExpressionLite) ?? type;
                 if (type?.kind === 'typeRef')
                 {

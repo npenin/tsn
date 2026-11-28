@@ -46,8 +46,10 @@ export const cases: Record<string, ConformanceCase[]> = {
     'functions': [
         { name: 'closure over a mutated local', decls: 'function make() { let n = 0; return () => { n += 1; return n; }; }', main: 'const f = make(); f(); console.log(`${f()}`);' },
         { name: 'module-level const read by a function', decls: 'const n = 3;\nfunction f() { return n; }', main: 'console.log(`${f()}`);' },
-        { name: 'Function.prototype.call', decls: 'function f(x: number) { return x; }', main: 'console.log(`${f.call(null, 3)}`);', known: 'compile-error' },
-        { name: 'Function.prototype.bind', decls: 'class A { v: number = 4; m(): number { return this.v; } }', main: 'const a = new A(); const f = a.m.bind(a); console.log(`${f()}`);', known: 'compile-error' },
+        { name: 'Function.prototype.call', decls: 'function f(x: number) { return x; }', main: 'console.log(`${f.call(null, 3)}`);' },
+        { name: 'Function.prototype.bind', decls: 'class A { v: number = 4; m(): number { return this.v; } }', main: 'const a = new A(); const f = a.m.bind(a); console.log(`${f()}`);' },
+        { name: 'call and bind on methods', decls: 'class A { v: number = 4; add(a: number, b: number) { return this.v + a + b; } later() { return this.add.bind(this, 1); } static twice(x: number) { return x * 2; } }', main: 'const a = new A(); const b = new A(); b.v = 10; const g = a.later(); a.v = 100; console.log(`${a.add.call(b, 1, 2)} ${g(2)} ${A.twice.call(null, 4)} ${A.twice.bind(null, 5)()}`);' },
+        { name: 'call and bind on functions', decls: 'function f(x: number, y: number) { return x * y; }', main: 'const g = f.bind(null, 3); console.log(`${g(4)} ${f.call(null, 2, 5)}`);' },
         { name: 'arguments object', decls: 'function f(a: number, b: number) { return arguments.length; }', main: 'console.log(`${f(1, 2)}`);', known: 'compile-error' },
     ],
     'classes': [

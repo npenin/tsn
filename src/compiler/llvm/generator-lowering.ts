@@ -23,16 +23,16 @@ export class GeneratorLoweringError extends Error
 }
 
 /** parses the statements of a template with the compilation's own parser (registered with the loader) */
-function parse(options: CompilationOptions<any>, text: string): Node[]
+export function parseTemplate(options: CompilationOptions<any>, text: string): Node[]
 {
     const registered: unknown[] = options.loader.phasedRegistries.parse?.pluginList() ?? [];
     const parser = registered.find(plugin => plugin instanceof Parser) as Parser<any> | undefined;
     if (!parser)
-        throw new Error('No parser to read the generator templates with');
-    const context = new ParseContext('<generator template>');
+        throw new Error('No parser to read the templates with');
+    const context = new ParseContext('<template>');
     const result = parser.parseProgram(new StringCursor(text), context);
     if (!result.success || !result.output)
-        throw new Error(`Invalid generator template: ${text}: ${context.diagnostics.map(diagnostic => diagnostic.message).join('; ')}`);
+        throw new Error(`Invalid template: ${text}: ${context.diagnostics.map(diagnostic => diagnostic.message).join('; ')}`);
     return (result.output as unknown as { statements: Node[] }).statements;
 }
 
@@ -72,7 +72,7 @@ function substitute(root: unknown, match: (node: Node) => unknown, seen = new Se
 /** one statement from a template, `__E` standing for `expression` and `__N` for the name `name` */
 function statement(options: CompilationOptions<any>, text: string, expression?: unknown, name?: string): Node
 {
-    const holder = { statements: parse(options, text) };
+    const holder = { statements: parseTemplate(options, text) };
     substitute(holder, node => node.type === 'param' && node.name === '__E' ? expression
         : node.type === 'param' && node.name === '__N' ? Object.assign(node, { name }) : undefined);
     return holder.statements[0]!;
@@ -556,7 +556,7 @@ const named = (name: string, type: unknown) => (node: Node): unknown => node['ki
 export function generatorClass(options: CompilationOptions<any>, functionName: string, element: unknown): Node
 {
     const className = generatorClassName(functionName);
-    const [declaration] = parse(options, `class ${className} {
+    const [declaration] = parseTemplate(options, `class ${className} {
         value: __Y;
         __step: (self: ${className}) => boolean;
         __done: boolean;
@@ -579,7 +579,7 @@ export function lowerGenerator(fn: Node, options: CompilationOptions<any>, types
         machine.write(child);
     const states = machine.dispatch();
 
-    const body = parse(options, `function __template(): void {
+    const body = parseTemplate(options, `function __template(): void {
         let __state = 0;
         ${machine.catches ? 'let __catch = -1; let __error: Error;' : ''}
         __HOIST;

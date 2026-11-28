@@ -392,4 +392,11 @@ function counts(): string
     puts(Object.hasOwn(table, 'zz') ? 'y' : 'n');`));
         assert.equal(out, 'y\nn\n');
     });
+
+    it('a numeric `as` inside an arithmetic expression: `((f() as number) + 1)`, and an import cycle with a defaulted parameter', () =>
+    {
+        const out = runProgram(program(`
+function f(): unknown { return 4; }`, `    puts(((f() as number) + 1).toString());`));
+        assert.equal(out, '5\n');
+    });
 });

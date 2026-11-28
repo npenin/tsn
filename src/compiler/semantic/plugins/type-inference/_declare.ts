@@ -228,11 +228,12 @@ function guessReturnType(method: { body?: { statements?: unknown[] } }, owner?: 
     return typeof name === 'string' ? { kind: 'typeRef', name } as Type<any> : undefined;
 }
 
-function functionSignature(method: { parameters: { name: unknown; declaredType?: Type<any>; optional?: boolean; rest?: boolean }[]; returnType?: Type<any>; generic?: unknown[]; body?: { statements?: unknown[] } }, owner?: string): Type<any>
+function functionSignature(method: { parameters: { name: unknown; declaredType?: Type<any>; optional?: boolean; rest?: boolean; initializer?: unknown }[]; returnType?: Type<any>; generic?: unknown[]; body?: { statements?: unknown[] } }, owner?: string): Type<any>
 {
     return {
         kind: 'function',
-        parameters: method.parameters.map(parameter => ({ name: String(parameter.name), optional: !!parameter.optional, rest: !!parameter.rest, type: parameter.declaredType ?? { kind: 'primitive', name: 'unknown' } })),
+        // (a parameter with a default value may be left out)
+        parameters: method.parameters.map(parameter => ({ name: String(parameter.name), optional: !!parameter.optional || parameter.initializer !== undefined, rest: !!parameter.rest, type: parameter.declaredType ?? { kind: 'primitive', name: 'unknown' } })),
         returnType: method.returnType ?? guessReturnType(method, owner) ?? { kind: 'primitive', name: 'unknown' },
         typeParams: method.generic ?? [],
     } as Type<any>;

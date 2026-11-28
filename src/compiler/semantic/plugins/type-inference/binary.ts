@@ -64,7 +64,7 @@ export class TypeInferenceBinaryExpressionWalkerPlugin
 
                 let rightFacts: NarrowingFact<any>[] = [];
 
-                if (expression.overloads?.every(op => op.type === 'infix' && !op.commutative && op.parameters[1]?.parsingMode === 'type'))
+                if (operators.length && operators.every(op => op.type === 'infix' && !op.commutative && op.parameters[1]?.parsingMode === 'type'))
                 {
                     context.setType(expression.right, expression.right as unknown as Type<any>);
                     // `{ .. } as T` / `{ .. } satisfies T`: the literal keeps the representations T declares for its properties

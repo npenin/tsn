@@ -133,26 +133,30 @@ export class LLVMSemanticVariableDeclarationWalkerPlugin
 }
 
 /** whether a function body has no `return <value>` (nested functions have their own returns) */
-function returnsNoValue(node: unknown): boolean
+function returnsNoValue(node: unknown, seen: Set<object> = new Set()): boolean
 {
-    if (typeof node !== 'object' || node === null)
+    if (typeof node !== 'object' || node === null || seen.has(node))
         return true;
-    const candidate = node as { statementKind?: string; type?: string; value?: unknown };
+    seen.add(node);
+    const candidate = node as { statementKind?: string; type?: string; value?: unknown; kind?: string };
+    // (a type is no statement: type objects are shared and may refer to themselves)
+    if (typeof candidate.kind === 'string')
+        return true;
     if (candidate.statementKind === 'return')
         return candidate.value === undefined;
     if (candidate.type === 'function-declaration' || candidate.statementKind === 'class-declaration')
         return true;
     for (const [key, child] of Object.entries(node))
     {
-        if (key === 'loc' || key === 'parent')
+        if (key === 'loc' || key === 'parent' || key === 'declaredType' || key === 'overloads')
             continue;
         if (Array.isArray(child))
         {
             for (const item of child)
-                if (!returnsNoValue(item))
+                if (!returnsNoValue(item, seen))
                     return false;
         }
-        else if (typeof child === 'object' && child !== null && !returnsNoValue(child))
+        else if (typeof child === 'object' && child !== null && !returnsNoValue(child, seen))
             return false;
     }
     return true;

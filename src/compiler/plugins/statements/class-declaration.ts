@@ -60,6 +60,9 @@ export class ClassDeclarationPlugin<TNative> implements ParserWalkerPlugin<Locat
         parser.registerScopedModifier({ modifier: 'Native', token: new Token('native') }, 'class');
         parser.nonReservedKeywords.add('native');
         parser.registerScopedModifier({ modifier: 'Static', token: new Token('static') }, 'class', 'class-method', 'class-property', 'class-accessor');
+        // `override` is a checked hint in TypeScript and changes nothing at run time: members are looked up by name
+        parser.registerScopedModifier({ modifier: 'Override', token: new Token('override') }, 'class-method', 'class-property', 'class-accessor');
+        parser.nonReservedKeywords.add('override');
     }
 
     can_parse(source: StringCursor, context: ParseContext, parser: Parser<TNative>, previous?: ExpressionLite): boolean

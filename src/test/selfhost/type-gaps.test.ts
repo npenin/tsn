@@ -203,6 +203,37 @@ function size(args: unknown): string
         assert.equal(out, '3\n5\n');
     });
 
+    it('`override` is accepted on methods (after a visibility modifier too)', () =>
+    {
+        const out = runProgram(program(`
+class Base
+{
+    protected name(): string { return 'base'; }
+    describe(): string { return this.name(); }
+}
+class Derived extends Base
+{
+    protected override name(): string { return 'derived'; }
+    public override describe(): string { return 'is ' + super.describe(); }
+}`, `    puts(new Derived().describe());`));
+        assert.equal(out, 'is derived\n');
+    });
+
+    it('a type alias declared inside a function body, and `type` still usable as a name', () =>
+    {
+        const out = runProgram(program(`
+function f(): string
+{
+    type Name = string;
+    type Pair<T> = { a: T, b: T };
+    const type = 'plain';
+    const p: Pair<string> = { a: 'x', b: 'y' };
+    const n: Name = 'named';
+    return type + p.b + n;
+}`, `    puts(f());`));
+        assert.equal(out, 'plainynamed\n');
+    });
+
     it('a check on a member path (`t.parent.kind`) narrows that path, inside a narrowed switch case', () =>
     {
         const out = runProgram(program(`

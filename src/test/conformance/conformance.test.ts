@@ -17,7 +17,9 @@ interface Execution
 
 function execute(command: string, args: string[], cwd: string, timeout: number): Promise<Execution>
 {
-    return new Promise(resolve => execFile(command, args, { cwd, timeout, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
+    // no colors, whatever the caller's terminal asks for: Node's output is the reference
+    const env = { ...process.env, FORCE_COLOR: '0' };
+    return new Promise(resolve => execFile(command, args, { cwd, env, timeout, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
         (error, stdout, stderr) => resolve({ ok: !error, stdout, log: `${stdout}\n${stderr}\n${error?.message ?? ''}` })));
 }
 

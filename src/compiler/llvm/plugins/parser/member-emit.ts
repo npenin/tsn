@@ -14,7 +14,7 @@ import type { ExpressionLite } from '../../../../parser/expressions/index.js';
 import { functionProps, isFunctionValue, classOf, callMethod, callAccessor, emitDynamicKey, asPlainObject, asPointer, emitSingletonAccessor, plainClassOf, readProperty, readPropertyByKey } from '../statements/plain-class.js';
 import { undefinedFor, convertResult, isTypeParameter, isBoxedTypeParameter } from '../erasure.js';
 import { boxingEnabled, callValueFunction, isValuePointer, valuePointer } from '../value-emit.js';
-import { erasedSlotType, getActiveSemanticVariableType, getSemanticType } from '../type-inference/inferred-type.js';
+import { erasedSlotType, getActiveSemanticVariableType, getSemanticType, lowerSemanticType } from '../type-inference/inferred-type.js';
 import { ensureFunctionDeclared, emitMethodCallOn } from '../statements/vtable.js';
 import { isBoxedTypeParamName, lookupRegisteredClass } from '../../../semantic/plugins/type-inference/_inheritance.js';
 import { emitTruthiness } from '../../truthiness.js';
@@ -125,34 +125,13 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
             return false;
         const typeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext | undefined;
         let source = typeContext ? getSemanticType(typeContext, expression.source as ASTNode as LocatedASTNode) : undefined;
-        let declared: Type<any> | undefined = undefined;
-        // (no `return` in the loop body: the natively compiled dialect numbers the instruction after it wrongly)
-        for (let depth = 0; source && depth < 6 && !declared; depth++)
+        let declared = declaredPropertyOf(source, name, typeContext);
+        // a property declared as a union of different representations (`'a' | ('a' | 'b')[]`) holds a tagged box
+        if (declared && (declared.kind === 'union' || declared.kind === 'typeRef'))
         {
-            if (source.kind === 'typeRef' || source.kind === 'generic')
-            {
-                // a name nothing bound (an interface of this or another module): the scope knows it
-                let unresolved = source.kind === 'typeRef' && !source.base && source.name && typeContext ? getActiveSemanticVariableType(typeContext, source.name) : undefined;
-                // an interface imported with `import type` only is not bound in this phase: the loaded modules export it
-                if ((!unresolved || unresolved.kind !== 'object') && source.kind === 'typeRef' && !source.base && source.name && typeContext)
-                    for (const module of typeContext.modules.values())
-                    {
-                        const exported = module.output?.exports[source.name];
-                        if (exported?.kind === 'object')
-                        {
-                            unresolved = exported;
-                            break;
-                        }
-                    }
-                source = (source.base ?? unresolved) as typeof source | undefined;
-            }
-            else if (source.kind === 'object')
-            {
-                declared = source.properties.get(name)?.type;
-                source = undefined;
-            }
-            else
-                source = undefined;
+            const loweredDeclared = lowerSemanticType(declared, typeContext);
+            if (loweredDeclared?.kind === 'native' && isValuePointer(loweredDeclared.native))
+                return true;
         }
         if (declared?.kind === 'union')
         {
@@ -266,6 +245,21 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
             const expected = context.getType(expression) ?? valuePointer;
             const boxed = callMethod(context, plainSource, '__get', valuePointer, [{ name: 'key', type: keyResult.output.type }], [keyResult.output]);
             return context.pass(convertResult(context, boxed!, expected));
+        }
+        // `.length` of a tagged `any` / `unknown` value: the runtime looks at the tag (array, string)
+        if (!isIndexAccess && hookName === 'length' && boxingEnabled(context) && plainSource && isValuePointer(plainSource.type))
+        {
+            const lengthOf = ensureFunctionDeclared(context, 'Value.lengthOf');
+            if (lengthOf)
+            {
+                const result = context.nextSSA();
+                context.currentBlock!.instructions.push({
+                    kind: 'call', result,
+                    func: { kind: 'var', name: 'Value.lengthOf', type: { kind: 'function', returnType: lengthOf.returnType, parameters: lengthOf.parameters } },
+                    args: [plainSource], type: lengthOf.returnType,
+                });
+                return context.pass(convertResult(context, { kind: 'ssa', name: result, type: lengthOf.returnType }, context.getType(expression) ?? valuePointer));
+            }
         }
         const plainClass = isIndexAccess || !plainSource ? undefined : plainClassOf(context, expression.source);
         // a JSObject pointer whose class the inference could not name (e.g. `list[i].field`) is still a plain object
@@ -623,3 +617,48 @@ function isTaggedBox(value: LLVMIRValue | undefined): boolean
     return type.kind === 'ptr' && type.to !== undefined && type.to.kind === 'struct' && type.to.name === 'class.Value';
 }
 
+/**
+ * The declared type of property `name` on a receiver type: through references and generic bases, and into the members of an intersection.
+ * (no `return` in the loop body: the natively compiled dialect numbers the instruction after it wrongly)
+ */
+function declaredPropertyOf(start: Type<any> | undefined, name: string, typeContext: LLVMTypeInferenceContext | undefined, depth = 0): Type<any> | undefined
+{
+    let source = start;
+    let declared: Type<any> | undefined = undefined;
+    for (let step = 0; source && step < 6 && !declared; step++)
+    {
+        if (source.kind === 'typeRef' || source.kind === 'generic')
+        {
+            // a name nothing bound (an interface of this or another module): the scope knows it
+            let unresolved = source.kind === 'typeRef' && !source.base && source.name && typeContext ? getActiveSemanticVariableType(typeContext, source.name) : undefined;
+            // an interface imported with `import type` only is not bound in this phase: the loaded modules export it
+            if ((!unresolved || (unresolved.kind !== 'object' && unresolved.kind !== 'intersection')) && source.kind === 'typeRef' && !source.base && source.name && typeContext)
+                for (const module of typeContext.modules.values())
+                {
+                    const exported = module.output?.exports[source.name];
+                    if (exported?.kind === 'object' || exported?.kind === 'intersection')
+                    {
+                        unresolved = exported;
+                        break;
+                    }
+                }
+            source = (source.base ?? unresolved) as typeof source | undefined;
+        }
+        else if (source.kind === 'object')
+        {
+            declared = source.properties.get(name)?.type;
+            source = undefined;
+        }
+        else if ((source.kind === 'intersection' || source.kind === 'union') && depth < 3)
+        {
+            // (`T | undefined`: the absent members have no properties)
+            for (const member of source.members)
+                if (!declared)
+                    declared = declaredPropertyOf(member, name, typeContext, depth + 1);
+            source = undefined;
+        }
+        else
+            source = undefined;
+    }
+    return declared;
+}

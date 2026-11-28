@@ -103,6 +103,106 @@ function read(reader: Reader, n: number): number
         assert.equal(out, '14\n8\n');
     });
 
+    it('a switch case whose body is a `{ ... }` block keeps the statements of the block', () =>
+    {
+        const out = runProgram(program(`
+function f(m: 'a' | 'b'): string
+{
+    let result = "none";
+    switch (m)
+    {
+        case 'a':
+            {
+                const x = "in a";
+                result = x;
+                break;
+            }
+        case 'b':
+            {
+                result = "in b";
+                break;
+            }
+    }
+    return result;
+}`, `    puts(f('a'));
+    puts(f('b'));`));
+        assert.equal(out, 'in a\nin b\n');
+    });
+
+    it('a property declared as a union of different representations is read as a box (`op.tokenType as T[]`)', () =>
+    {
+        const out = runProgram(program(`
+interface Op { name: string; tokenType: 'a' | 'b' | ('a' | 'b')[] }
+function second(op: Op): string
+{
+    const types = op.tokenType as ('a' | 'b')[];
+    return types[1]!;
+}`, `    puts(second({ name: 'x', tokenType: ['a', 'b'] }));`));
+        assert.equal(out, 'b\n');
+    });
+
+    it('`let x: never = value` in an exhaustive switch default compiles (a variable is never void)', () =>
+    {
+        const out = runProgram(program(`
+type K = { kind: 'a' } | { kind: 'b' };
+function f(k: K): string
+{
+    switch (k.kind)
+    {
+        case 'a': { return "a"; }
+        case 'b': { return "b"; }
+        default: {
+            let x: never = k;
+            return x;
+        }
+    }
+}`, `    puts(f({ kind: 'b' }));`));
+        assert.equal(out, 'b\n');
+    });
+
+    it('a call through `(...args: any[]) => any` adapts to the callee: positional, or a packed `...rest`', () =>
+    {
+        const out = runProgram(program(`
+interface Op { operator: string; parse?: (context: unknown, source: unknown, ...args: unknown[]) => unknown }
+const op: Op = {
+    operator: '(',
+    parse(context, source, args)
+    {
+        const a = args as string[];
+        return { kind: (context as string) + (source as string) + a.length.toString() };
+    }
+};
+function packed(first: unknown, ...rest: unknown[]): unknown
+{
+    return { kind: 'packed' + rest.length.toString() };
+}
+function viaOperator(o: Op): string
+{
+    const parse = o.parse! as (...args: any[]) => any;
+    return parse('c', 's', ['x', 'y']).kind;
+}
+function viaAny(f: (...args: any[]) => any, n: number): string
+{
+    const r = n === 1 ? f('a') : f('a', 'b', 'c');
+    return r.kind;
+}`, `    puts(viaOperator(op));
+    puts(viaAny(packed, 1));
+    puts(viaAny(packed, 3));`));
+        assert.equal(out, 'cs2\npacked0\npacked2\n');
+    });
+
+    it('`.length` of an `any` value looks at the tag (array, string)', () =>
+    {
+        const out = runProgram(program(`
+function size(args: unknown): string
+{
+    const n = (args as any).length;
+    return n.toString();
+}`, `    puts(size(['a', 'b', 'c']));
+    puts(size('hello'));`));
+        assert.equal(out, '3\n5\n');
+    });
+
     it('a check on a member path (`t.parent.kind`) narrows that path, inside a narrowed switch case', () =>
     {
         const out = runProgram(program(`

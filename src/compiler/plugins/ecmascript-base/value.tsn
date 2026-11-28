@@ -85,6 +85,23 @@ export class Value
         return undefined as Value;
     }
 
+    /** `value.length` on a tagged value: an array or a string gives its length, anything else `undefined` */
+    static lengthOf(value: Value): Value
+    {
+        const tag = Value.tagOf(value);
+        if (tag === 8)
+        {
+            const items = value.ref as ECMAScriptArray<ptr>;
+            return Value.fromNumber(items.length);
+        }
+        if (tag === 3)
+        {
+            const text = value.ref as ECMAScriptString;
+            return Value.fromNumber(text.length);
+        }
+        return undefined as Value;
+    }
+
     static isArray(value: Value): boolean
     {
         return Value.tagOf(value) === 8;

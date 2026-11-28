@@ -248,6 +248,6 @@ export class FunctionDeclarationEmitPlugin
         }
         if (!result.success)
             return result;
-        return context.pass(emitClosure(context, lifted, slots));
+        return context.pass(emitClosure(context, lifted, slots, false, { arity: statement.parameters.length, rest: statement.parameters.some(parameter => parameter.rest === true) }));
     }
 }

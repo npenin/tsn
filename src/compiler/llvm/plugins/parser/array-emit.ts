@@ -26,7 +26,7 @@ const arrayStructType = () => ({ ...arrayLayout, name: arrayStructName() });
 const arrayPointerType = (): LLVMIRType => ({ kind: 'ptr', to: arrayStructType() });
 const bytePointer: LLVMIRType = { kind: 'ptr', to: i8Type };
 
-function ensureRuntimeFunction(context: LLVMCodeGenContext, name: string, returnType: LLVMIRType, parameters: LLVMIRType[]): void
+export function ensureRuntimeFunction(context: LLVMCodeGenContext, name: string, returnType: LLVMIRType, parameters: LLVMIRType[]): void
 {
     if (context.module.functions.some(func => func.name === name))
         return;

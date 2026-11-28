@@ -1,4 +1,5 @@
 
+import { enterParameterDrops, leaveParameterDrops } from '../ownership/drops.js';
 import { declareValueTypeIfUsed } from '../value-emit.js';
 import { LLVMEmitPlugin, type CompilerResult, type LLVMTypeInferenceContext } from '../../emit-plugin.js';
 import type { Expression } from '../../../../parser/expressions/expression.js';
@@ -27,6 +28,9 @@ export class FunctionDeclarationEmitPlugin
         // variables of this function that closures capture live on the heap
         const outerHeapVariables = context.heapVariables;
         context.heapVariables = capturedByLambdas(statement.body);
+        // a `return` in this function releases its own locals only
+        const outerDropScopes = context.dropScopes;
+        context.dropScopes = [];
         try
         {
             return this.emitFunction(statement, context, walker);
@@ -34,6 +38,7 @@ export class FunctionDeclarationEmitPlugin
         finally
         {
             context.heapVariables = outerHeapVariables;
+            context.dropScopes = outerDropScopes;
         }
     }
 
@@ -89,6 +94,7 @@ export class FunctionDeclarationEmitPlugin
 
 
         const assigned = assignedNames(statement.body);
+        enterParameterDrops(context, statement.parameters, assigned);
         for (let i = 0; i < statement.parameters.length; i++)
         {
             const param = statement.parameters[i]!;
@@ -101,6 +107,7 @@ export class FunctionDeclarationEmitPlugin
         context.currentReturnType = returnNative;
         const bodyResult = walker.emit(statement.body as Located & BlockStatement, context, walker);
         context.currentReturnType = outerReturnType;
+        leaveParameterDrops(context, walker, statement.loc);
         context.tryStack = outerTries;
 
         // Ensure function ends with a return

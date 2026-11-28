@@ -46,9 +46,14 @@ import type { Located, LocatedASTNode, MaybeLocated } from '../../../shared/exte
 import { ExpressionType, TernaryExpression, type ExpressionLite, type IdentifierExpression } from '../../../parser/expressions/index.js';
 import type { ExtensionLoader } from '../../../shared/extension-loader.js';
 import { monomorphizeNativeGenerics } from './type-inference/_monomorphize.js';
+import type { TemplateHost } from './type-inference/_templates.js';
+import { ModuleScheduler } from '../../module-scheduler.js';
+import { resolveImportPath } from './resolve-import/root.js';
+import fs from 'node:fs';
+import path from 'node:path';
 import type { Program } from '../../../parser/statements/index.js';
 import type { ImportSpecifier } from '../../plugins/statements/import-declaration.js';
-import { anyType, booleanType, BuiltInTypes, neverType, undefinedType, unknownType, voidType, type FunctionType, type ImplicitOperator, type Operator, type Type, type TypeParam } from './type-inference/_types.js';
+import { anyType, booleanType, BuiltInTypes, neverType, undefinedType, unknownType, voidType, type FunctionType, type ImplicitOperator, type Operator, type Type, type TypeParam, numberType, stringType, type PrimitiveType } from './type-inference/_types.js';
 // import { operators as numberOperators } from "../../plugins/ecmascript-base/number.js";
 // import { operators as stringOperators } from "../../plugins/ecmascript-base/string.js";
 // import { operators as booleanOperators } from "../../plugins/ecmascript-base/boolean.js";
@@ -75,6 +80,20 @@ import { parseModifiers, type Modifiers } from "../../plugins/statements/class-m
 import { TypeInferenceSpreadPlugin } from "./type-inference/spread.js";
 import { TypeInferenceEnumDeclarationPlugin } from "./type-inference/enum.js";
 import { TypeInferenceExpressionStatementWalkerPlugin } from "./type-inference/expression-statement.js";
+
+/** the widened type of a parameter's literal default value, known before any body is inferred */
+function constantDefaultType(parameter: { initializer?: { type?: string; value?: unknown } }): PrimitiveType | undefined
+{
+    if (parameter.initializer?.type !== ExpressionType.ConstantExpression)
+        return undefined;
+    switch (typeof parameter.initializer.value)
+    {
+        case 'number': return numberType;
+        case 'string': return stringType;
+        case 'boolean': return booleanType;
+        default: return undefined;
+    }
+}
 
 // ============================================================================
 // Type Inference Analyzer
@@ -418,6 +437,50 @@ class InferenceSemanticContext<TNative> extends SemanticContext<'inferType', TNa
     }
 }
 
+/** the binding of an imported name */
+function importedBinding(name: string, exportName: string, resolvedPath: string, exports: Record<PropertyKey, Type<any>> | undefined)
+{
+    return {
+        isExternal: true,
+        name,
+        mutable: false,
+        exported: false,
+        // an exported value of a plain type (`export const n: number`) is usable as is; everything else stays a lazy reference
+        type: (['primitive', 'union'] as string[]).includes(exports?.[exportName]?.kind ?? '')
+            ? exports![exportName]!
+            : { kind: 'typeRef' as const, modulePath: resolvedPath, name: exportName, typeArgs: [] },
+    };
+}
+
+/** how the templates of imported modules are read, and how what their clones need is imported */
+function templateHost(options: CompilationOptions<any>, context: TypeInferenceContext<any>): TemplateHost
+{
+    const resolve = (fromPath: string, specifier: string): string => resolveImportPath(specifier, path.dirname(fromPath));
+    return {
+        load(fromPath, specifier)
+        {
+            const target = resolve(fromPath, specifier);
+            // only files declare templates, and parsing one is enough to read them
+            const loaded = fs.existsSync(target) ? ModuleScheduler.of(options).advance(target, 'parse', options).output : undefined;
+            return loaded && { path: target, program: loaded.program as { statements?: unknown[] } };
+        },
+        link(specifier, imported)
+        {
+            // like an import written in the module: compiled, linked with it and bound in its scope
+            const target = resolve(options.source!, specifier);
+            const imports = options.compiledModules?.get(options.source!)?.output?.imports;
+            if (!imports)
+                return;
+            const known = imports[specifier] ??= { importPath: specifier, resolvedPath: target, imports: [], position: { line: 0, column: 0, offset: 0 } };
+            known.imports.push({ ...imported } as ImportSpecifier);
+            const module = ModuleScheduler.of(options).advance(target, 'last', options);
+            context.modules.set(target, module);
+            const local = imported.alias ?? imported.name;
+            context.scopeStack[0]!.variables.set(local, importedBinding(local, imported.name, target, module.output?.exports) as never);
+        },
+    };
+}
+
 export class TypeInferenceAnalyzer<TNative>
     extends PhaseHolder<TNative,
         'inferType',
@@ -575,23 +638,7 @@ export class TypeInferenceAnalyzer<TNative>
                 (items as { imports: ImportSpecifier[] }).imports = merged;
             }
             for (const item of items.imports)
-            {
-                context.registerVariable({
-                    isExternal: true,
-                    name: item.alias ?? item.name,
-                    mutable: false,
-                    exported: false,
-                    // an exported value of a plain type (`export const n: number`) is usable as is; everything else stays a lazy reference
-                    type: (['primitive', 'union'] as string[]).includes(moduleExports?.[item.name]?.kind ?? '')
-                        ? moduleExports![item.name]! as Type<TNative>
-                        : {
-                            kind: 'typeRef',
-                            modulePath: items.resolvedPath,
-                            name: item.name,
-                            typeArgs: []
-                        }
-                });
-            }
+                context.registerVariable(importedBinding(item.alias ?? item.name, item.name, items.resolvedPath, moduleExports) as never);
         }
 
         // Hoist top-level function declarations so they can be called from anywhere in the module
@@ -602,19 +649,23 @@ export class TypeInferenceAnalyzer<TNative>
             // a plain `function f() {}` statement is parsed as an expression statement holding the declaration
             const declaration = (wrapper.statementKind === 'export-declaration' && wrapper.declaration ? wrapper.declaration
                 : wrapper.statementKind === 'expression' && (wrapper.expression as { type?: string } | undefined)?.type === 'function-declaration' ? wrapper.expression
-                    : statement) as unknown as { type?: string; name?: string; parameters?: { declaredType?: Type<TNative> }[]; returnType?: Type<TNative>; exported?: boolean; generic?: TypeParam<TNative>[] };
+                    : statement) as unknown as { type?: string; name?: string; parameters?: { declaredType?: Type<TNative>; initializer?: { type?: string; value?: unknown } }[]; returnType?: Type<TNative>; exported?: boolean; generic?: TypeParam<TNative>[] };
             if (declaration.type !== 'function-declaration' || typeof declaration.name !== 'string' || context.lookupVariable(declaration.name))
                 continue;
+            const signature = {
+                kind: 'function',
+                // an unannotated `level = 0` takes the type of its default, as the definition will: a caller that sees `unknown` boxes the argument
+                parameters: (declaration.parameters ?? []).map(parameter => ({ ...(parameter as object), type: parameter.declaredType ?? constantDefaultType(parameter) ?? unknownType })) as never,
+                returnType: declaration.returnType ?? voidType,
+                ...(declaration.generic?.length ? { typeParams: declaration.generic } : {}),
+            } as Type<TNative>;
+            // the declaration completes this very object once its parameters are typed (see the function declaration walker)
+            (declaration as { hoistedSignature?: Type<TNative> }).hoistedSignature = signature;
             context.registerVariable({
                 name: declaration.name,
                 exported: !!declaration.exported || wrapper.statementKind === 'export-declaration',
                 mutable: false,
-                type: {
-                    kind: 'function',
-                    parameters: (declaration.parameters ?? []).map(parameter => ({ ...(parameter as object), type: parameter.declaredType ?? unknownType })) as never,
-                    returnType: declaration.returnType ?? voidType,
-                    ...(declaration.generic?.length ? { typeParams: declaration.generic } : {}),
-                } as Type<TNative>,
+                type: signature,
             });
         }
 
@@ -627,11 +678,22 @@ export class TypeInferenceAnalyzer<TNative>
         const statements = program.statements as unknown as unknown[];
         if (statements?.some(isInterface))
             statements.splice(0, statements.length, ...statements.filter(isInterface), ...statements.filter(statement => !isInterface(statement)));
-        monomorphizeNativeGenerics(program as { statements?: unknown[] });
+        const options = (context.executedPhases.resolveImport as ImportResolverContext<any> | undefined)?.options;
+        const monomorphizer = monomorphizeNativeGenerics(program as { statements?: unknown[] }, options?.source ?? '', options && templateHost(options, context));
+        for (const error of monomorphizer.errors.splice(0))
+            context.reportRecoverableError(error, program.loc!);
+        // the generic functions to specialize are called through their hoisted binding
+        for (const name of monomorphizer.functionTemplates.keys())
+        {
+            const hoisted = context.lookupVariable(name);
+            if (hoisted)
+                hoisted.type = { ...hoisted.type, monomorphicTemplate: name } as unknown as Type<TNative>;
+        }
         (context as { pendingTopLevel?: unknown }).pendingTopLevel = collectPendingDeclarations(program, true);
         // the module being inferred: a declaration that comes later in the file (an alias before the interfaces it names) is built from it on demand
         (context as { moduleProgram?: unknown }).moduleProgram = program;
         const result = super.walk(program, context, this);
+        monomorphizer.commit(program as { statements?: unknown[] });
 
         // if (enterScope)
         context.exitScope(program);

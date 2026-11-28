@@ -2,15 +2,15 @@
 
 'use native';
 
-import { strcmp } from 'std:libc';
+import { strcmp, free } from 'std:libc';
 
 // Runtime behind instances of plain (non-native) classes: ECMAScript objects.
 //
 // Property names are C strings (`ptr`): the compiler emits one constant per distinct name, so most lookups
 // hit the pointer-equality fast path and the rest fall back to `strcmp`.
 //
-// An object has an own property table (parallel `keys` / `slots` arrays, linear lookup, nothing is ever
-// freed) and a `proto` link. Reads walk the prototype chain, writes always go to the object itself.
+// An object has an own property table (parallel `keys` / `slots` arrays, linear lookup, freed only by
+// `release`) and a `proto` link. Reads walk the prototype chain, writes always go to the object itself.
 // Values are stored as pointer-sized slots; the compiler converts to and from the static type at each
 // access (the same slot representation the collections and generics use).
 //
@@ -24,6 +24,13 @@ export class FunctionObject
     env: ptr;
     flags: i32;
     props: ptr;
+}
+
+/** the layout of an array (`ECMAScriptArray`), to free one */
+export class SlotTable
+{
+    data: ptr;
+    length: u32;
 }
 
 export class JSObject
@@ -65,6 +72,18 @@ export class JSObject
         const first = 0 as u32;
         const second = 1 as u32;
         return key[first] === (95 as u8) && key[second] === (95 as u8);
+    }
+
+    /** frees an instance `owned` code is done with: its property tables and itself, never its prototype nor what the slots point to */
+    static release(target: JSObject): void
+    {
+        const keys = target.keys as ptr as SlotTable;
+        const slots = target.slots as ptr as SlotTable;
+        free(keys.data);
+        free(keys as ptr);
+        free(slots.data);
+        free(slots as ptr);
+        free(target as ptr);
     }
 
     static create(proto: JSObject): JSObject

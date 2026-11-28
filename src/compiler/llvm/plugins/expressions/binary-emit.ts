@@ -12,6 +12,7 @@ import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
 import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
 import type { ClassType } from '../../../semantic/plugins/type-inference/_types.js';
 import { convertResult } from '../erasure.js';
+import { emitFree, releaseLocal } from '../ownership/drops.js';
 import { functionProps, isFunctionValue, emitInstanceOf, asPlainObject, emitHasProperty, callMethod, classOf, callAccessor, emitDynamicKey, emitSingletonAccessor, plainClassOf, writeProperty, writePropertyByKey } from '../statements/plain-class.js';
 import { concreteForSlot, convertArgument, isTypeParameter, isBoxedTypeParameter } from '../erasure.js';
 import { erasedSlotType } from '../type-inference/inferred-type.js';
@@ -108,13 +109,13 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
         const isEquality = ['==', '===', '!=', '!=='].includes(expression.operator);
         if (isEquality && boxingEnabled(context) && (isValuePointer(leftResult.output.type) || isValuePointer(rightResult.output.type)))
         {
-            const isUndefinedLiteral = (operand: unknown): boolean => operand instanceof ParameterExpression && operand.name === 'undefined';
+            const isUndefinedLiteral = (operand: unknown): boolean => operand instanceof ParameterExpression && operand.name === 'undefined' && !(operand as { isNull?: boolean }).isNull;
             const nullValue: LLVMIRValue = { kind: 'const-null', type: valuePointer };
             const left = isUndefinedLiteral(expression.left) ? nullValue : boxValue(context, leftResult.output);
             const right = isUndefinedLiteral(expression.right) ? nullValue : boxValue(context, rightResult.output);
             if (!left || !right)
                 return context.reportRecoverableError(`Operands of '${expression.operator}' cannot be boxed`, expression.loc);
-            const equal = callValueFunction(context, 'strictEquals', [left, right], i1Type);
+            const equal = callValueFunction(context, expression.operator === '==' || expression.operator === '!=' ? 'looseEquals' : 'strictEquals', [left, right], i1Type);
             if (!expression.operator.startsWith('!'))
                 return context.pass(equal);
             const negated = context.nextSSA();
@@ -396,6 +397,20 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
             return rightResult;
         if (!isValue(rightResult.output))
             return context.reportRecoverableError('Assignment value did not produce an LLVM value', expression.loc);
+
+        // the ownership analysis: the previous value goes away, after the new one is computed
+        const released = (expression as { ownershipRelease?: string }).ownershipRelease;
+        if (released)
+            releaseLocal(context, walker, released, (expression as { loc?: unknown }).loc, (expression as { ownershipGlue?: string }).ownershipGlue);
+        // same for the object an owned field held
+        const releasedField = (expression as { ownershipReleaseField?: string }).ownershipReleaseField;
+        if (releasedField)
+        {
+            const previous = walker.emit(expression.left, context, walker);
+            if (!previous.success || !isValue(previous.output))
+                return context.reportRecoverableError('Cannot release the previous value of the field', (expression as unknown as { loc?: never }).loc);
+            emitFree(context, previous.output, releasedField);
+        }
 
         let pointer: LLVMIRValue | undefined;
         let targetType: LLVMIRType | undefined;

@@ -11,6 +11,7 @@ import type { Located, LocatedASTNode, MaybeLocated, PhaseSupport, PipelineConte
 import type { TypeInference, TypeInferenceContext } from '../../../semantic/plugins/type-inference.js';
 import { resolvePendingDeclaration } from '../../../semantic/plugins/type-inference/_pending.js';
 import { emitFunctionValue } from '../statements/closure.js';
+import { emitOwnershipUse } from '../ownership/drops.js';
 import { getActiveSemanticVariableType, getSemanticType, lowerSemanticType, resolveLLVMTypeReference } from '../type-inference/inferred-type.js';
 import type { NativeType, Type } from '../../../semantic/plugins/type-inference/_types.js';
 
@@ -61,6 +62,10 @@ export class IdentifierEmitPlugin implements ILLVMEmitPlugin<Located & Parameter
     emit<T>(expression: ParameterExpression<T>, context: LLVMCodeGenContext): CompilerResult
     {
         const result = this.emitIdentifier(expression, context);
+        // set by the ownership analysis on a move, copy or drop of a local
+        const use = (expression as { ownershipUse?: 'move' | 'copy' | 'drop' }).ownershipUse;
+        if (use && result.success && isValue(result.output))
+            return context.pass(emitOwnershipUse(context, use, expression.name.toString(), result.output, (expression as { ownershipGlue?: string }).ownershipGlue));
         const value = result.success ? result.output : undefined;
         if (!value || !isValue(value) || !boxingEnabled(context) || !isValuePointer(value.type))
             return result;
@@ -86,7 +91,7 @@ export class IdentifierEmitPlugin implements ILLVMEmitPlugin<Located & Parameter
         }
         if (expression.name === 'undefined')
             // `undefinedLiteral` lets the `any` boxing tell this sentinel from a real -1
-            return context.pass({ kind: 'const-int', value: -1, type: i32Type, undefinedLiteral: true } as LLVMIRValue);
+            return context.pass({ kind: 'const-int', value: -1, type: i32Type, undefinedLiteral: true, nullLiteral: !!(expression as { isNull?: boolean }).isNull } as LLVMIRValue);
 
         const variable = context.lookupVariable<LLVMVariable>(expression.name);
         // an imported function (no value of its own) used as a value is a closure around the function, like a local one

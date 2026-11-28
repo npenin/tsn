@@ -80,7 +80,8 @@ import type { CompilerExtension, NoPhaseSupport } from '../index.js';
 import { LLVMTypeInferenceAnalyzer } from '../compiler/llvm/plugins/type-inference.js';
 import { LLVMStdlibUsageAnalyzer } from '../compiler/llvm/plugins/stdlib-usage.js';
 import { LLVMStringUsageAnalyzer } from '../compiler/llvm/plugins/string-usage.js';
-import { BorrowChecker, OwnershipAnalyzer } from '../compiler/semantic/ownership.js';
+import { BorrowChecker } from '../compiler/semantic/ownership.js';
+import { ownershipPlugins } from '../compiler/llvm/plugins/ownership/index.js';
 import { ModuleRenderPlugin } from '../llvm-adapter/serializer/ModuleRenderPlugin.js';
 import { FunctionRenderPlugin } from '../llvm-adapter/serializer/FunctionRenderPlugin.js';
 import { BlockRenderPlugin } from '../llvm-adapter/serializer/BlockRenderPlugin.js';
@@ -155,7 +156,9 @@ const stringKeyKind = (typeArguments: readonly unknown[]): number[] =>
 };
 registerHiddenConstructorArguments('Map', stringKeyKind);
 registerHiddenConstructorArguments('Set', stringKeyKind);
+registerImplicitImport({ name: 'OwnedMap', from: runtimeSource('owned-map.tsn'), when: 'used' });
 registerImplicitImport({ name: 'Math', from: runtimeSource('number.tsn'), when: 'used' });
+registerImplicitImport({ name: 'Lend', from: runtimeSource('lend.tsn'), when: 'used' });
 registerImplicitImport({ name: 'Number', from: runtimeSource('number.tsn'), when: 'used' });
 registerImplicitImport({ name: 'Infinity', from: runtimeSource('number.tsn'), when: 'used' });
 registerImplicitImport({ name: 'NaN', from: runtimeSource('number.tsn'), when: 'used' });
@@ -286,12 +289,13 @@ export function createLLVMExtension(preset: ExtensionPreset): Extension<LLVMIRTy
         phases: [
             { name: 'resolveImport', enabled: true },
             { name: 'inferType', enabled: true, imports: 'last' },
-            // anchor: analyses that must see the user's AST (ownership, ...) sit before it, the backend starts after it
+            // moves, borrows and drops of `owned` code: on the user's AST, before any lowering rewrites it
+            { name: 'ownership', enabled: true },
+            // anchor: analyses that must see the user's AST sit before it, the backend starts after it
             { name: 'before-target', enabled: true },
             { name: 'llvm-lower', enabled: true },
             { name: 'llvm-stdlib-usage', enabled: true },
             { name: 'llvm-string-usage', enabled: true },
-            { name: 'ownership', enabled: false },
             { name: 'lifetime', enabled: false },
             { name: 'borrow-checker', enabled: false },
             { name: 'llvmInferType', enabled: true },
@@ -308,7 +312,7 @@ export function createLLVMExtension(preset: ExtensionPreset): Extension<LLVMIRTy
             // Keep LLVMStringConcatLoweringPlugin disabled until runtime string lowering is ready.
             new LLVMStdlibUsageAnalyzer() as NoPhaseSupport<any, any, any>,
             new LLVMStringUsageAnalyzer() as NoPhaseSupport<any, any, any>,
-            new OwnershipAnalyzer(),
+            ...ownershipPlugins as CompilerExtension<LLVMIRType>[],
             new LifetimeAnalyzer(),
             new BorrowChecker(),
             ...createEmitPlugins(preset) as CompilerExtension<LLVMIRType>[],

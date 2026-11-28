@@ -62,4 +62,25 @@ Narrowing information **travels inside the type**, as `{ kind:'narrow', of: <rea
 - **plain `class Foo`**: ECMAScript semantics. Instance = `JSObject` (js-object.tsn) with a prototype chain; methods live on
   `Foo.__proto()`, statics on `Foo.__ctor()`; member access is a run-time lookup. Code: `statements/plain-class.ts`
   and the `plain*` branches in member-emit / call-emit / binary-emit / instantiate-emit. `ClassType.native === false`.
+- Monomorphization (`semantic/.../_monomorphize.ts`): generic native classes are cloned per type argument list before
+  inference. Generic functions and native-class methods that erasure would break (a callback parameter over `T`, or a use
+  of `Box<T>`) are cloned at their call sites during inference (`_generic-calls.ts`); a method becomes a free function
+  taking `this` (static dispatch). They need a written return type. Callbacks typed through a function-type alias are
+  not detected. Generic *functions*, and template methods of a class that is not generic: same module and non-exported only.
+- Imported generic classes: an exported generic class written `export native class` (or listed in `export { }`) is
+  instantiated by each module that uses it, from the declaring module's AST (`_templates.ts`, which reads it without
+  changing it; the module loader and the added imports come from `templateHost` in `type-inference.ts`).
+  - Clones keep the same name everywhere (`Lend$Vec`) and are emitted `linkonce_odr`, so the linker keeps one copy and
+    values pass between modules. Template-method clones stay `internal`.
+  - A module that only receives a `Lend$Vec` (never imports `Lend`) clones it too when it calls a template method on it
+    (`monomorphicOrigin` on the clone).
+  - What a template uses of its own module (its imports, its exports, its other templates) is imported into the
+    instantiating module; a non-exported helper is an error.
+  - The erased class is dropped unless its own module still names it bare. `new Lend(v)` always infers the arguments.
+  - In a `'use native'` file (the runtime: `Map`, `Set`, the array class) exported generic classes stay erased
+    (`modifiers.nativeByDirective`).
+  - Limits: clones are told apart by the *names* of their type arguments (two modules with different classes called
+    `Vec` would share `Lend$Vec`); `Box.staticMember` written inside a generic class does not resolve (also in one
+    module); a generic *exported function* over `Box<T>` is still erased; a template imported back through an import
+    cycle may not be seen.
 - Never mix them: a plain class's instances are never read through a struct layout. See SELF_HOST_PLAN.md for details and gaps.

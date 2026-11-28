@@ -3,6 +3,7 @@
  * Manages state during LLVM IR code generation.
  */
 
+import type { DropEntry } from './plugins/ownership/drops.js';
 import { type LLVMIRModule, type LLVMIRFunction, type LLVMIRBasicBlock, type LLVMIRInstruction, type LLVMIRType, type LLVMIRParameter, type LLVMIRStructType, type LLVMIRValue } from '../../llvm-adapter/llvm-ir-ast.js';
 import { CompilationTarget, type CompilationOptions } from '../types.js';
 import { nextSSA } from '../../llvm-adapter/ssa.js';
@@ -115,7 +116,9 @@ export class LLVMCodeGenContext extends CodeGenContextImpl<LLVMIRBasicBlock, LLV
     private readonly importMappings: Map<string, string> = new Map();  // local name -> mangled name
     private readonly classFieldMap: Map<string, Map<string, number>> = new Map();  // className -> fieldName -> fieldIndex
     private readonly scopeBlocks: Map<Scope<LLVMIRType>, LLVMIRBasicBlock> = new Map();  // Track the IR block associated with each scope
-    private readonly loopLabels: Array<{ breakLabel: string; continueLabel: string }> = [];
+    private readonly loopLabels: Array<{ breakLabel: string; continueLabel: string; breakDepth: number; continueDepth: number }> = [];
+    /** per block of the function being emitted (innermost last): the owned locals to release when leaving it */
+    dropScopes: DropEntry[][] = [];
     // public currentModule: string = '';  // Track current module for name mangling
 
     constructor(public currentBlock: LLVMIRBasicBlock | null, options: CompilationOptions<LLVMIRType>, public readonly module: LLVMIRModule, scopes: ScopeInit<LLVMIRType>, executedPhases: { [key in PhaseName]?: PipelineContext<key> })
@@ -168,7 +171,10 @@ export class LLVMCodeGenContext extends CodeGenContextImpl<LLVMIRBasicBlock, LLV
 
     pushLoopLabels(breakLabel: string, continueLabel: string): void
     {
-        this.loopLabels.push({ breakLabel, continueLabel });
+        // a `switch` reuses the enclosing loop's continue label: `continue` leaves everything down to that loop
+        const outer = this.currentLoopLabels;
+        const breakDepth = this.dropScopes.length;
+        this.loopLabels.push({ breakLabel, continueLabel, breakDepth, continueDepth: outer?.continueLabel === continueLabel ? outer.continueDepth : breakDepth });
     }
 
     /** how many loops (and switches) are being emitted: a `try` records it to know which ones `break` / `continue` leave */
@@ -182,7 +188,7 @@ export class LLVMCodeGenContext extends CodeGenContextImpl<LLVMIRBasicBlock, LLV
         this.loopLabels.pop();
     }
 
-    get currentLoopLabels(): { breakLabel: string; continueLabel: string } | undefined
+    get currentLoopLabels(): { breakLabel: string; continueLabel: string; breakDepth: number; continueDepth: number } | undefined
     {
         return this.loopLabels.at(-1);
     }

@@ -18,7 +18,7 @@ Part of the `compiler` agent guide. Start from `AGENTS.md` (the rules and comman
 - Known open design items:
   - narrowing on member chains, and invalidating narrowing on reassignment;
   - `.tsn` is not tried by import resolution;
-  - the ownership, lifetime and borrow phases are written but disabled;
+  - the old lifetime and borrow phases are written but disabled (ownership was rewritten as `llvm/plugins/ownership/`, see `OWNERSHIP_PLAN.md` for what it does not do yet);
   - the `web` target only serializes the LLVM module and calls `wat2wasm` on it; there is no real WAT generator.
 
 

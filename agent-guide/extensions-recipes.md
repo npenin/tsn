@@ -15,7 +15,7 @@ An extension looks like `{ metadata: { name, version, … }, phases?: [...], plu
 | `logic` | `logic.ts` | `if`, `while`, `do-while`, `for` (classic/for-in/for-of), `switch`, `break`, `continue` |
 | `core-statements` | `core-statements.ts` | `let/const/var`, `function`, `return`, `{ }` blocks, expression statements (catch-all) |
 | `typescript` | `typescript.ts` | `'…'` and `` `…${}` `` strings, member access, calls, `new`, lambdas, ternary, comments, classes/interfaces/type aliases/enums/import/export, type-position parsing, string & boolean operators, `as`/`??`/`?.`/`in`/`is`/`instanceof`/`satisfies`/`await`/`throw`/`=>`/`keyof`/`infer`, typeof/void/delete, **`ImportResolverAnalyzer` and semantic `TypeInferenceAnalyzer`** |
-| `llvm` | `llvm.ts` (`createLLVMExtension(preset)`) | Phase list, all LLVM roots, emit plugins (filtered by preset via `withPresets`), u32/u8/i1 operators, render plugins |
+| `llvm` | `llvm.ts` (`createLLVMExtension(preset)`) | Phase list, all LLVM roots, emit plugins (filtered by preset via `withPresets`), u32/u8/i1 operators, render plugins, and ownership (`ownershipPlugins`: `owned`, `copy`, `move`, `borrow`, `clone`, `drop`) |
 | `native-class` | `native-class.ts` | Opt-in, not in any preset. `native class Vec { x: u32 }` becomes a fixed-layout LLVM struct. A good small example of adding a feature without touching the core: a modifier registered via `parser.registerScopedModifier`, plus its own inferType / llvmInferType / emit plugins |
 
 Presets: `minimal` = Base. `basic` = Base, Math, CoreStatements. `full` = Base, Math, Logic, CoreStatements, TypeScript. Any preset other than `none` adds LLVM when the target is an LLVM target.

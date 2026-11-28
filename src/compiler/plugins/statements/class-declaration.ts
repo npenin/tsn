@@ -16,6 +16,7 @@ import type { Located, MaybeLocated } from '../../../shared/extensions.js';
 import type { Type } from '../../semantic/plugins/type-inference/_types.js';
 import { augmentResults } from '../../../pipeline/runner.js';
 import { ExpressionType, ParameterExpression } from '../../../parser/expressions/index.js';
+import { parseInModifierScope } from '../../../shared/modifier-scope.js';
 
 
 const ClassToken = new Token('class');
@@ -101,7 +102,11 @@ export class ClassDeclarationPlugin<TNative> implements ParserWalkerPlugin<Locat
         modifiers.visibility = exported ? 'public' : modifiers.visibility;
         // a `'use native';` directive at the top of a file makes every class in it native (for files that must stay valid TypeScript)
         if (!modifiers.isNative && source.nativeDirective)
+        {
             modifiers.isNative = true;
+            // (told apart from a written `native`: such a file keeps its exported generic classes erased)
+            (modifiers as { nativeByDirective?: boolean }).nativeByDirective = true;
+        }
         source.skipWhitespaceAndComments(context.tokens);
 
         if (!ClassToken.parse(source))
@@ -236,7 +241,7 @@ export class ClassDeclarationPlugin<TNative> implements ParserWalkerPlugin<Locat
             if (source.char === '}') break;
 
             // Parse a class member using the plugins
-            const member = parser.parse<Located & (ClassProperty<Type<TNative>> | ClassMethod<TNative> | ClassAccessor<Type<TNative>>)>(source, context, parser);
+            const member = parseInModifierScope(parser, modifiers, () => parser.parse<Located & (ClassProperty<Type<TNative>> | ClassMethod<TNative> | ClassAccessor<Type<TNative>>)>(source, context, parser));
 
             if (!member.success)
             {

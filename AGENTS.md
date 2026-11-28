@@ -48,6 +48,7 @@ export function main(): i32
 Things to know about the language:
 - Native integer types are written `i32`, `u32`, `u8` and `ptr` (declared in `src/llvm.d.ts` as branded numbers). A literal often needs a cast, as in `0 as i32`.
 - `std:libc` is a built-in pseudo-module that exposes C functions (`puts`, `printf`, `calloc`, `memcpy`, `fopen`, …). Its definitions are in `src/compiler/llvm/plugins/stdlib-handler.ts`.
+- `owned` functions and classes free their objects and are checked for moves and borrows (LLVM only; `examples/ownership.tsn`, section 9.8). Other code is unaffected.
 - Strings are `ECMAScriptString` objects, and `+` on strings calls `ECMAScriptString.concat`. That class is written in this same language and compiled as a runtime module (see section 9.3 in `agent-guide/llvm-backend.md`).
 
 ### Tech stack

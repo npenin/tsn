@@ -104,8 +104,8 @@ export interface LLVMIRGlobal
     internal?: boolean;
     /** declared here, defined by another module */
     external?: boolean;
-    /** `internal`: not visible to the linker (per-module constants such as property-name strings) */
-    linkage?: 'internal';
+    /** `internal`: not visible to the linker (per-module constants such as property-name strings); `linkonce_odr`: defined by every module that needs it, the linker keeps one */
+    linkage?: 'internal' | 'linkonce_odr';
 }
 
 export interface LLVMIRFunction
@@ -115,7 +115,7 @@ export interface LLVMIRFunction
     returnType: LLVMIRType;
     parameters: LLVMIRParameter[];
     blocks: LLVMIRBasicBlock[];
-    linkage?: 'external' | 'internal' | 'private';
+    linkage?: 'external' | 'internal' | 'private' | 'linkonce_odr';
     /** function attributes of a declaration, e.g. `returns_twice` for setjmp */
     attributes?: string[];
 }

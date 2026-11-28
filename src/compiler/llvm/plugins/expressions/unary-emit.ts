@@ -1,3 +1,4 @@
+import { emitClone, type CloneMark } from '../ownership/drops.js';
 import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
 import type { UnaryExpression } from '../../../../parser/expressions/unary-expression.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
@@ -57,6 +58,11 @@ export class UnaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & UnaryExp
             return operandResult;
         if (!isLLVMIRValue(operandResult.output))
             return context.reportRecoverableError(`Operand of '${expression.operator}' did not produce an LLVM value`, expression.loc);
+
+        // `clone` of an object: the ownership analysis says how to duplicate it
+        const clone = (expression as { ownershipClone?: CloneMark }).ownershipClone;
+        if (clone)
+            return context.pass(emitClone(context, operandResult.output, clone));
 
         // Emitting an identifier already loads it from its stack slot, so only a
         // `var` value (not yet loaded) still refers to the variable's storage.

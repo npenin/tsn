@@ -10,6 +10,7 @@ import type { ExpressionLite } from "../expressions/expression.js";
 import type { NewExpression } from "../expressions/new-expression.js";
 import type { TypeExpression, SourceSpan } from "../types.js";
 import type { ClassAccessor, ClassMethod, ClassProperty } from "./class-member-types.js";
+import type { BorrowSyntax } from '../../shared/borrow-syntax.js';
 export type { ClassProperty, ClassMethod, ClassAccessor } from "./class-member-types.js";
 
 /**
@@ -203,6 +204,8 @@ export interface FunctionSignature<TNative> extends ExpressionLite
     readonly isAsync: boolean;
     /** `owned function`: an ownership scope (see the ownership extension) */
     readonly isOwned?: boolean | undefined;
+    /** `): borrow(x) T`: the result is a reference into what these parameters borrow */
+    readonly returnBorrow?: BorrowSyntax | undefined;
 }
 
 export interface ConstructorSignature<TNative> extends Statement
@@ -270,6 +273,8 @@ export interface MethodSignature<TNative> extends FunctionSignature<TNative>
 
 export interface ParameterDeclaration<TType> extends VariableDeclarationNode<TType>, ExpressionLite
 {
+    /** `p: borrow readonly T` (shared) / `p: borrow T` (exclusive), in `owned` functions */
+    readonly borrow?: 'shared' | 'exclusive' | undefined;
     type: 'parameter-declaration';
     readonly rest?: boolean | undefined;
 }

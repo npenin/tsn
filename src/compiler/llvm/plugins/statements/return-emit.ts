@@ -10,6 +10,7 @@ import { leaveTries } from './try-emit.js';
 import { isValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
+import { emitDrops } from '../ownership/drops.js';
 
 export class ReturnStatementEmitPlugin
     extends LLVMEmitPlugin<Located & ReturnStatement>
@@ -44,6 +45,8 @@ export class ReturnStatementEmitPlugin
             const left = leaveTries(context, walker, 0);
             if (left)
                 return left;
+            // after the value is computed and `finally` has run: both may read an owned local
+            emitDrops(context, walker, 0, statement.loc);
             // `return f();` / `return void 0;` in a function returning `void`: the value is dropped
             if (returnType?.kind === 'void')
                 block.instructions.push({ kind: 'ret' });
@@ -58,6 +61,8 @@ export class ReturnStatementEmitPlugin
             const left = leaveTries(context, walker, 0);
             if (left)
                 return left;
+            // after the value is computed and `finally` has run: both may read an owned local
+            emitDrops(context, walker, 0, statement.loc);
             block.instructions.push({ kind: 'ret' });
         }
         return context;

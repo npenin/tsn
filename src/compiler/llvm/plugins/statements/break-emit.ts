@@ -6,6 +6,7 @@ import type { LLVMEmitPlugin as EmitWalker } from '../../emit-plugin.js';
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 import type { BreakStatement, Statement } from '../../../../parser/statements/index.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
+import { emitDrops } from '../ownership/drops.js';
 
 export class BreakStatementEmitPlugin extends LLVMEmitPlugin<Located & BreakStatement>
 {
@@ -22,6 +23,7 @@ export class BreakStatementEmitPlugin extends LLVMEmitPlugin<Located & BreakStat
         const left = leaveTries(context, walker, firstTryOfLoop(context));
         if (left)
             return left;
+        emitDrops(context, walker, loop.breakDepth, statement.loc);
         context.currentBlock!.instructions.push({ kind: 'br', label: loop.breakLabel });
         return context;
     }

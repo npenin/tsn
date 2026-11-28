@@ -7,6 +7,7 @@ import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 
 import type { ContinueStatement, Statement } from '../../../../parser/statements/index.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
+import { emitDrops } from '../ownership/drops.js';
 
 export class ContinueStatementEmitPlugin extends LLVMEmitPlugin<Located & ContinueStatement>
 {
@@ -23,6 +24,7 @@ export class ContinueStatementEmitPlugin extends LLVMEmitPlugin<Located & Contin
         const left = leaveTries(context, walker, firstTryOfLoop(context));
         if (left)
             return left;
+        emitDrops(context, walker, loop.continueDepth, statement.loc);
         context.currentBlock!.instructions.push({ kind: 'br', label: loop.continueLabel });
         return context;
     }

@@ -8,43 +8,118 @@ import { ECMAScriptString } from './string.js';
 import { NumberRuntime } from './number-string.js';
 import { ECMAScriptArray } from './ecmascript-array.js';
 
-// Runtime behind `any` / `unknown`: a boxed, tagged value. The null pointer is `undefined` (and `null`).
+// Runtime behind `any` / `unknown`: a NaN-boxed value (offset variant). A `Value` is never dereferenced: the 64 bits
+// of the reference ARE the value, so boxing allocates nothing.
 //
-// tag: 1 boolean (num = 0 / 1), 2 number (num), 3 string (ref = ECMAScriptString), 4 object (ref = JSObject, array...),
-//      5 function (ref = closure), 6 other pointer, 8 array (ref = ECMAScriptArray).
+//   top 16 bits   meaning
+//   0             all bits zero: `undefined` (and `null`). Otherwise a BARE pointer that reached `any` without being
+//                 boxed (a dynamic call passes raw slots, see `rawSlot`): read as an object. Transitional.
+//   1 .. 14       tag; the low 48 bits are the payload (boolean 0 / 1, or a user-space pointer)
+//   >= 15         a number: the bits of the double plus 0x000F000000000000 (NaN is canonicalized so this cannot overflow)
+//
+// tag: 1 boolean, 2 number (reported by `tagOf`, never stored), 3 string (ECMAScriptString), 4 object (JSObject, class instance...),
+//      5 function (closure), 6 other pointer, 8 array (ECMAScriptArray), 9 `null` (no payload).
+// Typed storage (a `string | null` variable) holds a bare null pointer for both, which boxes as `undefined`.
+// Only the high half changes, so everything is `u32` arithmetic (little-endian) on a scratch cell seen three ways.
 // The compiler boxes at every point where a typed value flows into an `any` / `unknown` slot (value-emit.ts) and
 // unboxes where one flows back into a typed slot (after `typeof` / `instanceof` narrowing or an `as`).
 
+class ValueNumberView
+{
+    value: number;
+}
+
+class ValueWordView
+{
+    low: u32;
+    high: u32;
+}
+
+class ValuePointerView
+{
+    value: ptr;
+}
+
+// single threaded: every use writes the cell and reads it back before anything else can
+let scratch: ValueNumberView;
+
+function valueScratch(): ValueNumberView
+{
+    if (!scratch)
+        scratch = new ValueNumberView();
+    return scratch;
+}
+
+/** the two halves of the bits of a reference */
+function wordsOf(bits: ptr): ValueWordView
+{
+    const cell = valueScratch();
+    (cell as ValuePointerView).value = bits;
+    return cell as ValueWordView;
+}
+
+function bitsOf(words: ValueWordView): ptr
+{
+    return (words as ValuePointerView).value;
+}
+
 export class Value
 {
-    tag: number;
-    num: number;
-    ref: ptr;
-
     static fromBoolean(value: boolean): Value
     {
-        const box = new Value();
-        box.tag = 1;
-        box.num = value ? 1 : 0;
-        return box;
+        const words = valueScratch() as ValueWordView;
+        words.low = (value ? 1 : 0) as u32;
+        words.high = 65536 as u32;
+        return bitsOf(words) as Value;
     }
 
     static fromNumber(value: number): Value
     {
-        const box = new Value();
-        box.tag = 2;
-        box.num = value;
-        return box;
+        const cell = valueScratch();
+        cell.value = value;
+        const words = cell as ValueWordView;
+        // NaN is the only value not equal to itself: keep the one canonical pattern (0x7FF8000000000000)
+        if (value === value) { }
+        else
+        {
+            words.low = 0 as u32;
+            words.high = 2146959360 as u32;
+        }
+        words.high = words.high + (983040 as u32);
+        return bitsOf(words) as Value;
+    }
+
+    static fromNull(): Value
+    {
+        const words = valueScratch() as ValueWordView;
+        words.low = 0 as u32;
+        words.high = 589824 as u32;
+        return bitsOf(words) as Value;
+    }
+
+    /** `null` or `undefined` */
+    static isNullish(value: Value): boolean
+    {
+        const tag = Value.tagOf(value);
+        return tag === 0 || tag === 9;
+    }
+
+    /** `==`: `null` and `undefined` equal each other and nothing else; otherwise as `===` (no other coercion yet) */
+    static looseEquals(left: Value, right: Value): boolean
+    {
+        if (Value.isNullish(left) || Value.isNullish(right))
+            return Value.isNullish(left) && Value.isNullish(right);
+        return Value.strictEquals(left, right);
     }
 
     static fromPointer(tag: number, value: ptr): Value
     {
         if (value === undefined)
             return undefined as Value;
-        const box = new Value();
-        box.tag = tag;
-        box.ref = value;
-        return box;
+        const high = (tag as u32) * (65536 as u32);
+        const words = wordsOf(value);
+        words.high = words.high + high;
+        return bitsOf(words) as Value;
     }
 
     /**
@@ -70,14 +145,14 @@ export class Value
         const tag = Value.tagOf(value);
         if (tag === 8)
         {
-            const items = value.ref as ECMAScriptArray<ptr>;
+            const items = Value.toPointer(value) as ECMAScriptArray<ptr>;
             if (index < 0 || index >= items.length)
                 return undefined as Value;
             return items.at(index) as Value;
         }
         if (tag === 3)
         {
-            const text = value.ref as ECMAScriptString;
+            const text = Value.toPointer(value) as ECMAScriptString;
             if (index < 0 || index >= text.length)
                 return undefined as Value;
             return Value.fromPointer(3, text.charAt(index as u32) as ptr);
@@ -111,16 +186,25 @@ export class Value
     {
         if (value === undefined)
             return 0;
-        return value.tag;
+        const high = wordsOf(value as ptr).high;
+        if (high >= (983040 as u32))
+            return 2;
+        if (high < (65536 as u32))
+            return 4;
+        return (high / (65536 as u32)) as number;
     }
 
     /** the number inside a boxed number / boolean (0 for anything else) */
     static toNumber(value: Value): number
     {
         const tag = Value.tagOf(value);
-        if (tag === 1 || tag === 2)
-            return value.num;
-        return 0;
+        if (tag === 1)
+            return wordsOf(value as ptr).low as number;
+        if (tag !== 2)
+            return 0;
+        const words = wordsOf(value as ptr);
+        words.high = words.high - (983040 as u32);
+        return (words as ValueNumberView).value;
     }
 
     /**
@@ -131,22 +215,43 @@ export class Value
     {
         if (value === undefined)
             return undefined as ptr;
-        if (value.tag >= 3)
-            return value.ref;
+        if (Value.tagOf(value) >= 3)
+            return Value.toPointer(value);
         return value as ptr;
+    }
+
+    /** the value as a typed slot holds it (arrays, collections): the bits of a number, 0 / 1 for a boolean, else the pointer */
+    static toSlot(value: Value): ptr
+    {
+        const tag = Value.tagOf(value);
+        if (tag === 1)
+        {
+            const words = wordsOf(value as ptr);
+            words.high = 0 as u32;
+            return bitsOf(words);
+        }
+        if (tag === 2)
+        {
+            const number = Value.toNumber(value);
+            const cell = valueScratch();
+            cell.value = number;
+            return bitsOf(cell as ValueWordView);
+        }
+        return Value.toPointer(value);
     }
 
     /** the pointer inside a boxed string / object / function (null for anything else) */
     static toPointer(value: Value): ptr
     {
         const tag = Value.tagOf(value);
-        if (tag === 1 || tag === 2)
+        if (tag < 3)
             return undefined as ptr;
-        if (tag >= 3 && tag <= 8)
-            return value.ref;
-        // not a tag: the first word of a raw object (a pointer, read as a double it is tiny) or null: a slot that holds the object itself
-        // (a typed object stored where generic code later reads an `any`) is the pointer
-        return value as ptr;
+        const words = wordsOf(value as ptr);
+        // a bare pointer is its own payload
+        if (words.high < (65536 as u32))
+            return value as ptr;
+        words.high = words.high - (tag as u32) * (65536 as u32);
+        return bitsOf(words);
     }
 
     static strictEquals(left: Value, right: Value): boolean
@@ -154,24 +259,27 @@ export class Value
         const leftTag = Value.tagOf(left);
         if (leftTag !== Value.tagOf(right))
             return false;
-        if (leftTag === 0)
+        if (leftTag === 0 || leftTag === 9)
             return true;
         if (leftTag === 1 || leftTag === 2)
-            return left.num === right.num;
+            return Value.toNumber(left) === Value.toNumber(right);
         if (leftTag === 3)
-            return ECMAScriptString.equals(left.ref as ECMAScriptString, right.ref as ECMAScriptString);
-        return left.ref === right.ref;
+            return ECMAScriptString.equals(Value.toPointer(left) as ECMAScriptString, Value.toPointer(right) as ECMAScriptString);
+        return Value.toPointer(left) === Value.toPointer(right);
     }
 
     static truthy(value: Value): boolean
     {
         const tag = Value.tagOf(value);
-        if (tag === 0)
+        if (tag === 0 || tag === 9)
             return false;
         if (tag === 1 || tag === 2)
-            return value.num !== 0 && value.num === value.num;
+        {
+            const number = Value.toNumber(value);
+            return number !== 0 && number === number;
+        }
         if (tag === 3)
-            return (value.ref as ECMAScriptString).length > 0;
+            return (Value.toPointer(value) as ECMAScriptString).length > 0;
         return true;
     }
 
@@ -180,15 +288,17 @@ export class Value
     {
         const tag = Value.tagOf(value);
         if (tag === 1)
-            return value.num !== 0 ? "true" : "false";
+            return Value.toNumber(value) !== 0 ? "true" : "false";
         if (tag === 2)
-            return NumberRuntime.toString(value.num);
+            return NumberRuntime.toString(Value.toNumber(value));
         if (tag === 3)
-            return value.ref as string;
+            return Value.toPointer(value) as string;
         if (tag === 5)
             return "function";
         if (tag === 4 || tag === 8)
             return "[object Object]";
+        if (tag === 9)
+            return "null";
         return "undefined";
     }
 
@@ -205,6 +315,7 @@ export class Value
             return "string";
         if (tag === 5)
             return "function";
+        // `typeof null` is "object" too
         return "object";
     }
 }

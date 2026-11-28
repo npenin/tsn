@@ -133,6 +133,15 @@ export class TypeInferenceFunctionDeclarationWalkerPlugin
                     }
                 }
 
+                // the hoisted signature of this function: a parameter typed by its default (any expression) is now known. Updated in place,
+                // because calls inferred before this declaration hold the same object and the emit phase reads it from there
+                const hoistedSignature = (statement as { hoistedSignature?: Type<any> }).hoistedSignature;
+                if (hoistedSignature?.kind === 'function')
+                    hoistedSignature.parameters.forEach((parameter, index) =>
+                    {
+                        parameter.type = statement.parameters[index]!.declaredType ?? parameter.type;
+                    });
+
                 // `const g = () => h(); const h = (x: A): R => ..`: an arrow with a written-out signature may be called before its declaration
                 const hoistable = statement.body ? statement.body.statements : undefined;
                 for (let hoistIndex = 0; hoistable && hoistIndex < hoistable.length; hoistIndex++)

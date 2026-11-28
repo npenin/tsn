@@ -101,7 +101,7 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
     private emitObjectEnumeration(expression: Located & (CallExpression<any, any>), methodName: string, context: LLVMCodeGenContext, walker: ILLVMEmitPlugin): CompilerResult
     {
         ensureJSObjectRuntime(context);
-        const name = `ObjectRuntime.${methodName}`;
+        const name = `ObjectRuntime.${this.enumerationFunction(expression, methodName, context)}`;
         const runtime = ensureFunctionDeclared(context, name);
         if (!runtime)
             return context.reportRecoverableError(`${name} is not available`, expression.loc);
@@ -117,6 +117,21 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             type: runtime.returnType,
         });
         return context.pass({ kind: 'ssa', name: result, type: runtime.returnType });
+    }
+
+    /** values / entries whose value type is concrete are unboxed; `any`, unions and unresolved types keep the boxes */
+    private enumerationFunction(expression: Located & (CallExpression<any, any>), methodName: string, context: LLVMCodeGenContext): string
+    {
+        const typeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext | undefined;
+        if (methodName === 'keys' || !typeContext)
+            return methodName;
+        const result = getSemanticType(typeContext, expression as ASTNode as LocatedASTNode) as { typeArgs?: any[] } | undefined;
+        const element = result?.typeArgs?.[0];
+        const value = methodName === 'values' ? element : element?.elements?.[1]?.type ?? element?.elements?.[1];
+        const lowered = value ? lowerSemanticType(value, typeContext) : undefined;
+        if (lowered?.kind !== 'native' || isValuePointer(lowered.native))
+            return methodName;
+        return methodName === 'values' ? 'typedValues' : 'typedEntries';
     }
 
     /** `Array.isArray(x)`: a boxed `any` carries an array tag; a typed pointer is an array when its struct is the array class */

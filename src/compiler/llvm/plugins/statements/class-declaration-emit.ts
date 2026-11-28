@@ -1,3 +1,4 @@
+import { emitDestructor, emitLibraryDestruction, enterParameterDrops, leaveParameterDrops } from '../ownership/drops.js';
 import { arrayClassName } from '../../../runtime-classes.js';
 import { LLVMEmitPlugin, type CompilerResult } from '../../emit-plugin.js';
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
@@ -24,6 +25,17 @@ function getParameterNativeType(
     const typeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext | undefined;
     const type = typeContext?.scopeMap.get(declaration)?.variables.get(name)?.type;
     return type?.kind === 'native' ? type : undefined;
+}
+
+/** marks the functions and globals defined here whose name starts with `prefix` as `linkonce_odr` */
+function shareDefinitions(module: LLVMIRModule, prefix: string): void
+{
+    for (const func of module.functions)
+        if (func.name.startsWith(prefix) && func.blocks.length && func.linkage !== 'internal')
+            func.linkage = 'linkonce_odr';
+    for (const global of module.globals)
+        if (global.name.startsWith(prefix) && !global.external && !global.linkage)
+            global.linkage = 'linkonce_odr';
 }
 
 export class ClassDeclarationEmitPlugin
@@ -59,7 +71,7 @@ export class ClassDeclarationEmitPlugin
                 throw new Error(`Expected native type for property ${prop.name}, got ${propType.kind}`);
             if (propType.native.kind == 'ptr' && propType.native.to.kind === 'struct')
             {
-                const classMatch = propType.native.to.name.match(/^%?class\.([A-Za-z_][A-Za-z0-9_]*)$/);
+                const classMatch = propType.native.to.name.match(/^%?class\.([A-Za-z_$][A-Za-z0-9_$]*)$/);
                 if (classMatch?.[1] && classMatch[1] !== classDecl.name)
                 {
                     referencedClassNames.add(classMatch[1]);
@@ -180,12 +192,20 @@ export class ClassDeclarationEmitPlugin
 
         if (!plain)
         {
-        context.module?.globals.push({
+        const definition: LLVMIRModule['globals'][number] = {
             kind: 'global',
             name: classStructName,
             type: { kind: 'struct', name: classStructName, fields: llvmFieldMap },
             private: isExported
-        });
+        };
+        // a class declared earlier in the module (a generic clone over this one) may have declared the struct
+        // already: a type is defined once, so the definition takes the place of that declaration
+        const globals = context.module?.globals;
+        const declared = globals?.findIndex(global => global.name === classStructName && global.type.kind === 'struct' || global.name === `%${classStructName}` && global.type.kind === 'opaque') ?? -1;
+        if (declared < 0)
+            globals?.push(definition);
+        else
+            globals!.splice(declared, 1, definition);
 
         for (const prop of classDecl.properties.filter(property => property.static))
         {
@@ -297,6 +317,9 @@ export class ClassDeclarationEmitPlugin
                 ssa: 'this',
             });
             const assignedInConstructor = assignedNames(classDecl.constructor.body);
+            const outerDropScopesConstructor = context.dropScopes;
+            context.dropScopes = [];
+            enterParameterDrops(context, classDecl.constructor.parameters, assignedInConstructor);
             for (let constructorParameterIndex = 0; constructorParameterIndex < constructorParameters.length; constructorParameterIndex++)
             {
                 const param = constructorParameters[constructorParameterIndex]!;
@@ -313,6 +336,8 @@ export class ClassDeclarationEmitPlugin
             context.currentReturnType = llvmVoidType;
             const result = walker.emit(classDecl.constructor.body as Located & BlockStatement<Located & Statement>, context, walker);
             context.currentReturnType = outerReturnType;
+            leaveParameterDrops(context, walker, classDecl.loc);
+            context.dropScopes = outerDropScopesConstructor;
             context.tryStack = outerTries;
 
             const lastInstr = context.currentBlock!.instructions.at(-1);
@@ -382,6 +407,9 @@ export class ClassDeclarationEmitPlugin
                 });
             }
             const assignedInMethod = assignedNames(method.body);
+            const outerDropScopesMethod = context.dropScopes;
+            context.dropScopes = [];
+            enterParameterDrops(context, method.parameters, assignedInMethod);
             const methodParameters = method.parameters;
             for (let methodParameterIndex = 0; methodParameterIndex < methodParameters.length; methodParameterIndex++)
             {
@@ -399,6 +427,8 @@ export class ClassDeclarationEmitPlugin
             context.currentReturnType = returnType.native;
             const result = walker.emit(method.body as Located & BlockStatement<Located & Statement>, context, walker);
             context.currentReturnType = outerReturnType;
+            leaveParameterDrops(context, walker, method.loc);
+            context.dropScopes = outerDropScopesMethod;
             context.tryStack = outerTries;
 
             const lastInstr = context.currentBlock!.instructions.at(-1);
@@ -428,6 +458,9 @@ export class ClassDeclarationEmitPlugin
             context.exitScope(method.body);
         }
 
+        emitDestructor(context, classDecl, thisStruct);
+        emitLibraryDestruction(context, classDecl, thisStruct);
+
         const semantic = semanticClass(context, classDecl.name);
         if (plain && semantic)
         {
@@ -454,6 +487,9 @@ export class ClassDeclarationEmitPlugin
                 kind: 'ptr',
                 to: thisStruct,
             });
+        // a clone of an imported generic class: every module that uses it defines it, the linker keeps one
+        if ((classDecl as { sharedLinkage?: boolean }).sharedLinkage)
+            shareDefinitions(context.module, `${classDecl.name}.`);
         return context;
     }
 }

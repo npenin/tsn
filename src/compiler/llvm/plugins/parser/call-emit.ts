@@ -412,7 +412,7 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         {
             const closureVariable = context.lookupVariable(methodName) as ({ isGlobal?: boolean; isExternal?: boolean; ssa?: string; type: { kind: string; native?: LLVMIRType } } | undefined);
             // an imported function is a direct call of its symbol, not a closure value
-            const isClosure = !closureVariable?.isExternal && closureVariable?.type.kind === 'native' && closureVariable.type.native?.kind === 'ptr'
+            const isClosure = (!closureVariable?.isExternal || closureVariable?.isGlobal) && closureVariable?.type.kind === 'native' && closureVariable.type.native?.kind === 'ptr'
                 && closureVariable.type.native.to.kind === 'struct' && closureVariable.type.native.to.name === closureStruct.name;
             if (isClosure)
                 return this.emitClosureCall(expression, methodName, context, walker);

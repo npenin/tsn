@@ -323,4 +323,38 @@ export function main(): i32
         });
         assert.equal(out, 'ok\n');
     });
+
+    it('module-level constants and function constants exported by another module', () =>
+    {
+        const out = runProgram(`
+import { puts } from 'std:libc';
+import { ten, greeting, isObject } from './lib';
+export function main(): i32
+{
+    puts(greeting);
+    puts((ten + 1).toString());
+    puts(isObject({ a: 1 }) ? 'y' : 'n');
+    puts(isObject(5) ? 'y' : 'n');
+    return 0 as i32;
+}`, {
+            'lib.tsn': `export const ten = 10;\nexport const greeting = 'hi';\nexport const isObject = (value: unknown): boolean => typeof value === 'object';`,
+        });
+        assert.equal(out, 'hi\n11\ny\nn\n');
+    });
+
+    it('a const arrow function that calls itself without a written return type (`xs.forEach(visit)`)', () =>
+    {
+        const out = runProgram(program(`
+function run(): string
+{
+    let count = 0;
+    const each = (xs: number[]) =>
+    {
+        xs.forEach(x => { if (x > 0) each([x - 1]); else count += 10; });
+    };
+    each([2]);
+    return count.toString();
+}`, `    puts(run());`));
+        assert.equal(out, '10\n');
+    });
 });

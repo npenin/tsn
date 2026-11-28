@@ -6,7 +6,7 @@ import type { TypeInferenceContext } from '../type-inference.js';
 import { extendWalker } from '../../../../pipeline/types.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
-import { anyType, numberType, type Type } from './_types.js';
+import { anyType, numberType, voidType, type Type } from './_types.js';
 import type { LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { ConstantExpression, ExpressionLite, NewExpression, ParameterExpression } from '../../../../parser/expressions/index.js';
 import { typesEqual } from './_type-match.js';
@@ -29,11 +29,13 @@ export const BaseFactory = function <TNative>()
             if ((statement as { inferenceDone?: boolean }).inferenceDone)
                 return context;
             // `const f = (x: A): R => ... f(..)`: the signature is written out, so the body can call `f` before the declaration is complete
-            const arrow = statement.initializer as unknown as { type?: string; parameters?: { declaredType?: Type<TNative> }[]; returnType?: Type<TNative> } | undefined;
-            if (typeof statement.name === 'string' && arrow?.type === 'function-declaration' && arrow.returnType && arrow.parameters?.every(parameter => parameter.declaredType))
+            const arrow = statement.initializer as unknown as { type?: string; parameters?: { declaredType?: Type<TNative> }[]; returnType?: Type<TNative>; body?: unknown } | undefined;
+            // (no written return type: a body that never returns a value returns `void`, which is enough for a recursive call such as `xs.forEach(visit)`)
+            const earlyReturnType = arrow?.returnType ?? (arrow?.type === 'function-declaration' && returnsNoValue(arrow.body) ? voidType as Type<TNative> : undefined);
+            if (typeof statement.name === 'string' && arrow?.type === 'function-declaration' && earlyReturnType && arrow.parameters?.every(parameter => parameter.declaredType))
                 context.registerVariable({
                     name: statement.name,
-                    type: { kind: 'function', parameters: arrow.parameters.map(parameter => ({ ...(parameter as object), type: parameter.declaredType! })) as never, returnType: arrow.returnType } as Type<TNative>,
+                    type: { kind: 'function', parameters: arrow.parameters.map(parameter => ({ ...(parameter as object), type: parameter.declaredType! })) as never, returnType: earlyReturnType } as Type<TNative>,
                     mutable: !!statement.mutable,
                     exported: !!statement.exported,
                 });
@@ -128,4 +130,30 @@ export class LLVMSemanticVariableDeclarationWalkerPlugin
     extends BaseFactory<LLVMIRType>()
 {
 
+}
+
+/** whether a function body has no `return <value>` (nested functions have their own returns) */
+function returnsNoValue(node: unknown): boolean
+{
+    if (typeof node !== 'object' || node === null)
+        return true;
+    const candidate = node as { statementKind?: string; type?: string; value?: unknown };
+    if (candidate.statementKind === 'return')
+        return candidate.value === undefined;
+    if (candidate.type === 'function-declaration' || candidate.statementKind === 'class-declaration')
+        return true;
+    for (const [key, child] of Object.entries(node))
+    {
+        if (key === 'loc' || key === 'parent')
+            continue;
+        if (Array.isArray(child))
+        {
+            for (const item of child)
+                if (!returnsNoValue(item))
+                    return false;
+        }
+        else if (typeof child === 'object' && child !== null && !returnsNoValue(child))
+            return false;
+    }
+    return true;
 }

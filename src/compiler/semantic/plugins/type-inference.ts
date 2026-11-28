@@ -446,7 +446,7 @@ function importedBinding(name: string, exportName: string, resolvedPath: string,
         mutable: false,
         exported: false,
         // an exported value of a plain type (`export const n: number`) is usable as is; everything else stays a lazy reference
-        type: (['primitive', 'union'] as string[]).includes(exports?.[exportName]?.kind ?? '')
+        type: (['primitive', 'union', 'literal'] as string[]).includes(exports?.[exportName]?.kind ?? '')
             ? exports![exportName]!
             : { kind: 'typeRef' as const, modulePath: resolvedPath, name: exportName, typeArgs: [] },
     };

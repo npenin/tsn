@@ -100,6 +100,10 @@ export class IdentifierEmitPlugin implements ILLVMEmitPlugin<Located & Parameter
             const type = variable.type.kind === 'native' ? variable.type.native : { kind: 'opaque' as const };
             if (variable.isGlobal)
             {
+                // a global of another module: declared here, defined there
+                const globalName = String((variable as { ssa?: string }).ssa ?? expression.name);
+                if (variable.isExternal && !context.module.globals.some(global => global.name === globalName))
+                    context.module.globals.push({ kind: 'global', name: globalName, type, external: true });
                 const result = context.nextSSA();
                 context.currentBlock!.instructions.push({
                     kind: 'load', result, type,

@@ -793,6 +793,9 @@ export function bindTypeParams(parameter: Type<any>, argument: Type<any>, names:
     }
     if (parameter.kind === 'typeRef' && actual.kind === 'typeRef' && parameter.typeArgs && actual.typeArgs)
         parameter.typeArgs.forEach((typeArg, i) => { if (actual.typeArgs![i]) bindTypeParams(typeArg, actual.typeArgs![i]!, names, bindings); });
+    // `[K, V]` against `[string, number]`
+    if (parameter.kind === 'tuple' && actual.kind === 'tuple')
+        parameter.elements.forEach((element, i) => { if (actual.elements[i]) bindTypeParams(element.type, actual.elements[i]!.type, names, bindings); });
 }
 
 /**

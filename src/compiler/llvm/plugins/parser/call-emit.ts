@@ -379,6 +379,21 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             return context.pass(callRuntime(context, `JSObject.${methodName}`, [asPointer(context, object, jsObjectPointer)], jsObjectPointer)!);
         }
 
+        // `Object.hasOwn(o, key)`: an own property (not one found on the prototype chain)
+        if (sourceName === 'Object' && methodName === 'hasOwn' && expression.arguments.length === 2)
+        {
+            const operand = walker.emit(expression.arguments[0] as ASTNode as LocatedASTNode, context, walker);
+            if (!operand.success || !isValue(operand.output))
+                return operand.success ? context.reportRecoverableError('Object.hasOwn argument did not produce a value', expression.loc) : operand;
+            const object = asPlainObject(context, operand.output);
+            if (!object)
+                return context.reportRecoverableError('Object.hasOwn needs an object', expression.loc);
+            const key = walker.emit(expression.arguments[1] as ASTNode as LocatedASTNode, context, walker);
+            if (!key.success || !isValue(key.output))
+                return key.success ? context.reportRecoverableError('Object.hasOwn key did not produce a value', expression.loc) : key;
+            return context.pass(callRuntime(context, 'JSObject.hasOwn', [asPointer(context, object, jsObjectPointer), emitDynamicKey(context, key.output)], i1Type)!);
+        }
+
         if (sourceName === 'Object' && (methodName === 'keys' || methodName === 'values' || methodName === 'entries') && expression.arguments.length === 1)
             return this.emitObjectEnumeration(expression, methodName, context, walker);
         // every own property of this runtime is enumerable: the own names are the keys

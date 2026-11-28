@@ -55,6 +55,10 @@ export class TypeInferenceInstantiateExpressionWalkerPlugin
                 return literal.init.some(member => member.source?.type === 'function-declaration' && typeof member.source.name === 'string' && member.source.name.startsWith('anonymous<')
                     && member.source.parameters?.some(parameter => !parameter.declaredType)) ? literal as never : undefined;
             };
+            // `new Map(xs.map(x => [key, value]))`: the constructor takes `Iterable<readonly [K, V]>`, so the pair is a tuple, not an array
+            const constructed = expression.callExpression.method as unknown as { name?: unknown; value?: unknown };
+            if ((constructed.name ?? constructed.value) === 'Map' && expression.callExpression.arguments.length === 1)
+                markEntryLiterals(expression.callExpression.arguments[0]);
             const lateArguments: number[] = [];
             for (let argumentIndex = 0; argumentIndex < expression.callExpression.arguments.length; argumentIndex++)
                 if (functionMembersNeedingContext(expression.callExpression.arguments[argumentIndex]!))
@@ -250,4 +254,37 @@ export class TypeInferenceInstantiateExpressionWalkerPlugin
 
 }
 
-
+/** `xs.map(x => [k, v])` as the argument of `new Map(..)`: the pairs the callback returns are tuples */
+function markEntryLiterals(argument: unknown): void
+{
+    const call = argument as { type?: string; method?: { type?: string; value?: unknown; name?: unknown }; arguments?: unknown[] } | undefined;
+    if (call?.type !== 'call' || (call.method?.value ?? call.method?.name) !== 'map')
+        return;
+    const callback = call.arguments?.[0] as { type?: string; body?: unknown } | undefined;
+    if (callback?.type !== 'function-declaration')
+        return;
+    const visit = (node: unknown): void =>
+    {
+        if (typeof node !== 'object' || node === null)
+            return;
+        const candidate = node as { statementKind?: string; type?: string; value?: { newType?: string; init?: unknown[] } };
+        if (candidate.type === 'function-declaration')
+            return;
+        if (candidate.statementKind === 'return')
+        {
+            if (candidate.value?.newType === '[' && candidate.value.init?.length === 2)
+                (candidate.value as { entryTuple?: boolean }).entryTuple = true;
+            return;
+        }
+        for (const [key, child] of Object.entries(node))
+        {
+            if (key === 'loc' || key === 'parent')
+                continue;
+            if (Array.isArray(child))
+                child.forEach(visit);
+            else
+                visit(child);
+        }
+    };
+    visit(callback.body);
+}

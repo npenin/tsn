@@ -357,4 +357,39 @@ function run(): string
 }`, `    puts(run());`));
         assert.equal(out, '10\n');
     });
+
+    it('`new Map(pairs)` and `new Set(values)`, `[...map]` entries, a callback returning pairs', () =>
+    {
+        const out = runProgram(program(`
+interface Template { isStatic: boolean; node: string }
+function copy(taken: Map<string, Template>): string
+{
+    const methods = new Map([...taken].map(([name, template]) => [name, { isStatic: template.isStatic, node: template.node + '!' }]));
+    let out = '';
+    for (const [name, template] of methods)
+        out += name + ':' + template.node + (template.isStatic ? 's' : 'i') + ' ';
+    return out;
+}
+function counts(): string
+{
+    const pairs: [string, number][] = [['a', 1], ['b', 2]];
+    const map = new Map(pairs);
+    const set = new Set(['x', 'y', 'x']);
+    return map.get('b')!.toString() + set.size.toString() + (set.has('y') ? 'y' : 'n');
+}`, `    const taken = new Map<string, Template>();
+    taken.set('a', { isStatic: true, node: 'x' });
+    taken.set('b', { isStatic: false, node: 'y' });
+    puts(copy(taken));
+    puts(counts());`));
+        assert.equal(out, 'a:x!s b:y!i \n22y\n');
+    });
+
+    it('`Object.hasOwn(o, key)` is true for own properties only', () =>
+    {
+        const out = runProgram(program(``, `    const table: Record<string, number> = { a: 1, b: 2 };
+    const key = 'a';
+    puts(Object.hasOwn(table, key) ? 'y' : 'n');
+    puts(Object.hasOwn(table, 'zz') ? 'y' : 'n');`));
+        assert.equal(out, 'y\nn\n');
+    });
 });

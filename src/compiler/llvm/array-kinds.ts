@@ -12,6 +12,9 @@ import type { LocatedASTNode } from '../../shared/extensions.js';
 
 enum SlotKind { boxed = 0, double = 1, signed = 2, unsigned = 3, boolean = 4, string = 5, object = 6, array = 7, closure = 8, pointer = 9 }
 
+/** slots of different types, stored raw: the runtime shows each as an opaque pointer */
+export const opaqueSlots: number = SlotKind.pointer;
+
 export function slotKind(type: LLVMIRType): SlotKind
 {
     switch (type.kind)

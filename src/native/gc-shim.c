@@ -1,0 +1,31 @@
+// Sends the allocations of a compiled program to the bdwgc collector (see VALUES_AND_GC.md). The compiler renames
+// `malloc`, `calloc`, `realloc`, `free` and `strdup` to these in the IR it generates, so libc keeps its own allocator.
+// Sizes are 32 bit unsigned, as the compiler declares them.
+#include <gc.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+__attribute__((constructor)) static void tsn_gc_start(void) { GC_INIT(); }
+
+// GC_MALLOC returns cleared memory: it serves `malloc` and `calloc` alike
+void *__tsn_malloc(uint32_t size) { return GC_MALLOC(size); }
+void *__tsn_calloc(uint32_t count, uint32_t size) { return GC_MALLOC((size_t)count * size); }
+void *__tsn_realloc(void *pointer, uint32_t size) { return GC_REALLOC(pointer, size); }
+
+void __tsn_free(void *pointer)
+{
+    // memory a libc function handed out is still libc's to free
+    if (pointer && !GC_base(pointer))
+        free(pointer);
+    else
+        GC_FREE(pointer);
+}
+
+char *__tsn_strdup(const char *text)
+{
+    size_t size = strlen(text) + 1;
+    char *copy = GC_MALLOC_ATOMIC(size);
+    memcpy(copy, text, size);
+    return copy;
+}

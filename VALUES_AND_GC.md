@@ -140,7 +140,11 @@ Each step ends with `pnpm test` green and conformance cases for the behaviour it
 | 6 | Uniform closure entry; boxed generics | bare pointer rule and `rawSlot` deleted |
 | 7 | Symbol, BigInt tags | conformance cases |
 
-Step 4 may not by itself fix the 3-million-string crash: it looks like stack growth in the loop, which is a code generation
+Step 4 is **done** (2026-11-28): native libc programs use bdwgc (`src/shared/gc.ts`, `src/native/gc-shim.c`; `--no-gc` to opt
+out). Every allocation is scanned (no `GC_malloc_atomic` for byte buffers yet), musl builds do not collect, and Linux and
+x86_64 are not verified. The 3-million-string crash was indeed stack growth (`alloca` in a loop, fixed by `hoist-allocas.ts`).
+
+The note written before this: Step 4 may not by itself fix the 3-million-string crash: it looks like stack growth in the loop, which is a code generation
 bug. Not confirmed.
 
 Merge point: `ownership` (8 commits) and this line of work have diverged, and both change allocation and the native build.

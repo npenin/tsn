@@ -6,3 +6,4 @@ tsconfig.tsbuildinfo
 *.o
 *.out
 tmp-dbg/
+build/

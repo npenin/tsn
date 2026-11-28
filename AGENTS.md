@@ -82,6 +82,7 @@ CLI flags (from `src/cli.ts`):
 - `-o, --output`
 - `-t, --target` with `llvm-ir` (default), `x64`, `arm64` or `web`
 - `--runtime` with `libc` or `musl`
+- `--no-gc`: native output without the collector. By default (libc) programs use bdwgc (`vendor/bdwgc` submodule, needs `cmake`; built once into `build/`)
 - `-O`, `-g`
 - `-p, --preset` with `none`, `minimal`, `basic` or `full`
 - `-e, --extension <path>` (repeatable)

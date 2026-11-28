@@ -19,6 +19,7 @@ import type { ExpressionLite } from '../../parser/expressions/expression.js';
 import { DefaultPipelineContextWithScope, PhaseHolder, type PipelineContext } from '../../pipeline/index.js';
 import type { VariableInfo } from '../../parser/types.js';
 import type { ExtensionLoader } from '../../shared/extension-loader.js';
+import { hoistAllocas } from './hoist-allocas.js';
 import { describeArray } from './array-kinds.js';
 import { isValue } from '../../llvm-adapter/llvm-ir-ast.js';
 import type { LLVMTypeInferenceContext } from './emit-plugin.js';
@@ -142,6 +143,7 @@ export class LLVMCodeGenerator extends PhaseHolder<LLVMIRType, 'emit', LLVMCodeG
         if (compiled && [...compiled.keys()].some(path => path.endsWith('/ecmascript-base/async.tsn')))
             installEventLoop(module, entryPoint);
         installProcessEntry(module, entryPoint);
+        hoistAllocas(module);
         declareClosureTypeIfReferenced(module);
         // a signature that mentions `Value*` (a plain generic's `T`) needs the type declared
         if (!module.globals.some(global => global.name === valueStruct.name)

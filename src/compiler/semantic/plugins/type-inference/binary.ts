@@ -85,7 +85,15 @@ export class TypeInferenceBinaryExpressionWalkerPlugin
 
                         rightFacts = factsOf(context.getType(expression.right));
                         if (expression.operator === '=')
+                        {
                             adoptDeclaredTypeArguments(context, expression.right, context.getType(expression.left));
+                            // `x = { list: [1, "a"] }` with an `any` x: the literal is built holding boxes, like in a declaration.
+                            // (the declared type of a variable: `let x: any = null` is narrowed to what was assigned last)
+                            const name = (expression.left as unknown as { name?: unknown }).name;
+                            const target = typeof name === 'string' ? context.lookupVariable(name)?.type : context.getType(expression.left);
+                            if (target?.kind === 'primitive' && (target.name === 'any' || target.name === 'unknown'))
+                                contextualizeObjectLiteral(expression.right, target, context);
+                        }
                     }
                     finally
                     {

@@ -117,6 +117,6 @@ export const cases: Record<string, ConformanceCase[]> = {
         { name: 'WeakRef', main: 'const o = { a: 1 }; const r = new WeakRef(o); console.log(`${r.deref()!.a}`);' },
     ],
     'memory': [
-        { name: '3 million short-lived strings', main: 'let t = 0; for (let i = 0; i < 3000000; i++) { const s = "x" + i; t += 1; } console.log(`${t}`);', known: 'crash' },
+        { name: '3 million short-lived strings', main: 'let t = 0; for (let i = 0; i < 3000000; i++) { const s = "x" + i; t += 1; } console.log(`${t}`);' },
     ],
 };

@@ -38,6 +38,7 @@ import fsSync from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { spawn } from 'node:child_process';
+import { collectorFiles, useCollectorAllocator } from './shared/gc.js';
 import { buildImportGraph, formatAnalysisError, llvmSerialize, Parser, renderImportTree } from './index.js';
 import type { LLVMIRModule, LLVMIRType } from './llvm-adapter/llvm-ir-ast.js';
 import type { PipelineRunResult } from './pipeline/types.js';
@@ -56,6 +57,8 @@ interface CLIOptions
     target: CompilationTarget;
     runtime?: NativeRuntime;
     optimize?: boolean;
+    /** native output: use the garbage collector (the default with the libc runtime) */
+    gc?: boolean;
     debug?: boolean;
     extensions: string[];
     run?: boolean;
@@ -107,6 +110,9 @@ function parseArgs(args: string[]): CLIOptions
                 console.error('Available: libc, musl');
                 process.exit(1);
             }
+        } else if (arg === '--no-gc')
+        {
+            options.gc = false;
         } else if (arg === '-O' || arg === '--optimize')
         {
             options.optimize = true;
@@ -166,6 +172,7 @@ Options:
   -t, --target <target>   Compilation target (web, x64, arm64, llvm-ir)
       --runtime <runtime> Native runtime for executable targets (libc, musl)
   -O, --optimize          Optimize native output (whole program, link time)
+      --no-gc             Native output without the garbage collector (nothing is ever freed)
   -g, --debug             Include debug information
   -p, --preset <preset>   Extension preset (none, minimal, basic, full)
   -e, --extension <path>  Load additional extension from path
@@ -397,11 +404,17 @@ async function handleNativeOutput(ir: LLVMIRModule, options: CLIOptions, modules
     const buildDir = await fs.mkdtemp(path.join(os.tmpdir(), 'tsn-build-'));
     const llFile = path.join(buildDir, 'out.ll');
     const objFile = path.join(buildDir, 'out.o');
-    await fs.writeFile(llFile, serialized.output!);
+    // bdwgc is not built for musl yet
+    const collector = options.gc !== false && runtime !== 'musl' ? collectorFiles() : undefined;
+    const allocating = (llvm: string): string => collector ? useCollectorAllocator(llvm) : llvm;
+    await fs.writeFile(llFile, allocating(serialized.output!));
 
     // Write imported modules
     const modulePathOfFile = new Map<string, string>();
     const moduleLlFiles = writeModuleOutputs(modules, options.loader!, buildDir, options.source, modulePathOfFile);
+    if (collector)
+        for (const moduleLl of moduleLlFiles)
+            await fs.writeFile(moduleLl, allocating(await fs.readFile(moduleLl, 'utf8')));
 
     // `-O`: every module becomes bitcode and the link optimizes the whole program, so calls into the runtime (boxing, ...)
     // are inlined across modules. `musl-gcc` cannot link bitcode, so there each module is only optimized on its own.
@@ -451,7 +464,14 @@ async function handleNativeOutput(ir: LLVMIRModule, options: CLIOptions, modules
         visitModule(modulePath);
     const allObjects = [...orderedObjects, objFile].map(object => `"${object}"`).join(' ');
     const linker = runtime === 'musl' ? 'musl-gcc' : 'clang';
-    await runCommand(`${linker} ${lto ? '-O2 -flto ' : ''}${allObjects} -o ${exeFile}`);
+    let collecting = '';
+    if (collector)
+    {
+        const shim = path.join(buildDir, 'gc-shim.o');
+        await runCommand(`clang -c -O2 -I"${collector.include}" "${collector.shim}" -o "${shim}"`);
+        collecting = ` "${shim}" "${collector.library}"`;
+    }
+    await runCommand(`${linker} ${lto ? '-O2 -flto ' : ''}${allObjects}${collecting} -o ${exeFile}`);
 
     // Reached only on success: a failed build leaves its intermediates for inspection
     await fs.rm(buildDir, { recursive: true, force: true });

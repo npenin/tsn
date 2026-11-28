@@ -234,6 +234,25 @@ function f(): string
         assert.equal(out, 'plainynamed\n');
     });
 
+    it('a keyword is a member name after `?.` as after `.` (`m?.delete(k)`)', () =>
+    {
+        const out = runProgram(program(`
+function drop(pending: Map<string, number> | undefined, all: Map<string, number>): number
+{
+    pending?.delete('x');
+    all.delete('x');
+    return all.size;
+}`, `    const all = new Map<string, number>();
+    all.set('x', 1);
+    all.set('y', 2);
+    const pending = new Map<string, number>();
+    pending.set('x', 1);
+    puts(drop(pending, all).toString());
+    puts(pending.size.toString());
+    puts(drop(undefined, all).toString());`));
+        assert.equal(out, '1\n0\n1\n');
+    });
+
     it('a check on a member path (`t.parent.kind`) narrows that path, inside a narrowed switch case', () =>
     {
         const out = runProgram(program(`

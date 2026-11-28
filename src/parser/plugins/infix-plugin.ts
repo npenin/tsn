@@ -160,7 +160,12 @@ export class InfixPlugin<TExpression extends ExpressionLite = BinaryExpression, 
         if (previous === undefined)
             return context.reportUnrecoverableError("Left expression is required for binary operator", source.getPosition());
 
-        const right = parser.parseWithPostfix<ExpressionLite>(source, context, rightPower);
+        // `a?.delete(k)`: after `?.` a name is a name, even a keyword (as after a plain `.`); `a?.[i]` and `a?.(x)` are parsed as expressions
+        const nameStart = source.getPosition();
+        const optionalName = matchingOperator!.operators[0]!.operator === '?.' && /[A-Za-z_$]/.test(source.char ?? '') ? parser.readIdentifier(source) : undefined;
+        const right = optionalName
+            ? context.pass(Object.assign(new ParameterExpression(optionalName), { loc: { start: nameStart, end: source.getPosition() } }) as unknown as ExpressionLite)
+            : parser.parseWithPostfix<ExpressionLite>(source, context, rightPower);
         augmentResults(context, right);
         if (rightTokenType)
             context.tokens.push({ start: rightStart, end: source.offset, type: rightTokenType as keyof typeof TokenType });

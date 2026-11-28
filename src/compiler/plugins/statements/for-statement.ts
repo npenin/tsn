@@ -7,6 +7,8 @@
  */
 
 
+import { ConstantExpression } from '../../../parser/expressions/constant-expression.js';
+import { CallExpression } from '../../../parser/expressions/call-expression.js';
 import { asExpression, asStatement, ParseContext, type Parser, type StringCursor } from '../../../parser/parser.js';
 import type { NoPhaseSupport, PipelineContext, PipelineRunResult } from '../../../pipeline/types.js';
 import type { ExpressionLite } from '../../../parser/expressions/expression.js';
@@ -190,18 +192,14 @@ export class ForStatementPlugin<TNative> implements ParserWalkerPlugin<Located &
         if (!body.success || !body.output)
             return context.reportRecoverableError(`Expected statement after 'for in/of'`, source.getPosition());
 
-        if (isForIn)
-        {
-            return context.pass({
-                statementKind: 'for',
-                loopType: 'for-in',
-                variable: varName,
-                object: expression.output,
-                body: body.output,
-                loc: { start, end: source.getPosition() }
-            });
-        }
-        else
+        // `for (k in o)` walks the own keys of `o`: `for (k of Object.keys(o))`
+        const loc = expression.output.loc!;
+        const iterable = isForIn
+            ? Object.assign(new CallExpression(
+                Object.assign(new ParameterExpression('Object'), { loc }) as never,
+                Object.assign(new ConstantExpression('keys'), { loc }) as never,
+                [expression.output] as never, false), { loc })
+            : expression.output;
         {
             let loopVariable: typeof varName | string = varName;
             let loopBody: Located & Statement = body.output as Located & Statement;
@@ -227,7 +225,7 @@ export class ForStatementPlugin<TNative> implements ParserWalkerPlugin<Located &
                 statementKind: 'for',
                 loopType: 'for-of',
                 variable: loopVariable,
-                iterable: expression.output,
+                iterable,
                 body: loopBody,
                 loc: { start, end: source.getPosition() }
             });

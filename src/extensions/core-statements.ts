@@ -16,6 +16,7 @@
 // Statement plugins
 import { VariableDeclarationPlugin } from '../compiler/plugins/statements/variable-declaration.js';
 import { FunctionDeclarationPlugin } from '../compiler/plugins/statements/function-declaration.js';
+import { LabelledStatementPlugin } from '../compiler/plugins/statements/labelled-statement.js';
 import { ReturnStatementPlugin } from '../compiler/plugins/statements/return-statement.js';
 import { ExpressionStatementPlugin } from '../compiler/plugins/statements/expression-statement.js';
 import { BraceBlockStatementPlugin } from '../compiler/plugins/statements/block-statement.js';
@@ -49,6 +50,7 @@ export const CoreStatementsExtension: Extension<any> = {
         new FunctionDeclarationPlugin(),
         new ReturnStatementPlugin(),
         new BraceBlockStatementPlugin(),
+        new LabelledStatementPlugin(),
         // ExpressionStatement should be last (catch-all)
         new ExpressionStatementPlugin(),
 

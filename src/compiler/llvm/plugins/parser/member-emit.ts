@@ -577,6 +577,10 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
         // a named member of a boxed value (`plugin.name` on a union of a class and its instance): read from the object the box holds
         if (fieldIndex < 0 && structType.name === 'class.Value')
         {
+            // the box may hold an array or a string, which are not property bags
+            if (memberName === 'length')
+                return context.pass(convertResult(context, callValueFunction(context, 'lengthOf', [sourceResult.output], valuePointer), context.getType(expression) ?? valuePointer));
+
             const boxed = asPlainObject(context, sourceResult.output);
             if (boxed)
             {

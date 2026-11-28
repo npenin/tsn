@@ -82,7 +82,7 @@ export class ForStatementEmitPlugin extends LLVMEmitPlugin<Located & ForStatemen
         }
 
         block.instructions.push({ kind: 'label', text: bodyLabel });
-        context.pushLoopLabels(endLabel, incLabel);
+        context.pushLoopLabels(endLabel, incLabel, (statement as { label?: string }).label);
         const bodyResult = walker.emit(statement.body, context, walker);
         context.popLoopLabels();
         if (!bodyResult.success)
@@ -187,7 +187,7 @@ export class ForStatementEmitPlugin extends LLVMEmitPlugin<Located & ForStatemen
             context.setVariableSSA(statement.variable as string, keyReg);
 
             // Emit body statement
-            context.pushLoopLabels(endLabel, forLabel);
+            context.pushLoopLabels(endLabel, forLabel, (statement as { label?: string }).label);
             const bodyResult = walker.emit(statement.body, context, walker);
             context.popLoopLabels();
             if (!bodyResult.success)
@@ -258,7 +258,7 @@ export class ForStatementEmitPlugin extends LLVMEmitPlugin<Located & ForStatemen
             block.instructions.push({ kind: 'condbr', condition: done, thenLabel: endLabel, elseLabel: bodyLabel }, { kind: 'label', text: bodyLabel });
             block.instructions.push({ kind: 'store', value: readProperty(context, result, 'value', elementType), ptr: variableSlot });
 
-            context.pushLoopLabels(endLabel, condLabel);
+            context.pushLoopLabels(endLabel, condLabel, (statement as { label?: string }).label);
             const bodyResult = walker.emit(statement.body, context, walker);
             context.popLoopLabels();
             if (!bodyResult.success)
@@ -352,7 +352,7 @@ export class ForStatementEmitPlugin extends LLVMEmitPlugin<Located & ForStatemen
             const element = loadElement(context, data, { kind: 'ssa', name: index, type: i32Type }, elementType);
             block.instructions.push({ kind: 'store', value: element, ptr: variableSlot });
 
-            context.pushLoopLabels(endLabel, incLabel);
+            context.pushLoopLabels(endLabel, incLabel, (statement as { label?: string }).label);
             const bodyResult = walker.emit(statement.body, context, walker);
             context.popLoopLabels();
             if (!bodyResult.success)

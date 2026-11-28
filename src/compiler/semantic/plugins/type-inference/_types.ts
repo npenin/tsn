@@ -788,6 +788,12 @@ export const parseIntType: Type<PrimitiveKind> = {
     returnType: numberType,
 };
 
+const parseTextType: Type<PrimitiveKind> = {
+    kind: 'function',
+    parameters: [{ name: 'text', type: stringType, optional: false, rest: false }],
+    returnType: numberType,
+};
+
 export const BuiltInTypes = {
     void: voidType,
     never: neverType,
@@ -862,6 +868,9 @@ export const BuiltInTypes = {
     Object: ObjectGlobalType,
     String: StringGlobalType,
     parseInt: parseIntType,
+    parseFloat: parseTextType,
+    /** what `Number(text)` on a string is rewritten into */
+    __toNumber: parseTextType,
     true: { kind: 'literal', parent: booleanType, value: true, tokenType: 'constant' },
     false: { kind: 'literal', parent: booleanType, value: false, tokenType: 'constant' },
     isFinite: { kind: 'function', parameters: [{ name: 'input', optional: false, rest: false, type: numberType }], returnType: booleanType },

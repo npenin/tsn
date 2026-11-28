@@ -119,6 +119,6 @@ export function unboxValue(context: LLVMCodeGenContext, value: LLVMIRValue, targ
         const raw = callValue(context, 'toPointer', [value], slotType);
         return target.kind === 'ptr' && target.to.kind === 'i8' ? raw : cast(context, 'bitcast', raw, target);
     }
-    const number = callValue(context, 'toNumber', [value], f64Type);
+    const number = callValue(context, target.kind === 'double' || target.kind === 'float' ? 'toDouble' : 'toNumber', [value], f64Type);
     return coercePlain(number, target, context);
 }

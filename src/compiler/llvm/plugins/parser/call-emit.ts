@@ -672,6 +672,13 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             }
 
             const parameterType = funcType.parameters[i + firstExplicitParameter]?.type;
+            // a C `...` parameter takes the remaining arguments as they are
+            const variadic = funcType.parameters.at(-1)?.type;
+            if (variadic?.kind === 'vararg' && i + firstExplicitParameter >= funcType.parameters.length - 1)
+            {
+                argValues.push(actualValue);
+                continue;
+            }
             if (!parameterType)
                 return context.reportUnrecoverableError(`Missing parameter type ${i} for call to ${emittedMethodName}`, expression.loc);
 
@@ -710,7 +717,7 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         {
             // the receiver is in `argValues` even when the callee's type (taken from typing) does not list `this`
             const receiverNotListed = hasReceiver && !methodHasReceiver && funcType.parameters[0]?.name !== 'this' && argValues.length > 0 ? 1 : 0;
-            const missing = funcType.parameters.slice(argValues.length - receiverNotListed);
+            const missing = funcType.parameters.slice(argValues.length - receiverNotListed).filter(parameter => parameter.type.kind !== 'vararg');
             for (const parameter of missing)
             {
                 const t = parameter.type;

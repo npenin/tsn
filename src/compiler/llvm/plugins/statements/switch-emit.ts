@@ -91,7 +91,7 @@ export class SwitchStatementEmitPlugin extends LLVMEmitPlugin<Located & SwitchSt
         caseLabels: string[], defaultLabel: string, endLabel: string): CompilerResult
     {
         // `break` leaves the switch; `continue` still belongs to the enclosing loop
-        context.pushLoopLabels(endLabel, context.currentLoopLabels?.continueLabel ?? endLabel);
+        context.pushLoopLabels(endLabel, context.currentLoopLabels?.continueLabel ?? endLabel, (statement as { label?: string }).label);
         try
         {
             return this.emitBodiesInner(statement, context, walker, caseLabels, defaultLabel, endLabel);

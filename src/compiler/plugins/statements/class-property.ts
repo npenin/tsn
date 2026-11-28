@@ -9,7 +9,7 @@ import type { ParserWalkerPlugin } from '../../../shared/parser-plugin.js';
 import type { ExpressionLite } from '../../../parser/expressions/expression.js';
 import type { Statement } from '../../../parser/statements/index.js';
 import type { ClassProperty } from '../../../parser/statements/class-member-types.js';
-import { parseModifiers } from './class-member-utils.js';
+import { parseModifiers, readMemberName } from './class-member-utils.js';
 import type { Located } from '../../../shared/extensions.js';
 import type { Type } from '../../semantic/plugins/type-inference/_types.js';
 import { augmentResults } from '../../../pipeline/runner.js';
@@ -54,7 +54,7 @@ export class ClassPropertyPlugin<TNative = string> implements ParserWalkerPlugin
         view.skipWhitespaceAndComments(context.tokens);
 
         // Try to read an identifier
-        const identifier = parser.readIdentifier(view);
+        const identifier = readMemberName(parser, view);
         if (!identifier)
         {
             return false;
@@ -82,7 +82,7 @@ export class ClassPropertyPlugin<TNative = string> implements ParserWalkerPlugin
         // Parse visibility, static, and readonly modifiers
         const modifiers = parseModifiers(source, context, { visibility: true, customModifiers: parser.modifiersByScope.get('class-property') });
 
-        const name = parser.readIdentifier(source);
+        const name = readMemberName(parser, source);
         if (!name)
         {
             return context.reportRecoverableError(`Expected property name`, source.getPosition());

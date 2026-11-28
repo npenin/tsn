@@ -1,3 +1,4 @@
+import { resolveTypeReference } from './_implicit-casts.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 
 import type { ForStatement, Statement } from '../../../../parser/statements/index.js';
@@ -102,12 +103,29 @@ export class TypeInferenceForStatementWalkerPlugin
                                 rawIterableType = { kind: 'typeRef', name: 'Array', typeArgs: rawIterableType.typeArgs ?? [] } as Type<any>;
                             if (!rawIterableType)
                                 return context.reportRecoverableError('unable to determine the type of the iterated expression', (statement.iterable as unknown as Located).loc);
-                            const iterableType = context.resolveGeneric!(rawIterableType);
+                            let iterableType = context.resolveGeneric!(rawIterableType);
+                            // `Gen<number>` naming a plain generic class: the class, whose `__iterator()` says what it yields
+                            if (iterableType.kind === 'typeRef' && iterableType.typeArgs?.length && !iterableType.modulePath)
+                            {
+                                const resolved = resolveTypeReference(iterableType, context);
+                                if (resolved?.kind === 'class' && resolved.native === false)
+                                    iterableType = resolved;
+                            }
 
                             // a specialized array class (`Iterable<number>` resolves to one) remembers its element type
                             const appliedElement = iterableType.kind === 'class' && iterableType.name === 'Array' ? iterableType.appliedTypeArgs?.[0] as Type<any> | undefined : undefined;
                             // an object with `__iterator()` (the `Symbol.iterator` of the dialect): its elements are what `next()` yields as `value`
-                            const protocolElement = iterableType.kind === 'class' && iterableType.native === false ? protocolElementType(iterableType, context, (statement.iterable as unknown as Located).loc) : undefined;
+                            let protocolElement = iterableType.kind === 'class' && iterableType.native === false ? protocolElementType(iterableType, context, (statement.iterable as unknown as Located).loc) : undefined;
+                            // `Gen<number>`: `value: T` is a number
+                            const typeArgs = rawIterableType.kind === 'typeRef' ? rawIterableType.typeArgs : iterableType.kind === 'class' ? iterableType.appliedTypeArgs : undefined;
+                            const origin = iterableType.kind === 'class' ? iterableType.genericOrigin ?? iterableType : undefined;
+                            if (protocolElement && typeArgs?.length && origin?.typeParams?.length)
+                            {
+                                // (a plain class stores `T` boxed: its parameter is then named `T$box`, and its uses `T` or `~T`)
+                                const written = (protocolElement.kind === 'typeRef' || protocolElement.kind === 'typeParam' ? protocolElement.name ?? '' : '').replace(/^~/, '');
+                                const position = origin.typeParams.findIndex(param => param.name.replace(/^~|\$box$/g, '') === written);
+                                protocolElement = position >= 0 ? (typeArgs as Type<any>[])[position] ?? unknownType : protocolElement;
+                            }
                             let elementType = protocolElement ?? appliedElement ?? (iterableType.kind === 'typeRef' && !iterableType.base && iterableType.name === 'Array' && iterableType.typeArgs?.[0] ? iterableType.typeArgs[0] as Type<any> : iterableType.kind === 'class' ? iterableType.instanceType.indexSignature ? excludeFromUnion(iterableType.instanceType.indexSignature.valueType, undefinedType) : { kind: 'union', members: Array.from(iterableType.instanceType.properties.values().map(s => s.type)) } as UnionType<any> : unknownType);
 
                             if (elementType.kind === 'typeRef')

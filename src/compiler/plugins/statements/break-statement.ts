@@ -41,6 +41,8 @@ export class BreakStatementPlugin<TType> implements ParserWalkerPlugin<Located &
         const start = source.getPosition();
         _break.parse(source);
 
+        // the label has to be on the same line, or the next statement would be taken for it
+        const label = source.exec(/[ \t]*([A-Za-z_$][\w$]*)/)?.[1];
         source.skipWhitespaceAndComments(context.tokens);
 
         if (!parser.tryReadEndOfStatement(source, context))
@@ -48,6 +50,7 @@ export class BreakStatementPlugin<TType> implements ParserWalkerPlugin<Located &
 
         return context.pass({
             statementKind: 'break',
+            ...(label ? { label } : {}),
             loc: { start, end: source.getPosition() }
         } as Located & BreakStatement);
     }

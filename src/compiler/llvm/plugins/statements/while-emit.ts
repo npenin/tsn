@@ -45,7 +45,7 @@ export class WhileStatementEmitPlugin extends LLVMEmitPlugin<Located & WhileStat
             elseLabel: endLabel
         });
         block.instructions.push({ kind: 'label', text: bodyLabel });
-        context.pushLoopLabels(endLabel, condLabel);
+        context.pushLoopLabels(endLabel, condLabel, (statement as { label?: string }).label);
         const bodyResult = walker.emit(statement.body, context, walker);
         context.popLoopLabels();
         if (!bodyResult.success)

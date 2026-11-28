@@ -1863,6 +1863,8 @@ class FunctionAnalysis
             }
             case 'break':
             case 'continue': {
+                if (statement['label'])
+                    this.error(statement, `Labelled 'break' / 'continue' is not supported in owned code`);
                 const jumps = this.jumps.at(-1);
                 if (jumps)
                 {

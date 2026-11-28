@@ -670,7 +670,10 @@ class StringUsageExpressionWalkerPlugin<TType>
                             const isFromCharCode = src?.type === ExpressionType.ParameterExpression && src.name === 'String'
                                 && meth.type === ExpressionType.ConstantExpression && (meth.value === 'fromCharCode' || meth.value === 'fromCodePoint');
                             const isParseInt = !src && meth.type === ExpressionType.ParameterExpression && meth.name === 'parseInt';
-                            if (isFromCharCode || isParseInt)
+                            // `parseFloat(s)` / `Number(s)` (`__toNumber`): the NumberRuntime method of that meaning
+                            const textParser = !src && meth.type === ExpressionType.ParameterExpression
+                                ? meth.name === 'parseFloat' ? 'parseFloat' : meth.name === '__toNumber' ? 'toNumber' : undefined : undefined;
+                            if (isFromCharCode || isParseInt || textParser)
                             {
                                 const inferred = context.executedPhases.inferType as TypeInferenceContext<LLVMIRType>;
                                 context.stringUsage.usesNumberRuntime = true;
@@ -678,7 +681,7 @@ class StringUsageExpressionWalkerPlugin<TType>
                                 const runtime = { type: ExpressionType.ParameterExpression, name: '#NumberRuntime', loc: callExpr.loc } as unknown as ParameterExpression<any> & Located;
                                 inferred.setType(runtime, numberRuntimeType);
                                 callExpr.source = runtime as any;
-                                callExpr.method = Object.assign(new ConstantExpression(isParseInt ? 'parseInt' : 'fromCharCode'), { loc: callExpr.loc }) as any;
+                                callExpr.method = Object.assign(new ConstantExpression(textParser ?? (isParseInt ? 'parseInt' : 'fromCharCode')), { loc: callExpr.loc }) as any;
                                 if (isParseInt && callExpr.arguments.length === 1)
                                 {
                                     const radix = Object.assign(new ConstantExpression(10), { loc: callExpr.loc });

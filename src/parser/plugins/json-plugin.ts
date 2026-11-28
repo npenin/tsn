@@ -199,6 +199,10 @@ export class NewObjectPlugin<TNative = string> implements ParserPlugin<Located &
         if (view.char === '(')
             return FunctionDeclarationPlugin.parseParams(view, context, parser).success;
 
+        // `{ x = 5 } = o`: only a pattern when `=` follows the closing brace (`{ x = 5 }` alone is a block)
+        if (view.char === '=' && /^=(?![=>])[^;{}]*\}\s*=(?![=>])/.test(view.string.slice(view.offset)))
+            return true;
+
         return !!colonToken.parse(view) || !!commaToken.parse(view) || !!newObjectEndToken.parse(view) || view.char === '(';
     }
 
@@ -350,7 +354,18 @@ export class NewObjectPlugin<TNative = string> implements ParserPlugin<Located &
                         optional = true;
                     }
                 }
-                if (!colonToken.parse(source))
+                // `{ x = 5 } = o`: a default, only meaningful in a destructuring pattern
+                if (readMode === 'expressions' && !optional && source.exec(/=(?![=>])/))
+                {
+                    source.skipWhitespaceAndComments(context.tokens);
+                    const fallback = parser.parseWithPostfix<ExpressionLite>(source, context, 2);
+                    if (!fallback.success || !fallback.output)
+                        return context.reportUnrecoverableError(`Expected a default value for ${identifier}`, source.getPosition());
+                    const name = { name: identifier, type: ExpressionType.ParameterExpression, loc: { start: keyStart, end: keyEnd } } satisfies ParameterExpression<any>;
+                    objectMembers.push(Object.assign(new MemberExpression(name as any, { ...name } as any, false),
+                        { loc: { start: keyStart, end: source.getPosition() }, patternDefault: fallback.output }));
+                }
+                else if (!colonToken.parse(source))
                 {
                     let isAsync = false;
                     if (identifier === 'async')

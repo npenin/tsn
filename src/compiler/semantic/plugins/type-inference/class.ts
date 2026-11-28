@@ -277,7 +277,8 @@ export class TypeInferenceClassDeclarationPlugin
             // referenced by another member before its declaration).
             for (const prop of classDecl.accessors)
             {
-                const propType = prop.type!;
+                // (an unannotated getter: typed from its body in pass 2, below)
+                const propType = prop.type ?? unknownType;
                 const readonly = !classDecl.accessors.some(a => !a.static && a.name === prop.name && a.kind === 'set');
 
                 if (prop.static)
@@ -300,7 +301,10 @@ export class TypeInferenceClassDeclarationPlugin
             // ════════════════════════════════════════════════════════════
 
             // an unannotated method gets its return type from its body, so the methods it calls are walked before it
-            const walkOrder = orderByCalls(classDecl.methods);
+            // (unannotated getters first: the methods reading them need their type)
+            const untypedGetters = new Map(classDecl.accessors.filter(a => a.kind === 'get' && !a.type).map(a => [`__get_${a.name}`, a]));
+            const ordered = orderByCalls(classDecl.methods);
+            const walkOrder = [...ordered.filter(method => untypedGetters.has(method.name)), ...ordered.filter(method => !untypedGetters.has(method.name))];
             for (const method of walkOrder)
             {
                 if (!method.static)
@@ -322,6 +326,15 @@ export class TypeInferenceClassDeclarationPlugin
                 const registered = target.kind === 'object' ? target.properties.get(method.name)?.type : undefined;
                 if (registered?.kind === 'function' && !registered.returnType && method.returnType)
                     registered.returnType = method.returnType;
+
+                const accessor = untypedGetters.get(method.name);
+                const accessorType = accessor && registered?.kind === 'function' ? registered.returnType : undefined;
+                const property = accessor && target.kind === 'object' ? target.properties.get(accessor.name) : undefined;
+                if (accessor && accessorType && property)
+                {
+                    property.type = accessorType;
+                    Object.assign(accessor, { type: accessorType, returnType: method.returnType });
+                }
             }
 
             // accessor bodies were moved into the `__get_x` / `__set_x` methods (inferred above)

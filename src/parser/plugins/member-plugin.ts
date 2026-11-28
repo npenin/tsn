@@ -12,6 +12,7 @@ import type { ParserPlugin } from '../../shared/parser-plugin.js';
 import { describeParsedNode } from '../../shared/parser-plugin.js';
 import { ConstantExpression } from '../expressions/constant-expression.js';
 
+import { readMemberName } from '../../compiler/plugins/statements/class-member-utils.js';
 import type { Located } from '../../shared/extensions.js';
 
 
@@ -57,7 +58,7 @@ export class MemberPlugin implements ParserPlugin<Located & MemberExpression<any
 
         const memberStart = source.getPosition();
         // Read the member name
-        const memberName = parser.readIdentifier(source);
+        const memberName = readMemberName(parser, source);
         if (!memberName)
         {
             return context.reportUnrecoverableError(`Expected member name after '.'`, source.getPosition());

@@ -13,7 +13,7 @@ export class FunctionRenderPlugin extends LLVMRenderPlugin<LLVMIRFunction>
 
             (node, context, walker) =>
             {
-                const params = node.parameters.map(p => `${walker.renderType(p.type)} %${p.name}`).join(', ');
+                const params = node.parameters.map(p => p.type.kind === 'vararg' ? '...' : `${walker.renderType(p.type)} %${p.name}`).join(', ');
                 if (node.blocks.length === 0)
                     return context.pass(`declare ${walker.renderType(node.returnType)} @${node.name}(${params})${node.attributes?.length ? ` ${node.attributes.join(' ')}` : ''};\n`);
 

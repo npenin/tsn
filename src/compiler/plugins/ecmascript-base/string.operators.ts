@@ -1,7 +1,9 @@
 import type { LLVMIRType } from "../../../llvm-adapter/llvm-ir-ast.js";
 import { discriminantNarrow } from '../../semantic/plugins/type-inference/_narrowing.js';
 import type { ExpressionLite } from "../../../parser/expressions/expression.js";
-import { CallExpression, ExpressionType } from "../../../parser/expressions/index.js";
+import { CallExpression, ConstantExpression, ExpressionType } from "../../../parser/expressions/index.js";
+import { TernaryExpression } from "../../../parser/expressions/ternary-expression.js";
+import { TernaryOperator } from "../../../parser/expressions/ternary-operator.js";
 import { ArrayClassType, StringClassType, type Type, type ClassType, type FunctionType, type Operator } from "../../semantic/plugins/type-inference/_types.js";
 import type { LLVMCodeGenContext } from "../../llvm/codeGenContext.js";
 import { emitECMAScriptStringToCString } from "../../llvm/plugins/operators/ecmascript-string-cstring.js";
@@ -35,6 +37,19 @@ ecmascriptStringType.staticType.properties.set('concat', {
             },
         }],
         returnType: ecmascriptStringType,
+    },
+});
+
+ecmascriptStringType.staticType.properties.set('compare', {
+    optional: false,
+    readonly: true,
+    type: {
+        kind: 'function',
+        parameters: [
+            { name: 'left', optional: false, rest: false, type: ecmascriptStringType },
+            { name: 'right', optional: false, rest: false, type: ecmascriptStringType },
+        ],
+        returnType: { kind: 'primitive', name: 'number' },
     },
 });
 
@@ -138,7 +153,13 @@ export const stringOperators: Operator<any, ExpressionLite>[] = [
                 || plain.kind === 'enum' && [...plain.members.values()].every(value => typeof value === 'string');
             const literal = right as { type?: string; value?: unknown; loc?: unknown };
             // a number / boolean literal is converted right here
-            const converted = isStringLike ? right
+            const text = (value: string) => Object.assign(new ConstantExpression(value), { loc: literal.loc }) as unknown as ExpressionLite;
+            const nullish = right as { type?: string; name?: string; isNull?: boolean };
+            const isNullish = nullish.type === ExpressionType.ParameterExpression && nullish.name === 'undefined';
+            const isBoolean = literal.type !== ExpressionType.ConstantExpression && plain?.kind === 'primitive' && plain.name === 'boolean';
+            const converted = isNullish ? text(nullish.isNull ? 'null' : 'undefined')
+                : isBoolean ? Object.assign(new TernaryExpression(right, TernaryOperator.Question, text('true'), text('false')), { loc: literal.loc }) as unknown as ExpressionLite
+                : isStringLike ? right
                 : literal.type === ExpressionType.ConstantExpression && (typeof literal.value === 'number' || typeof literal.value === 'boolean')
                     ? Object.assign(Object.create(Object.getPrototypeOf(literal)), literal, { value: String(literal.value) }) as ExpressionLite
                     : {

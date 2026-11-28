@@ -2,6 +2,8 @@ import type { LLVMIRValue } from '../../llvm-adapter/llvm-ir-ast.js';
 import { i1Type } from '../../llvm-adapter/llvm-ir-ast.js';
 import { boxingEnabled, callValueFunction, isValuePointer } from './plugins/value-emit.js';
 import type { LLVMCodeGenContext } from './codeGenContext.js';
+import { lookupRegisteredClass } from '../semantic/plugins/type-inference/_inheritance.js';
+import { ensureFunctionDeclared } from './plugins/statements/vtable.js';
 
 /** Lowers any value to an `i1` using JS-like truthiness: non-zero numbers and non-null pointers are true. */
 export function emitTruthiness(value: LLVMIRValue, context: LLVMCodeGenContext): LLVMIRValue | undefined
@@ -12,6 +14,25 @@ export function emitTruthiness(value: LLVMIRValue, context: LLVMCodeGenContext):
     // an `any` / `unknown` box: truthiness depends on its tag (`0`, `""`, `undefined` are falsy)
     if (boxingEnabled(context) && isValuePointer(type))
         return callValueFunction(context, 'truthy', [value], i1Type);
+
+    // a class that decides its own truthiness (`static __truthy(value)`, e.g. an empty string is falsy)
+    const className = type.kind === 'ptr' && type.to.kind === 'struct' ? type.to.name?.replace(/^%?class\./, '') : undefined;
+    const cls = className ? lookupRegisteredClass(className) : undefined;
+    if (cls?.staticType.kind === 'object' && cls.staticType.properties.has('__truthy'))
+    {
+        const hook = ensureFunctionDeclared(context, `${className}.__truthy`);
+        // the hook only compares its argument to `undefined`, so lowering it does not come back here
+        if (hook)
+        {
+            const call = context.nextSSA();
+            context.currentBlock!.instructions.push({
+                kind: 'call', result: call,
+                func: { kind: 'var', name: hook.name, type: { kind: 'function', returnType: hook.returnType, parameters: hook.parameters } },
+                args: [value], type: hook.returnType,
+            });
+            return { kind: 'ssa', name: call, type: i1Type };
+        }
+    }
 
     const block = context.currentBlock!;
     const result = context.nextSSA();

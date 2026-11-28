@@ -93,6 +93,13 @@ export const StandardLibraries = {
         stdout: { returnType: { kind: 'ptr', to: { kind: 'i8' } }, parameters: [], name: 'stdout', isGlobal: true },
         stderr: { returnType: { kind: 'ptr', to: { kind: 'i8' } }, parameters: [], name: 'stderr', isGlobal: true },
 
+        snprintf: {
+            returnType: { kind: 'i32' },
+            parameters: [{ name: 'buffer', type: { kind: 'ptr', to: { kind: 'i8' } } }, { name: 'size', type: { kind: 'i64' } },
+            { name: 'format', type: { kind: 'cstring' } }, { name: '...', type: { kind: 'vararg' } }],
+            name: 'snprintf'
+        },
+
         // String Input
         getchar: { returnType: { kind: 'i32' }, parameters: [], name: 'getchar' },
 
@@ -186,6 +193,7 @@ export const StandardLibraries = {
         abort: { returnType: { kind: 'void' }, parameters: [], name: 'abort' },
 
         // Math
+        atof: { returnType: { kind: 'double' }, parameters: [{ name: 'text', type: { kind: 'ptr', to: { kind: 'i8' } } }], name: 'atof' },
         sqrt: { returnType: { kind: 'double' }, parameters: [{ name: 'x', type: { kind: 'double' } }], name: 'sqrt' },
         pow: { returnType: { kind: 'double' }, parameters: [{ name: 'x', type: { kind: 'double' } }, { name: 'y', type: { kind: 'double' } }], name: 'pow' },
         sin: { returnType: { kind: 'double' }, parameters: [{ name: 'x', type: { kind: 'double' } }], name: 'sin' },

@@ -344,7 +344,7 @@ export type LLVMStatement = LLVMIRInstruction | LLVMIRFunction | LLVMIRGlobal | 
 export interface LLVMIRBinaryOp
 {
     kind: 'binop';
-    op: 'add' | 'sub' | 'mul' | 'udiv' | 'sdiv' | 'urem' | 'srem' | 'frem' | 'and' | 'or' | 'xor' | 'fadd' | 'fsub' | 'fmul' | 'fdiv';
+    op: 'add' | 'sub' | 'mul' | 'udiv' | 'sdiv' | 'urem' | 'srem' | 'frem' | 'shl' | 'ashr' | 'lshr' | 'and' | 'or' | 'xor' | 'fadd' | 'fsub' | 'fmul' | 'fdiv';
     result: string;
     type: LLVMIRType;
     left: LLVMIRValue;

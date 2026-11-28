@@ -66,6 +66,9 @@ export class LLVMNodeRenderEngine extends PhaseHolder<LLVMIRType, 'llvm-serializ
                     return '0x7FF8000000000000';
                 if (!Number.isFinite(value.value))
                     return value.value > 0 ? '0x7FF0000000000000' : '0xFFF0000000000000';
+                // LLVM does not read `1e+21`: write the bits
+                if (String(value.value).includes('e'))
+                    return '0x' + new BigUint64Array(new Float64Array([value.value]).buffer)[0]!.toString(16).toUpperCase().padStart(16, '0');
                 return Number.isInteger(value.value) ? String(value.value) + '.0' : String(value.value);
             case 'const-bool':
                 return value.value ? 'true' : 'false';

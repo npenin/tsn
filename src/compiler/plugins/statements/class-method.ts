@@ -9,7 +9,7 @@ import type { BlockStatement, ClassDeclaration, FunctionSignature } from '../../
 import type { Statement } from '../../../parser/statements/index.js';
 import type { ExpressionLite } from '../../../parser/expressions/expression.js';
 import type { ClassMethod } from '../../../parser/statements/class-member-types.js';
-import { parseModifiers, type Modifiers } from './class-member-utils.js';
+import { parseModifiers, type Modifiers, readMemberName } from './class-member-utils.js';
 import type { Located } from '../../../shared/extensions.js';
 import type { TypeExpression } from '../../../parser/types.js';
 import { undefinedType, unknownType, type Type } from '../../semantic/plugins/type-inference/_types.js';
@@ -65,7 +65,7 @@ export class ClassMethodPlugin<TNative = string> implements ParserWalkerPlugin<L
 
 
         // Try to read an identifier
-        let identifier = parser.readIdentifier(view);
+        let identifier = readMemberName(parser, view);
         if (!identifier)
         {
             if (view.read('['))
@@ -119,7 +119,7 @@ export class ClassMethodPlugin<TNative = string> implements ParserWalkerPlugin<L
         const modifiers = parseModifiers(source, context, { visibility: true, customModifiers: parser.modifiersByScope.get('class-method') });
 
         let nameStart = source.offset;
-        let name = parser.readIdentifier(source);
+        let name = readMemberName(parser, source);
         if (!name)
         {
             if (source.read('['))
@@ -169,7 +169,7 @@ export class ClassMethodPlugin<TNative = string> implements ParserWalkerPlugin<L
         {
             const newModifiers = parseModifiers(source, context, { visibility: true, customModifiers: parser.modifiersByScope.get('class-method') });
 
-            const newName = parser.readIdentifier(source);
+            const newName = readMemberName(parser, source);
             if (!newName && !newModifiers.visibility)
                 break;
 

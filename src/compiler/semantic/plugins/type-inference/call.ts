@@ -22,9 +22,50 @@ import { bindAliasParam, findClassDeclaration, resolveClassType, lookupTypeAlias
 import { declareFromAnyModule } from './_declare.js';
 import { resolveDeclared } from './interface.js';
 import { resolveImportedFunction } from './class.js';
-import { anyType, ArrayClassType, booleanType, stringType, unknownType, voidType } from './_types.js';
+import { numberType, anyType, ArrayClassType, booleanType, stringType, unknownType, voidType } from './_types.js';
 import type { ClassDeclaration } from '../../../../parser/statements/index.js';
 
+
+/** `f(...pair)` where `pair` is a variable of a tuple type: the length is known, so it is `f(pair[0], pair[1])` */
+function expandTupleSpreads(expression: Located & CallExpression<any, any>, context: TypeInferenceContext<any>): void
+{
+    const args = expression.arguments as unknown as { type?: string; source?: { type?: string; name?: string; loc?: Located['loc'] } }[];
+    for (let index = args.length - 1; index >= 0; index--)
+    {
+        const spread = args[index]!;
+        const name = spread.type === 'spread' && spread.source?.type === ExpressionType.ParameterExpression ? spread.source.name : undefined;
+        const type = name ? widen(context.lookupVariable(name)?.type) : undefined;
+        if (type?.kind !== 'tuple' || type.elements.some(element => element.rest))
+            continue;
+        const loc = spread.source!.loc ?? expression.loc;
+        args.splice(index, 1, ...type.elements.map((_, position) => Object.assign(new MemberExpression(
+            Object.assign(new ParameterExpression(name!), { loc }) as never,
+            Object.assign(new ConstantExpression(position), { loc }) as never, false), { loc }) as never));
+    }
+}
+
+/** the comparator of `sort()` without argument */
+function textComparator(loc: Located['loc']): unknown
+{
+    const at = <T extends object>(node: T): T => Object.assign(node, { loc });
+    const text = (name: string) => at({ type: ExpressionType.CallExpression, arguments: [at(new ParameterExpression(name))], optional: false, method: at(new ParameterExpression('String')) });
+    const receiver = at({ type: ExpressionType.ConstantExpression, value: ECMAScriptStringMarker });
+    // typed like the calls operators synthesize (see `synthesizedType` above)
+    const compare = at({
+        type: ExpressionType.CallExpression, arguments: [text('$x'), text('$y')], optional: false, synthesizedType: numberType,
+        source: receiver,
+        method: at({ type: ExpressionType.ConstantExpression, value: 'compare' }),
+    });
+    return at({
+        type: 'function-declaration',
+        name: `anonymous<${crypto.randomUUID()}>`,
+        isAsync: false,
+        parameters: ['$x', '$y'].map(name => ({ name, optional: false, rest: false, declaredType: undefined, loc })),
+        returnType: undefined,
+        body: at({ statementKind: 'block', statements: [at({ statementKind: 'return', value: compare })] }),
+        exported: false,
+    });
+}
 
 export class TypeInferenceCallExpressionWalkerPlugin
     extends extendWalker<'inferType', TypeInferenceContext<any>, LocatedASTNode, Located & CallExpression<any, any>, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, TypeInferenceAnalyzer<any>>('inferType',
@@ -60,6 +101,8 @@ export class TypeInferenceCallExpressionWalkerPlugin
             if (!expression.source && (expression.method as { name?: unknown }).name === 'super')
                 return inferSuperCall(expression, context, walker);
 
+            expandTupleSpreads(expression, context);
+
             // `f(g)` / `Box.map(b, g)` on a generic function / static method specialized per call
             const specialized = inferFunctionTemplateCall(expression, context, walker);
             if (specialized)
@@ -90,7 +133,7 @@ export class TypeInferenceCallExpressionWalkerPlugin
                 // the argument was inferred just above: walking it again could trip over what the first walk rewrote (`new B().n`)
                 (expression as { sourceInferred?: boolean }).sourceInferred = argResult.success;
             }
-            // `Boolean(x)` -> `!!x`; `Number(x)`: identity on numbers, `parseInt(x)` on strings
+            // `Boolean(x)` -> `!!x`; `Number(x)`: identity on numbers, `__toNumber(x)` on strings
             if (!expression.source && expression.method.type === ExpressionType.ParameterExpression
                 && ((expression.method as { name?: unknown }).name === 'Boolean' || (expression.method as { name?: unknown }).name === 'Number')
                 && expression.arguments.length === 1)
@@ -115,16 +158,16 @@ export class TypeInferenceCallExpressionWalkerPlugin
                     return context.pass(arg as any) as any;
                 if (plain && ((plain.kind === 'primitive' && plain.name === 'string') || (plain.kind === 'class' && plain.name === 'String')))
                 {
-                    expression.method = at(new ParameterExpression('parseInt')) as any;
+                    expression.method = at(new ParameterExpression('__toNumber')) as any;
                 }
             }
-            // `Number.parseInt(s, radix)` is the global `parseInt`
+            // `Number.parseInt(s, radix)` / `Number.parseFloat(s)` are the globals
             const numberSource = expression.source as { type?: string; name?: unknown } | undefined;
             if (numberSource?.type === ExpressionType.ParameterExpression && numberSource.name === 'Number'
-                && (expression.method as { value?: unknown }).value === 'parseInt')
+                && ((expression.method as { value?: unknown }).value === 'parseInt' || (expression.method as { value?: unknown }).value === 'parseFloat'))
             {
                 expression.source = undefined as any;
-                expression.method = Object.assign(new ParameterExpression('parseInt'), { loc: expression.loc }) as any;
+                expression.method = Object.assign(new ParameterExpression((expression.method as unknown as { value: string }).value), { loc: expression.loc }) as any;
             }
             // `Array.isArray(x)`: a boolean (answered from the static type, or from the tag of a boxed value, at emit time)
             if (arraySourceName(expression) && (expression.method as { value?: unknown }).value === 'isArray' && expression.arguments.length === 1)
@@ -221,11 +264,17 @@ export class TypeInferenceCallExpressionWalkerPlugin
                 // `number | undefined` (e.g. `map.get(k).toString()`): the value's own type
                 if (plainType?.kind === 'union')
                 {
-                    const present = plainType.members.filter(t => !(t.kind === 'primitive' && (t.name === 'undefined' || t.name === 'null')));
+                    const present = plainType.members.filter(t => !(t.kind === 'primitive' && (t.name === 'undefined' || t.name === 'null')))
+                        // `5 | 2` (the branches of a ternary) is called like any number
+                        .map(t => t.kind === 'literal' && t.parent.kind === 'primitive' && t.parent.name === 'number' ? t.parent : t);
                     // the same member read through several union parts (`op.precedence` on an operator union) has one type
                     if (present.length >= 1 && present.every(candidate => typesEqual(candidate, present[0]!)))
                         plainType = present[0];
                 }
+                // `a.sort()` sorts by the text of the elements: `a.sort((x, y) => ECMAScriptString.compare(String(x), String(y)))`
+                if (expression.arguments.length === 0 && plainType && isArrayLike(plainType)
+                    && expression.method.type === ExpressionType.ConstantExpression && (expression.method as ConstantExpression<string>).value === 'sort')
+                    (expression.arguments as unknown[]).push(textComparator(expression.loc));
                 // `s.replace(re, x)` / `replaceAll` / `split` / `search` / `match` / `matchAll` with a regex: the RegExp runtime does the work, `re.replace(s, x)`
                 const regexMethod = expression.method.type === ExpressionType.ConstantExpression ? (expression.method as ConstantExpression<string>).value : undefined;
                 const isStringReceiver = plainType !== undefined

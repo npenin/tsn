@@ -1,3 +1,4 @@
+import { anyType, ArrayClassType } from './_types.js';
 import { declareFromAnyModule } from './_declare.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 import { UnaryExpression } from '../../../../parser/expressions/unary-expression.js';
@@ -113,6 +114,12 @@ function declaredPropertyOf<Kind>(type: Type<Kind> | undefined, name: string, co
     }
 }
 
+/** `any` / `unknown` */
+function isDynamic(type: Type<any>): boolean
+{
+    return type.kind === 'primitive' && (type.name === 'any' || type.name === 'unknown');
+}
+
 /** the element type of an array type */
 function declaredElementOf<Kind>(type: Type<Kind> | undefined, context: TypeInferenceContext<Kind>): Type<Kind> | undefined
 {
@@ -161,6 +168,9 @@ export function contextualizeObjectLiteral<Kind>(expression: ExpressionLite | un
                 if (expanded && (expanded.kind === 'union' || expanded.kind === 'literal' || expanded.kind === 'primitive'))
                     declaredProperty = expanded as Type<Kind>;
             }
+            // an array held by an `any` object holds boxes: its readers only know the tags
+            if (!declaredProperty && isDynamic(target) && (entry.source as { newType?: string } | undefined)?.newType === '[')
+                declaredProperty = { kind: 'typeRef', name: 'Array', base: ArrayClassType, typeArgs: [anyType] } as unknown as Type<Kind>;
             if (declaredProperty)
                 declaredTypes.set(key, declaredProperty);
             contextualizeObjectLiteral(entry.source, declaredProperty, context, depth + 1);
@@ -168,7 +178,10 @@ export function contextualizeObjectLiteral<Kind>(expression: ExpressionLite | un
     }
     else if (literal.newType === '[')
     {
-        const element = declaredElementOf(targetType, context);
+        // `const a: any = [1, 2]` holds boxes like an `any[]` does (the literal is marked, its emitter boxes the elements)
+        const element = isDynamic(targetType) ? anyType as unknown as Type<Kind> : declaredElementOf(targetType, context);
+        if (element && isDynamic(element))
+            (literal as { boxedElements?: boolean }).boxedElements = true;
         if (element)
             for (const entry of literal.init ?? [])
                 contextualizeObjectLiteral(entry.source, element, context, depth + 1);

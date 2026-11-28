@@ -6,6 +6,7 @@ import { ExpressionType } from '../../../../parser/expressions/expression-type.j
 import { arrayElementType, emitArrayFieldPointer, isLLVMArrayType, slotAddress } from '../parser/array-emit.js';
 import { emitTruthiness } from '../../truthiness.js';
 import { coerceNumeric } from '../../numeric-coerce.js';
+import { emitNumberBitOp, emitPower, isBitOperator } from '../../int32.js';
 import type { BinaryExpression } from '../../../../parser/expressions/binary-expression.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
@@ -37,8 +38,9 @@ const integerComparisons: Record<string, LLVMIRICmp['cond']> = {
 const floatComparisons: Record<string, LLVMIRFCmp['cond']> = {
     '==': 'oeq',
     '===': 'oeq',
-    '!=': 'one',
-    '!==': 'one',
+    // unordered: `NaN !== NaN` is true
+    '!=': 'une',
+    '!==': 'une',
     '<': 'olt',
     '<=': 'ole',
     '>': 'ogt',
@@ -187,6 +189,17 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
         const resultType = context.getType(expression);
         if (!resultType)
             return context.reportRecoverableError(`Unable to determine result type for '${expression.operator}'`, expression.loc);
+
+        // `number` bit operators and `**` are not single instructions on a double
+        const numberResult = resultType.kind === 'double' || resultType.kind === 'float';
+        if (expression.operator === '**' || (numberResult && isBitOperator(expression.operator)))
+        {
+            const computed = expression.operator === '**'
+                ? emitPower(leftResult.output, rightResult.output, context)
+                : emitNumberBitOp(expression.operator, leftResult.output, rightResult.output, context);
+            const converted = computed && this.coerceValue(computed, resultType, context);
+            return converted ? context.pass(converted) : context.reportRecoverableError(`Operands of '${expression.operator}' must be numbers`, expression.loc);
+        }
 
         const result = context.nextSSA();
         const floatingPoint = operandType.kind === 'float' || operandType.kind === 'double';
@@ -690,6 +703,9 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
             case '&': return 'and';
             case '|': return 'or';
             case '^': return 'xor';
+            case '<<': return 'shl';
+            case '>>': return type.kind.startsWith('u') ? 'lshr' : 'ashr';
+            case '>>>': return 'lshr';
             case '&&': return 'and';
             case '||': return 'or';
             default: return undefined;

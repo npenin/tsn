@@ -22,6 +22,6 @@ export function main(): i32
     puts(Math.PI.toString());
     return 0 as i32;
 }`);
-        assert.equal(out, '3\n-2\n-2\n2\n9\n3\n7\n4\n1024\n3.141593\n');
+        assert.equal(out, '3\n-2\n-2\n2\n9\n3\n7\n4\n1024\n3.141592653589793\n');
     });
 });

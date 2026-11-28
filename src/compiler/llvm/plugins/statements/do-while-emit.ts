@@ -22,7 +22,7 @@ export class DoWhileStatementEmitPlugin extends LLVMEmitPlugin<Located & DoWhile
         const bodyLabel = `dowhile.body.${id}`, condLabel = `dowhile.cond.${id}`, endLabel = `dowhile.end.${id}`;
 
         block.instructions.push({ kind: 'br', label: bodyLabel }, { kind: 'label', text: bodyLabel });
-        context.pushLoopLabels(endLabel, condLabel);
+        context.pushLoopLabels(endLabel, condLabel, (statement as { label?: string }).label);
         const bodyResult = walker.emit(statement.body, context, walker);
         context.popLoopLabels();
         if (!bodyResult.success)

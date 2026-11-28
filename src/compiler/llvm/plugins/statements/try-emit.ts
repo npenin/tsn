@@ -81,9 +81,9 @@ export function leaveTries(context: LLVMCodeGenContext, walker: LLVMEmitPlugin, 
 }
 
 /** the index of the first try block entered inside the innermost loop: the ones `break` / `continue` leave */
-export function firstTryOfLoop(context: LLVMCodeGenContext): number
+export function firstTryOfLoop(context: LLVMCodeGenContext, depth = context.loopDepth): number
 {
-    const index = context.tryStack.findIndex(entry => entry.loopDepth >= context.loopDepth);
+    const index = context.tryStack.findIndex(entry => entry.loopDepth >= depth);
     return index < 0 ? context.tryStack.length : index;
 }
 

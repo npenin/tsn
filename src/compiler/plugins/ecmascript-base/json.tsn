@@ -1,7 +1,318 @@
-// `JSON`: only what the compiler's own error messages need. `stringify` has no object serializer yet,
-// so it renders a placeholder (the value's shape is not inspected); strings are quoted.
+///<reference path="../../../llvm.d.ts" />
+
+// `JSON`. `parse` builds `any` values. `stringify` has no object serializer yet: it renders a placeholder
+// (typed arrays do not say at run time what they hold).
+'use native';
+
+import { Uint8Array } from './uint8array.js';
+import { ECMAScriptString } from './string.js';
+import { Error } from './error.js';
+
+/** one pass over the UTF-8 bytes of a JSON text */
+class JsonReader
+{
+    private at: u32 = 0 as u32;
+    private bytes: Uint8Array;
+
+    constructor(text: string)
+    {
+        this.bytes = (text as unknown as ECMAScriptString).buffer;
+    }
+
+    /** the byte at the cursor, 0 at the end */
+    private peek(): u32
+    {
+        return this.at < this.bytes.length ? this.bytes[this.at] as u32 : 0 as u32;
+    }
+
+    private next(): u32
+    {
+        const byte = this.peek();
+        this.at++;
+        return byte;
+    }
+
+    private skipSpaces(): void
+    {
+        let byte = this.peek();
+        while (byte === 32 || byte === 9 || byte === 10 || byte === 13)
+        {
+            this.at++;
+            byte = this.peek();
+        }
+    }
+
+    private fail(): void
+    {
+        throw new Error("Unexpected input in JSON");
+    }
+
+    private expect(byte: u32): void
+    {
+        if (this.next() !== byte)
+            this.fail();
+    }
+
+    private word(text: string): void
+    {
+        const expected = (text as unknown as ECMAScriptString).buffer;
+        for (let i = 0 as u32; i < expected.length; i++)
+            this.expect(expected[i] as u32);
+    }
+
+    document(): any
+    {
+        const value = this.value();
+        this.skipSpaces();
+        if (this.at < this.bytes.length)
+            this.fail();
+        return value;
+    }
+
+    private value(): any
+    {
+        this.skipSpaces();
+        const byte = this.peek();
+        if (byte === 123)
+            return this.object();
+        if (byte === 91)
+            return this.array();
+        if (byte === 34)
+            return this.string();
+        if (byte === 116)
+        {
+            this.word("true");
+            return true;
+        }
+        if (byte === 102)
+        {
+            this.word("false");
+            return false;
+        }
+        if (byte === 110)
+        {
+            this.word("null");
+            return null;
+        }
+        return this.number();
+    }
+
+    private object(): any
+    {
+        const result: Record<string, any> = {};
+        this.at++;
+        this.skipSpaces();
+        if (this.peek() === 125)
+        {
+            this.at++;
+            return result;
+        }
+        let more = true;
+        while (more)
+        {
+            this.skipSpaces();
+            if (this.peek() !== 34)
+                this.fail();
+            const key = this.string();
+            this.skipSpaces();
+            this.expect(58 as u32);
+            result[key] = this.value();
+            this.skipSpaces();
+            const separator = this.next();
+            more = separator === 44;
+            if (!more && separator !== 125)
+                this.fail();
+        }
+        return result;
+    }
+
+    private array(): any
+    {
+        const result: any[] = [];
+        this.at++;
+        this.skipSpaces();
+        if (this.peek() === 93)
+        {
+            this.at++;
+            return result;
+        }
+        let more = true;
+        while (more)
+        {
+            result.push(this.value());
+            this.skipSpaces();
+            const separator = this.next();
+            more = separator === 44;
+            if (!more && separator !== 93)
+                this.fail();
+        }
+        return result;
+    }
+
+    private isDigit(): boolean
+    {
+        const byte = this.peek();
+        return byte >= 48 && byte <= 57;
+    }
+
+    private digits(): void
+    {
+        if (!this.isDigit())
+            this.fail();
+        while (this.isDigit())
+            this.at++;
+    }
+
+    private number(): number
+    {
+        const start = this.at;
+        if (this.peek() === 45)
+            this.at++;
+        // no leading zeros
+        if (this.peek() === 48)
+            this.at++;
+        else
+            this.digits();
+        if (this.peek() === 46)
+        {
+            this.at++;
+            this.digits();
+        }
+        if (this.peek() === 101 || this.peek() === 69)
+        {
+            this.at++;
+            if (this.peek() === 43 || this.peek() === 45)
+                this.at++;
+            this.digits();
+        }
+        const length = (this.at - start) as u32;
+        const copy = new Uint8Array(length);
+        for (let i = 0 as u32; i < length; i++)
+            copy.set(i as u32, this.bytes[(start + i) as u32] as u8);
+        const text = new ECMAScriptString(copy, length) as unknown as string;
+        return Number(text);
+    }
+
+    private hexDigit(): u32
+    {
+        const byte = this.next();
+        if (byte >= 48 && byte <= 57)
+            return (byte - 48) as u32;
+        if (byte >= 97 && byte <= 102)
+            return (byte - 87) as u32;
+        if (byte >= 65 && byte <= 70)
+            return (byte - 55) as u32;
+        this.fail();
+        return 0 as u32;
+    }
+
+    private escapedUnit(): u32
+    {
+        let unit = 0 as u32;
+        for (let i = 0; i < 4; i++)
+            unit = (unit * 16 + this.hexDigit()) as u32;
+        return unit;
+    }
+
+    /** the UTF-8 bytes of a code point */
+    private encode(target: number[], code: u32): void
+    {
+        if (code < 128)
+        {
+            target.push(code as number);
+            return;
+        }
+        let continuations = 1 as u32;
+        let lead = 192 as u32;
+        let scale = 64 as u32;
+        if (code >= 2048)
+        {
+            continuations = 2 as u32;
+            lead = 224 as u32;
+            scale = 4096 as u32;
+        }
+        if (code >= 65536)
+        {
+            continuations = 3 as u32;
+            lead = 240 as u32;
+            scale = 262144 as u32;
+        }
+        target.push((lead + code / scale) as number);
+        for (let i = 0 as u32; i < continuations; i++)
+        {
+            scale = (scale / 64) as u32;
+            target.push((128 + (code / scale) % 64) as number);
+        }
+    }
+
+    private escape(target: number[]): void
+    {
+        const byte = this.next();
+        if (byte === 110)
+            target.push(10);
+        else if (byte === 116)
+            target.push(9);
+        else if (byte === 114)
+            target.push(13);
+        else if (byte === 98)
+            target.push(8);
+        else if (byte === 102)
+            target.push(12);
+        else if (byte === 34 || byte === 92 || byte === 47)
+            target.push(byte as number);
+        else if (byte === 117)
+        {
+            let code = this.escapedUnit();
+            // a surrogate pair is one code point
+            if (code >= 55296 && code < 56320 && this.peek() === 92)
+            {
+                this.at++;
+                this.expect(117 as u32);
+                const low = this.escapedUnit();
+                code = (65536 + (code - 55296) * 1024 + (low - 56320)) as u32;
+            }
+            this.encode(target, code as u32);
+        }
+        else
+            this.fail();
+    }
+
+    private string(): string
+    {
+        this.at++;
+        const bytes: number[] = [];
+        let byte = this.next();
+        while (byte !== 34)
+        {
+            // the end of the text and raw control characters are not allowed inside a string
+            if (byte < 32)
+                this.fail();
+            if (byte === 92)
+                this.escape(bytes);
+            else
+                bytes.push(byte as number);
+            byte = this.next();
+        }
+        const buffer = new Uint8Array(bytes.length as u32);
+        let characters = 0 as u32;
+        for (let i = 0; i < bytes.length; i++)
+        {
+            const unit = bytes[i]! as u32;
+            buffer.set(i as u32, unit as u8);
+            if (unit < 128 || unit >= 192)
+                characters++;
+        }
+        return new ECMAScriptString(buffer, characters) as unknown as string;
+    }
+}
+
 export class JSON
 {
+    static parse(text: string): any
+    {
+        return new JsonReader(text).document();
+    }
+
     static stringify<T>(value: T): string
     {
         return "<json>";

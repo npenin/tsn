@@ -24,6 +24,20 @@ export const AsyncToken = new Token('async');
 export const AwaitToken = new Token('await');
 
 /**
+ * A member name, `#private` ones included. Privacy is not enforced at run time, so `#name` is an ordinary
+ * member whose name cannot be mistaken for a public one.
+ */
+export function readMemberName<TType>(parser: Parser<TType>, source: StringCursor): string | undefined
+{
+    // `[Symbol.iterator]` is the dialect's iteration protocol method
+    if (source.exec(/\[\s*Symbol\.iterator\s*\]/))
+        return '__iterator';
+    const hash = source.read('#');
+    const name = parser.readIdentifier(source);
+    return name && hash ? `__private_${name}` : name;
+}
+
+/**
  * Initialize class member tokens with the parser.
  */
 export function initializeClassMemberTokens<TType>(parser: Parser<TType>): void

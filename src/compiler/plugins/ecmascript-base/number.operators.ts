@@ -1,4 +1,6 @@
-import type { LLVMIRType } from "../../../llvm-adapter/llvm-ir-ast.js";
+import { i32Type, type LLVMIRType, type LLVMIRValue } from "../../../llvm-adapter/llvm-ir-ast.js";
+import type { LLVMCodeGenContext } from "../../llvm/codeGenContext.js";
+import { int32ToNumber, toInt32 } from "../../llvm/int32.js";
 import { AssignmentExpression } from "../../../parser/expressions/assignment-expression.js";
 import type { ExpressionLite } from "../../../parser/expressions/expression.js";
 import { ConstantExpression, ExpressionType, NewExpression, ParameterExpression, UnaryExpression, type BinaryExpression } from "../../../parser/expressions/index.js";
@@ -132,6 +134,88 @@ export const numberOperators: Operator<any, ExpressionLite>[] = [
         associativity: 'left',
         parsingModes: ['expressions'],
         assignable: true,
+    },
+    {
+        ...binaryFunction, operator: '**',
+        tokenType: 'operator',
+        type: 'infix',
+        associative: false,
+        commutative: false,
+        distributive: false,
+        transitive: false,
+        precedence: 80,
+        associativity: 'right',
+        parsingModes: ['expressions'],
+        assignable: true,
+    },
+    {
+        ...binaryFunction, operator: '^',
+        tokenType: 'operator',
+        type: 'infix',
+        associative: true,
+        commutative: false,
+        distributive: false,
+        transitive: false,
+        precedence: 25,
+        associativity: 'left',
+        parsingModes: ['expressions'],
+        assignable: true,
+    },
+    {
+        ...binaryFunction, operator: '<<',
+        tokenType: 'operator',
+        type: 'infix',
+        associative: false,
+        commutative: false,
+        distributive: false,
+        transitive: false,
+        precedence: 55,
+        associativity: 'left',
+        parsingModes: ['expressions'],
+        assignable: true,
+    },
+    {
+        ...binaryFunction, operator: '>>',
+        tokenType: 'operator',
+        type: 'infix',
+        associative: false,
+        commutative: false,
+        distributive: false,
+        transitive: false,
+        precedence: 55,
+        associativity: 'left',
+        parsingModes: ['expressions'],
+        assignable: true,
+    },
+    {
+        ...binaryFunction, operator: '>>>',
+        tokenType: 'operator',
+        type: 'infix',
+        associative: false,
+        commutative: false,
+        distributive: false,
+        transitive: false,
+        precedence: 55,
+        associativity: 'left',
+        parsingModes: ['expressions'],
+        assignable: true,
+    },
+    {
+        ...unaryFunction, operator: '~',
+        tokenType: 'operator',
+        type: 'prefix',
+        precedence: 90,
+        associativity: 'right',
+        parsingModes: ['expressions'],
+        emit(context: LLVMCodeGenContext, operand: LLVMIRValue)
+        {
+            const bits = toInt32(operand, context);
+            if (!bits)
+                return { error: "Operand of '~' must be a number" };
+            const result = context.nextSSA();
+            context.currentBlock!.instructions.push({ kind: 'binop', op: 'xor', result, type: i32Type, left: bits, right: { kind: 'const-int', value: -1, type: i32Type } });
+            return int32ToNumber({ kind: 'ssa', name: result, type: i32Type }, context);
+        },
     },
     {
         ...comparisonFunction, operator: '>',

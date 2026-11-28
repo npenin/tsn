@@ -176,6 +176,12 @@ export class ECMAScriptString
         return ECMAScriptString.concat(this, ...others);
     }
 
+    /** `if (s)`: neither absent nor empty */
+    static __truthy(value: ECMAScriptString): boolean
+    {
+        return value !== undefined && value.length > 0;
+    }
+
     /** `a === b`: value equality (what `===` on strings lowers to). */
     static equals(left: ECMAScriptString, right: ECMAScriptString): boolean
     {
@@ -195,6 +201,21 @@ export class ECMAScriptString
         if (right === undefined)
             return true;
         return !left.matches(right);
+    }
+
+    /** the order of the default `sort()`: by code point (UTF-8 bytes keep it) */
+    static compare(left: ECMAScriptString, right: ECMAScriptString): number
+    {
+        const a = left.buffer;
+        const b = right.buffer;
+        for (let i = 0 as u32; i < a.length && i < b.length; i++)
+        {
+            const x = a[i] ?? 0;
+            const y = b[i] ?? 0;
+            if (x !== y)
+                return x < y ? -1 : 1;
+        }
+        return a.length === b.length ? 0 : a.length < b.length ? -1 : 1;
     }
 
     static concat(...others: ECMAScriptString[]): ECMAScriptString

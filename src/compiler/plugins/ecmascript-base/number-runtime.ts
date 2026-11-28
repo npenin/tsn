@@ -49,3 +49,9 @@ numberRuntimeType.staticType.properties.set('parseInt', {
         returnType: numberType,
     },
 });
+for (const name of ['parseFloat', 'toNumber'])
+    numberRuntimeType.staticType.properties.set(name, {
+        optional: false,
+        readonly: true,
+        type: { kind: 'function', parameters: [{ name: 'text', optional: false, rest: false, type: ecmascriptStringType }], returnType: numberType },
+    });

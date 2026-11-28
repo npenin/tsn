@@ -17,10 +17,10 @@ export class BreakStatementEmitPlugin extends LLVMEmitPlugin<Located & BreakStat
 
     emit(statement: BreakStatement, context: LLVMCodeGenContext, walker: EmitWalker): CompilerResult
     {
-        const loop = context.currentLoopLabels;
+        const loop = context.findLoop(statement.label);
         if (!loop)
-            return context.reportRecoverableError('Break statement is not inside a loop', statement.loc);
-        const left = leaveTries(context, walker, firstTryOfLoop(context));
+            return context.reportRecoverableError(statement.label ? `No enclosing loop is labelled '${statement.label}'` : 'Break statement is not inside a loop', statement.loc);
+        const left = leaveTries(context, walker, firstTryOfLoop(context, loop.depth));
         if (left)
             return left;
         emitDrops(context, walker, loop.breakDepth, statement.loc);

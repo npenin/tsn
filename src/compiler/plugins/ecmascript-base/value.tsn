@@ -160,6 +160,20 @@ export class Value
         return undefined as Value;
     }
 
+    /** `value.length`: of the array or string the box holds, else the object's own `length` property */
+    static lengthOf(value: Value): Value
+    {
+        const tag = Value.tagOf(value);
+        if (tag === 8)
+            return Value.fromNumber((Value.toPointer(value) as ECMAScriptArray<ptr>).length as number);
+        if (tag === 3)
+            return Value.fromNumber((Value.toPointer(value) as ECMAScriptString).length as number);
+        if (tag !== 4)
+            return undefined as Value;
+        const object = Value.toPointer(value) as Record<string, any>;
+        return object["length"] as Value;
+    }
+
     static isArray(value: Value): boolean
     {
         return Value.tagOf(value) === 8;
@@ -175,6 +189,13 @@ export class Value
         if (high < (65536 as u32))
             return 4;
         return (high / (65536 as u32)) as number;
+    }
+
+    /** like `toNumber`, for a `number` slot: an absent value is NaN there, which `??` and `=== undefined` read as absent */
+    static toDouble(value: Value): number
+    {
+        const zero = 0;
+        return Value.tagOf(value) === 0 ? zero / zero : Value.toNumber(value);
     }
 
     /** the number inside a boxed number / boolean (0 for anything else) */

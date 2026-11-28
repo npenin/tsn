@@ -9,7 +9,7 @@ import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
 import { LLVMEmitPlugin, type CompilerResult, type ILLVMEmitPlugin } from '../../emit-plugin.js';
 import { coerceNumeric } from '../../numeric-coerce.js';
 import { fromSlot, slotSize, toSlot } from '../slots.js';
-import { isValuePointer } from '../value-emit.js';
+import { boxingEnabled, isValuePointer, valuePointer } from '../value-emit.js';
 import { arrayStructName } from '../../../runtime-classes.js';
 import { arrayElementOf } from '../../../semantic/plugins/type-inference/_types.js';
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
@@ -249,7 +249,8 @@ export class ArrayEmitPlugin extends LLVMEmitPlugin<Located & NewExpression<any>
         // `["x", 5]`: elements of different types (an unlowerable union) are stored as slots, the layout of a tuple
         const mixedElements = semanticType?.kind === 'tuple' || semanticType?.kind === 'typeRef' && semanticType.typeArgs?.[0]?.kind === 'union' && !elementType;
         const isVoidElement = (inferredElementType as { kind: string }).kind === 'void';
-        const loweredElementType = mixedElements || isVoidElement ? bytePointer : inferredElementType;
+        const loweredElementType = (expression as { boxedElements?: boolean }).boxedElements && boxingEnabled(context) ? valuePointer
+            : mixedElements || isVoidElement ? bytePointer : inferredElementType;
         const elementSize = sizeOfElement(loweredElementType);
 
         // `[...xs, 1, ...ys]`: built by appending

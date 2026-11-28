@@ -116,7 +116,7 @@ export class LLVMCodeGenContext extends CodeGenContextImpl<LLVMIRBasicBlock, LLV
     private readonly importMappings: Map<string, string> = new Map();  // local name -> mangled name
     private readonly classFieldMap: Map<string, Map<string, number>> = new Map();  // className -> fieldName -> fieldIndex
     private readonly scopeBlocks: Map<Scope<LLVMIRType>, LLVMIRBasicBlock> = new Map();  // Track the IR block associated with each scope
-    private readonly loopLabels: Array<{ breakLabel: string; continueLabel: string; breakDepth: number; continueDepth: number }> = [];
+    private readonly loopLabels: Array<{ breakLabel: string; continueLabel: string; breakDepth: number; continueDepth: number; label: string | undefined }> = [];
     /** per block of the function being emitted (innermost last): the owned locals to release when leaving it */
     dropScopes: DropEntry[][] = [];
     // public currentModule: string = '';  // Track current module for name mangling
@@ -169,12 +169,12 @@ export class LLVMCodeGenContext extends CodeGenContextImpl<LLVMIRBasicBlock, LLV
         return scope ? this.scopeBlocks.get(scope) : undefined;
     }
 
-    pushLoopLabels(breakLabel: string, continueLabel: string): void
+    pushLoopLabels(breakLabel: string, continueLabel: string, label?: string): void
     {
         // a `switch` reuses the enclosing loop's continue label: `continue` leaves everything down to that loop
         const outer = this.currentLoopLabels;
         const breakDepth = this.dropScopes.length;
-        this.loopLabels.push({ breakLabel, continueLabel, breakDepth, continueDepth: outer?.continueLabel === continueLabel ? outer.continueDepth : breakDepth });
+        this.loopLabels.push({ breakLabel, continueLabel, label, breakDepth, continueDepth: outer?.continueLabel === continueLabel ? outer.continueDepth : breakDepth });
     }
 
     /** how many loops (and switches) are being emitted: a `try` records it to know which ones `break` / `continue` leave */
@@ -186,6 +186,13 @@ export class LLVMCodeGenContext extends CodeGenContextImpl<LLVMIRBasicBlock, LLV
     popLoopLabels(): void
     {
         this.loopLabels.pop();
+    }
+
+    /** the loop a `break` / `continue` leaves: the innermost one, or the one carrying `label`. `depth` counts the loops down to it. */
+    findLoop(label?: string): { breakLabel: string; continueLabel: string; breakDepth: number; continueDepth: number; depth: number } | undefined
+    {
+        const index = label === undefined ? this.loopLabels.length - 1 : this.loopLabels.findLastIndex(loop => loop.label === label);
+        return index < 0 ? undefined : { ...this.loopLabels[index]!, depth: index + 1 };
     }
 
     get currentLoopLabels(): { breakLabel: string; continueLabel: string; breakDepth: number; continueDepth: number } | undefined

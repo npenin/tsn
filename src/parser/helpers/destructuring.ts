@@ -5,8 +5,20 @@ import { MemberExpression } from '../expressions/member-expression.js';
 import { ParameterExpression } from '../expressions/parameter-expression.js';
 import { ConstantExpression } from '../expressions/constant-expression.js';
 import { CallExpression } from '../expressions/call-expression.js';
+import { SpreadExpression } from '../expressions/spread-expression.js';
+import { UnaryExpression } from '../expressions/unary-expression.js';
+import { TernaryExpression } from '../expressions/ternary-expression.js';
+import { TernaryOperator } from '../expressions/ternary-operator.js';
 
 let counter = 0;
+
+/** what the parser attaches to a written `delete o.k` (the emitter recognizes the operator by its name) */
+const deleteOverloads = [{
+    kind: 'function', operator: 'delete', type: 'prefix', precedence: 90, associativity: 'right', tokenType: 'keyword', parsingModes: ['statements'],
+    parameters: [{ name: 'operand', type: { kind: 'primitive', name: 'any' }, optional: false, rest: false }],
+    returnType: { kind: 'primitive', name: 'boolean' },
+    emit: () => ({ error: "'delete' is only supported on a property of a plain object" }),
+}];
 
 /**
  * `const { a, b: c } = expr;` and `const [x, y, ...rest] = expr;` become plain declarations:
@@ -26,9 +38,24 @@ export function expandDestructuring<T>(declaration: Located & VariableDeclaratio
 
     // `declare` and `expandPattern` call each other: the dialect has no forward reference to a later local, so go through a holder
     let expandRef: ((node: NewExpression<T>, object: string) => void) | undefined = undefined;
-    const declare = (binding: unknown, value: unknown): void =>
+    const declare = (binding: unknown, value: unknown, fallback?: unknown): void =>
     {
-        const target = binding as { type?: string; name?: unknown; newType?: string; left?: { name?: unknown } };
+        let target = binding as { type?: string; name?: unknown; newType?: string; operator?: string; left?: unknown; right?: unknown };
+        // `{ a: b = 3 }` / `[a = 1]`: the default is written as an assignment
+        if (target.type === 'binary' && target.operator === '=' || target.type === 'assignment')
+        {
+            fallback = target.right;
+            target = target.left as typeof target;
+        }
+        if (fallback !== undefined)
+        {
+            // read once, then `read === undefined ? fallback : read`
+            const read = `$d${counter++}`;
+            result.push({ statementKind: 'variable-declaration', name: read, mutable: false, isConst: false, optional: false, exported: false, declaredType: undefined, initializer: value, loc } as unknown as Located & VariableDeclaration<T>);
+            const reference = (name: string) => Object.assign(new ParameterExpression(name), { loc });
+            const absent = { type: 'binary', operator: '===', left: reference(read), right: reference('undefined'), loc };
+            value = Object.assign(new TernaryExpression(absent as never, TernaryOperator.Question, fallback as never, reference(read) as never), { loc });
+        }
         if (target.type === 'param' && typeof target.name === 'string')
             result.push({ statementKind: 'variable-declaration', name: target.name, mutable: declaration.mutable, isConst: declaration.isConst, optional: false, exported: declaration.exported, declaredType: undefined, initializer: value, loc } as unknown as Located & VariableDeclaration<T>);
         else if (target.type === 'new' && (target.newType === '{' || target.newType === '['))
@@ -45,14 +72,30 @@ export function expandDestructuring<T>(declaration: Located & VariableDeclaratio
 
     const expandPattern = (node: NewExpression<T>, object: string): void =>
     {
+        const taken: string[] = [];
         node.init.forEach((entry, index) =>
         {
             const source = entry.source as unknown as { type?: string; name?: unknown; source?: unknown; argument?: unknown; expression?: unknown };
-            if (node.newType === '{')
+            if (node.newType === '{' && source.type === 'spread')
+            {
+                // `{ a, ...rest }`: a copy of the object, from which the names taken before it are deleted
+                const name = (source.source as { name: string }).name;
+                const copy = new NewExpression(new MemberExpression(
+                    new SpreadExpression(Object.assign(new ParameterExpression(object), { loc }) as never) as never,
+                    Object.assign(new ConstantExpression('...'), { loc }) as never, false) as never);
+                result.push({ statementKind: 'variable-declaration', name, mutable: declaration.mutable, isConst: declaration.isConst, optional: false, exported: declaration.exported, declaredType: undefined, initializer: Object.assign(copy, { newType: '{', loc }), loc } as unknown as Located & VariableDeclaration<T>);
+                for (const key of taken)
+                {
+                    const removal = Object.assign(new UnaryExpression(memberOf(name, key) as never, 'delete' as never), { loc, overloads: deleteOverloads });
+                    result.push({ statementKind: 'expression', expression: removal, loc } as unknown as Located & VariableDeclaration<T>);
+                }
+            }
+            else if (node.newType === '{')
             {
                 const member = entry.member as unknown as { name?: unknown; value?: unknown };
                 const key = typeof member.name === 'string' ? member.name : String(member.value);
-                declare(entry.source, memberOf(object, key));
+                taken.push(key);
+                declare(entry.source, memberOf(object, key), (entry as { patternDefault?: unknown }).patternDefault);
             }
             else
             {

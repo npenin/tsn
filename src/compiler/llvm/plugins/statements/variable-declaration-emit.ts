@@ -7,6 +7,7 @@ import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { coerceNumeric } from '../../numeric-coerce.js';
 import { lowerSemanticType } from '../type-inference/inferred-type.js';
 import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
+import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
 import type { NativeType } from '../../../semantic/plugins/type-inference/_types.js';
 
@@ -137,9 +138,25 @@ export class VariableDeclarationEmitPlugin
 /** The LLVM type a variable declaration gets: its annotation, else what its initializer has (after lowering). */
 export function variableLLVMType(decl: VariableDeclaration<LLVMIRType>, context: LLVMCodeGenContext, existing?: LLVMIRType): LLVMIRType
 {
+    const type = declaredLLVMType(decl, context, existing);
+    // `let x: never = value` (an exhaustiveness check): a variable cannot be `void`, it has the storage of the variable it copies
+    return type.kind === 'void' ? variableOfInitializer(decl, context) ?? type : type;
+}
+
+function declaredLLVMType(decl: VariableDeclaration<LLVMIRType>, context: LLVMCodeGenContext, existing?: LLVMIRType): LLVMIRType
+{
     const semanticType = decl.declaredType ?? (decl.initializer ? context.executedPhases.inferType && (context.executedPhases.inferType as any).getType?.(decl.initializer) : undefined);
     const lowered = semanticType ? lowerSemanticType(semanticType, context.executedPhases.llvmInferType as LLVMTypeInferenceContext | undefined) : undefined;
     return decl.declaredType?.kind === 'native' ? decl.declaredType.native
         : lowered?.kind === 'native' ? lowered.native
             : existing ?? (decl.initializer ? context.getType(decl.initializer) ?? i32Type : i32Type);
+}
+
+function variableOfInitializer(decl: VariableDeclaration<LLVMIRType>, context: LLVMCodeGenContext): LLVMIRType | undefined
+{
+    const initializer = decl.initializer as { type?: unknown, name?: unknown } | undefined;
+    if (initializer?.type !== ExpressionType.ParameterExpression || typeof initializer.name !== 'string')
+        return undefined;
+    const source = context.lookupVariable(initializer.name);
+    return source?.type.kind === 'native' ? source.type.native : undefined;
 }

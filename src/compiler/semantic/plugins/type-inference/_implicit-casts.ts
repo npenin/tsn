@@ -65,6 +65,24 @@ export function convertToIterable<Kind>(
     const target = withoutAbsent(targetType);
     if (target?.kind !== 'typeRef' || target.base?.kind !== 'generic' || (target.base as { name?: string }).name !== 'Iterable')
         return undefined;
+    return collectionAsArray(expression, sourceType, context, infer);
+}
+
+/** `...set` / `...map` in an array literal: the collection as its `values()` / `entries()` (an array) */
+export function collectionAsArray<Kind>(
+    expression: ExpressionLite,
+    sourceType: Type<Kind> | undefined,
+    context: TypeInferenceContext<Kind>,
+    infer?: (node: ExpressionLite) => ExpressionLite | undefined,
+): ExpressionLite | undefined
+{
+    const withoutAbsent = (type: Type<Kind> | undefined): Type<Kind> | undefined =>
+    {
+        if (type?.kind !== 'union')
+            return type;
+        const present = type.members.filter(member => !(member.kind === 'primitive' && (member.name === 'undefined' || member.name === 'null')));
+        return present.length === 1 ? present[0] : type;
+    };
     const source = withoutAbsent(sourceType);
     const collection = source?.kind === 'class' ? source.name : source?.kind === 'typeRef' ? (source.base?.kind === 'class' ? source.base.name : source.name) : undefined;
     if (collection !== 'Set' && collection !== 'Map')

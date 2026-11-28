@@ -86,13 +86,16 @@ export class LLVMTypeInferenceImportStatementPlugin
                         context.reportRecoverableError(`Cannot lower imported type '${x.name}' to LLVM`, expression.loc);
                         continue;
                     }
+                    // `export const x = ..`: a global of the exporting module (a function declaration is a symbol with a body)
+                    const isVariable = exportsVariable(moduleInfo.output!.program, x.name);
                     context.registerVariable({
                         name: x.alias ?? x.name,
                         exported: false,
                         mutable: false,
                         isExternal: true,
+                        ...(isVariable ? { isGlobal: true, ssa: x.name } : {}),
                         type: llvmType,
-                    });
+                    } as never);
                 }
             }
 
@@ -117,4 +120,16 @@ export class LLVMTypeInferenceImportStatementPlugin
 
         return ImportResolverAnalyzer.importModule(resolvedPath, (context.executedPhases.resolveImport as ImportResolverContext<LLVMIRType>).options);
     }
+}
+
+/** whether `name` is exported by `program` as a variable (`export const name = ..`), not as a function or class */
+function exportsVariable(program: { statements: unknown[] } | undefined, name: string): boolean
+{
+    for (const statement of program?.statements ?? [])
+    {
+        const exported = statement as { statementKind?: string; declaration?: { statementKind?: string; name?: unknown } };
+        if (exported.statementKind === 'export-declaration' && exported.declaration?.statementKind === 'variable-declaration' && exported.declaration.name === name)
+            return true;
+    }
+    return false;
 }

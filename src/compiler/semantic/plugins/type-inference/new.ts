@@ -11,6 +11,7 @@ import { augmentResults } from '../../../../pipeline/runner.js';
 import { ArrayClassType, neverType, undefinedType, unknownType, type Type } from './_types.js';
 import type { ConstantExpression } from '../../../../parser/expressions/constant-expression.js';
 import { resolveNamed } from './interface.js';
+import { collectionAsArray } from './_implicit-casts.js';
 import { isAssignableTo } from './_type-match.js';
 import type { ParameterExpression } from '../../../../parser/expressions/index.js';
 
@@ -47,6 +48,17 @@ export class TypeInferenceNewExpressionWalkerPlugin
                     (initExpr as { source: unknown }).source = inferred.output;
                 if (!context.success)
                     return context;
+                // `[...map]` / `[...set]`: the entries / values of the collection are what is spread
+                const spread = initExpr.source as unknown as { type?: string; source?: ExpressionLite };
+                if (expression.newType === '[' && spread.type === 'spread' && spread.source)
+                {
+                    const asArray = collectionAsArray(spread.source, context.getType(spread.source), context, node => { const result = walker.inferType(node as unknown as LocatedASTNode, context, walker); return (result.output ?? node) as ExpressionLite; });
+                    if (asArray)
+                    {
+                        spread.source = asArray;
+                        context.setType(initExpr.source as ExpressionLite, context.getType(asArray)!);
+                    }
+                }
             }
 
             if (expression.newType == '{')
@@ -114,7 +126,13 @@ export class TypeInferenceNewExpressionWalkerPlugin
                     let expType = context.getType(expression.init[subTypeIdx]!.source);
                     // `[...xs, 1]`: a spread contributes the element type of `xs`
                     if ((expression.init[subTypeIdx]!.source as { type?: string }).type === 'spread' && expType?.kind === 'typeRef' && expType.typeArgs?.[0])
-                        expType = expType.typeArgs[0] as Type<any>;
+                    {
+                        // `[...map]` spreads the `[key, value]` entries
+                        const collection = expType.base?.kind === 'class' ? expType.base.name : expType.name;
+                        expType = collection === 'Map' && expType.typeArgs[1]
+                            ? { kind: 'tuple', elements: [{ type: expType.typeArgs[0] }, { type: expType.typeArgs[1] }] } as Type<any>
+                            : expType.typeArgs[0] as Type<any>;
+                    }
                     // `[1, 2]` is `number[]`: literal element types widen
                     if (expType?.kind === 'literal')
                         expType = expType.parent as Type<any>;
@@ -122,6 +140,13 @@ export class TypeInferenceNewExpressionWalkerPlugin
                     if (widened && !distinctSubTypes.some(existing => existing === widened || (existing.kind === 'primitive' && widened.kind === 'primitive' && existing.name === widened.name)))
                         distinctSubTypes.push(widened);
                 }
+                // a pair marked as a map entry (`new Map(xs.map(x => [k, v]))`): a tuple of the two element types
+                const entryElements = (expression as { entryTuple?: boolean }).entryTuple && expression.init.length === 2
+                    ? expression.init.map(member => { const memberType = context.getType(member.source); return memberType?.kind === 'literal' ? memberType.parent as Type<any> : memberType; })
+                    : undefined;
+                if (entryElements && entryElements.every(element => element !== undefined))
+                    context.setType(expression, { kind: 'tuple', elements: entryElements.map(element => ({ type: element! })) } as Type<any>);
+                else
                 switch (distinctSubTypes.length)
                 {
                     case 0:

@@ -114,6 +114,10 @@ export class SwitchStatementEmitPlugin extends LLVMEmitPlugin<Located & SwitchSt
                 const bodyResult = walker.emit(stmt, context, walker);
                 if (!bodyResult.success)
                     return bodyResult;
+                // a `{ ... }` body emits into its own scope block: splice it in, as `if` does
+                const scopeBlock = context.getScopeBlock(stmt);
+                if (scopeBlock && scopeBlock !== block)
+                    block.instructions.push(...scopeBlock.instructions);
             }
             if (!['ret', 'br', 'condbr'].includes(block.instructions.at(-1)?.kind ?? ''))
                 block.instructions.push({ kind: 'br', label: endLabel });
@@ -127,6 +131,10 @@ export class SwitchStatementEmitPlugin extends LLVMEmitPlugin<Located & SwitchSt
                 const bodyResult = walker.emit(stmt, context, walker);
                 if (!bodyResult.success)
                     return bodyResult;
+                // a `{ ... }` body emits into its own scope block: splice it in, as `if` does
+                const scopeBlock = context.getScopeBlock(stmt);
+                if (scopeBlock && scopeBlock !== block)
+                    block.instructions.push(...scopeBlock.instructions);
             }
             if (!['ret', 'br', 'condbr'].includes(block.instructions.at(-1)?.kind ?? ''))
                 block.instructions.push({ kind: 'br', label: endLabel });

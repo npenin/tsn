@@ -230,10 +230,14 @@ export class InstantiateEmitPlugin implements ILLVMEmitPlugin<Located & Instanti
                 semanticTypeArguments = semantic.typeArgs as Type<any>[];
             const hiddenFactory = hiddenArguments as (typeArguments: Type<any>[]) => number[];
             const hidden = hiddenFactory(semanticTypeArguments);
+            // the hidden arguments come after the ones written (`new Map(entries)` passes `entries`, the compiler adds `kind`): pad the omitted ones
+            if (declaredConstructor)
+                argValues.push(...padArguments([], declaredConstructor.parameters.slice(argValues.length, declaredConstructor.parameters.length - hidden.length)));
+            const writtenParameters = argValues.slice(1).map((value, i) => ({ name: `arg${i}`, type: value.type }));
             for (const hiddenValue of hidden)
                 argValues.push({ kind: 'const-float' as const, value: hiddenValue, type: f64Type });
             const existing = context.module.functions.find(func => func.name === constructorName);
-            let parameters = [{ name: 'this', type: structPtrType as LLVMIRType }, ...hidden.map((_, i) => ({ name: `hidden${i}`, type: f64Type as LLVMIRType }))];
+            let parameters = [{ name: 'this', type: structPtrType as LLVMIRType }, ...writtenParameters, ...hidden.map((_, i) => ({ name: `hidden${i}`, type: f64Type as LLVMIRType }))];
             // inside the class's own module the constructor is already defined (its `kind` parameter keeps its name)
             if (existing && existing.blocks.length)
                 parameters = existing.parameters as typeof parameters;

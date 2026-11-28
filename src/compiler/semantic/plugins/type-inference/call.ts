@@ -361,7 +361,14 @@ export class TypeInferenceCallExpressionWalkerPlugin
             if (previous && expression.method.type === ExpressionType.ConstantExpression && expression.arguments.length === 1)
             {
                 const name = (expression.method as ConstantExpression<string>).value;
-                const arrayish = widen(context.getType(previous as ExpressionLite) ?? unknownType) as Type<any>;
+                let arrayish = widen(context.getType(previous as ExpressionLite) ?? unknownType) as Type<any>;
+                // `xs?.includes(v)` on `T[] | undefined`: the method of the array (the absence is tested before the call)
+                if (arrayish.kind === 'union')
+                {
+                    const presentMembers = arrayish.members.filter(member => !(member.kind === 'primitive' && (member.name === 'undefined' || member.name === 'null')));
+                    if (presentMembers.length === 1)
+                        arrayish = widen(presentMembers[0]!) as Type<any>;
+                }
                 const isArray = isArrayLike(arrayish);
                 // `xs.find(f)` -> `((a) => { const i = a.findIndex(f); return i < 0 ? undefined : a[i]; })(xs)`: the receiver and `f` run once, and the
                 // miss is typed `undefined` at the call site, which knows how its element type spells it (a slot cannot: a `0` and a miss look alike)
@@ -835,6 +842,9 @@ export function bindTypeParams(parameter: Type<any>, argument: Type<any>, names:
     }
     if (parameter.kind === 'typeRef' && actual.kind === 'typeRef' && parameter.typeArgs && actual.typeArgs)
         parameter.typeArgs.forEach((typeArg, i) => { if (actual.typeArgs![i]) bindTypeParams(typeArg, actual.typeArgs![i]!, names, bindings); });
+    // `[K, V]` against `[string, number]`
+    if (parameter.kind === 'tuple' && actual.kind === 'tuple')
+        parameter.elements.forEach((element, i) => { if (actual.elements[i]) bindTypeParams(element.type, actual.elements[i]!.type, names, bindings); });
 }
 
 /**

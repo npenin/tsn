@@ -1,7 +1,7 @@
 import { arrayStructName } from '../../../runtime-classes.js';
 import { closurePointer } from '../statements/closure-types.js';
 import { classStructName } from '../../../semantic/plugins/type-inference/_inheritance.js';
-import { isBoxedTypeParamName, isObjectTypeParamName, isTypeParamName } from '../../../semantic/plugins/type-inference/_inheritance.js';
+import { isBoxedTypeParamName, isObjectTypeParamName, isTypeParamName, lookupRegisteredAlias } from '../../../semantic/plugins/type-inference/_inheritance.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 import type { Statement } from '../../../../parser/statements/index.js';
 import type { LocatedASTNode } from '../../../../shared/extensions.js';
@@ -193,6 +193,9 @@ export function lowerSemanticType(
                 found = getActiveSemanticVariableType(context, `#${referenceName}`);
             if (!found && !isTypeParamName(referenceName))
                 found = exportedByName(context, referenceName) ?? exportedAliasByName(context, referenceName);
+            // an alias declared inside a function (`type Scope = Map<..>;`) is in no module's exports
+            if (!found && !isTypeParamName(referenceName))
+                found = lookupRegisteredAlias(referenceName);
             resolvedType = found ?? resolvedType;
         }
         else

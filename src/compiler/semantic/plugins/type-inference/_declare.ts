@@ -1,5 +1,5 @@
 import type { ClassDeclaration, Program } from '../../../../parser/statements/index.js';
-import { StringClassType, type ClassType, type ObjectType, type Type } from './_types.js';
+import { StringClassType, booleanType, numberType, stringType, type ClassType, type ObjectType, type Type } from './_types.js';
 import { baseClassName, lookupRegisteredClass, registerClassModule, registerClassType, registerTypeAliasType, registerTypeAliasParams, markBoxedGenerics } from './_inheritance.js';
 
 /**
@@ -24,6 +24,31 @@ function declaredName(declaration: AnyDeclaration): string | undefined
         return source?.name ?? source?.base?.name;
     }
     return declaration.name;
+}
+
+/**
+ * The type an exported variable declares without running inference: its annotation, else what its written-out initializer says
+ * (`export const f = (x: A): R => ..` is a function, `export const n = 10` a number, `export const s = 'x'` a string).
+ */
+function declaredVariableType(declaration: AnyDeclaration): Type<any> | undefined
+{
+    const variable = declaration as unknown as { declaredType?: Type<any>; initializer?: { type?: string; value?: unknown; returnType?: Type<any>; parameters?: { declaredType?: Type<any>; rest?: boolean; optional?: boolean }[] } };
+    if (variable.declaredType)
+        return variable.declaredType;
+    const initializer = variable.initializer;
+    if (initializer?.type === 'function-declaration' && initializer.returnType && initializer.parameters?.every(parameter => parameter.declaredType))
+        return { kind: 'function', parameters: initializer.parameters.map(parameter => ({ ...(parameter as object), type: parameter.declaredType! })) as never, returnType: initializer.returnType } as Type<any>;
+    if (initializer?.type === 'const')
+    {
+        const value = initializer.value;
+        if (typeof value === 'number')
+            return numberType;
+        if (typeof value === 'string')
+            return stringType;
+        if (typeof value === 'boolean')
+            return booleanType;
+    }
+    return undefined;
 }
 
 /** the declaration of a name this module imports (a base class of another module), if it can be told */
@@ -58,7 +83,7 @@ function declareExportUnguarded(program: Program, name: string, depth: number, i
     if (depth > 8)
         return undefined;
     const declaration = topLevelDeclarations(program).find(candidate =>
-        declaredName(candidate) === name && (candidate.statementKind === 'class-declaration' || candidate.statementKind === 'enum-declaration' || candidate.statementKind === 'variable-declaration' && !!(candidate as unknown as { declaredType?: unknown }).declaredType || candidate.statementKind === 'interface-declaration' || candidate.statementKind === 'type-alias-declaration' || candidate.type === 'function-declaration'));
+        declaredName(candidate) === name && (candidate.statementKind === 'class-declaration' || candidate.statementKind === 'enum-declaration' || candidate.statementKind === 'variable-declaration' && !!declaredVariableType(candidate) || candidate.statementKind === 'interface-declaration' || candidate.statementKind === 'type-alias-declaration' || candidate.type === 'function-declaration'));
     if (!declaration)
     {
         // a barrel: `export * from './x'` / `export { name } from './x'`
@@ -117,7 +142,7 @@ function declareExportUnguarded(program: Program, name: string, depth: number, i
     // `export const x: T = ..`: the annotation is the type
     if (declaration.statementKind === 'variable-declaration')
     {
-        const annotated = (declaration as unknown as { declaredType: Type<any> }).declaredType;
+        const annotated = declaredVariableType(declaration)!;
         return bindReferences(annotated, name, targetName => declareExport(program, targetName, depth + 1, imported) ?? imported?.(targetName), 0);
     }
     if (declaration.statementKind === 'class-declaration')
@@ -203,11 +228,12 @@ function guessReturnType(method: { body?: { statements?: unknown[] } }, owner?: 
     return typeof name === 'string' ? { kind: 'typeRef', name } as Type<any> : undefined;
 }
 
-function functionSignature(method: { parameters: { name: unknown; declaredType?: Type<any>; optional?: boolean; rest?: boolean }[]; returnType?: Type<any>; generic?: unknown[]; body?: { statements?: unknown[] } }, owner?: string): Type<any>
+function functionSignature(method: { parameters: { name: unknown; declaredType?: Type<any>; optional?: boolean; rest?: boolean; initializer?: unknown }[]; returnType?: Type<any>; generic?: unknown[]; body?: { statements?: unknown[] } }, owner?: string): Type<any>
 {
     return {
         kind: 'function',
-        parameters: method.parameters.map(parameter => ({ name: String(parameter.name), optional: !!parameter.optional, rest: !!parameter.rest, type: parameter.declaredType ?? { kind: 'primitive', name: 'unknown' } })),
+        // (a parameter with a default value may be left out)
+        parameters: method.parameters.map(parameter => ({ name: String(parameter.name), optional: !!parameter.optional || parameter.initializer !== undefined, rest: !!parameter.rest, type: parameter.declaredType ?? { kind: 'primitive', name: 'unknown' } })),
         returnType: method.returnType ?? guessReturnType(method, owner) ?? { kind: 'primitive', name: 'unknown' },
         typeParams: method.generic ?? [],
     } as Type<any>;

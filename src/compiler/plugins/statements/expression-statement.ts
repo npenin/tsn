@@ -33,6 +33,10 @@ export class ExpressionStatementPlugin implements ParserWalkerPlugin<Located & E
         //     return false;
         // }
 
+        // `type Name = ...` / `type Name<T> = ...` is a type alias, not the identifier `type` followed by something
+        if (/^\s*type\s+[A-Za-z_$][A-Za-z0-9_$]*\s*[<=]/.test(source.string.slice(source.offset, source.offset + 256)))
+            return false;
+
         // Check if this could be an expression statement
         // Don't match on reserved keywords
         return parser.canHandle(source, context, 'expressions', previous, minPrecedence);

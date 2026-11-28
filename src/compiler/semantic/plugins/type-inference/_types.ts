@@ -636,7 +636,8 @@ export const MapClassType: ClassType<PrimitiveKind> = {
     instanceType: { kind: 'object', callSignatures: [], indexSignature: undefined, properties: new Map() },
     staticType: { kind: 'object', callSignatures: [], indexSignature: undefined, properties: new Map() },
 };
-MapClassType.constructors.push({ kind: 'function', parameters: [{ name: 'kind', optional: true, rest: false, type: numberType }], returnType: selfRef('Map', MapClassType, ['K', 'V']) });
+// `new Map(entries)`: an optional array of `[key, value]` pairs (the compiler adds the hidden `kind` after it)
+MapClassType.constructors.push({ kind: 'function', parameters: [{ name: 'entries', optional: true, rest: false, type: arrayOf({ kind: 'tuple', elements: [{ type: typeParamRef('K') }, { type: typeParamRef('V') }] }) }], returnType: selfRef('Map', MapClassType, ['K', 'V']) });
 (MapClassType.instanceType as ObjectType<PrimitiveKind>).properties.set('size', { type: numberType, optional: false, readonly: true });
 for (const [name, descriptor] of Object.entries({
     get: method([['key', typeParamRef('K')]], { kind: 'union', members: [typeParamRef('V'), undefinedType] }),
@@ -681,7 +682,8 @@ export const SetClassType: ClassType<PrimitiveKind> = {
     instanceType: { kind: 'object', callSignatures: [], indexSignature: undefined, properties: new Map() },
     staticType: { kind: 'object', callSignatures: [], indexSignature: undefined, properties: new Map() },
 };
-SetClassType.constructors.push({ kind: 'function', parameters: [{ name: 'kind', optional: true, rest: false, type: numberType }], returnType: selfRef('Set', SetClassType, ['T']) });
+// `new Set(values)`: an optional array of values (the compiler adds the hidden `kind` after it)
+SetClassType.constructors.push({ kind: 'function', parameters: [{ name: 'values', optional: true, rest: false, type: arrayOf(typeParamRef('T')) }], returnType: selfRef('Set', SetClassType, ['T']) });
 (SetClassType.instanceType as ObjectType<PrimitiveKind>).properties.set('size', { type: numberType, optional: false, readonly: true });
 for (const [name, descriptor] of Object.entries({
     add: method([['value', typeParamRef('T')]], selfRef('Set', SetClassType, ['T'])),

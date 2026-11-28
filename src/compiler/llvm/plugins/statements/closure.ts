@@ -96,7 +96,7 @@ function emitSlotEntry(context: LLVMCodeGenContext, concrete: { name: string; re
 }
 
 /** `{ fn, env }` for a lifted function and its captured slots (already converted to slots) */
-export function emitClosure(context: LLVMCodeGenContext, concrete: { name: string; returnType: LLVMIRType; parameters: { name: string; type: LLVMIRType }[] }, slots: LLVMIRValue[], asMethod = false): LLVMIRValue
+export function emitClosure(context: LLVMCodeGenContext, concrete: { name: string; returnType: LLVMIRType; parameters: { name: string; type: LLVMIRType }[] }, slots: LLVMIRValue[], asMethod = false, shape?: { arity: number; rest: boolean }): LLVMIRValue
 {
     ensureClosureType(context);
     const fn = emitSlotEntry(context, concrete, asMethod);
@@ -125,7 +125,8 @@ export function emitClosure(context: LLVMCodeGenContext, concrete: { name: strin
     context.currentBlock!.instructions.push({ kind: 'store', value: asBytes, ptr: fieldPointer(context, closure, 0, bytePointer) });
     context.currentBlock!.instructions.push({ kind: 'store', value: env, ptr: fieldPointer(context, closure, 1, bytePointer) });
     // bit 0: a method closure; the upper bits: what it returns (see `returnKindOf`)
-    const flags = (asMethod ? 1 : 0) + returnKindOf(concrete.returnType) * 256; // `returnKindShift` of closure-types.ts (an imported constant is not a number operand yet)
+    // bit 1: the last parameter is a packed `...rest` array; bits 16..23: how many parameters the function declares (see `closureArity`)
+    const flags = (asMethod ? 1 : 0) + (shape?.rest ? 2 : 0) + returnKindOf(concrete.returnType) * 256 + (shape ? Math.min(shape.arity, 255) * 65536 : 0); // `returnKindShift` of closure-types.ts (an imported constant is not a number operand yet)
     if (flags)
         context.currentBlock!.instructions.push({ kind: 'store', value: { kind: 'const-int', value: flags, type: i32Type }, ptr: fieldPointer(context, closure, 2, i32Type) });
     return closure;
@@ -278,7 +279,7 @@ export function capturedByLambdas(node: unknown, seen = new Set<object>()): Set<
  * A named function used as a value (`const f = twice`, `apply(twice, 3)`): a closure around a thunk
  * `name.__thunk(env, params...)` that forwards to the function.
  */
-export function emitFunctionValue(context: LLVMCodeGenContext, name: string, returnType: LLVMIRType, parameters: { name: string; type: LLVMIRType }[]): LLVMIRValue
+export function emitFunctionValue(context: LLVMCodeGenContext, name: string, returnType: LLVMIRType, parameters: { name: string; type: LLVMIRType }[], shape?: { arity: number; rest: boolean }): LLVMIRValue
 {
     const thunkName = `${name}.__thunk`;
     const thunkParameters = parameters.map((parameter, i) => ({ name: slotName(i), type: parameter.type }));
@@ -312,7 +313,7 @@ export function emitFunctionValue(context: LLVMCodeGenContext, name: string, ret
             context.currentBlock = outer;
         }
     }
-    return emitClosure(context, { name: thunkName, returnType, parameters: [{ name: '__env', type: bytePointer }, ...thunkParameters] }, []);
+    return emitClosure(context, { name: thunkName, returnType, parameters: [{ name: '__env', type: bytePointer }, ...thunkParameters] }, [], false, shape);
 }
 
 /** a method (`Foo.m(this, ...)`) as a closure object for a class prototype: called through a property it receives the receiver as `this` */
@@ -328,9 +329,21 @@ export function closureReturnKind(context: LLVMCodeGenContext, closure: LLVMIRVa
     const flagsField = fieldPointer(context, closure, 2, i32Type);
     const flags = context.nextSSA();
     context.currentBlock!.instructions.push({ kind: 'load', result: flags, type: i32Type, ptr: flagsField });
+    const shifted = context.nextSSA();
+    context.currentBlock!.instructions.push({ kind: 'binop', op: 'udiv', result: shifted, type: i32Type, left: { kind: 'ssa', name: flags, type: i32Type }, right: { kind: 'const-int', value: returnKindShift, type: i32Type } });
+    // (the bits above the return kind hold the arity)
     const kind = context.nextSSA();
-    context.currentBlock!.instructions.push({ kind: 'binop', op: 'udiv', result: kind, type: i32Type, left: { kind: 'ssa', name: flags, type: i32Type }, right: { kind: 'const-int', value: returnKindShift, type: i32Type } });
+    context.currentBlock!.instructions.push({ kind: 'binop', op: 'and', result: kind, type: i32Type, left: { kind: 'ssa', name: shifted, type: i32Type }, right: { kind: 'const-int', value: 255, type: i32Type } });
     return { kind: 'ssa', name: kind, type: i32Type };
+}
+
+/** the flags word of a closure, read at run time */
+export function closureFlags(context: LLVMCodeGenContext, closure: LLVMIRValue): LLVMIRValue
+{
+    const field = fieldPointer(context, closure, 2, i32Type);
+    const flags = context.nextSSA();
+    context.currentBlock!.instructions.push({ kind: 'load', result: flags, type: i32Type, ptr: field });
+    return { kind: 'ssa', name: flags, type: i32Type };
 }
 
 /** `a0`, `a1`, ...: the name of the i-th slot parameter of a closure entry (digits by hand: no number-to-string in this module) */

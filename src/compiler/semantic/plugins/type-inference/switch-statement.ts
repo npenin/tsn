@@ -40,7 +40,8 @@ export class TypeInferenceSwitchStatementPlugin
                     {
                         const r = walker.inferType(body[i]!, context, walker);
                         augmentResults(context, r);
-                        if (r.success && r.output)
+                        // a statement (a block returns the context, whose output is whatever it inferred last)
+                        if (r.success && r.output && 'statementKind' in (r.output as object))
                             body[i] = r.output as Statement;
                     }
                 };

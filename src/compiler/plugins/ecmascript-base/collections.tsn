@@ -23,12 +23,22 @@ export class Map<K, V>
     kind: number;
     size: number;
 
-    constructor(kind: number = 0)
+    // `entries` are written by the program (`new Map(pairs)`), `kind` is added by the compiler from the key type
+    constructor(entries?: [K, V][], kind: number = 0)
     {
         this.keySlots = [];
         this.valueSlots = [];
         this.kind = kind;
         this.size = 0;
+        if (entries !== undefined)
+        {
+            const pairs = entries as ptr as ptr[];
+            for (let i = 0; i < pairs.length; i++)
+            {
+                const pair = pairs[i] as ptr as ptr[];
+                this.set(pair[0] as K, pair[1] as V);
+            }
+        }
     }
 
     private find(key: K): number
@@ -133,11 +143,18 @@ export class Set<T>
     kind: number;
     size: number;
 
-    constructor(kind: number = 0)
+    // `values` are written by the program (`new Set(list)`), `kind` is added by the compiler from the element type
+    constructor(values?: T[], kind: number = 0)
     {
         this.slots = [];
         this.kind = kind;
         this.size = 0;
+        if (values !== undefined)
+        {
+            const items = values as ptr as ptr[];
+            for (let i = 0; i < items.length; i++)
+                this.add(items[i] as T);
+        }
     }
 
     private find(value: T): number

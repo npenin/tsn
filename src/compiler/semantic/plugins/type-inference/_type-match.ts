@@ -1316,7 +1316,8 @@ let namedTypeResolver: (<K>(ref: TypeReference<K>) => Type<K> | undefined) | und
 export function setNamedTypeResolver(resolver: typeof namedTypeResolver): void { namedTypeResolver = resolver; }
 function resolveNamedReference<K>(type: Type<K>): Type<K> | undefined
 {
-    if (type.kind !== 'typeRef' || type.base || type.typeArgs?.length || type.modulePath || !namedTypeResolver)
+    // (a declaration whose type is not known yet, an unannotated parameter, has none)
+    if (!type || type.kind !== 'typeRef' || type.base || type.typeArgs?.length || type.modulePath || !namedTypeResolver)
         return undefined;
     const resolved = namedTypeResolver(type);
     return resolved && resolved !== type && resolved.kind !== 'typeRef' ? resolved : undefined;

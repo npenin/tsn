@@ -100,6 +100,10 @@ export class IdentifierEmitPlugin implements ILLVMEmitPlugin<Located & Parameter
             const type = variable.type.kind === 'native' ? variable.type.native : { kind: 'opaque' as const };
             if (variable.isGlobal)
             {
+                // a global of another module: declared here, defined there
+                const globalName = String((variable as { ssa?: string }).ssa ?? expression.name);
+                if (variable.isExternal && !context.module.globals.some(global => global.name === globalName))
+                    context.module.globals.push({ kind: 'global', name: globalName, type, external: true });
                 const result = context.nextSSA();
                 context.currentBlock!.instructions.push({
                     kind: 'load', result, type,
@@ -135,7 +139,7 @@ export class IdentifierEmitPlugin implements ILLVMEmitPlugin<Located & Parameter
             const returnType = lowerPart(resolved.returnType);
             const parameters = resolved.parameters.map(parameter => ({ name: String(parameter.name), type: lowerPart(parameter.type) }));
             if (returnType && parameters.every(parameter => parameter.type))
-                return context.pass(emitFunctionValue(context, expression.name.toString(), returnType, parameters as { name: string; type: LLVMIRType }[]));
+                return context.pass(emitFunctionValue(context, expression.name.toString(), returnType, parameters as { name: string; type: LLVMIRType }[], { arity: resolved.parameters.length, rest: resolved.parameters.some(parameter => parameter.rest === true) }));
         }
         return context.pass({ kind: 'var', name: expression.name.toString(), type: i32Type });
     }

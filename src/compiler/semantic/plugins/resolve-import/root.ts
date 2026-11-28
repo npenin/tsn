@@ -369,7 +369,9 @@ export class ImportResolverAnalyzer
                                 kind: 'function',
                                 parameters: (declaration as FunctionDeclaration<LLVMIRType>).parameters.map(p => ({
                                     ...p,
-                                    type: p.declaredType!
+                                    // an unannotated parameter (`memo = new Map()`) is typed by its default once the body is inferred: until then, unknown; and it may be left out
+                                    type: p.declaredType ?? { kind: 'primitive', name: 'unknown' } as Type<LLVMIRType>,
+                                    optional: !!p.optional || (p as { initializer?: unknown }).initializer !== undefined
                                 })),
                                 returnType: (declaration as FunctionDeclaration<LLVMIRType>).returnType!
                             }

@@ -60,7 +60,7 @@ export const cases: Record<string, ConformanceCase[]> = {
         { name: 'this in an arrow inside a method', decls: 'class A { v = 4; m() { return [1].map(x => x + this.v)[0]; } }', main: 'console.log(`${new A().m()}`);' },
     ],
     'iteration and async': [
-        { name: 'generator', decls: 'function* g() { yield 1; yield 2; }', main: 'for (const v of g()) console.log(`${v}`);', known: 'compile-error' },
+        { name: 'generator', decls: 'function* g() { yield 1; yield 2; }', main: 'for (const v of g()) console.log(`${v}`);' },
         { name: 'custom Symbol.iterator', decls: 'class R { [Symbol.iterator]() { let i = 0; return { next: () => ({ done: i >= 2, value: i++ }) }; } }', main: 'for (const v of new R()) console.log(`${v}`);' },
         { name: 'async and await', decls: 'async function one() { return 1; }\nasync function run() { console.log(`${await one()}`); }', main: 'run();', known: 'compile-error' },
         { name: 'Promise.then', main: 'Promise.resolve(1).then(v => console.log(`${v}`));', known: 'compile-error' },

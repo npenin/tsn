@@ -9,6 +9,8 @@ import type { TypeInferenceContext } from '../type-inference.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { extendWalker } from '../../../../pipeline/types.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
+import { generatorClassName, yieldedType } from './generator.js';
+import { generatorClass, GeneratorLoweringError, lowerGenerator } from '../../../llvm/generator-lowering.js';
 import { typesEqual } from './_type-match.js';
 import { declareFromAnyModule } from './_declare.js';
 import { isObjectConstraint, markBoxedGenerics, OBJECT_SUFFIX, registerObjectConstraints, registerTypeParams } from './_inheritance.js';
@@ -59,7 +61,12 @@ export class TypeInferenceFunctionDeclarationWalkerPlugin
             if (!context.functionStack)
                 context.functionStack = [];
             const functionStack = context.functionStack;
-            functionStack.push({ name: statement.name, modifiers: { isAsync: statement.isAsync }, returnTypes: [statement.returnType] });
+            // its class has to be a declaration of the module
+            if (statement.isGenerator && functionStack.length)
+                return context.reportRecoverableError("A 'function*' is only supported at the top level of a module", statement.loc) as never;
+            const yields: Type<any>[] = [];
+            // a generator's `return` is not the value of a call: the call gives the generator
+            functionStack.push({ name: statement.name, modifiers: { isAsync: statement.isAsync }, returnTypes: [statement.isGenerator ? undefined : statement.returnType], ...(statement.isGenerator ? { isGenerator: true, yields } : {}) });
 
             // if (statement.returnType?.internalType)
             // {
@@ -164,7 +171,7 @@ export class TypeInferenceFunctionDeclarationWalkerPlugin
                     augmentResults(context, walker.inferType(stmt as LocatedASTNode, context, walker));
                 }
 
-                if (!statement.returnType)
+                if (!statement.isGenerator && !statement.returnType)
                 {
                     // no annotation (arrow / function expression): the type of what the body returns, `void` if nothing
                     const returned = (functionStack.at(-1)?.returnTypes ?? []).filter((type): type is Type<any> => !!type && !(type.kind === 'primitive' && type.name === 'void'));
@@ -179,9 +186,39 @@ export class TypeInferenceFunctionDeclarationWalkerPlugin
                 functionStack.pop();
             }
 
+            // a generator returns an instance of its own class, declared here (and put in the module by the backend)
+            if (statement.isGenerator)
+            {
+                const options = (context.executedPhases.resolveImport as unknown as { options: never }).options;
+                const declaration = generatorClass(options, statement.name, yieldedType(yields));
+                augmentResults(context, walker.inferType(declaration as unknown as LocatedASTNode, context, walker));
+                const declared = context.lookupVariable(generatorClassName(statement.name))?.type;
+                if (!declared)
+                    return context.reportRecoverableError(`Could not declare the class of the generator '${statement.name}'`, statement.loc) as never;
+                // callers see the class; then the body becomes the state machine, which is inferred like written code
+                const signature = (statement as { hoistedSignature?: { returnType?: Type<any> } }).hoistedSignature;
+                if (signature)
+                    signature.returnType = declared;
+                const bound = context.lookupVariable(statement.name);
+                if (bound?.type.kind === 'function')
+                    bound.type = { ...bound.type, returnType: declared };
+                try
+                {
+                    lowerGenerator(statement as unknown as Record<string, any>, options, context as unknown as { getType(node: unknown): unknown });
+                }
+                catch (error)
+                {
+                    if (error instanceof GeneratorLoweringError)
+                        return context.reportRecoverableError(error.message, error.node['loc']) as never;
+                    throw error;
+                }
+                Object.assign(statement, { generatorClass: declaration });
+                return walker.inferType(statement as unknown as LocatedASTNode, context, walker) as never;
+            }
+
             // the hoisted binding of a top-level function without annotation was registered as returning `void`: it returns what its body returned
             const hoisted = typeof statement.name === 'string' ? context.lookupVariable(statement.name) : undefined;
-            if (hoisted?.type.kind === 'function' && hoisted.type.returnType.kind === 'primitive' && hoisted.type.returnType.name === 'void' && statement.returnType)
+            if (hoisted?.type.kind === 'function' && (statement.isGenerator || hoisted.type.returnType.kind === 'primitive' && hoisted.type.returnType.name === 'void') && statement.returnType)
                 hoisted.type = { ...hoisted.type, returnType: statement.returnType };
 
             if (context.currentPhase === 'inferType')

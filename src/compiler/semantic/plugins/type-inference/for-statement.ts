@@ -131,6 +131,9 @@ export class TypeInferenceForStatementWalkerPlugin
                             if (elementType.kind === 'typeRef')
                                 elementType = context.lookupVariable(elementType.name!)?.type ?? elementType;
 
+                            // kept for the generator rewrite, which declares the loop variable itself
+                            (statement as { elementType?: Type<any> }).elementType = elementType;
+
                             context.enterScope(statement);
                             try
                             {

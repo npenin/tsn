@@ -195,6 +195,8 @@ export interface ExpressionStatement<TExpression extends ExpressionLite = Expres
 
 export interface FunctionSignature<TNative> extends ExpressionLite
 {
+    /** `function*` */
+    readonly isGenerator?: boolean;
     readonly type: 'function-declaration';
     readonly name: string;
     readonly parameters: ParameterDeclaration<TNative>[];

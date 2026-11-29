@@ -23,7 +23,7 @@ export class Map<K, V>
     valueSlots: ptr[];
     kind: number;
     size: number;
-    // how the slots are read by `console.log` (-1: not known); the layout up to here is also in inspect.tsn
+    // how the slots are read by `console.log` (-1: not known, read as values); the layout up to here is also in inspect.tsn
     keyShape: number;
     valueShape: number;
     // only once there are more than a few keys

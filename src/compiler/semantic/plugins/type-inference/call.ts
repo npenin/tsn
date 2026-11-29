@@ -597,6 +597,9 @@ export class TypeInferenceCallExpressionWalkerPlugin
                 {
                     returnType = context.findOverloadOf!(expression, type.constructors, expression.arguments as ExpressionLite[]).returnType;
                 }
+                // `f(..)` where `f` is `any`: only the value knows what it takes, the arguments go in as values
+                if (!returnType && type?.kind === 'primitive' && type.name === 'any')
+                    returnType = anyType;
                 // if (type?.kind === 'native' && type.constructors)
                 // {
                 //     context.findOverload!(expression, type.constructors, ...expression.arguments);

@@ -167,8 +167,8 @@ export class Value
 
     static stampArray(items: ptr, kinds: number): void
     {
-        // (0: nothing more is known here than what the array already says)
-        if (items !== undefined && kinds !== 0)
+        // (0 or less: nothing more is known here than what the array already says; the slots are read as values)
+        if (items !== undefined && kinds > 0)
             (items as ECMAScriptArray<ptr>).describe(kinds);
     }
 

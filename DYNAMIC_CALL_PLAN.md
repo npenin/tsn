@@ -1,6 +1,8 @@
 # NaN boxing for every ECMAScript value
 
-Status: **decided** (2026-11-29). Steps 1 and 2 are done. Next: step 3.
+Status: **decided** (2026-11-29). Steps 1 and 2 are done, and of step 3: `any` values can be called, callbacks work on `any` arrays,
+and collections of unknown shape are read as values. Left of step 3: array kinds, shapes and return kinds still serve
+native integers and native objects in slots; a wrong argument type is not detected.
 
 > All ecmascript types should use nan boxing, including functions.
 > Box them too [typed locals, direct calls, class fields], but operations on native types should be unboxed.

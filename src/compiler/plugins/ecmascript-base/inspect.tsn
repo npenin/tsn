@@ -168,17 +168,12 @@ export class Inspector
         else if (tag === 10)
         {
             const map = pointer as MapSlots;
-            // (built by generic code: nothing says how to read its slots)
-            if (map.keyShape < 0 || map.valueShape < 0)
-                return "[object]";
             type = "Map";
             prefix = "Map(" + NumberRuntime.toString(map.size) + ") ";
         }
         else if (tag === 11)
         {
             const set = pointer as SetSlots;
-            if (set.shape < 0)
-                return "[object]";
             type = "Set";
             prefix = "Set(" + NumberRuntime.toString(set.size) + ") ";
         }

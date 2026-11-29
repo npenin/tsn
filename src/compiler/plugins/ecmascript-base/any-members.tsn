@@ -79,8 +79,8 @@ function notAFunction(name: string): Error
 function slotFor(shape: number, value: Value): ptr
 {
     const kind = shape % 16;
-    // (the slots are boxes already)
-    if (kind === 0)
+    // (the slots are values already; -1: built by generic code, which stores them so)
+    if (kind <= 0)
         return Value.bitsAsSlot(value);
     const tag = Value.tagOf(value);
     let fits = false;
@@ -168,6 +168,14 @@ export class AnyMembers
         const found = (Value.toPointer(value as Value) as JSObject).get(name);
         const tag = Value.tagOf(Value.fromBits(found));
         return tag === 4 || tag === 5 || tag === 6;
+    }
+
+    /** the function behind `value`, to call it */
+    static callable(value: any, name: ptr): ptr
+    {
+        if (Value.tagOf(value as Value) !== 5)
+            throw notAFunction(ObjectRuntime.fromKey(name) as unknown as string);
+        return Value.toPointer(value as Value);
     }
 
     /** `value.name` */
@@ -282,11 +290,92 @@ export class AnyMembers
             }
             return Value.fromPointer(8, items as ptr);
         }
-        // a callback would be called without knowing what its parameters are declared as
-        if (method === "forEach" || method === "map" || method === "filter" || method === "reduce" || method === "some" || method === "every"
-            || method === "find" || method === "findIndex" || method === "sort")
-            throw new Error(method + " is not supported on an array held as 'any': give it a type");
+        if (method === "forEach" || method === "map" || method === "filter" || method === "some" || method === "every"
+            || method === "find" || method === "findIndex")
+            return AnyMembers.visit(items, method, args);
+        if (method === "reduce")
+        {
+            const combine: any = args[0];
+            let first = 0;
+            let total: any = argument(args, 1);
+            if (args.length < 2)
+            {
+                if (length === 0)
+                    throw new Error("Reduce of empty array with no initial value");
+                total = Value.element(items, 0);
+                first = 1;
+            }
+            for (let i = first; i < items.length; i++)
+                total = combine(total, Value.element(items, i), Value.fromNumber(i), Value.fromPointer(8, items as ptr));
+            return total;
+        }
+        if (method === "sort")
+        {
+            AnyMembers.sort(items, argument(args, 0));
+            return Value.fromPointer(8, items as ptr);
+        }
         throw notAFunction(method);
+    }
+
+    /** the methods that hand each element to a callback */
+    private static visit(items: ECMAScriptArray<ptr>, method: string, args: any[]): any
+    {
+        const callback: any = argument(args, 0);
+        const array = Value.fromPointer(8, items as ptr);
+        const results: any[] = [];
+        const length = items.length as number;
+        for (let i = 0; i < length && i < items.length; i++)
+        {
+            const element = Value.element(items, i);
+            const result: any = callback(element, Value.fromNumber(i), array);
+            if (method === "map")
+                results.push(result);
+            else if (method === "filter")
+            {
+                if (Value.truthy(result as Value))
+                    results.push(element);
+            }
+            else if (method === "some" || method === "every")
+            {
+                if (Value.truthy(result as Value) === (method === "some"))
+                    return Value.fromBoolean(method === "some");
+            }
+            else if (method !== "forEach" && Value.truthy(result as Value))
+                return method === "find" ? element : Value.fromNumber(i);
+        }
+        if (method === "map" || method === "filter")
+            return boxArray(results);
+        if (method === "some" || method === "every")
+            return Value.fromBoolean(method === "every");
+        if (method === "findIndex")
+            return Value.fromNumber(0 - 1);
+        return undefined;
+    }
+
+    /** a stable (insertion) sort of the slots: by `compare`, else by the text of the elements */
+    private static sort(items: ECMAScriptArray<ptr>, compare: any): void
+    {
+        const slots = items as ptr as ptr[];
+        for (let i = 1; i < items.length; i++)
+        {
+            const slot = slots[i];
+            const value = Value.element(items, i);
+            let at = i;
+            while (at > 0)
+            {
+                const before = Value.element(items, at - 1);
+                let order: number = 0;
+                if (Value.tagOf(compare as Value) === 5)
+                    order = Value.toNumber(compare(before, value) as Value);
+                else
+                    order = ECMAScriptString.compare(Value.toString(before) as unknown as ECMAScriptString, Value.toString(value) as unknown as ECMAScriptString);
+                if (!(order > 0))
+                    break;
+                slots[at] = slots[at - 1];
+                at--;
+            }
+            slots[at] = slot;
+        }
     }
 
     private static onString(value: ECMAScriptString, method: string, args: any[]): any
@@ -363,9 +452,6 @@ export class AnyMembers
 
     private static onMap(map: AnyMap, method: string, args: any[]): any
     {
-        // (built by generic code or without type arguments: nothing says how to read its slots)
-        if (map.keyShape < 0 || map.valueShape < 0)
-            throw new Error("a Map built without type arguments cannot be used as 'any'");
         Value.stampArray(map.keys as ptr, map.keyShape);
         Value.stampArray(map.values as ptr, map.valueShape);
         const key = argument(args, 0);
@@ -427,8 +513,6 @@ export class AnyMembers
 
     private static onSet(set: AnySet, method: string, args: any[]): any
     {
-        if (set.shape < 0)
-            throw new Error("a Set built without type arguments cannot be used as 'any'");
         Value.stampArray(set.values as ptr, set.shape);
         const wanted = argument(args, 0);
         if (method === "has")

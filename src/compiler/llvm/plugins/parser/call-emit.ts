@@ -432,7 +432,9 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             // an imported function is a direct call of its symbol, not a closure value
             const isClosure = (!closureVariable?.isExternal || closureVariable?.isGlobal) && closureVariable?.type.kind === 'native' && closureVariable.type.native?.kind === 'ptr'
                 && closureVariable.type.native.to.kind === 'struct' && closureVariable.type.native.to.name === closureStruct.name;
-            if (isClosure)
+            // a variable holding a value of unknown type (`f: any`)
+            const isAnyValue = boxingEnabled(context) && !closureVariable?.isExternal && closureVariable?.type.kind === 'native' && !!closureVariable.type.native && isValuePointer(closureVariable.type.native);
+            if (isClosure || isAnyValue)
                 return this.emitClosureCall(expression, methodName, context, walker);
         }
 
@@ -1003,6 +1005,10 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
                 calleeSemantic = (env.size ? substituteTypeParams(alias, env) : alias) as typeof calleeSemantic;
             }
         }
+        // `f(..)` where `f` is `any`: called as `(...args: any[]) => any`, once the value turns out to be a function
+        const calleeIsValue = boxingEnabled(context) && calleeSemantic?.kind === 'primitive' && (calleeSemantic.name === 'any' || calleeSemantic.name === 'unknown');
+        if (calleeIsValue)
+            calleeSemantic = anyFunctionType as typeof calleeSemantic;
         if (calleeSemantic?.kind !== 'function' || !typeContext)
             return context.reportRecoverableError(`Unable to determine the signature of function value '${name}'`, expression.loc);
         const lowerPart = (type: Type<any>): LLVMIRType | undefined =>
@@ -1021,6 +1027,11 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         const closure = walker.emit(calleeNode, context, walker);
         if (!closure.success || !closure.output || !isValue(closure.output))
             return closure.success ? context.reportRecoverableError(`Cannot read function value '${name}'`, expression.loc) : closure;
+        if (calleeIsValue)
+        {
+            const held = callBoxRuntime(context, 'AnyMembers.callable', [closure.output, emitKey(context, name)], bytePointer);
+            closure.output = asPointer(context, held, closurePointer);
+        }
 
         const args: LLVMIRValue[] = [];
         // `(...args: any[]) => any` (a function value cast to the type of "any function"): the callee is only known at run time, so the
@@ -1278,6 +1289,13 @@ function calleeSignature(context: LLVMTypeInferenceContext, callee: Type<any> | 
         return dynamic();
     return undefined;
 }
+
+/** what calling a value of unknown type is typed as */
+const anyFunctionType: FunctionType<any> = {
+    kind: 'function',
+    parameters: [{ name: 'args', optional: false, rest: true, type: { kind: 'typeRef', name: 'Array', typeArgs: [anyType] } as Type<any> }],
+    returnType: anyType,
+} as FunctionType<any>;
 
 /** the methods `JSObject` itself defines (`JSObject.get`, ...): a call of one of those is a direct call, any other name is looked up on the object */
 function isRuntimeObjectMethod(methodName: string): boolean

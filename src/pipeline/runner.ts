@@ -49,6 +49,9 @@ export class PipelineRunner<TContextMap extends { [key in PhaseName]: PipelineCo
         if (!options.phases)
             throw new Error('PipelineRunner requires a list of phases to run');
 
+        if (options.debug)
+            DefaultPipelineContext.captureStacks = true;
+
         this.phases = options.phases.map(toPhaseConfig);
 
         this.loader = options.loader ?? new ExtensionLoader(undefined);

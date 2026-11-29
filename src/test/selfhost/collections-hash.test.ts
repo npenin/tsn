@@ -21,6 +21,19 @@ describe('Map / Set (hash index)', () =>
         assert.equal(out, '2000\n10990000\nmisses\n');
     });
 
+    it('multibyte string keys differing only in their last bytes stay distinct', () =>
+    {
+        const out = runProgram(program(`
+    const m = new Map<string, number>();
+    for (let i = 0; i < 200; i++) m.set("éééééééé" + i.toString(), i);
+    let sum = 0;
+    for (let i = 0; i < 200; i++) { const v: number = m.get("éééééééé" + i.toString()); sum = sum + v; }
+    puts(m.size.toString());
+    puts(sum.toString());
+    if (!m.has("éééééééé200")) puts("misses");`));
+        assert.equal(out, '200\n19900\nmisses\n');
+    });
+
     it('number keys, including negative and fractional ones', () =>
     {
         const out = runProgram(program(`

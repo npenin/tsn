@@ -205,7 +205,7 @@ class KeyIndex
             const text = key as ECMAScriptString;
             if (text === undefined)
                 return hash;
-            for (let i = 0 as u32; i < text.length; i++)
+            for (let i = 0 as u32; i < text.buffer.length; i++)
             {
                 const byte = text.buffer[i] ?? 0;
                 hash = hash * (16777619 as u32) + (byte as u32);

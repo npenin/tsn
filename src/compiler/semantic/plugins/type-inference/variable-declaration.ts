@@ -120,10 +120,13 @@ export const BaseFactory = function <TNative>()
                 rememberArrayType(statement.initializer, own);
                 // `const m: any = xs.map(..)`: the call still gives an array, which is boxed where it is stored (a literal, on the
                 // other hand, is built as what it is declared)
-                const callGivesArray = (statement.initializer as { type?: unknown }).type === ExpressionType.CallExpression && !!own && !!arrayElementOf(own)
-                    && inferredType.kind === 'primitive' && (inferredType.name === 'any' || inferredType.name === 'unknown');
-                if (callGivesArray)
-                    (statement as { callGivesArray?: boolean }).callGivesArray = true;
+                // (so does `new Map<K, V>()`: its type arguments say how it works)
+                const kind = (statement.initializer as { type?: unknown }).type;
+                const keepsOwnType = (inferredType.kind === 'primitive' && (inferredType.name === 'any' || inferredType.name === 'unknown')) && !!own
+                    && (kind === ExpressionType.CallExpression && !!arrayElementOf(own)
+                        || kind === ExpressionType.Instantiate && own.kind === 'typeRef' && !!own.typeArgs?.length);
+                if (keepsOwnType)
+                    (statement as { keepsOwnType?: boolean }).keepsOwnType = true;
                 else
                     context.setType(statement.initializer, inferredType);
             }

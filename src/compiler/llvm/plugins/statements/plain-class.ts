@@ -55,8 +55,8 @@ export function ensureJSObjectRuntime(context: LLVMCodeGenContext): void
         }
     }
     ensureArrayType(context);
-    context.registerClassFields('JSObject', ['proto', 'keys', 'slots', 'count'].map(name => ({ name, type: i32Type })));
-    for (const name of ['create', 'get', 'set', 'instanceOf', 'functionProps'])
+    context.registerClassFields('JSObject', ['proto', 'keys', 'slots', 'count', 'className'].map(name => ({ name, type: i32Type })));
+    for (const name of ['create', 'get', 'set', 'instanceOf', 'functionProps', 'nameClass'])
         ensureFunctionDeclared(context, `JSObject.${name}`);
 }
 
@@ -305,6 +305,8 @@ function defineSingleton(
                 : { kind: 'const-null', type: jsObjectPointer };
         const object = call(context, 'JSObject.create', [parent])!;
         init.instructions.push({ kind: 'store', value: object, ptr: slot });
+        if (which === '__proto')
+            call(context, 'JSObject.nameClass', [object, emitKey(context, className)]);
         fill(object);
         context.currentBlock!.instructions.push({ kind: 'br', label: done.label });
 

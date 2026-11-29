@@ -11,6 +11,7 @@ import { coerceNumeric } from '../../numeric-coerce.js';
 import { castArrayValue, emitCall, ensureArrayType } from './array-emit.js';
 import type { ASTNode } from '../../../../shared/extensions.js';
 import { emitNewObject, isPlainClass } from '../statements/plain-class.js';
+import { slotCodeOf } from '../../array-kinds.js';
 import { concreteForSlot, convertArgument, isSlotType, padArguments } from '../erasure.js';
 import { isValuePointer } from '../value-emit.js';
 import { ensureFunctionDeclared, semanticClass } from '../statements/vtable.js';
@@ -228,8 +229,7 @@ export class InstantiateEmitPlugin implements ILLVMEmitPlugin<Located & Instanti
             let semanticTypeArguments: Type<any>[] = [];
             if (semantic && semantic.kind === 'typeRef' && semantic.typeArgs)
                 semanticTypeArguments = semantic.typeArgs as Type<any>[];
-            const hiddenFactory = hiddenArguments as (typeArguments: Type<any>[]) => number[];
-            const hidden = hiddenFactory(semanticTypeArguments);
+            const hidden = hiddenArguments(semanticTypeArguments, type => (type && typeContext ? slotCodeOf(type as Type<any>, typeContext) : undefined) ?? -1);
             // the hidden arguments come after the ones written (`new Map(entries)` passes `entries`, the compiler adds `kind`): pad the omitted ones
             if (declaredConstructor)
                 argValues.push(...padArguments([], declaredConstructor.parameters.slice(argValues.length, declaredConstructor.parameters.length - hidden.length)));

@@ -22,10 +22,15 @@ export class Map<K, V>
     valueSlots: ptr[];
     kind: number;
     size: number;
+    // how the slots are read by `console.log` (-1: not known); the layout up to here is also in inspect.tsn
+    keyShape: number;
+    valueShape: number;
 
-    // `entries` are written by the program (`new Map(pairs)`), `kind` is added by the compiler from the key type
-    constructor(entries?: [K, V][], kind: number = 0)
+    // `entries` are written by the program (`new Map(pairs)`), the rest is added by the compiler from the type arguments
+    constructor(entries?: [K, V][], kind: number = 0, keyShape: number = -1, valueShape: number = -1)
     {
+        this.keyShape = keyShape;
+        this.valueShape = valueShape;
         this.keySlots = [];
         this.valueSlots = [];
         this.kind = kind;
@@ -106,6 +111,11 @@ export class Map<K, V>
         this.size = 0;
     }
 
+    toString(): string
+    {
+        return "[object Map]";
+    }
+
     keys(): ptr[]
     {
         const result: ptr[] = [];
@@ -142,10 +152,13 @@ export class Set<T>
     slots: ptr[];
     kind: number;
     size: number;
+    // as in `Map`
+    shape: number;
 
-    // `values` are written by the program (`new Set(list)`), `kind` is added by the compiler from the element type
-    constructor(values?: T[], kind: number = 0)
+    // `values` are written by the program (`new Set(list)`), the rest is added by the compiler from the element type
+    constructor(values?: T[], kind: number = 0, shape: number = -1)
     {
+        this.shape = shape;
         this.slots = [];
         this.kind = kind;
         this.size = 0;
@@ -213,11 +226,17 @@ export class Set<T>
         return result;
     }
 
+    toString(): string
+    {
+        return "[object Set]";
+    }
+
     // a new set: this set's values, then the other's that are not in it yet
     union(other: Set<T>): Set<T>
     {
         const result = new Set<T>();
         result.kind = this.kind;
+        result.shape = this.shape;
         for (let i = 0; i < this.size; i++)
             result.add(this.slots[i] as T);
         const others = other.values();

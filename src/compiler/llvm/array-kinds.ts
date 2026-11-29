@@ -7,7 +7,7 @@ import { getSemanticType, lowerSemanticType } from './plugins/type-inference/inf
 import type { LLVMTypeInferenceContext } from './emit-plugin.js';
 import type { LLVMIRType, LLVMIRValue } from '../../llvm-adapter/llvm-ir-ast.js';
 import { arrayElementOf, type Type } from '../semantic/plugins/type-inference/_types.js';
-import { arrayStructName } from '../runtime-classes.js';
+import { arrayStructName, boxTagOfStruct } from '../runtime-classes.js';
 import type { LocatedASTNode } from '../../shared/extensions.js';
 
 enum SlotKind { boxed = 0, double = 1, signed = 2, unsigned = 3, boolean = 4, string = 5, object = 6, array = 7, closure = 8, pointer = 9 }
@@ -15,7 +15,7 @@ enum SlotKind { boxed = 0, double = 1, signed = 2, unsigned = 3, boolean = 4, st
 /** slots of different types, stored raw: the runtime shows each as an opaque pointer */
 export const opaqueSlots: number = SlotKind.pointer;
 
-export function slotKind(type: LLVMIRType): SlotKind
+export function slotKind(type: LLVMIRType): number
 {
     switch (type.kind)
     {
@@ -32,7 +32,10 @@ export function slotKind(type: LLVMIRType): SlotKind
                 return SlotKind.string;
             if (type.to.name === 'class.Closure')
                 return SlotKind.closure;
-            return type.to.name.startsWith(arrayStructName()) ? SlotKind.array : SlotKind.object;
+            if (type.to.name.startsWith(arrayStructName()))
+                return SlotKind.array;
+            // only a plain object can be walked at run time; a class with a tag of its own is its own kind
+            return type.to.name === 'class.JSObject' ? SlotKind.object : boxTagOfStruct(type.to.name) ?? SlotKind.pointer;
         default: return SlotKind.boxed;
     }
 }
@@ -40,7 +43,13 @@ export function slotKind(type: LLVMIRType): SlotKind
 function kindsOf(arrayType: Type<any> | undefined, context: LLVMTypeInferenceContext, depth = 0): number | undefined
 {
     const element = arrayType ? arrayElementOf(arrayType as never) as Type<any> | undefined : undefined;
-    if (!element || depth > 5)
+    return element && depth <= 5 ? slotCodeOf(element, context, depth) : undefined;
+}
+
+/** how a slot holding an `element` is read, `undefined` when that is not known */
+export function slotCodeOf(element: Type<any>, context: LLVMTypeInferenceContext, depth = 0): number | undefined
+{
+    if (element.kind === 'typeParam')
         return undefined;
     const plain = element.kind === 'literal' ? element.parent : element;
     const lowered = lowerSemanticType(plain as never, context) as { kind: string; name?: string; native?: LLVMIRType } | undefined;

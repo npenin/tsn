@@ -3,6 +3,7 @@ import type { LLVMCodeGenContext } from '../codeGenContext.js';
 import { coercePlain } from '../numeric-convert.js';
 import { cast, slotType } from './slots.js';
 import { declareRuntimeFunction } from './runtime-declare.js';
+import { boxTagOfStruct } from '../../runtime-classes.js';
 
 /**
  * `any` / `unknown` at runtime: a NaN-boxed value (`value.tsn`, class `Value`): the bits of the pointer are the value, it is
@@ -41,8 +42,8 @@ function pointerTag(type: LLVMIRType): number
             return TAG_FUNCTION;
         if (type.to.name.startsWith('class.ECMAScriptArray'))
             return TAG_ARRAY;
-        // only a plain object has the property table the runtime can walk: an instance of a `native` class (`Map`) does not
-        return type.to.name === 'class.JSObject' ? TAG_OBJECT : TAG_OTHER;
+        // only a plain object has the property table the runtime can walk: an instance of a `native` class does not
+        return type.to.name === 'class.JSObject' ? TAG_OBJECT : boxTagOfStruct(type.to.name) ?? TAG_OTHER;
     }
     return TAG_OTHER;
 }

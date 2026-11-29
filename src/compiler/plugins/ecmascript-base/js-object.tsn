@@ -47,6 +47,8 @@ export class JSObject
     onDelete: (key: ptr) => boolean;
     /** the own enumerable names, as an array of C strings (`ptr[]` seen as one pointer) */
     onKeys: () => ptr;
+    /** the name (a C string) of the class whose prototype this is, for `console.log` */
+    className: ptr;
 
     constructor(proto: JSObject)
     {
@@ -54,6 +56,25 @@ export class JSObject
         this.keys = [];
         this.slots = [];
         this.count = 0;
+        this.className = undefined as ptr;
+    }
+
+    static nameClass(prototype: JSObject, name: ptr): void
+    {
+        prototype.className = name;
+    }
+
+    /** the class an object is an instance of: the closest named prototype, none for a plain object */
+    inheritedClassName(): ptr
+    {
+        let current = this.proto;
+        while (current)
+        {
+            if (current.className)
+                return current.className;
+            current = current.proto;
+        }
+        return undefined as ptr;
     }
 
     /** makes `target` an exotic object: the four hooks of a `Proxy` */

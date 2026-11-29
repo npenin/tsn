@@ -18,7 +18,8 @@ import { ECMAScriptArray } from './ecmascript-array.js';
 //   >= 15         a number: the bits of the double plus 0x000F000000000000 (NaN is canonicalized so this cannot overflow)
 //
 // tag: 1 boolean, 2 number (reported by `tagOf`, never stored), 3 string (ECMAScriptString), 4 object (JSObject, class instance...),
-//      5 function (closure), 6 other pointer, 8 array (ECMAScriptArray), 9 `null` (no payload).
+//      5 function (closure), 6 other pointer, 8 array (ECMAScriptArray), 9 `null` (no payload),
+//      10 Map, 11 Set (classes given a tag with `registerBoxTag`).
 // Typed storage (a `string | null` variable) holds a bare null pointer for both, which boxes as `undefined`.
 // Only the high half changes, so everything is `u32` arithmetic (little-endian) on a scratch cell seen three ways.
 // The compiler boxes at every point where a typed value flows into an `any` / `unknown` slot (value-emit.ts) and
@@ -171,6 +172,9 @@ export class Value
             Value.stampArray(slot, (kinds - kind) / 16);
             return Value.fromPointer(8, slot);
         }
+        // a class with a tag of its own
+        if (kind >= 10)
+            return Value.fromPointer(kind, slot);
         return Value.fromPointer(kind === 5 ? 3 : kind === 6 ? 4 : kind === 8 ? 5 : 6, slot);
     }
 
@@ -336,6 +340,10 @@ export class Value
             return "function";
         if (tag === 4 || tag === 6 || tag === 8)
             return "[object Object]";
+        if (tag === 10)
+            return "[object Map]";
+        if (tag === 11)
+            return "[object Set]";
         if (tag === 9)
             return "null";
         return "undefined";

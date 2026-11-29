@@ -125,7 +125,7 @@ import { i32Operators as i32Operators } from "../compiler/plugins/ecmascript-bas
 import { ptrOperators as ptrOperators, identityOperators } from "../compiler/plugins/ecmascript-base/ptr.js";
 import { operatorPlugin, operatorPluginOf } from '../shared/operator-registry.js';
 
-import { configureArrayClass, registerHiddenConstructorArguments, registerImplicitImport, registerRuntimeModule } from '../compiler/runtime-classes.js';
+import { configureArrayClass, registerHiddenConstructorArguments, registerBoxTag, registerImplicitImport, registerRuntimeModule } from '../compiler/runtime-classes.js';
 
 // The language runtime is written in the language itself (`src/`, next to `dist/`): which module defines which class.
 const runtimeSource = (file: string): string => runtimeFile(file);
@@ -148,7 +148,7 @@ registerRuntimeModule('EventLoop', runtimeSource('async.tsn'));
 registerRuntimeModule('Promise', runtimeSource('async.tsn'));
 configureArrayClass('ECMAScriptArray');
 // `Map` / `Set` (collections.tsn) compare string keys by content: their constructor takes a trailing `kind` (1 = string keys)
-const stringKeyKind = (typeArguments: readonly unknown[]): number[] =>
+const isStringKey = (typeArguments: readonly unknown[]): number =>
 {
     let key = typeArguments[0] as { kind?: string; base?: unknown; name?: string } | undefined;
     while (key?.kind === 'typeRef' && key.base)
@@ -156,10 +156,14 @@ const stringKeyKind = (typeArguments: readonly unknown[]): number[] =>
     const isString = key?.kind === 'class' && key.name === 'String'
         || key?.kind === 'primitive' && key.name === 'string'
         || key?.kind === 'typeRef' && key.name === 'string';
-    return [isString ? 1 : 0];
+    return isString ? 1 : 0;
 };
-registerHiddenConstructorArguments('Map', stringKeyKind);
-registerHiddenConstructorArguments('Set', stringKeyKind);
+// ... then how their slots are read, to print them
+registerHiddenConstructorArguments('Map', (types, slotCode) => [isStringKey(types), slotCode(types[0]), slotCode(types[1])]);
+registerHiddenConstructorArguments('Set', (types, slotCode) => [isStringKey(types), slotCode(types[0])]);
+// (keep in sync with value.tsn and inspect.tsn)
+registerBoxTag('Map', 10);
+registerBoxTag('Set', 11);
 registerImplicitImport({ name: 'OwnedMap', from: runtimeSource('owned-map.tsn'), when: 'used' });
 registerImplicitImport({ name: 'Math', from: runtimeSource('number.tsn'), when: 'used' });
 registerImplicitImport({ name: 'Lend', from: runtimeSource('lend.tsn'), when: 'used' });

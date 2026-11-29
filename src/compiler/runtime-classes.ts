@@ -62,9 +62,10 @@ export function implicitImportList(): readonly ImplicitImport[]
 
 /**
  * Extra constants some runtime classes take as trailing constructor arguments, computed from the type arguments of the `new` expression
- * (`new Map<string, V>()` tells the class its keys compare by content). The backend does not know which classes or what the numbers mean.
+ * (`new Map<string, V>()` tells the class its keys compare by content). `slotCode` says how a slot holding a type is to be read at run time,
+ * -1 when that is not known. The backend does not know which classes or what the numbers mean.
  */
-export type HiddenConstructorArguments = (typeArguments: readonly unknown[]) => number[];
+export type HiddenConstructorArguments = (typeArguments: readonly unknown[], slotCode: (type: unknown) => number) => number[];
 
 const hiddenConstructorArguments = new Map<string, HiddenConstructorArguments>();
 
@@ -76,4 +77,20 @@ export function registerHiddenConstructorArguments(className: string, compute: H
 export function hiddenConstructorArgumentsOf(className: string): HiddenConstructorArguments | undefined
 {
     return hiddenConstructorArguments.get(className);
+}
+
+const boxTags = new Map<string, number>();
+
+/**
+ * Instances of the class keep an identity of their own once they are `any`: the runtime (`value.tsn`) reads this tag to know what it holds.
+ * Tags 10 to 14 are free for this.
+ */
+export function registerBoxTag(className: string, tag: number): void
+{
+    boxTags.set(`class.${className}`, tag);
+}
+
+export function boxTagOfStruct(structName: string): number | undefined
+{
+    return boxTags.get(structName);
 }

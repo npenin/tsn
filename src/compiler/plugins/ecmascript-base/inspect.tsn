@@ -103,6 +103,25 @@ function isIdentifier(text: string): boolean
     return bytes.length > 0;
 }
 
+/** the fields of a `Map` and of a `Set` (collections.tsn) */
+class MapSlots
+{
+    keys: ECMAScriptArray<ptr>;
+    values: ECMAScriptArray<ptr>;
+    kind: number;
+    size: number;
+    keyShape: number;
+    valueShape: number;
+}
+
+class SetSlots
+{
+    values: ECMAScriptArray<ptr>;
+    kind: number;
+    size: number;
+    shape: number;
+}
+
 export class Inspector
 {
     /** the objects being printed, outermost first */
@@ -127,15 +146,44 @@ export class Inspector
             return "[Function (anonymous)]";
         if (tag === 6)
             return "[object]";
-        if (tag !== 4 && tag !== 8)
+        if (tag !== 4 && tag !== 8 && tag !== 10 && tag !== 11)
             return Value.toString(value);
 
         const pointer = Value.toPointer(value);
         for (let i = 0; i < this.open.length; i++)
             if (this.open[i] === pointer)
                 return "[Circular]";
+        // what is written before the braces: `Map(2) `, `Point `
+        let prefix: string = "";
+        let type: string = tag === 8 ? "Array" : "Object";
+        if (tag === 4)
+        {
+            const className = (pointer as JSObject).inheritedClassName();
+            if (className)
+            {
+                type = ObjectRuntime.fromKey(className) as unknown as string;
+                prefix = type + " ";
+            }
+        }
+        else if (tag === 10)
+        {
+            const map = pointer as MapSlots;
+            // (built by generic code: nothing says how to read its slots)
+            if (map.keyShape < 0 || map.valueShape < 0)
+                return "[object]";
+            type = "Map";
+            prefix = "Map(" + NumberRuntime.toString(map.size) + ") ";
+        }
+        else if (tag === 11)
+        {
+            const set = pointer as SetSlots;
+            if (set.shape < 0)
+                return "[object]";
+            type = "Set";
+            prefix = "Set(" + NumberRuntime.toString(set.size) + ") ";
+        }
         if (depth > 2)
-            return tag === 8 ? "[Array]" : "[Object]";
+            return "[" + type + "]";
 
         this.open.push(pointer);
         const entries: string[] = [];
@@ -154,6 +202,25 @@ export class Inspector
             if (items.length > 100)
                 entries.push("... " + NumberRuntime.toString(items.length - 100) + " more items");
         }
+        else if (tag === 10)
+        {
+            const map = pointer as MapSlots;
+            Value.stampArray(map.keys as ptr, map.keyShape);
+            Value.stampArray(map.values as ptr, map.valueShape);
+            for (let i = 0; i < map.size && i < 100; i++)
+                entries.push(this.format(Value.element(map.keys, i), depth + 1, indent + 2) + " => " + this.format(Value.element(map.values, i), depth + 1, indent + 2));
+            if (map.size > 100)
+                entries.push("... " + NumberRuntime.toString(map.size - 100) + " more items");
+        }
+        else if (tag === 11)
+        {
+            const set = pointer as SetSlots;
+            Value.stampArray(set.values as ptr, set.shape);
+            for (let i = 0; i < set.size && i < 100; i++)
+                entries.push(this.format(Value.element(set.values, i), depth + 1, indent + 2));
+            if (set.size > 100)
+                entries.push("... " + NumberRuntime.toString(set.size - 100) + " more items");
+        }
         else
         {
             const object = pointer as JSObject;
@@ -166,13 +233,13 @@ export class Inspector
             }
         }
         this.open.pop();
-        return this.layout(entries, tag === 8, numeric, indent);
+        return this.layout(entries, tag === 8, numeric, indent, prefix);
     }
 
     /** on one line when it fits, else one entry per line; many short array entries are set in columns (as Node does) */
-    private layout(entries: string[], isArray: boolean, numeric: boolean, indent: number): string
+    private layout(entries: string[], isArray: boolean, numeric: boolean, indent: number, prefix: string): string
     {
-        const start: string = isArray ? "[" : "{";
+        const start: string = prefix + (isArray ? "[" : "{");
         const end: string = isArray ? "]" : "}";
         if (entries.length === 0)
             return start + end;
@@ -188,7 +255,7 @@ export class Inspector
                 multiline = true;
         }
         // Node's rule: the entries, the separators, the braces and a margin of 10 fit in 80 columns
-        if (!multiline && lines.length === entries.length && total + lines.length + indent + 11 <= 80)
+        if (!multiline && lines.length === entries.length && total + lines.length + indent + 11 + (prefix.length as number) <= 80)
         {
             let joined: string = lines[0]!;
             for (let i = 1; i < lines.length; i++)

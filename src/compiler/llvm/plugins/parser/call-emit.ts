@@ -940,10 +940,11 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             args.push(value);
         }
         const callHeld = () => callClosure(context, closure!, returnType, parameters as { name: string; type: LLVMIRType }[], padArguments(args, parameters as { type: LLVMIRType }[]), asPointer(context, object, jsObjectPointer));
+        // (on an object seen as `any`, nothing says what the function takes: called as a value of unknown type)
         const result = box ? this.emitBoxedCall(context, box, name, boxes, returnType, () =>
         {
             closure = readProperty(context, object, name, closurePointer);
-            return callHeld();
+            return this.emitAnyFunctionCall(context, closure, valuePointer, boxes, asPointer(context, object, jsObjectPointer));
         }) : callHeld();
         if (!result)
             return context.pass({ kind: 'const-int', value: 0, type: i32Type });
@@ -1095,15 +1096,18 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
      * A call through `(...args: any[]) => any`: the callee's real shape is in its closure flags. A callee with a packed `...rest` parameter gets
      * the trailing arguments collected into an array, any other callee gets them one by one (missing ones as null, extra ones ignored).
      */
-    private emitAnyFunctionCall(context: LLVMCodeGenContext, closure: LLVMIRValue, returnType: LLVMIRType, args: LLVMIRValue[]): LLVMIRValue | undefined
+    private emitAnyFunctionCall(context: LLVMCodeGenContext, closure: LLVMIRValue, returnType: LLVMIRType, given: LLVMIRValue[], receiver?: LLVMIRValue): LLVMIRValue | undefined
     {
         const instructions = () => context.currentBlock!.instructions;
+        // the callee was compiled for its parameter types: each argument is checked against what the closure says it takes
+        const args = dynamicChecks(context) ? given.map((value, index) => callBoxRuntime(context, 'AnyMembers.argument',
+            [asPointer(context, closure, bytePointer), { kind: 'const-float', value: index, type: f64Type }, value], valuePointer)) : given;
         const positional = (): LLVMIRValue | undefined =>
         {
             const padded = args.slice();
             while (padded.length < 8)
                 padded.push({ kind: 'const-null', type: valuePointer });
-            return callClosure(context, closure, returnType, padded.map((_, i) => ({ name: slotName(i), type: valuePointer })), padded);
+            return callClosure(context, closure, returnType, padded.map((_, i) => ({ name: slotName(i), type: valuePointer })), padded, receiver);
         };
         // (only a boxed result can be merged from several calls)
         if (!isValuePointer(returnType))
@@ -1133,7 +1137,7 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             instructions().push({ kind: 'condbr', condition: { kind: 'ssa', name: matches, type: { kind: 'i1' } }, thenLabel: caseLabel, elseLabel: nextLabel }, { kind: 'label', text: caseLabel });
             const packed = args.slice(0, fixed);
             packed.push(emitArrayValues(context, args.slice(fixed), valuePointer));
-            const packedResult = callClosure(context, closure, returnType, packed.map((_, i) => ({ name: slotName(i), type: i === fixed ? bytePointer : valuePointer })), packed);
+            const packedResult = callClosure(context, closure, returnType, packed.map((_, i) => ({ name: slotName(i), type: i === fixed ? bytePointer : valuePointer })), packed, receiver);
             if (packedResult)
                 instructions().push({ kind: 'store', value: packedResult, ptr: slotPointer });
             instructions().push({ kind: 'br', label: endLabel }, { kind: 'label', text: nextLabel });
@@ -1288,6 +1292,12 @@ function calleeSignature(context: LLVMTypeInferenceContext, callee: Type<any> | 
     if (functions.length || present.some(member => member.kind === 'primitive' && (member.name === 'any' || member.name === 'unknown')))
         return dynamic();
     return undefined;
+}
+
+/** (the runtime itself, which does the checking, is left alone) */
+function dynamicChecks(context: LLVMCodeGenContext): boolean
+{
+    return !context.options.source?.endsWith('/ecmascript-base/value.tsn');
 }
 
 /** what calling a value of unknown type is typed as */

@@ -36,30 +36,69 @@ export class ECMAScriptString
         return length;
     }
 
-    // Create substring from buffer, compilable to LLVM
+    // Positions in the API count characters (code points), the buffer holds UTF-8 bytes: these two convert.
+    /** the byte where character `index` starts; the end of the buffer past the last character */
+    private byteOffset(index: u32): u32
+    {
+        const size = this.buffer.length as u32;
+        if (index >= this.strLength)
+            return size;
+        // ASCII only: characters are bytes
+        if (this.strLength === size)
+            return index;
+        let characters = 0 as u32;
+        for (let i = 0 as u32; i < size; i++)
+        {
+            if (((this.buffer[i] ?? 0) & 0xC0) !== 0x80)
+            {
+                if (characters === index)
+                    return i;
+                characters++;
+            }
+        }
+        return size;
+    }
+
+    /** the number of characters before byte `offset` */
+    private charIndex(offset: u32): u32
+    {
+        if (this.strLength === (this.buffer.length as u32))
+            return offset;
+        let characters = 0 as u32;
+        for (let i = 0 as u32; i < offset; i++)
+        {
+            if (((this.buffer[i] ?? 0) & 0xC0) !== 0x80)
+                characters++;
+        }
+        return characters;
+    }
+
+    /** whether all the bytes of `needle` are found at byte `offset` */
+    private matchesAt(needle: ECMAScriptString, offset: u32): boolean
+    {
+        const size = needle.buffer.length as u32;
+        if (offset + size > (this.buffer.length as u32))
+            return false;
+        for (let i = 0 as u32; i < size; i++)
+        {
+            if ((this.buffer[offset + i] ?? 0) !== (needle.buffer[i] ?? 0))
+                return false;
+        }
+        return true;
+    }
+
+    /** the bytes from `from` up to `to`, which must be character boundaries */
+    private byteRange(from: u32, to: u32): ECMAScriptString
+    {
+        return new ECMAScriptString(this.buffer.subarray(from, to));
+    }
+
+    // the characters from `start` up to `end`; empty when `end` is not after `start`
     private createSubstring(start: u32, end: u32): ECMAScriptString
     {
-        let byteStart = 0 as u32;
-        let charCount = 0 as u32;
-
-        while (byteStart < this.buffer.length && charCount < start)
-        {
-            if ((this.buffer[byteStart]! & 0xC0) !== 0x80)
-                charCount++;
-            byteStart++;
-        }
-
-        let byteEnd = byteStart;
-        charCount = 0 as u32;
-        const length = end - start;
-        while (byteEnd < this.buffer.length && charCount < length)
-        {
-            if ((this.buffer[byteEnd]! & 0xC0) !== 0x80)
-                charCount++;
-            byteEnd++;
-        }
-
-        return new ECMAScriptString(this.buffer.subarray(byteStart, byteEnd), charCount);
+        const from = this.byteOffset(start);
+        const to = this.byteOffset(end);
+        return this.byteRange(from, to > from ? to : from);
     }
 
     private static copyInto(target: Uint8Array, targetStart: u32, source: Uint8Array): void
@@ -76,9 +115,7 @@ export class ECMAScriptString
         {
             return new ECMAScriptString(new Uint8Array(0), 0 as u32);
         }
-        const bytes = new Uint8Array(1 as u32);
-        bytes[0] = this.buffer[index] ?? 0;
-        return new ECMAScriptString(bytes, 1 as u32);
+        return this.createSubstring(index, (index + 1) as u32);
     }
 
     charCodeAt(index: u32): Uint8Array
@@ -120,7 +157,8 @@ export class ECMAScriptString
         let i = 0 as u32;
         while (i < this.buffer.length)
         {
-            const lead = this.buffer[i] as u32;
+            // masked: widening a byte above 127 sign-extends it natively
+            const lead = ((this.buffer[i] as u32) & 255) as u32;
             let size = 1 as u32;
             if (lead >= 240) size = 4 as u32;
             else if (lead >= 224) size = 3 as u32;
@@ -168,7 +206,7 @@ export class ECMAScriptString
         const from = s < e ? s : e;
         const to = s < e ? e : s;
 
-        return new ECMAScriptString(this.buffer.slice(from, to));
+        return this.createSubstring(from, to);
     }
 
     concat(...others: ECMAScriptString[]): ECMAScriptString
@@ -258,29 +296,20 @@ export class ECMAScriptString
     }
 
     // Pure algorithmic indexOf - compilable to LLVM
+    // UTF-8 is self-synchronizing: a byte match is always on a character boundary
     indexOf(needle: ECMAScriptString, fromIndex: u32 = 0 as u32): u32
     {
-        const searchLen = needle.strLength;
         let startPos = fromIndex;
         if (startPos < 0) startPos = 0 as u32;
         if (startPos > this.strLength) startPos = this.strLength;
 
-        if (searchLen === 0) return startPos as unknown as u32;
-        if (searchLen > this.strLength) return -1 as u32;
+        const size = this.buffer.length as u32;
+        const needleSize = needle.buffer.length as u32;
+        if (needleSize === 0) return startPos as unknown as u32;
 
-        for (let i = startPos; i <= this.strLength - searchLen; i++)
+        for (let i = this.byteOffset(startPos); i + needleSize <= size; i++)
         {
-            let match = true;
-            for (let j = 0 as u32; j < searchLen; j++)
-            {
-                const bufByte = this.buffer[i + j] ?? 0;
-                if (bufByte !== needle.buffer[j])
-                {
-                    match = false;
-                    break;
-                }
-            }
-            if (match) return i as unknown as u32;
+            if (this.matchesAt(needle, i)) return this.charIndex(i);
         }
         return -1 as u32;
     }
@@ -288,27 +317,17 @@ export class ECMAScriptString
     // Pure algorithmic lastIndexOf - compilable to LLVM
     lastIndexOf(searchString: ECMAScriptString, fromIndex: u32 = this.strLength): u32
     {
-        const searchLen = searchString.strLength;
-        let startPos = Math.min(fromIndex, this.strLength - searchLen) as u32;
+        const size = this.buffer.length as u32;
+        const needleSize = searchString.buffer.length as u32;
+        if (needleSize === 0) return Math.min(fromIndex, this.strLength) as u32;
 
-        if (searchLen === 0) return Math.min(fromIndex, this.strLength) as u32;
-
-        if (searchLen > this.strLength) return -1 as u32;
+        if (needleSize > size) return -1 as u32;
+        const startPos = Math.min(this.byteOffset(fromIndex), size - needleSize) as u32;
         // `i` is unsigned: count `k = i + 1` down to 1 instead of testing `i >= 0`
         for (let k = (startPos + 1) as u32; k > 0; k--)
         {
             const i = (k - 1) as u32;
-            let match = true;
-            for (let j = 0 as u32; j < searchLen; j++)
-            {
-                const bufByte = this.buffer[i + j] ?? 0;
-                if (bufByte !== searchString.buffer[j])
-                {
-                    match = false;
-                    break;
-                }
-            }
-            if (match) return i;
+            if (this.matchesAt(searchString, i)) return this.charIndex(i);
         }
         return -1 as u32;
     }
@@ -324,38 +343,20 @@ export class ECMAScriptString
     {
         let pos = position;
         if (pos < 0) pos = 0 as u32;
-        const searchLen = searchString.strLength;
+        if (pos > this.strLength) return searchString.buffer.length === 0;
 
-        if (pos + searchLen > this.strLength) return false;
-
-        for (let i = 0 as u32; i < searchLen; i++)
-        {
-            const bufByte = this.buffer[pos + i] ?? 0;
-            if (bufByte !== searchString.buffer[i])
-            {
-                return false;
-            }
-        }
-        return true;
+        return this.matchesAt(searchString, this.byteOffset(pos));
     }
 
     // Pure algorithmic endsWith - compilable to LLVM
     endsWith(searchString: ECMAScriptString, endPosition: u32 = this.strLength): boolean
     {
-        const pos = Math.min(endPosition, this.strLength) as u32;
-        const searchLen = searchString.strLength;
+        const end = this.byteOffset(Math.min(endPosition, this.strLength) as u32);
+        const size = searchString.buffer.length as u32;
 
-        if (pos < searchLen) return false;
+        if (end < size) return false;
 
-        for (let i = 0 as u32; i < searchLen; i++)
-        {
-            const bufByte = this.buffer[pos - searchLen + i] ?? 0;
-            if (bufByte !== searchString.buffer[i])
-            {
-                return false;
-            }
-        }
-        return true;
+        return this.matchesAt(searchString, (end - size) as u32);
     }
 
     // Pure algorithmic repeat - compilable to LLVM
@@ -366,22 +367,21 @@ export class ECMAScriptString
             return new ECMAScriptString(new Uint8Array(0), 0 as u32);
         }
 
-        const result = new ECMAScriptString(new Uint8Array((this.buffer.length as u32) * count));
+        const size = this.buffer.length as u32;
+        const result = new Uint8Array((size * count) as u32);
         for (let i = 0 as u32; i < count; i++)
         {
-            for (let j = 0 as u32; j < this.strLength; j++)
-            {
-                result.buffer[i * this.strLength + j] = this.buffer[j] as u8;
-            }
+            ECMAScriptString.copyInto(result, (i * size) as u32, this.buffer);
         }
-        return result;
+        return new ECMAScriptString(result, (this.strLength * count) as u32);
     }
 
     // Pure algorithmic toLowerCase - compilable to LLVM
     toLowerCase(): ECMAScriptString
     {
-        const result = new Uint8Array(this.strLength);
-        for (let i = 0 as u32; i < this.strLength; i++)
+        // only ASCII letters change case; the bytes of other characters are copied
+        const result = new Uint8Array(this.buffer.length as u32);
+        for (let i = 0 as u32; i < this.buffer.length; i++)
         {
             const code = this.buffer[i];
             const byte = code !== undefined ? code : 0;
@@ -400,8 +400,9 @@ export class ECMAScriptString
     // Pure algorithmic toUpperCase - compilable to LLVM
     toUpperCase(): ECMAScriptString
     {
-        const result = new Uint8Array(this.strLength);
-        for (let i = 0 as u32; i < this.strLength; i++)
+        // only ASCII letters change case; the bytes of other characters are copied
+        const result = new Uint8Array(this.buffer.length as u32);
+        for (let i = 0 as u32; i < this.buffer.length; i++)
         {
             const byte = this.buffer[i] ?? 0;
             // a-z are 97-122, convert to A-Z (65-90)
@@ -430,33 +431,25 @@ export class ECMAScriptString
     // Pure algorithmic trimStart - compilable to LLVM
     trimStart(): ECMAScriptString
     {
+        // whitespace is ASCII, so bytes can be tested one by one
+        const size = this.buffer.length as u32;
         let start = 0 as u32;
-        while (start < this.strLength)
+        while (start < size && this.isWhitespace(this.buffer[start] ?? 0))
         {
-            const byte = this.buffer[start] ?? 0;
-            if (!this.isWhitespace(byte))
-            {
-                break;
-            }
             start++;
         }
-        return this.createSubstring(start, this.strLength);
+        return this.byteRange(start, size);
     }
 
     // Pure algorithmic trimEnd - compilable to LLVM
     trimEnd(): ECMAScriptString
     {
-        let end = this.strLength;
-        while (end > 0)
+        let end = this.buffer.length as u32;
+        while (end > 0 && this.isWhitespace(this.buffer[end - 1] ?? 0))
         {
-            const byte = this.buffer[end - 1] ?? 0;
-            if (!this.isWhitespace(byte))
-            {
-                break;
-            }
             end--;
         }
-        return this.createSubstring(0 as u32, end);
+        return this.byteRange(0 as u32, end);
     }
 
     // Check if byte is whitespace - compilable to LLVM
@@ -473,7 +466,7 @@ export class ECMAScriptString
             return [this];
         }
 
-        if (separator.matches(new ECMAScriptString(new Uint8Array(0), 0 as u32)))
+        if (separator.buffer.length === 0)
         {
             const result: ECMAScriptString[] = [];
             for (let i = 0 as u32; i < this.strLength; i++)
@@ -488,27 +481,17 @@ export class ECMAScriptString
         }
 
         const result: ECMAScriptString[] = [];
-        const sepLen = separator.strLength;
+        const size = this.buffer.length as u32;
+        const sepSize = separator.buffer.length as u32;
         let currentStart = 0 as u32;
 
-        for (let i = 0 as u32; i <= this.strLength - sepLen; i++)
+        for (let i = 0 as u32; i + sepSize <= size; i++)
         {
-            let match = true;
-            for (let j = 0 as u32; j < sepLen; j++)
+            if (this.matchesAt(separator, i))
             {
-                const bufByte = this.buffer[i + j] ?? 0;
-                if (bufByte !== separator.buffer[j])
-                {
-                    match = false;
-                    break;
-                }
-            }
-
-            if (match)
-            {
-                const part = this.createSubstring(currentStart, i);
+                const part = this.byteRange(currentStart, i);
                 result.push(part);
-                i = (i + sepLen - 1) as u32;
+                i = (i + sepSize - 1) as u32;
                 currentStart = i + 1 as u32;
 
                 if (limit !== (-1 as u32) && result.length as u32 >= (limit as u32))
@@ -518,7 +501,7 @@ export class ECMAScriptString
             }
         }
 
-        const lastPart = this.createSubstring(currentStart, this.strLength);
+        const lastPart = this.byteRange(currentStart, size);
         result.push(lastPart);
 
         if (limit !== (-1 as u32) && (result.length as u32) > (limit as u32))
@@ -532,20 +515,7 @@ export class ECMAScriptString
     }
     matches(arg0: ECMAScriptString): boolean
     {
-        if (this.strLength !== arg0.strLength)
-        {
-            return false;
-        }
-        for (let i = 0 as u32; i < this.strLength; i++)
-        {
-            const byteA = this.buffer[i] ?? 0;
-            const byteB = arg0.buffer[i] ?? 0;
-            if (byteA !== byteB)
-            {
-                return false;
-            }
-        }
-        return true;
+        return this.buffer.length === arg0.buffer.length && this.matchesAt(arg0, 0 as u32);
     }
 
     // Pure algorithmic padStart - compilable to LLVM
@@ -556,18 +526,7 @@ export class ECMAScriptString
             return this;
         }
 
-        const padLen = targetLength - this.strLength;
-        const result = new ECMAScriptString(new Uint8Array(targetLength), targetLength);
-
-        ECMAScriptString.copyInto(result.buffer, padLen as u32, this.buffer);
-
-        for (let i = 0 as u32; i < padLen;)
-        {
-            ECMAScriptString.copyInto(result.buffer, i, padString.buffer);
-            i = i + padString.strLength as u32;
-        }
-
-        return result;
+        return ECMAScriptString.concat(this.padding((targetLength - this.strLength) as u32, padString), this);
     }
 
     // Pure algorithmic padEnd - compilable to LLVM
@@ -577,19 +536,17 @@ export class ECMAScriptString
         {
             return this;
         }
-        // targetLength = targetLength - targetLength % padString.strLength as u32;
 
-        const padLen = targetLength - this.strLength; // - (padString.strLength % targetLength);
-        const result = new ECMAScriptString(new Uint8Array(targetLength), targetLength);
-        ECMAScriptString.copyInto(result.buffer, 0 as u32, this.buffer);
+        return ECMAScriptString.concat(this, this.padding((targetLength - this.strLength) as u32, padString));
+    }
 
-        for (let i = this.strLength as u32; i < targetLength;)
-        {
-            ECMAScriptString.copyInto(result.buffer, i, padString.buffer);
-            i = i + padString.strLength as u32;
-        }
-
-        return result;
+    /** `length` characters made of `padString` repeated, the last copy cut short */
+    private padding(length: u32, padString: ECMAScriptString): ECMAScriptString
+    {
+        let count = 1 as u32;
+        while (count * padString.strLength < length)
+            count++;
+        return padString.repeat(count).substring(0 as u32, length);
     }
 
     // Modern at() method - compilable to LLVM
@@ -611,18 +568,10 @@ export class ECMAScriptString
             return this;
         }
 
-        if (searchValue.strLength === replaceValue.strLength)
-        {
-            const resultBuffer = new Uint8Array(this.buffer.length);
-            ECMAScriptString.copyInto(resultBuffer, 0 as u32, this.buffer);
-            ECMAScriptString.copyInto(resultBuffer, index as unknown as u32, replaceValue.buffer);
-            return new ECMAScriptString(resultBuffer, this.strLength);
-        }
-
         const before = this.createSubstring(0 as u32, index as unknown as u32);
         const after = this.createSubstring(index + searchValue.strLength as u32, this.strLength);
 
-        return before.concat(replaceValue, after);
+        return ECMAScriptString.concat(before, replaceValue, after);
     }
 
     // Pure algorithmic replaceAll - compilable to LLVM
@@ -642,7 +591,7 @@ export class ECMAScriptString
         let result = parts[0]!;
         for (let i = 1 as u32; i < (parts.length as u32); i++)
         {
-            result = result.concat(replaceValue, parts[i]!);
+            result = ECMAScriptString.concat(result, replaceValue, parts[i]!);
         }
 
         return result;

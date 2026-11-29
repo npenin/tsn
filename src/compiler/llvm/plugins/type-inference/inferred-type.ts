@@ -248,7 +248,17 @@ export function lowerSemanticType(
 
     const optionalMember = nullableMember(resolvedType);
     if (optionalMember)
+    {
+        // a `number` or a `boolean` has no machine value left to say it is absent: the value stays boxed (DYNAMIC_CALL_PLAN.md,
+        // step 4). The runtime's own modules are native code.
+        const present = optionalMember.kind === 'literal' ? optionalMember.parent : optionalMember;
+        const source = (context?.executedPhases.parse as unknown as { sourceFileName?: string } | undefined)?.sourceFileName;
+        // (not `x?: number`, whose signature is lowered from `number` alone: that one still uses NaN)
+        if (present.kind === 'primitive' && (present.name === 'number' || present.name === 'boolean') && !source?.includes('/ecmascript-base/')
+            && !(resolvedType as { optionalParameter?: boolean }).optionalParameter)
+            return { kind: 'native', native: { kind: 'ptr', to: { kind: 'struct', name: 'class.Value', fields: new Map() } } };
         return lowerSemanticType(optionalMember, context);
+    }
 
     // `"a"` is a string: a literal type lowers like the primitive it narrows
     if (resolvedType.kind === 'literal' && resolvedType.parent.kind === 'primitive' && resolvedType.parent.name === 'string')

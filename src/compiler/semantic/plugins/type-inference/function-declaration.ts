@@ -131,9 +131,10 @@ export class TypeInferenceFunctionDeclarationWalkerPlugin
                             return context.reportUnrecoverableError('Destructured parameters are not yet supported')
                         context.registerVariable({
                             name: param.name,
+                            // (marked: the signature says `T`, so it is stored as `T` is; see `nullableMember`)
                             type: param.optional && !param.initializer ? {
-                                kind: 'union', members: [paramType!, undefinedType]
-                            } : paramType!,
+                                kind: 'union', members: [paramType!, undefinedType], optionalParameter: true,
+                            } as Type<any> : paramType!,
                             mutable: !!param.mutable,
                             exported: false,
                             isParameter: true,

@@ -31,5 +31,17 @@ export class SemanticContext<TPhase extends PhaseName, TType>
     // reportRecoverableError(message: string, span?: { line: number; column: number; }) { this.errors.push({ message, ...span }); this.success = false; return this; }
     // reportWarning(message: string, span?: { line: number; column: number; }) { this.warnings.push({ message, ...span }); return this; }
     getType(expr: ExpressionLite) { return this.typeMap.get(expr); }
-    setType(expr: ExpressionLite, type: Type<TType>) { return this.typeMap.set(expr, type); }
+    setType(expr: ExpressionLite, type: Type<TType>)
+    {
+        // `x!` outlives a second typing of `x` (a template part is typed again once converted to a string)
+        const asserted = (expr as { assertedPresent?: boolean }).assertedPresent && type.kind === 'union';
+        return this.typeMap.set(expr, asserted ? withoutAbsent(type) : type);
+    }
+}
+
+function withoutAbsent<TType>(type: Type<TType>): Type<TType>
+{
+    const union = type as Extract<Type<TType>, { kind: 'union' }>;
+    const members = union.members.filter(member => !(member.kind === 'primitive' && (member.name === 'undefined' || member.name === 'null')));
+    return members.length === 1 ? members[0]! : { ...union, members };
 }

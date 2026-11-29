@@ -286,7 +286,9 @@ export function insertImplicitCast<Kind>(
         && source.members.some(member => member.kind === 'primitive' && (member.name === 'number' || member.name === 'boolean')))
         return expression;
 
-    const operator = findCastOperator(source, target);
+    // a `string | undefined` (`puts(names.pop())`) is converted as the string it holds
+    const present = source.kind === 'union' ? source.members.filter(member => !(member.kind === 'primitive' && (member.name === 'undefined' || member.name === 'null'))) : [];
+    const operator = findCastOperator(source, target) ?? (present.length === 1 ? findCastOperator(resolveTypeReference(present[0], context)!, target) : undefined);
     if (!operator)
         return expression;
 

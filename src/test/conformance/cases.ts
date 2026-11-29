@@ -146,6 +146,9 @@ export const cases: Record<string, ConformanceCase[]> = {
         { name: 'push of undefined', main: 'const a: (number | undefined)[] = []; a.push(undefined); a.push(2); console.log(`${a[0]} ${a[1]}`);' },
         { name: 'array literal with undefined', main: 'const a = [1, undefined, 3]; console.log(`${a[0]} ${a[1]} ${a[2]}`);' },
         { name: 'null in a Set and a Map', decls: 'type Z = number | null;', main: 'const m: Map<string, Z> = new Map<string, Z>(); m.set("n", null); const s: Set<Z> = new Set<Z>(); s.add(null); console.log(`${m.get("n")}`); console.log(s.has(null)); console.log(s);' },
+        { name: 'result of a function that reaches its end', decls: 'function f(c: boolean) { if (c) return 1; }', main: 'console.log(`${f(true)} ${f(false)}`);' },
+        { name: 'pop and shift of an empty array', main: 'const a: number[] = [1]; console.log(`${a.pop()} ${a.pop()} ${a.shift()}`);' },
+        { name: 'non-null assertion inside a template', main: 'const m = new Map<string, number>(); m.set("a", 4); const a = [4]; console.log(`${m.get("a")! + 1} ${a.pop()! + 1}`);' },
     ],
     'reported bugs': [
         { name: 'adding a Map value to a number', main: 'const m = new Map<string, number>(); m.set("a", 2); let sum = 0; sum = sum + m.get("a")!; console.log(`${sum}`);' },

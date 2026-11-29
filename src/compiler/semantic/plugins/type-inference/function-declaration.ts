@@ -185,6 +185,14 @@ export class TypeInferenceFunctionDeclarationWalkerPlugin
                     const returned = (functionStack.at(-1)?.returnTypes ?? []).filter((type): type is Type<any> => !!type && !(type.kind === 'primitive' && type.name === 'void'));
                     const widened = returned.map(type => type.kind === 'literal' ? type.parent as Type<any> : type);
                     const distinct = widened.filter((type, index) => widened.findIndex(other => other === type || typesEqual(other, type)) === index);
+                    // `if (c) return 1;` then the end, or a bare `return;`: the result may be absent, which a number or a boolean
+                    // can only say in the union (the other types are pointers, which can be null)
+                    const mayBeAbsent = distinct.some(type => type.kind === 'primitive' && (type.name === 'number' || type.name === 'boolean'))
+                        && !distinct.some(type => type.kind === 'primitive' && type.name === 'undefined')
+                        && !(context.executedPhases.parse as unknown as { sourceFileName?: string } | undefined)?.sourceFileName?.includes('/ecmascript-base/')
+                        && (returned.length < (functionStack.at(-1)?.returnTypes ?? []).filter(type => !!type).length || canReachEnd(statement.body));
+                    if (mayBeAbsent)
+                        distinct.push(undefinedType);
                     statement.returnType = distinct.length === 0 ? voidType : distinct.length === 1 ? distinct[0]! : { kind: 'union', members: distinct };
                 }
             }
@@ -279,4 +287,36 @@ export class TypeInferenceFunctionDeclarationWalkerPlugin
 function admitsUndefined(type: Type<any> | undefined): boolean
 {
     return type?.kind === 'union' && type.members.some(member => member.kind === 'primitive' && member.name === 'undefined');
+}
+
+/** says yes only where the end is plainly reached: a `switch` or a `try` is taken to return on every path */
+function canReachEnd(statement: unknown): boolean
+{
+    const node = statement as Record<string, any> | undefined;
+    if (!node)
+        return true;
+    switch (node['statementKind'])
+    {
+        case 'return':
+        case 'switch':
+        case 'try':
+        // (the target of a jump is not followed)
+        case 'break':
+        case 'continue':
+            return false;
+        case 'block':
+            return (node['statements'] as unknown[]).every(canReachEnd);
+        case 'if':
+            return !node['elseBranch'] || canReachEnd(node['thenBranch']) || canReachEnd(node['elseBranch']);
+        // `while (true)` and `for (;;)` are left by a `return`
+        case 'while':
+        case 'do-while':
+            return node['condition']?.name !== 'true' && node['condition']?.value !== true;
+        case 'for':
+            return node['loopType'] !== 'traditional' || !!node['condition'];
+        case 'expression':
+            return node['expression']?.operator !== 'throw';
+        default:
+            return true;
+    }
 }

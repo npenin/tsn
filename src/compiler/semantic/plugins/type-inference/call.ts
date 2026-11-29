@@ -310,8 +310,10 @@ export class TypeInferenceCallExpressionWalkerPlugin
                 }
                 const isToString = expression.method.type === ExpressionType.ConstantExpression
                     && (expression.method as ConstantExpression<string>).value === 'toString' && expression.arguments.length === 0;
+                // (a `number | undefined` or `boolean | undefined` is turned into text by the value, which knows when it is absent)
+                const mayBeAbsent = receiverType?.kind === 'union' && receiverType.members.some(member => member.kind === 'primitive' && (member.name === 'undefined' || member.name === 'null'));
                 // `(a === b).toString()` -> `(a === b) ? 'true' : 'false'`
-                if (isToString && plainType !== undefined
+                if (isToString && !mayBeAbsent && plainType !== undefined
                     && (plainType.kind === 'primitive' && plainType.name === 'boolean'
                         || plainType.kind === 'literal' && plainType.parent.kind === 'primitive' && plainType.parent.name === 'boolean'
                         // what comparing two fixed-width numbers gives
@@ -329,7 +331,7 @@ export class TypeInferenceCallExpressionWalkerPlugin
                         // `u32`, `i32`, `u8`, ... (64-bit integers do not all fit in a number)
                         || (plainType.kind === 'native' && smallNumberKinds.has((plainType.native as { kind: string }).kind))
                         || (plainType.kind === 'literal' && plainType.parent.kind === 'primitive' && plainType.parent.name === 'number'));
-                if (isNumber && isToString)
+                if (isNumber && !mayBeAbsent && isToString)
                 {
                     const marker = { type: ExpressionType.ConstantExpression, value: NumberRuntimeMarker, loc: expression.loc } as unknown as Located & ExpressionLite;
                     context.setType(marker, numberRuntimeType as Type<any>);

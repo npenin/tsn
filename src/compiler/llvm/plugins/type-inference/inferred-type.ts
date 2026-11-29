@@ -23,7 +23,7 @@ function nullableMember(type: Type<LLVMIRType>): Type<LLVMIRType> | undefined
     if (type.kind !== 'union')
         return undefined;
     const isAbsent = (member: Type<LLVMIRType>): boolean =>
-        member.kind === 'primitive' && (member.name === 'undefined' || member.name === 'null' || member.name === 'void');
+        (member.kind === 'primitive' || member.kind === 'typeRef' && !member.base) && (member.name === 'undefined' || member.name === 'null' || member.name === 'void');
     const present = type.members.filter(member => !isAbsent(member));
     return present.length === 1 && present.length < type.members.length ? present[0] : undefined;
 }
@@ -248,7 +248,17 @@ export function lowerSemanticType(
 
     const optionalMember = nullableMember(resolvedType);
     if (optionalMember)
+    {
+        // a `number` or a `boolean` has no machine value left to say it is absent: the value stays boxed (DYNAMIC_CALL_PLAN.md,
+        // step 4). The runtime's own modules are native code.
+        const present = optionalMember.kind === 'literal' ? optionalMember.parent : optionalMember;
+        const source = (context?.executedPhases.parse as unknown as { sourceFileName?: string } | undefined)?.sourceFileName;
+        // (a type argument, `Map<string, number | undefined>`, may still name them by reference)
+        const named = present as { kind: string; name?: string; base?: unknown };
+        if ((named.kind === 'primitive' || named.kind === 'typeRef' && !named.base) && (named.name === 'number' || named.name === 'boolean') && !source?.includes('/ecmascript-base/'))
+            return { kind: 'native', native: { kind: 'ptr', to: { kind: 'struct', name: 'class.Value', fields: new Map() } } };
         return lowerSemanticType(optionalMember, context);
+    }
 
     // `"a"` is a string: a literal type lowers like the primitive it narrows
     if (resolvedType.kind === 'literal' && resolvedType.parent.kind === 'primitive' && resolvedType.parent.name === 'string')

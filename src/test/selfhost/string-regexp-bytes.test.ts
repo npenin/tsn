@@ -91,4 +91,21 @@ export function main(): i32
     puts(u.toString() + " " + i.toString() + " " + String(c));
 `), ['true false false false', 'x4000000000 -3 200', '4000000000 -3 200']);
     });
+
+    it('an absent optional number or boolean converts to `undefined`, not to a value', () =>
+    {
+        assert.deepStrictEqual(runProgram(`
+import { puts } from 'std:libc';
+function show(n?: number, b?: boolean): void
+{
+    puts("" + n + " " + b);
+}
+export function main(): i32
+{
+    show();
+    show(0, false);
+    return 0 as i32;
+}
+`).trimEnd().split('\n'), ['undefined undefined', '0 false']);
+    });
 });

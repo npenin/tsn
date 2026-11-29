@@ -61,6 +61,9 @@ function canonicalNaN(context: LLVMCodeGenContext, value: LLVMIRValue): LLVMIRVa
 
 export function toSlot(context: LLVMCodeGenContext, value: LLVMIRValue): LLVMIRValue | undefined
 {
+    // the `undefined` literal is an integer sentinel until something converts it: in a slot it is the null word
+    if ((value as { undefinedLiteral?: boolean }).undefinedLiteral)
+        return { kind: 'const-null', type: slotType };
     const type = value.type;
     if (type.kind === 'ptr' || type.kind === 'cstring')
         return type.kind === 'ptr' && type.to.kind === 'i8' ? value : cast(context, 'bitcast', value, slotType);

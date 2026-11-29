@@ -328,13 +328,15 @@ ArrayClassType.instanceType.properties.set('concat', {
     method('values', [], arrayOf(T));
     method('reduce', [{ name: 'callback', type: callback(U, U, T, numberType) }, { name: 'initial', type: U }], U, [{ kind: 'typeParam', name: 'U' }]);
 }
-ArrayClassType.instanceType.properties.set('pop', {
-    optional: false, readonly: false, type: {
-        kind: 'function',
-        parameters: [],
-        returnType: { kind: 'typeRef', name: 'T' },
-    }
-})
+// (an empty array has nothing to give)
+for (const name of ['pop', 'shift'])
+    ArrayClassType.instanceType.properties.set(name, {
+        optional: false, readonly: false, type: {
+            kind: 'function',
+            parameters: [],
+            returnType: { kind: 'union', members: [{ kind: 'typeRef', name: 'T' }, { kind: 'primitive', name: 'undefined', tokenType: 'constant' }] },
+        }
+    })
 ArrayClassType.instanceType.properties.set('push', {
     optional: false, readonly: false, type: {
         kind: 'function',

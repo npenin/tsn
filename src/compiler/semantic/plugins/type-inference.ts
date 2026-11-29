@@ -1,5 +1,5 @@
 import { TypeInferenceYieldStatementWalkerPlugin } from './type-inference/generator.js';
-import { boxOptionalParameters } from './type-inference/_optional-parameters.js';
+import { boxOptionalDeclarations } from './type-inference/_optional-parameters.js';
 import { formatPosition, type PhaseName, type PhaseSupport, type ScopeInit } from "../../../pipeline/index.js";
 import type { ISemanticContext } from "../../../shared/ISemanticContext.js";
 
@@ -594,7 +594,7 @@ export class TypeInferenceAnalyzer<TNative>
         // (the runtime's own modules are native code, where a missing number is NaN)
         const source = (context.executedPhases.parse as unknown as { sourceFileName?: string } | undefined)?.sourceFileName;
         if (!source?.includes('/ecmascript-base/'))
-            boxOptionalParameters(program);
+            boxOptionalDeclarations(program);
         context.enterScope(program);
         for (const type of Object.entries(BuiltInTypes))
         {

@@ -149,6 +149,10 @@ export const cases: Record<string, ConformanceCase[]> = {
         { name: 'result of a function that reaches its end', decls: 'function f(c: boolean) { if (c) return 1; }', main: 'console.log(`${f(true)} ${f(false)}`);' },
         { name: 'pop and shift of an empty array', main: 'const a: number[] = [1]; console.log(`${a.pop()} ${a.pop()} ${a.shift()}`);' },
         { name: 'non-null assertion inside a template', main: 'const m = new Map<string, number>(); m.set("a", 4); const a = [4]; console.log(`${m.get("a")! + 1} ${a.pop()! + 1}`);' },
+        { name: 'optional class fields', decls: 'class A { n?: number; b?: boolean; }', main: 'const a = new A(); console.log(a.n, a.b); a.n = 1; a.b = false; console.log(a.n, a.b); a.n = undefined; console.log(a.n);' },
+        { name: 'optional properties', decls: 'interface O { n?: number; b?: boolean }', main: 'const o: O = {}; console.log(o.n, o.b === undefined, o.n ?? 7, o.b ?? true);' },
+        { name: 'math on an optional field', decls: 'class A { n?: number; }', main: 'const a = new A(); console.log(a.n! * 2, a.n! < 1, a.n! > 1); a.n = 2; console.log(a.n + 1); if (a.n) console.log(a.n * 3); a.n++; a.n += 2; console.log(a.n);' },
+        { name: 'negation of a variable', decls: 'function f() { return 2; }', main: 'const a = 5; console.log(-a, -(a + 1), -f(), - -a);' },
     ],
     'reported bugs': [
         { name: 'adding a Map value to a number', main: 'const m = new Map<string, number>(); m.set("a", 2); let sum = 0; sum = sum + m.get("a")!; console.log(`${sum}`);' },

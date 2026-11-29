@@ -1,6 +1,6 @@
 # NaN boxing for every ECMAScript value
 
-Status: **decided** (2026-11-29). Done: `number` is boxed in every slot (step 1, first slice).
+Status: **decided** (2026-11-29). Done: `number` and `boolean` are boxed in every slot (step 1). Pointers are not: see step 1.
 
 > All ecmascript types should use nan boxing, including functions.
 > Box them too [typed locals, direct calls, class fields], but operations on native types should be unboxed.
@@ -69,8 +69,10 @@ of a representation it was not compiled for.
 Each ends with the full test suite passing.
 
 1. **Slots**, one kind of value at a time: numbers (done: integer arithmetic in `slots.ts`, no runtime call), then
-   booleans and pointers. A tagged pointer can be unboxed by masking the tag off, which also accepts a bare pointer,
-   so pointers can move site by site.
+   booleans (done), then pointers. **Blocked:** a native `ptr` and a generic `T` slot are both `i8*` after lowering, and
+   `x as ptr` emits no conversion, so `toSlot` cannot tell where a box is wanted from where the address is wanted
+   (`free`, C calls, identity). An attempt that tagged every object pointer in `toSlot` and masked it back in an IR pass
+   worked for arrays, strings and objects but crashed printing a `Map`. Lowering has to tell the two apart first.
    One conversion point serves closure arguments and results, captures, array and tuple elements, `Map` / `Set` and
    generic `T`: `toSlot` / `fromSlot` (`llvm/plugins/slots.ts`). Each kind of value changes there for all of them at
    once. Runtime `.tsn` code that reads a slot by casting it from a raw `ptr[]` must be found and fixed.

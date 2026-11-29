@@ -705,6 +705,8 @@ export class RegExp
             if (end >= 0)
             {
                 const result = new RegExpExecArray();
+                // (built as a class instance, not by the compiler's array code: it says itself that it is an array)
+                (result as ECMAScriptArray<ECMAScriptString>).header = 8 as u32;
                 result.index = s;
                 for (let g = 0; g <= this.groupCount; g++)
                 {

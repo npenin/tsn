@@ -12,6 +12,7 @@ import { fromSlot, slotSize, toSlot } from '../slots.js';
 import { boxingEnabled, isValuePointer, valuePointer } from '../value-emit.js';
 import { opaqueSlots, slotKind } from '../../array-kinds.js';
 import { arrayStructName } from '../../../runtime-classes.js';
+import { arrayHeader } from '../../object-header.js';
 import { arrayElementOf } from '../../../semantic/plugins/type-inference/_types.js';
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 
@@ -19,12 +20,16 @@ import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 const arrayLayout = {
     kind: 'struct',
     fields: new Map<string, LLVMIRType>([
+        // what the object is (object-header.ts)
+        ['header', i32Type],
         ['data', { kind: 'ptr', to: i8Type }],
         ['length', i32Type],
         // what the slots hold, set where the array becomes `any` (array-kinds.ts)
         ['kind', i32Type],
     ]),
 } as const;
+/** bytes of an array object */
+const arraySize = 24;
 const arrayStructType = () => ({ ...arrayLayout, name: arrayStructName() });
 const arrayPointerType = (): LLVMIRType => ({ kind: 'ptr', to: arrayStructType() });
 const bytePointer: LLVMIRType = { kind: 'ptr', to: i8Type };
@@ -148,6 +153,12 @@ function emitCast(context: LLVMCodeGenContext, value: LLVMIRValue, toType: LLVMI
     return { kind: 'ssa', name: result, type: toType };
 }
 
+function storeHeader(context: LLVMCodeGenContext, instance: LLVMIRValue): void
+{
+    // (field -1 of the numbering above)
+    context.currentBlock!.instructions.push({ kind: 'store', value: { kind: 'const-int', value: arrayHeader, type: i32Type }, ptr: emitFieldPointer(context, instance, -1, i32Type) });
+}
+
 function emitFieldPointer(context: LLVMCodeGenContext, instance: LLVMIRValue, index: number, fieldType: LLVMIRType): LLVMIRValue
 {
     // an array handed over by another module (a getter result, say) may be the first thing this module sees of `%class.Array`
@@ -160,7 +171,8 @@ function emitFieldPointer(context: LLVMCodeGenContext, instance: LLVMIRValue, in
         ptr: instance,
         indices: [
             { kind: 'const-int', value: 0, type: i32Type },
-            { kind: 'const-int', value: index, type: i32Type },
+            // (after the header)
+            { kind: 'const-int', value: index + 1, type: i32Type },
         ],
     });
     return { kind: 'ssa', name: result, type: { kind: 'ptr', to: fieldType } };
@@ -198,13 +210,14 @@ export function emitArrayValues(
     const elementSize = sizeOfElement(elementType);
     const instance = emitCast(context, emitCall(context, 'calloc', bytePointer, [
         { kind: 'const-int', value: 1, type: i32Type },
-        { kind: 'const-int', value: 16, type: i32Type },
+        { kind: 'const-int', value: arraySize, type: i32Type },
     ]), arrayPointerType());
     const data = emitCall(context, 'calloc', bytePointer, [
         { kind: 'const-int', value: values.length, type: i32Type },
         { kind: 'const-int', value: elementSize, type: i32Type },
     ]);
 
+    storeHeader(context, instance);
     context.currentBlock!.instructions.push({
         kind: 'store',
         value: data,
@@ -296,7 +309,7 @@ export class ArrayEmitPlugin extends LLVMEmitPlugin<Located & NewExpression<any>
 
         const instance = emitCall(context, 'calloc', bytePointer, [
             { kind: 'const-int', value: 1, type: i32Type },
-            { kind: 'const-int', value: 16, type: i32Type },
+            { kind: 'const-int', value: arraySize, type: i32Type },
         ]);
         const typedInstance = emitCast(context, instance, arrayPointerType());
 
@@ -305,6 +318,7 @@ export class ArrayEmitPlugin extends LLVMEmitPlugin<Located & NewExpression<any>
             { kind: 'const-int', value: elementSize, type: i32Type },
         ]);
 
+        storeHeader(context, typedInstance);
         const dataField = emitFieldPointer(context, typedInstance, 0, bytePointer);
         context.currentBlock!.instructions.push({ kind: 'store', value: data, ptr: dataField });
         const lengthField = emitFieldPointer(context, typedInstance, 1, i32Type);

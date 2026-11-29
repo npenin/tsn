@@ -20,6 +20,7 @@ import { strcmp, free, calloc } from 'std:libc';
 /** the layout of a closure (`closureStruct` in closure-types.ts): only `props` is read here */
 export class FunctionObject
 {
+    header: u32;
     fn: ptr;
     env: ptr;
     flags: i32;
@@ -29,6 +30,7 @@ export class FunctionObject
 /** the layout of an array (`ECMAScriptArray`), to free one */
 export class SlotTable
 {
+    header: u32;
     data: ptr;
     length: u32;
 }
@@ -154,6 +156,8 @@ class PropertyIndex
 
 export class JSObject
 {
+    // what the object is (llvm/object-header.ts)
+    header: u32;
     proto: JSObject;
     keys: ptr[];
     slots: ptr[];
@@ -173,6 +177,7 @@ export class JSObject
 
     constructor(proto: JSObject)
     {
+        this.header = 4 as u32;
         this.proto = proto;
         this.keys = [];
         this.slots = [];

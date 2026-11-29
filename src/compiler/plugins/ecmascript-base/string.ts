@@ -6,11 +6,14 @@ import { Math } from './number.js'
 // ECMAScript-like String class - pure algorithmic implementation (compilable to LLVM)
 export class ECMAScriptString
 {
+    // what the object is (llvm/object-header.ts)
+    private header: u32;
     public readonly buffer: Uint8Array;
     private readonly strLength: u32;
 
     constructor(input: Uint8Array, strLength: u32 = 0 as u32)
     {
+        this.header = 3 as u32;
         this.buffer = input;
         this.strLength = strLength === 0 as u32 ? this.computeUnicodeLength(this.buffer) as u32 : strLength;
     }

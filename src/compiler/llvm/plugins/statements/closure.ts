@@ -13,6 +13,7 @@ import { coerceNumeric } from '../../numeric-coerce.js';
  */
 export { bytePointer, closureStruct, closurePointer } from './closure-types.js';
 import { bytePointer, closureSize, closureStruct, closurePointer, returnKindOf, returnKindShift } from './closure-types.js';
+import { closureHeader } from '../../object-header.js';
 
 export function ensureClosureType(context: LLVMCodeGenContext): void
 {
@@ -33,7 +34,8 @@ function fieldPointer(context: LLVMCodeGenContext, closure: LLVMIRValue, index: 
     const result = context.nextSSA();
     context.currentBlock!.instructions.push({
         kind: 'gep', result, type: closureStruct, ptr: closure,
-        indices: [{ kind: 'const-int', value: 0, type: i32Type }, { kind: 'const-int', value: index, type: i32Type }],
+        // (field numbers are counted after the header: fn 0, env 1, flags 2)
+        indices: [{ kind: 'const-int', value: 0, type: i32Type }, { kind: 'const-int', value: index + 1, type: i32Type }],
     });
     return { kind: 'ssa', name: result, type: { kind: 'ptr', to: type } };
 }
@@ -122,6 +124,7 @@ export function emitClosure(context: LLVMCodeGenContext, concrete: { name: strin
     const closure = castArrayValue(context, raw, closurePointer);
     const functionPointer: LLVMIRType = { kind: 'ptr', to: { kind: 'function', returnType: fn.returnType, parameters: fn.parameters } };
     const asBytes = cast(context, 'bitcast', { kind: 'var', name: fn.name, type: functionPointer }, bytePointer);
+    context.currentBlock!.instructions.push({ kind: 'store', value: { kind: 'const-int', value: closureHeader, type: i32Type }, ptr: fieldPointer(context, closure, -1, i32Type) });
     context.currentBlock!.instructions.push({ kind: 'store', value: asBytes, ptr: fieldPointer(context, closure, 0, bytePointer) });
     context.currentBlock!.instructions.push({ kind: 'store', value: env, ptr: fieldPointer(context, closure, 1, bytePointer) });
     // bit 0: a method closure; the upper bits: what it returns (see `returnKindOf`)

@@ -6,6 +6,7 @@ import { ConstantExpression } from '../../../../parser/expressions/constant-expr
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 import type { Statement } from '../../../../parser/statements/index.js';
 import { i8Type, i32Type, type LLVMIRType, type LLVMIRValue, i64Type } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { stringHeader } from '../../object-header.js';
 import { JsValues } from '../../../plugins/ecmascript/llvm.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 
@@ -22,6 +23,7 @@ const ecmascriptStringStruct: LLVMIRType = {
     kind: 'struct',
     name: 'class.ECMAScriptString',
     fields: new Map<string, LLVMIRType>([
+        ['header', i32Type],
         ['buffer', { kind: 'ptr', to: uint8ArrayStruct }],
         ['strLength', i32Type],
     ]),
@@ -160,7 +162,7 @@ export function emitECMAScriptStringLiteral(expression: ConstantExpression<strin
     ]), { kind: 'ptr', to: uint8ArrayStruct });
     const allocatedString = emitPointerCast(context, emitExternalCall(context, 'calloc', bytePointerType, [
         { kind: 'const-int', value: 1, type: i32Type },
-        { kind: 'const-int', value: 16, type: i32Type },
+        { kind: 'const-int', value: 24, type: i32Type },
     ]), { kind: 'ptr', to: ecmascriptStringStruct });
     const data = emitExternalCall(context, 'calloc', bytePointerType, [
         { kind: 'const-int', value: Math.max(bytes.length, 1), type: i32Type },
@@ -188,12 +190,17 @@ export function emitECMAScriptStringLiteral(expression: ConstantExpression<strin
         {
             kind: 'store',
             value: allocatedArray,
-            ptr: emitFieldPointer(context, allocatedString, ecmascriptStringStruct, 0, { kind: 'ptr', to: uint8ArrayStruct }),
+            ptr: emitFieldPointer(context, allocatedString, ecmascriptStringStruct, 1, { kind: 'ptr', to: uint8ArrayStruct }),
         },
         {
             kind: 'store',
             value: { kind: 'const-int', value: Array.from((expression.value as string).split('\0')[0]!).length, type: i32Type },
-            ptr: emitFieldPointer(context, allocatedString, ecmascriptStringStruct, 1, i32Type),
+            ptr: emitFieldPointer(context, allocatedString, ecmascriptStringStruct, 2, i32Type),
+        },
+        {
+            kind: 'store',
+            value: { kind: 'const-int', value: stringHeader, type: i32Type },
+            ptr: emitFieldPointer(context, allocatedString, ecmascriptStringStruct, 0, i32Type),
         },
     );
 

@@ -14,6 +14,8 @@ import { realloc } from 'std:libc';
 
 export class ECMAScriptArray<T>
 {
+    // what the object is: set by the compiler, which builds arrays (llvm/object-header.ts)
+    header: u32;
     data: ptr;
     length: u32;
     /** what the slots hold, for a reader that only has `any` (0: tagged boxes) */

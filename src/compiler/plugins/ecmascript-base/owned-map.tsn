@@ -13,6 +13,7 @@ import { free } from 'std:libc';
 /** the layout of an array (`ECMAScriptArray`), to free one */
 export class MapTable
 {
+    header: u32;
     data: ptr;
     length: u32;
 }

@@ -55,7 +55,7 @@ export function ensureJSObjectRuntime(context: LLVMCodeGenContext): void
         }
     }
     ensureArrayType(context);
-    context.registerClassFields('JSObject', ['proto', 'keys', 'slots', 'count', 'className'].map(name => ({ name, type: i32Type })));
+    context.registerClassFields('JSObject', ['header', 'proto', 'keys', 'slots', 'count', 'className'].map(name => ({ name, type: i32Type })));
     for (const name of ['create', 'get', 'set', 'instanceOf', 'functionProps', 'nameClass'])
         ensureFunctionDeclared(context, `JSObject.${name}`);
 }

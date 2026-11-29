@@ -576,12 +576,12 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
         // `result.index` on what `exec` returned: the array is a `RegExpExecArray` (regexp.tsn), whose extra field the array struct does not name
         if (memberName === 'index' && structType.name.replace(/^%?class\./, '') === 'ECMAScriptArray')
         {
-            // layout of a `RegExpExecArray` (`{ i8** vtable, i8* data, i32 length, double index }`): `index` is at byte 24
+            // layout of a `RegExpExecArray` (`{ i8** vtable, i32 header, i8* data, i32 length, i32 kind, double index }`): `index` is at byte 32
             const bytes = asPointer(context, sourceResult.output, { kind: 'ptr', to: { kind: 'i8' } });
             const field = context.nextSSA();
             context.currentBlock!.instructions.push({
                 kind: 'gep', result: field, type: { kind: 'i8' }, ptr: bytes,
-                indices: [{ kind: 'const-int', value: 24, type: i32Type }],
+                indices: [{ kind: 'const-int', value: 32, type: i32Type }],
             });
             const doublePointer = asPointer(context, { kind: 'ssa', name: field, type: { kind: 'ptr', to: { kind: 'i8' } } }, { kind: 'ptr', to: f64Type });
             const loaded = context.nextSSA();

@@ -1,4 +1,5 @@
 import { i8Type, type LLVMIRModule, type LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { boxTagOfStruct } from '../../../runtime-classes.js';
 
 /** Function values are closures `{ i8* fn, i8* env }` (see closure.ts). */
 export const bytePointer: LLVMIRType = { kind: 'ptr', to: i8Type };
@@ -44,7 +45,9 @@ export function returnKindOf(type: LLVMIRType): number
         case 'i1': return 1;
         case 'ptr':
             if (type.to.kind === 'struct')
-                return type.to.name === 'class.ECMAScriptString' ? 3 : type.to.name === 'class.Closure' ? 5 : type.to.name === 'class.Value' ? 7 : type.to.name.startsWith('class.ECMAScriptArray') ? 8 : 4;
+                return type.to.name === 'class.ECMAScriptString' ? 3 : type.to.name === 'class.Closure' ? 5 : type.to.name === 'class.Value' ? 7 : type.to.name.startsWith('class.ECMAScriptArray') ? 8
+                    // anything else but a plain object is native, and gets wrapped (12: with no tag of its own)
+                    : type.to.name === 'class.JSObject' ? 4 : boxTagOfStruct(type.to.name ?? '') ?? 12;
             return 4;
         case 'double': case 'float': return 2;
         default: return 6;

@@ -5,18 +5,19 @@ import { f64Type, i64Type, i8Type, type LLVMIRType, type LLVMIRValue } from '../
  * Pointer-sized slots: how values of unknown static type (collections, generics, object properties) are stored.
  *
  * A `number` in a slot is NaN-boxed as `value.tsn` encodes it (the bits of the double plus `numberOffset`), so a reader that
- * does not know the type can use the slot as it is. An empty slot reads as NaN. A `boolean` is boxed too (tag 1); an empty
- * slot reads as false. Integers (native types) stay raw. Pointers are not boxed yet (DYNAMIC_CALL_PLAN.md).
+ * does not know the type can use the slot as it is. An empty slot reads as NaN. A `boolean` is boxed too (`false` 6, `true` 7); an empty
+ * slot reads as false. Integers (native types) stay raw. A pointer to an ECMAScript
+ * object is its own box.
  */
 export const slotType: LLVMIRType = { kind: 'ptr', to: i8Type };
 
 /** Byte size of one slot: the larger of a pointer and a double, 8 on every supported target. */
 export const slotSize = 8;
 
-/** 0x0001000000000000: `false`, `true` is the next one */
-const booleanTag: LLVMIRValue = { kind: 'const-int', value: 281474976710656, type: i64Type };
-/** 0x000F000000000000 */
-const numberOffset: LLVMIRValue = { kind: 'const-int', value: 4222124650659840, type: i64Type };
+/** the word of `false`; `true` is the next one */
+const booleanTag: LLVMIRValue = { kind: 'const-int', value: 6, type: i64Type };
+/** 0x0002000000000000, as JavaScriptCore */
+const numberOffset: LLVMIRValue = { kind: 'const-int', value: 562949953421312, type: i64Type };
 
 export function cast(context: LLVMCodeGenContext, op: 'bitcast' | 'inttoptr' | 'ptrtoint' | 'zext' | 'sext' | 'trunc' | 'fpext' | 'fptrunc', value: LLVMIRValue, toType: LLVMIRType): LLVMIRValue
 {

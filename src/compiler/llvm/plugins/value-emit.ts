@@ -6,7 +6,7 @@ import { declareRuntimeFunction } from './runtime-declare.js';
 import { boxTagOfStruct } from '../../runtime-classes.js';
 
 /**
- * `any` / `unknown` at runtime: a NaN-boxed value (`value.tsn`, class `Value`): the bits of the pointer are the value, it is
+ * `any` / `unknown` at runtime: a `JSValue` (`value.tsn`, class `Value`): the bits of the pointer are the value, it is
  * never dereferenced; the null pointer is `undefined`. Values are boxed where a typed value flows into an `any` / `unknown`
  * slot or an object property, and unboxed where one flows back. Only `value.tsn` knows the layout: these calls are inlined
  * by link time optimization (`-O`).
@@ -112,6 +112,9 @@ export function boxValue(context: LLVMCodeGenContext, value: LLVMIRValue): LLVMI
         return undefined;
     if (value.type.kind === 'i1')
         return callValue(context, 'fromBoolean', [value], valuePointer);
+    // a slot (`T`, a property) holds a value already: a number or boolean boxed, an object as its bare pointer
+    if (value.type.kind === 'ptr' && value.type.to.kind === 'i8' && !(value as { arrayKinds?: number }).arrayKinds)
+        return cast(context, 'bitcast', value, valuePointer);
     if (value.type.kind === 'ptr' || value.type.kind === 'cstring')
     {
         const raw = value.type.kind === 'ptr' && value.type.to.kind === 'i8' ? value : cast(context, 'bitcast', value, slotType);

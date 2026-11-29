@@ -1,6 +1,6 @@
 # NaN boxing for every ECMAScript value
 
-Status: **decided** (2026-11-29). Numbers and booleans are boxed in every slot. Next: the object header.
+Status: **decided** (2026-11-29). Steps 1 and 2 are done. Next: step 3.
 
 > All ecmascript types should use nan boxing, including functions.
 > Box them too [typed locals, direct calls, class fields], but operations on native types should be unboxed.
@@ -37,7 +37,8 @@ stored. Operations work on unboxed machine values; boxes that cancel out are lef
 | object, string, array, function, `JSNative` | the **bare pointer** (top 16 bits zero) |
 | number | the double plus `2^49` |
 | `int32` (later, optional) | `0xFFFE` in the top 16 bits |
-| `null`, `false`, `true`, `undefined` | `0x02`, `0x06`, `0x07`, `0x0a` |
+| `null`, `false`, `true` | `0x02`, `0x06`, `0x07` |
+| `undefined` | `0` (JavaScriptCore uses `0x0a`; here the compiler and the runtime test `undefined` as a null word) |
 
 (From knowledge of JavaScriptCore, not checked against its source. It reserves the all-zero word as "empty".)
 

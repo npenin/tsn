@@ -8,22 +8,21 @@ import { ECMAScriptString } from './string.js';
 import { NumberRuntime } from './number-string.js';
 import { ECMAScriptArray } from './ecmascript-array.js';
 
-// Runtime behind `any` / `unknown`: a NaN-boxed value (offset variant). A `Value` is never dereferenced: the 64 bits
-// of the reference ARE the value, so boxing allocates nothing.
+// Runtime behind `any` / `unknown`: a `JSValue`, encoded as JavaScriptCore does (DYNAMIC_CALL_PLAN.md). A `Value` is never
+// dereferenced as such: the 64 bits of the reference ARE the value, so boxing a number or an object allocates nothing.
 //
-//   top 16 bits   meaning
-//   0             all bits zero: `undefined` (and `null`). Otherwise a BARE pointer that reached `any` without being
-//                 boxed (a dynamic call passes raw slots, see `rawSlot`): read as an object. Transitional.
-//   1 .. 14       tag; the low 48 bits are the payload (boolean 0 / 1, or a user-space pointer)
-//   >= 15         a number: the bits of the double plus 0x000F000000000000 (NaN is canonicalized so this cannot overflow)
+//   the word                      meaning
+//   0                             `undefined` (also what an empty slot holds)
+//   2, 6, 7                       `null`, `false`, `true`
+//   top 16 bits zero, else        the bare pointer to an ECMAScript object; its header says what it is
+//   top 16 bits >= 2              a number: the bits of the double plus 0x0002000000000000 (NaN is canonicalized so this cannot overflow)
 //
-// tag: 1 boolean, 2 number (reported by `tagOf`, never stored), 3 string (ECMAScriptString), 4 object (JSObject, class instance...),
-//      5 function (closure), 6 other pointer, 8 array (ECMAScriptArray), 9 `null` (no payload),
-//      10 Map, 11 Set (classes given a tag with `registerBoxTag`).
+// header (`llvm/object-header.ts`): 3 string, 4 plain object, 5 function, 8 array, 6 `JSNative`.
+// A native object (`Map`, a `'use native'` class) has no header: it is wrapped in a `JSNative` where it becomes a value.
+// `tagOf` reports 0 undefined, 1 boolean, 2 number, 3 string, 4 object, 5 function, 6 other, 8 array, 9 `null`,
+// 10 Map, 11 Set (classes given a tag with `registerBoxTag`).
 // Typed storage (a `string | null` variable) holds a bare null pointer for both, which boxes as `undefined`.
-// Only the high half changes, so everything is `u32` arithmetic (little-endian) on a scratch cell seen three ways.
-// The compiler boxes at every point where a typed value flows into an `any` / `unknown` slot (value-emit.ts) and
-// unboxes where one flows back into a typed slot (after `typeof` / `instanceof` narrowing or an `as`).
+// Only 32 bit halves change, so everything is `u32` arithmetic (little-endian) on a scratch cell seen three ways.
 
 class ValueNumberView
 {
@@ -39,6 +38,21 @@ class ValueWordView
 class ValuePointerView
 {
     value: ptr;
+}
+
+/** the start of every ECMAScript object */
+class ValueHeaderView
+{
+    header: u32;
+}
+
+/** a native object as an ECMAScript value */
+class JSNative
+{
+    header: u32;
+    /** its tag: 10 Map, 11 Set, 6 anything else */
+    kind: u32;
+    target: ptr;
 }
 
 // single threaded: every use writes the cell and reads it back before anything else can
@@ -69,8 +83,8 @@ export class Value
     static fromBoolean(value: boolean): Value
     {
         const words = valueScratch() as ValueWordView;
-        words.low = (value ? 1 : 0) as u32;
-        words.high = 65536 as u32;
+        words.low = (value ? 7 : 6) as u32;
+        words.high = 0 as u32;
         return bitsOf(words) as Value;
     }
 
@@ -86,15 +100,15 @@ export class Value
             words.low = 0 as u32;
             words.high = 2146959360 as u32;
         }
-        words.high = words.high + (983040 as u32);
+        words.high = words.high + (131072 as u32);
         return bitsOf(words) as Value;
     }
 
     static fromNull(): Value
     {
         const words = valueScratch() as ValueWordView;
-        words.low = 0 as u32;
-        words.high = 589824 as u32;
+        words.low = 2 as u32;
+        words.high = 0 as u32;
         return bitsOf(words) as Value;
     }
 
@@ -113,14 +127,23 @@ export class Value
         return Value.strictEquals(left, right);
     }
 
+    /** a pointer as a value: an ECMAScript object is its own box, a native one is wrapped */
     static fromPointer(tag: number, value: ptr): Value
     {
         if (value === undefined)
             return undefined as Value;
-        const high = (tag as u32) * (65536 as u32);
+        if (tag === 3 || tag === 4 || tag === 5 || tag === 8)
+            return value as Value;
+        // a slot may hold a value already
         const words = wordsOf(value);
-        words.high = words.high + high;
-        return bitsOf(words) as Value;
+        // (the top 16 bits of a pointer are zero)
+        if (words.high >= (65536 as u32) || words.high === (0 as u32) && words.low < (16 as u32))
+            return value as Value;
+        const wrapper = new JSNative();
+        wrapper.header = 6 as u32;
+        wrapper.kind = tag as u32;
+        wrapper.target = value;
+        return wrapper as ptr as Value;
     }
 
     /**
@@ -134,7 +157,8 @@ export class Value
             return slot as Value;
         if (kind === 6)
             return Value.fromNumber(wordsOf(slot).low as number);
-        if (kind === 3 || kind === 4 || kind === 5 || kind === 8)
+        // (10 and up: a native object)
+        if (kind === 3 || kind === 4 || kind === 5 || kind === 8 || kind >= 10)
             return Value.fromPointer(kind, slot);
         if (kind === 7)
             return slot as Value;
@@ -220,12 +244,23 @@ export class Value
     {
         if (value === undefined)
             return 0;
-        const high = wordsOf(value as ptr).high;
-        if (high >= (983040 as u32))
+        const words = wordsOf(value as ptr);
+        const high = words.high;
+        if (high >= (131072 as u32))
             return 2;
-        if (high < (65536 as u32))
-            return 4;
-        return (high / (65536 as u32)) as number;
+        const low = words.low;
+        if (high === (0 as u32) && low < (16 as u32))
+        {
+            if (low === (6 as u32) || low === (7 as u32))
+                return 1;
+            return low === (2 as u32) ? 9 : 0;
+        }
+        const header = (value as ptr as ValueHeaderView).header as number;
+        if (header === 3 || header === 4 || header === 5 || header === 8)
+            return header;
+        if (header === 6)
+            return (value as ptr as JSNative).kind as number;
+        return 6;
     }
 
     /** like `toNumber`, for a `number` slot: an absent value is NaN there, which `??` and `=== undefined` read as absent */
@@ -240,11 +275,11 @@ export class Value
     {
         const tag = Value.tagOf(value);
         if (tag === 1)
-            return wordsOf(value as ptr).low as number;
+            return (wordsOf(value as ptr).low as number) - 6;
         if (tag !== 2)
             return 0;
         const words = wordsOf(value as ptr);
-        words.high = words.high - (983040 as u32);
+        words.high = words.high - (131072 as u32);
         return (words as ValueNumberView).value;
     }
 
@@ -292,18 +327,15 @@ export class Value
         return Value.toPointer(value);
     }
 
-    /** the pointer inside a boxed string / object / function (null for anything else) */
+    /** the object behind a value: itself, or what a `JSNative` wraps (null for anything that is no object) */
     static toPointer(value: Value): ptr
     {
         const tag = Value.tagOf(value);
-        if (tag < 3)
+        if (tag === 0 || tag === 1 || tag === 2 || tag === 9)
             return undefined as ptr;
-        const words = wordsOf(value as ptr);
-        // a bare pointer is its own payload
-        if (words.high < (65536 as u32))
-            return value as ptr;
-        words.high = words.high - (tag as u32) * (65536 as u32);
-        return bitsOf(words);
+        if ((value as ptr as ValueHeaderView).header === (6 as u32))
+            return (value as ptr as JSNative).target;
+        return value as ptr;
     }
 
     static strictEquals(left: Value, right: Value): boolean

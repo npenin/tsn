@@ -6,6 +6,9 @@ import { formatPosition, type PhaseName, type PipelineContext, type PipelineDiag
 
 export class DefaultPipelineContext<TPhaseName extends PhaseName> implements PipelineContext<TPhaseName>
 {
+    /** capturing a stack for every diagnostic is expensive (many are speculative): only for debug runs */
+    static captureStacks = false;
+
     constructor(public currentPhase: TPhaseName, public readonly executedPhases: { [key in PhaseName]?: PipelineContext<key> } = {}) { }
     clone(): DefaultPipelineContext<TPhaseName>
     {
@@ -53,9 +56,12 @@ export class DefaultPipelineContext<TPhaseName extends PhaseName> implements Pip
     {
         if (!arg0.span && this.defaultSpan)
             arg0.span = this.defaultSpan();
-        Error.captureStackTrace(arg0);
-        const arg = arg0 as PipelineDiagnostic;
-        arg.stack = arg.message + '\n' + arg.stack?.substring(arg.stack?.indexOf('\n', arg.stack?.indexOf('\n', arg.stack?.indexOf('\n', arg.stack?.indexOf('\n', arg.message.length + 1) + 1) + 1) + 1) + 1);
+        if (DefaultPipelineContext.captureStacks)
+        {
+            Error.captureStackTrace(arg0);
+            const arg = arg0 as PipelineDiagnostic;
+            arg.stack = arg.message + '\n' + arg.stack?.substring(arg.stack?.indexOf('\n', arg.stack?.indexOf('\n', arg.stack?.indexOf('\n', arg.stack?.indexOf('\n', arg.message.length + 1) + 1) + 1) + 1) + 1);
+        }
         this.diagnostics.push(arg0);
     }
     reportUnrecoverableErrorWithCode(code: string, message: string, span?: SourcePosition | SourceSpan): PipelineRunResult<any>

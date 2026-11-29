@@ -3,14 +3,14 @@ import type { CompilerResult, ILLVMEmitPlugin, LLVMEmitPlugin } from '../../emit
 import { bytePointer } from '../statements/closure-types.js';
 import { ConstantExpression } from '../../../../parser/expressions/constant-expression.js';
 import { emitECMAScriptStringLiteral } from './string-emit.js';
-import { boxingEnabled, boxValue, callValueFunction, isValuePointer } from '../value-emit.js';
+import { boxingEnabled, boxValue, callBoxRuntime, callValueFunction, dynamicMembersEnabled, isValuePointer } from '../value-emit.js';
 import { coerceNumeric } from '../../numeric-coerce.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 
 import { ParameterExpression } from '../../../../parser/expressions/parameter-expression.js';
 import { callClosure, closureFlags, closurePointer, closureReturnKind, closureStruct, slotName } from '../statements/closure.js';
 import { ensureFunctionDeclared } from '../statements/vtable.js';
-import { ensureJSObjectRuntime, asPlainObject, classOf, emitDynamicKey, readProperty, readPropertyByKey, asPointer, callMethod, call as callRuntime, jsObjectPointer, plainClassOf, unionPlainMethod } from '../statements/plain-class.js';
+import { ensureJSObjectRuntime, asPlainObject, classOf, emitDynamicKey, readProperty, readPropertyByKey, asPointer, callMethod, call as callRuntime, jsObjectPointer, plainClassOf, unionPlainMethod, emitKey } from '../statements/plain-class.js';
 import { padArguments, concreteForSlot, convertArgument, convertResult, isSlotType, undefinedFor } from '../erasure.js';
 import { emitTruthiness } from '../../truthiness.js';
 import { emitVirtualCall, semanticClass } from '../statements/vtable.js';
@@ -472,6 +472,8 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
                 const typeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext;
                 return calleeSignature(typeContext, getSemanticType(typeContext, expression.method), expression.arguments as ExpressionLite[]) ? asPlainObject(context, sourceValue!) : undefined;
             })();
+        // what the box holds may be no plain object at all (an array, a string, a Map): asked at run time
+        const box = boxedReceiver && dynamicMembersEnabled(context) ? sourceValue : undefined;
         if (boxedReceiver)
             sourceValue = boxedReceiver;
         if (sourceValue && !staticClassName && !plainClass && !classOf(context, expression.source)
@@ -481,7 +483,7 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             // an optional member (`narrow?(..)`, `op.narrow!(..)`) or one of several plugin classes: the function it holds
             const callee = typeContext ? calleeSignature(typeContext, getSemanticType(typeContext, expression.method), expression.arguments as ExpressionLite[]) : undefined;
             if (callee?.kind === 'function' && typeContext)
-                return this.emitObjectFunctionCall(expression, methodName, callee, sourceValue, context, walker);
+                return this.emitObjectFunctionCall(expression, methodName, callee, sourceValue, context, walker, box);
             // a method of a plain object whose signature the inference could not name (an interface-typed `walker.llvmInferType(..)`): looked up by name at run time
             if (!callee && (expression.method as unknown as { type: unknown }).type === 'const' && !isRuntimeObjectMethod(methodName))
                 return this.emitDynamicCall(expression, context, walker, sourceValue);
@@ -901,7 +903,7 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
     }
 
     /** `object.f(args)`: `f` is a closure stored in the object's property */
-    private emitObjectFunctionCall(expression: Located & CallExpression<any, any>, name: string, callee: Type<any> & { kind: 'function' }, object: LLVMIRValue, context: LLVMCodeGenContext, walker: ILLVMEmitPlugin): CompilerResult
+    private emitObjectFunctionCall(expression: Located & CallExpression<any, any>, name: string, callee: Type<any> & { kind: 'function' }, object: LLVMIRValue, context: LLVMCodeGenContext, walker: ILLVMEmitPlugin, box?: LLVMIRValue): CompilerResult
     {
         const typeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext;
         const lowerPart = (type: Type<any>): LLVMIRType | undefined =>
@@ -914,8 +916,9 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         const parameters = callee.parameters.map(parameter => { const lowered = lowerPart(parameter.type); return { name: String(parameter.name), type: lowered?.kind === 'void' ? bytePointer : lowered }; });
         if (!returnType || parameters.some(parameter => !parameter.type))
             return context.reportRecoverableError(`Unable to lower the signature of '${name}'`, expression.loc);
-        const closure = readProperty(context, object, name, closurePointer);
+        let closure = box ? undefined : readProperty(context, object, name, closurePointer);
         const args: LLVMIRValue[] = [];
+        const boxes: LLVMIRValue[] = [];
         for (let i = 0; i < expression.arguments.length; i++)
         {
             const argument = expression.arguments[i] as ASTNode as LocatedASTNode;
@@ -926,16 +929,53 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             if (!parameterType)
                 return context.reportRecoverableError(`Too many arguments for '${name}'`, expression.loc);
             let value = emitted.output;
+            if (box)
+                boxes.push(isValuePointer(value.type) ? value : convertArgument(context, concreteForSlot(context, value, getSemanticType(typeContext, argument)), valuePointer));
             if ((isSlotType(parameterType) && !isSlotType(value.type)) || (isValuePointer(parameterType) && !isValuePointer(value.type)))
                 value = convertArgument(context, concreteForSlot(context, value, getSemanticType(typeContext, argument)), parameterType);
             else if (value.type.kind !== parameterType.kind)
                 value = this.coerceIntegerArgument(value, parameterType, context) ?? value;
             args.push(value);
         }
-        const result = callClosure(context, closure, returnType, parameters as { name: string; type: LLVMIRType }[], padArguments(args, parameters as { type: LLVMIRType }[]), asPointer(context, object, jsObjectPointer));
+        const callHeld = () => callClosure(context, closure!, returnType, parameters as { name: string; type: LLVMIRType }[], padArguments(args, parameters as { type: LLVMIRType }[]), asPointer(context, object, jsObjectPointer));
+        const result = box ? this.emitBoxedCall(context, box, name, boxes, returnType, () =>
+        {
+            closure = readProperty(context, object, name, closurePointer);
+            return callHeld();
+        }) : callHeld();
         if (!result)
             return context.pass({ kind: 'const-int', value: 0, type: i32Type });
         return context.pass(convertResult(context, result, (context.getType(expression) ?? returnType) as LLVMIRType));
+    }
+
+    /** `box.name(..)`: a function held by a plain object is called as such, anything else is up to the runtime (`AnyMembers`) */
+    private emitBoxedCall(context: LLVMCodeGenContext, box: LLVMIRValue, name: string, boxes: LLVMIRValue[], returnType: LLVMIRType, callHeld: () => LLVMIRValue | undefined): LLVMIRValue | undefined
+    {
+        const instructions = () => context.currentBlock!.instructions;
+        const key = emitKey(context, name);
+        let slot: LLVMIRValue | undefined;
+        if (returnType.kind !== 'void')
+        {
+            const allocated = context.nextSSA();
+            instructions().push({ kind: 'alloca', result: allocated, type: returnType });
+            slot = { kind: 'ssa', name: allocated, type: { kind: 'ptr', to: returnType } };
+        }
+        const own = callBoxRuntime(context, 'AnyMembers.isOwnCall', [box, key], i1Type);
+        const heldLabel = context.nextLabel('own_call'), builtinLabel = context.nextLabel('builtin_call'), doneLabel = context.nextLabel('member_called');
+        instructions().push({ kind: 'condbr', condition: own, thenLabel: heldLabel, elseLabel: builtinLabel }, { kind: 'label', text: heldLabel });
+        const held = callHeld();
+        if (slot && held)
+            instructions().push({ kind: 'store', value: convertResult(context, held, returnType), ptr: slot });
+        instructions().push({ kind: 'br', label: doneLabel }, { kind: 'label', text: builtinLabel });
+        const builtin = callBoxRuntime(context, 'AnyMembers.call', [box, key, emitArrayValues(context, boxes, valuePointer)], valuePointer);
+        if (slot)
+            instructions().push({ kind: 'store', value: convertResult(context, builtin, returnType), ptr: slot });
+        instructions().push({ kind: 'br', label: doneLabel }, { kind: 'label', text: doneLabel });
+        if (!slot)
+            return undefined;
+        const loaded = context.nextSSA();
+        instructions().push({ kind: 'load', result: loaded, type: returnType, ptr: slot });
+        return { kind: 'ssa', name: loaded, type: returnType };
     }
 
     /** `f(args)` where `f` is a local variable holding a closure */
@@ -1202,7 +1242,12 @@ function calleeSignature(context: LLVMTypeInferenceContext, callee: Type<any> | 
         return callee;
     const dynamic = (): FunctionType<any> => ({
         kind: 'function',
-        parameters: args.map((argument, index) => ({ name: `arg${index}`, optional: false, rest: false, type: getSemanticType(context, argument) ?? anyType })),
+        parameters: args.map((argument, index) =>
+        {
+            const type = getSemanticType(context, argument);
+            // `f(2)`: a number, as any function taking one declares it (not the integer the literal could be)
+            return { name: `arg${index}`, optional: false, rest: false, type: (type?.kind === 'literal' ? type.parent : type) ?? anyType };
+        }),
         returnType: anyType,
     } as FunctionType<any>);
     // an `any` member: a dynamic call, the arguments describe the signature and the result is `any`

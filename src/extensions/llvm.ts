@@ -131,6 +131,7 @@ import { configureArrayClass, registerHiddenConstructorArguments, registerBoxTag
 const runtimeSource = (file: string): string => runtimeFile(file);
 registerRuntimeModule('JSObject', runtimeSource('js-object.tsn'));
 registerRuntimeModule('Value', runtimeSource('value.tsn'));
+registerRuntimeModule('AnyMembers', runtimeSource('any-members.tsn'));
 registerRuntimeModule('ExceptionRuntime', runtimeSource('exceptions.tsn'));
 registerRuntimeModule('ExceptionHandler', runtimeSource('exceptions.tsn'));
 registerRuntimeModule('Error', runtimeSource('error.tsn'));

@@ -263,6 +263,27 @@ export class Value
         return value as ptr;
     }
 
+    // the bits of a box moved to or from a raw slot, untouched: elsewhere a cast between `any` and `ptr` boxes or unboxes
+    static fromBits(slot: ptr): Value
+    {
+        return slot as Value;
+    }
+
+    static bitsAsSlot(value: Value): ptr
+    {
+        return value as ptr;
+    }
+
+    /** an integer slot holds the integer itself, not the bits of a double */
+    static integerSlot(number: number): ptr
+    {
+        const words = valueScratch() as ValueWordView;
+        const integer = number as i32;
+        words.low = integer as u32;
+        words.high = 0 as u32;
+        return bitsOf(words);
+    }
+
     /** the value as a typed slot holds it (arrays, collections): the bits of a number, 0 / 1 for a boolean, else the pointer */
     static toSlot(value: Value): ptr
     {

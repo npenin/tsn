@@ -12,9 +12,9 @@ import type { ASTNode, Located, LocatedASTNode } from '../../../../shared/extens
 import type { ASTNoPhaseSupport, PipelineContext } from '../../../../pipeline/types.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
 import type { ExpressionLite } from '../../../../parser/expressions/index.js';
-import { functionProps, isFunctionValue, classOf, callMethod, callAccessor, emitDynamicKey, asPlainObject, asPointer, emitSingletonAccessor, plainClassOf, readProperty, readPropertyByKey } from '../statements/plain-class.js';
+import { functionProps, isFunctionValue, classOf, callMethod, callAccessor, emitDynamicKey, asPlainObject, asPointer, emitSingletonAccessor, plainClassOf, readProperty, readPropertyByKey, emitKey } from '../statements/plain-class.js';
 import { undefinedFor, convertResult, isTypeParameter, isBoxedTypeParameter } from '../erasure.js';
-import { boxingEnabled, callValueFunction, isValuePointer, valuePointer } from '../value-emit.js';
+import { boxingEnabled, callBoxRuntime, callValueFunction, dynamicMembersEnabled, isValuePointer, valuePointer } from '../value-emit.js';
 import { erasedSlotType, getActiveSemanticVariableType, getSemanticType, lowerSemanticType } from '../type-inference/inferred-type.js';
 import { ensureFunctionDeclared, emitMethodCallOn } from '../statements/vtable.js';
 import { isBoxedTypeParamName, lookupRegisteredClass } from '../../../semantic/plugins/type-inference/_inheritance.js';
@@ -595,6 +595,10 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
             // the box may hold an array or a string, which are not property bags
             if (memberName === 'length')
                 return context.pass(convertResult(context, callValueFunction(context, 'lengthOf', [sourceResult.output], valuePointer), context.getType(expression) ?? valuePointer));
+
+            // only the value knows what it is
+            if (dynamicMembersEnabled(context))
+                return context.pass(convertResult(context, callBoxRuntime(context, 'AnyMembers.read', [sourceResult.output, emitKey(context, memberName)], valuePointer), context.getType(expression) ?? valuePointer));
 
             const boxed = asPlainObject(context, sourceResult.output);
             if (boxed)

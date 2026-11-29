@@ -104,6 +104,22 @@ export function asFailure<T = any>(result: PipelineRunResult<unknown>): Pipeline
     return result as PipelineRunResult<T>;
 }
 
+const stickyRegexes = new Map<string, RegExp>();
+
+/** the sticky form of a regex: it only tries the cursor position instead of searching the rest of the source */
+function stickyRegex(regex: RegExp): RegExp
+{
+    // keyed by text: a regex literal is a new object every time it is evaluated
+    const key = `${regex.flags}/${regex.source}`;
+    let sticky = stickyRegexes.get(key);
+    if (!sticky)
+    {
+        sticky = new RegExp(regex.source, regex.flags.replace(/[gy]/g, '') + 'y');
+        stickyRegexes.set(key, sticky);
+    }
+    return sticky;
+}
+
 export class StringCursor implements Cursor
 {
     getPosition(): SourcePosition
@@ -165,19 +181,45 @@ export class StringCursor implements Cursor
      */
     constructor(public readonly string: string, public readonly source?: string) { }
 
+    /** offsets of the newlines, built on first use and shared with the frozen copies */
+    private lines: { newlines?: number[] } = {};
+
+    private get newlines(): number[]
+    {
+        if (!this.lines.newlines)
+        {
+            const newlines: number[] = [];
+            for (let i = this.string.indexOf('\n'); i >= 0; i = this.string.indexOf('\n', i + 1))
+                newlines.push(i);
+            this.lines.newlines = newlines;
+        }
+        return this.lines.newlines;
+    }
+
+    /** how many newlines are at or before the cursor */
+    private newlineCount(): number
+    {
+        const newlines = this.newlines;
+        let low = 0;
+        let high = newlines.length;
+        while (low < high)
+        {
+            const middle = (low + high) >> 1;
+            if (newlines[middle]! <= this._offset)
+                low = middle + 1;
+            else
+                high = middle;
+        }
+        return low;
+    }
+
     /**
      * Gets the current line number based on the cursor position.
      * @returns The line number.
      */
     public getLineNo(): number
     {
-        let n = 1;
-        for (let i = 0; i <= this.offset; i++)
-        {
-            if (this.string[i] === '\n')
-                n++;
-        }
-        return n;
+        return 1 + this.newlineCount();
     }
 
     public getLine(): string
@@ -195,12 +237,8 @@ export class StringCursor implements Cursor
      */
     public getColumn(): number
     {
-        for (let i = this.offset; i >= 0; i--)
-        {
-            if (this.string[i] == '\n')
-                return this.offset - i;
-        }
-        return this.offset;
+        const count = this.newlineCount();
+        return count ? this._offset - this.newlines[count - 1]! : this._offset;
     }
 
     /**
@@ -238,6 +276,7 @@ export class StringCursor implements Cursor
     {
         const c = new StringCursor(this.string, this.source);
         c._offset = this._offset;
+        c.lines = this.lines;
         return c;
     }
 
@@ -275,16 +314,11 @@ export class StringCursor implements Cursor
      */
     public exec(regex: RegExp): RegExpExecArray | null
     {
-        if (!regex.global)
-            regex = new RegExp(regex, 'g' + regex.flags);
-        regex.lastIndex = this._offset;
-        const result = regex.exec(this.string);
+        const anchored = stickyRegex(regex);
+        anchored.lastIndex = this._offset;
+        const result = anchored.exec(this.string);
         if (result)
-        {
-            if (result.index != this._offset)
-                return null;
             this.offset += result[0].length;
-        }
         return result;
     }
 

@@ -20,6 +20,12 @@ export function isValuePointer(type: LLVMIRType | undefined): boolean
 }
 
 /** inside value.tsn itself `Value*` is the runtime class, not an `any` box: nothing is boxed or unboxed there */
+export function dynamicMembersEnabled(context: LLVMCodeGenContext): boolean
+{
+    // the runtime itself knows what its values are
+    return !context.options.source?.includes('/ecmascript-base/');
+}
+
 export function boxingEnabled(context: LLVMCodeGenContext): boolean
 {
     return !context.options.source?.endsWith('/ecmascript-base/value.tsn');
@@ -69,17 +75,23 @@ export function callValueFunction(context: LLVMCodeGenContext, name: string, arg
 
 function callValue(context: LLVMCodeGenContext, name: string, args: LLVMIRValue[], returnType: LLVMIRType): LLVMIRValue
 {
+    return callBoxRuntime(context, `Value.${name}`, args, returnType);
+}
+
+/** a call of a function of the runtime behind `any` (`Value.x`, `AnyMembers.x`) */
+export function callBoxRuntime(context: LLVMCodeGenContext, name: string, args: LLVMIRValue[], returnType: LLVMIRType): LLVMIRValue
+{
     ensureValueType(context);
-    const declaration = declareRuntimeFunction(context, `Value.${name}`);
+    const declaration = declareRuntimeFunction(context, name);
     if (!declaration)
-        throw new Error(`Value runtime function ${name} is not available`);
+        throw new Error(`Runtime function ${name} is not available`);
     // the compiled function knows the real struct type of its result
     const type = declaration.returnType.kind === 'void' ? returnType : declaration.returnType;
     const result = type.kind === 'void' ? undefined : context.nextSSA();
     context.currentBlock!.instructions.push({
         kind: 'call',
         ...(result ? { result } : {}),
-        func: { kind: 'var', name: `@Value.${name}`, type: { kind: 'function', returnType: type, parameters: args.map((arg, index) => ({ name: `arg${index}`, type: arg.type })) } },
+        func: { kind: 'var', name: `@${name}`, type: { kind: 'function', returnType: type, parameters: args.map((arg, index) => ({ name: `arg${index}`, type: arg.type })) } },
         args,
         type,
     });

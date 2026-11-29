@@ -58,6 +58,12 @@ export class LLVMNodeRenderEngine extends PhaseHolder<LLVMIRType, 'llvm-serializ
             case 'const-string':
                 return `c"${llvmStringBody(value.value)}"`;
             case 'const-int':
+                // a number or boolean kept in a global slot, encoded as `slots.ts` does at run time
+                const slotOf = (value as { slotOf?: LLVMIRValue }).slotOf;
+                if (slotOf)
+                    return slotOf.kind === 'const-int'
+                        ? `inttoptr (i64 ${6 + Number(slotOf.value)} to i8*)`
+                        : `inttoptr (i64 add (i64 bitcast (double ${this.renderValue(slotOf)} to i64), i64 562949953421312) to i8*)`;
                 return value.type.kind === 'ptr' || value.type.kind === 'cstring'
                     ? 'null'
                     : String(value.value);
@@ -69,6 +75,9 @@ export class LLVMNodeRenderEngine extends PhaseHolder<LLVMIRType, 'llvm-serializ
                 // LLVM does not read `1e+21`: write the bits
                 if (String(value.value).includes('e'))
                     return '0x' + new BigUint64Array(new Float64Array([value.value]).buffer)[0]!.toString(16).toUpperCase().padStart(16, '0');
+                // (`String(-0)` is "0")
+                if (value.value === 0 && 1 / value.value < 0)
+                    return '-0.0';
                 return Number.isInteger(value.value) ? String(value.value) + '.0' : String(value.value);
             case 'const-bool':
                 return value.value ? 'true' : 'false';

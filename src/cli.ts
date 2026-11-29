@@ -30,6 +30,7 @@ import
     ImportResolverAnalyzer,
     type NativeRuntime,
 } from './compiler/index.js';
+import { boxSignatures } from './compiler/llvm/box-storage.js';
 import { DynamicExtensionLoader } from './shared/extension-loader-node.js';
 
 
@@ -330,6 +331,17 @@ async function runPipeline(source: string, options: CLIOptions): Promise<void>
 
     // Handle output based on target
     const compiledModules = compiler.options.compiledModules;
+
+    // parameters and results of the program's functions are held boxed: one pass over all the modules, before any is written
+    if (options.target !== CompilationTarget.Web)
+    {
+        const root = path.resolve(options.source!);
+        const program = [{ source: root, ir: result.output!.ir as LLVMIRModule }];
+        for (const [modulePath, module] of compiledModules ?? [])
+            if (path.resolve(modulePath) !== root && module.success && module.output?.ir)
+                program.push({ source: modulePath, ir: module.output.ir as LLVMIRModule });
+        boxSignatures(program);
+    }
 
     switch (options.target)
     {

@@ -33,10 +33,11 @@ describe('number is double', () =>
         assert.match(ir, /ret i32 %a\b/);
     });
 
-    it('lowers number params and returns to double', () =>
+    it('lowers number params and returns to double, held boxed', () =>
     {
         const ir = compile('export function f(a: number, b: number): number { return a + b; }');
-        assert.match(ir, /define double @f\(double %a, double %b\)/);
+        assert.match(ir, /define i8\* @f\(i8\* %a\.slot, i8\* %b\.slot\)/);
+        assert.match(ir, /%a = bitcast i64 \S+ to double/);
         assert.match(ir, /fadd double/);
     });
 
@@ -65,11 +66,13 @@ describe('number is double', () =>
         assert.match(ir, /call %class\.ECMAScriptString\* @\S*NumberRuntime\.toString\(double/);
     });
 
-    it('x++ yields the old value and a `let` number stays a double global', () =>
+    it('x++ yields the old value and a `let` number stays a double global, boxed', () =>
     {
         const ir = compile('let id = 1;\nexport function next(): number { return id++; }');
-        assert.match(ir, /@id = internal global double 1\.0/);
-        assert.match(ir, /%(\d+) = load double, double\* @id[\s\S]*store double %\d+, double\* @id[\s\S]*ret double %\1\b/);
+        // (held as a value: the double is in the constant, and comes back out of every read)
+        assert.match(ir, /@id = internal global i8\* inttoptr \(i64 add \(i64 bitcast \(double 1\.0 to i64\)/);
+        // (the value read before the store is the one boxed and returned)
+        assert.match(ir, /%(\d+) = bitcast i64 %box\.\d+ to double[\s\S]*store i8\* %box\.\d+, i8\*\* @id[\s\S]*fcmp uno double %\1, %\1[\s\S]*ret i8\*/);
     });
 
     it('lowers a `string` return type to ECMAScriptString', () =>

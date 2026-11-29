@@ -519,7 +519,9 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
                 const definer = this.definingClassName(context, sourceSemanticType?.kind === 'class' ? sourceSemanticType : lookupRegisteredClass(className), methodName);
                 if (definer)
                     className = definer;
-                emittedMethodName = `${className}.${methodName}`;
+                const owner = lookupRegisteredClass(className);
+                const clashes = owner?.native === true && owner.instanceType.kind === 'object' && owner.instanceType.properties.has(methodName) && owner.staticType.kind === 'object' && owner.staticType.properties.has(methodName);
+                emittedMethodName = `${className}.${methodName}${clashes ? '$instance' : ''}`;
                 const declared = context.module.functions.find(func => func.name === emittedMethodName)?.parameters[0];
                 argValues.push(declared?.name === 'this' ? this.upcastPointer(sourceValue, declared.type, context) : sourceValue);
             }

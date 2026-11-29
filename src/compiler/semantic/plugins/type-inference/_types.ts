@@ -469,7 +469,6 @@ export const StringClassType = {
                     at: [[numberType, false]],
                     trimStart: [],
                     trimEnd: [],
-                    concat: [[stringType, false]],
                 } as Record<string, [Type<PrimitiveKind>, boolean][]>).map(([name, params]) => [name, {
                     type: {
                         kind: "function" as const,
@@ -497,6 +496,16 @@ export const StringClassType = {
     },
     constructors: []
 } satisfies ClassType<PrimitiveKind>;
+
+StringClassType.instanceType.properties.set('concat', {
+    optional: false,
+    readonly: true,
+    type: {
+        kind: 'function',
+        parameters: [{ name: 'others', optional: false, rest: true, type: { kind: 'typeRef', name: 'string[]', base: ArrayClassType, typeArgs: [stringType] } }],
+        returnType: stringType
+    }
+});
 
 // ─── Generic / parameterized ──────────────────────────────────────
 export interface TypeParam<NativeKind>

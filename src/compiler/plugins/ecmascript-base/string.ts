@@ -118,33 +118,17 @@ export class ECMAScriptString
         return this.createSubstring(index, (index + 1) as u32);
     }
 
-    charCodeAt(index: u32): Uint8Array
+    // the code point at character `index`; NaN when out of range. Positions count code points, so a character
+    // outside the BMP is one position here (JavaScript reports its two surrogates).
+    charCodeAt(index: number): number
     {
         if (index < 0 || index >= this.strLength)
         {
-            return new Uint8Array(0);
+            // the global `NaN` is not in scope in the runtime
+            const notANumber: number = 0 / 0;
+            return notANumber;
         }
-
-        let charCount = 0 as u32;
-        for (let i = 0 as u32; i < this.buffer.length; i++)
-        {
-            if ((this.buffer[i]! & 0xC0) !== 0x80)
-            {
-                if (charCount === index)
-                {
-                    const byteStart = i;
-                    while (i < this.buffer.length && (this.buffer[i]! & 0xC0) === 0x80)
-                    {
-                        i++;
-                    }
-                    const byteEnd = i;
-                    return this.buffer.subarray(byteStart, byteEnd + 1);
-                }
-                charCount++;
-            }
-        }
-
-        return new Uint8Array(0);
+        return this.codePointAt(index);
     }
 
     // the code point at character `index` (decoded from UTF-8); -1 when out of range (JS: undefined)
@@ -157,8 +141,7 @@ export class ECMAScriptString
         let i = 0 as u32;
         while (i < this.buffer.length)
         {
-            // masked: widening a byte above 127 sign-extends it natively
-            const lead = ((this.buffer[i] as u32) & 255) as u32;
+            const lead = this.buffer[i] as u32;
             let size = 1 as u32;
             if (lead >= 240) size = 4 as u32;
             else if (lead >= 224) size = 3 as u32;
@@ -179,39 +162,36 @@ export class ECMAScriptString
         return 0 - 1;
     }
 
-    slice(start: u32, end?: u32): ECMAScriptString
+    // a position counted from the end when negative, kept within the string
+    private relativePosition(position: number): u32
     {
-        let s = start;
-        if (s < 0) s = Math.max(0, this.strLength + s) as u32;
-        else s = Math.min(s, this.strLength) as u32;
-
-        let e = end ?? this.strLength;
-        if (e < 0) e = Math.max(0, this.strLength + e) as u32;
-        else e = Math.min(e, this.strLength) as u32;
-
-        return this.createSubstring(s, e);
+        const length = this.strLength as number;
+        if (position < 0)
+            return Math.max(0, length + position) as u32;
+        return Math.min(position, length) as u32;
     }
 
-    substring(start: u32, end?: u32): ECMAScriptString
+    slice(start: number = 0, end?: number): ECMAScriptString
     {
-        let s = start;
-        let e = end ?? this.strLength;
+        return this.createSubstring(this.relativePosition(start), this.relativePosition(end ?? (this.strLength as number)));
+    }
 
-        if (s < 0) s = 0 as u32;
-        if (e < 0) e = 0 as u32;
-        if (s > this.strLength) s = this.strLength;
-        if (e > this.strLength) e = this.strLength;
+    substring(start: number, end?: number): ECMAScriptString
+    {
+        const length = this.strLength as number;
+        const s = Math.min(Math.max(start, 0), length) as u32;
+        const e = Math.min(Math.max(end ?? length, 0), length) as u32;
 
         // substring swaps if start > end
-        const from = s < e ? s : e;
-        const to = s < e ? e : s;
-
-        return this.createSubstring(from, to);
+        return this.createSubstring(s < e ? s : e, s < e ? e : s);
     }
 
     concat(...others: ECMAScriptString[]): ECMAScriptString
     {
-        return ECMAScriptString.concat(this, ...others);
+        let result: ECMAScriptString = this;
+        for (const other of others)
+            result = ECMAScriptString.concat(result, other);
+        return result;
     }
 
     /** `if (s)`: neither absent nor empty */
@@ -471,7 +451,7 @@ export class ECMAScriptString
             const result: ECMAScriptString[] = [];
             for (let i = 0 as u32; i < this.strLength; i++)
             {
-                result.push(this.at(i));
+                result.push(this.charAt(i));
                 if (limit !== (-1 as u32) && (result.length as u32) >= (limit as u32))
                 {
                     break;
@@ -550,13 +530,12 @@ export class ECMAScriptString
     }
 
     // Modern at() method - compilable to LLVM
-    at(index: u32): ECMAScriptString
+    at(index: number): ECMAScriptString
     {
-        if (index < 0)
-        {
-            return this.charAt((this.strLength + index) as u32);
-        }
-        return this.charAt(index);
+        const position = index < 0 ? (this.strLength as number) + index : index;
+        if (position < 0)
+            return new ECMAScriptString(new Uint8Array(0), 0 as u32);
+        return this.charAt(position as u32);
     }
 
     // Pure algorithmic replace (first occurrence) - compilable to LLVM

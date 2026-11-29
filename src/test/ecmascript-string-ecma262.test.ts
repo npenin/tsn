@@ -12,22 +12,22 @@ describe('ECMAScriptString ECMA-262 Standard Methods', () =>
         it('should return character code at index', () =>
         {
             const str = new ECMAScriptString(encoder.encode('hello'));
-            assert.strictEqual(str.charCodeAt(0 as u32).at(0), 104); // 'h'
-            assert.strictEqual(str.charCodeAt(1 as u32).at(0), 101); // 'e'
-            assert.strictEqual(str.charCodeAt(4 as u32).at(0), 111); // 'o'
+            assert.strictEqual(str.charCodeAt(0 as u32), 104); // 'h'
+            assert.strictEqual(str.charCodeAt(1 as u32), 101); // 'e'
+            assert.strictEqual(str.charCodeAt(4 as u32), 111); // 'o'
         });
 
         it('should return NaN for negative index', () =>
         {
             const str = new ECMAScriptString(encoder.encode('hello'));
-            assert.strictEqual(str.charCodeAt(-1 as u32).at(0), undefined);
+            assert.strictEqual(str.charCodeAt(-1 as u32), NaN);
         });
 
         it('should return NaN for out of bounds index', () =>
         {
             const str = new ECMAScriptString(encoder.encode('hello'));
-            assert.strictEqual(str.charCodeAt(5 as u32).at(0), undefined);
-            assert.strictEqual(str.charCodeAt(100 as u32).at(0), undefined);
+            assert.strictEqual(str.charCodeAt(5 as u32), NaN);
+            assert.strictEqual(str.charCodeAt(100 as u32), NaN);
         });
     });
 

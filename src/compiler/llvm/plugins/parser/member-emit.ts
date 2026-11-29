@@ -492,7 +492,8 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
                     ptr: { kind: 'ssa', name: dataField, type: { kind: 'ptr', to: dataType } },
                 });
                 dataPointer = { kind: 'ssa', name: dataValue, type: dataType };
-                elementType = { kind: 'i8' };
+                // unsigned: a byte above 127 must not widen with a sign
+                elementType = { kind: 'u8' };
             }
             else if (sourceType.to.kind === 'struct')
             {

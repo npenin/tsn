@@ -38,6 +38,19 @@ function shareDefinitions(module: LLVMIRModule, prefix: string): void
             global.linkage = 'linkonce_odr';
 }
 
+/**
+ * A static and an instance method sharing a name need two symbols: `Class.name$static` for a plain class,
+ * `Class.name$instance` for a native one (its static methods are called by name from the runtime).
+ */
+function clashSuffix(classDecl: ClassDeclaration<any>, method: ClassDeclaration<any>['methods'][number]): string
+{
+    if (!classDecl.methods.some(other => !!other.static !== !!method.static && other.name === method.name))
+        return '';
+    if (classDecl.modifiers?.isNative)
+        return method.static ? '' : '$instance';
+    return method.static ? '$static' : '';
+}
+
 export class ClassDeclarationEmitPlugin
     extends LLVMEmitPlugin<Located & ClassDeclaration<LLVMIRType>>
 {
@@ -252,7 +265,7 @@ export class ClassDeclarationEmitPlugin
             if (returnType?.kind !== 'native')
                 return context.reportRecoverableError(`Unable to determine LLVM return type for method '${method.name}'`, method.loc);
 
-            const methodName = `${classDecl.name}.${method.name}${method.static && !classDecl.modifiers?.isNative && classDecl.methods.some(other => !other.static && other.name === method.name) ? '$static' : ''}`;
+            const methodName = `${classDecl.name}.${method.name}${clashSuffix(classDecl, method)}`;
             if (context.module?.functions.some(func => func.name === methodName))
                 continue;
 
@@ -362,7 +375,7 @@ export class ClassDeclarationEmitPlugin
             // an abstract method declares a slot of the class but emits nothing
             if (!method.body)
                 continue;
-            const methodName = `${classDecl.name}.${method.name}${method.static && !classDecl.modifiers?.isNative && classDecl.methods.some(other => !other.static && other.name === method.name) ? '$static' : ''}`;
+            const methodName = `${classDecl.name}.${method.name}${clashSuffix(classDecl, method)}`;
             const methodParameterTypes = method.parameters.map(param =>
                 getParameterNativeType(context, method, String(param.name)));
             if (methodParameterTypes.some(type => !type))

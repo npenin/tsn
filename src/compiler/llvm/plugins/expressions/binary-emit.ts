@@ -582,7 +582,7 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
                         ptr: { kind: 'ssa', name: dataField, type: { kind: 'ptr', to: dataType } },
                     });
                     dataPointer = { kind: 'ssa', name: dataValue, type: dataType };
-                    elementType = { kind: 'i8' };
+                    elementType = { kind: 'u8' };
                 }
                 else if (isLLVMArrayType(sourceType))
                 {

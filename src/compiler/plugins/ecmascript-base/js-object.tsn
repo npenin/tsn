@@ -2,15 +2,15 @@
 
 'use native';
 
-import { strcmp, free } from 'std:libc';
+import { strcmp, free, calloc } from 'std:libc';
 
 // Runtime behind instances of plain (non-native) classes: ECMAScript objects.
 //
 // Property names are C strings (`ptr`): the compiler emits one constant per distinct name, so most lookups
 // hit the pointer-equality fast path and the rest fall back to `strcmp`.
 //
-// An object has an own property table (parallel `keys` / `slots` arrays, linear lookup, freed only by
-// `release`) and a `proto` link. Reads walk the prototype chain, writes always go to the object itself.
+// An object has an own property table (parallel `keys` / `slots` arrays in insertion order, plus a `PropertyIndex` once
+// there are many, all freed only by `release`) and a `proto` link. Reads walk the prototype chain, writes always go to the object itself.
 // Values are stored as pointer-sized slots; the compiler converts to and from the static type at each
 // access (the same slot representation the collections and generics use).
 //
@@ -33,6 +33,125 @@ export class SlotTable
     length: u32;
 }
 
+// Open addressing over the positions of an object's `keys` (which it does not own): a bucket holds position + 1, 0 is free.
+// A removal moves positions and growth needs room: both leave it stale. It is refilled only after several lookups in a row
+// (the object scans meanwhile), so that alternating removals and lookups never rebuilds it each time.
+class PropertyIndex
+{
+    buckets: u32[];
+    capacity: u32;
+    stale: boolean;
+    // lookups asked since it became stale
+    waited: u32;
+
+    constructor()
+    {
+        this.buckets = [];
+        this.capacity = 0 as u32;
+        this.stale = true;
+        this.waited = 0 as u32;
+    }
+
+    /** names that `strcmp` finds equal hash alike (FNV-1a's multiplier, high bytes folded down) */
+    private static hash(name: ptr): u32
+    {
+        let hash = 0 as u32;
+        for (let i = 0 as u32; name[i] !== (0 as u8); i++)
+            hash = hash * (16777619 as u32) + (name[i] as u32);
+        return hash + hash / (65536 as u32);
+    }
+
+    private place(name: ptr, position: u32): void
+    {
+        let bucket = PropertyIndex.hash(name) % this.capacity;
+        while (this.buckets[bucket] !== (0 as u32))
+            bucket = (bucket + (1 as u32)) % this.capacity;
+        this.buckets[bucket] = position + (1 as u32);
+    }
+
+    private static freeBuckets(buckets: u32[]): void
+    {
+        const table = buckets as ptr as SlotTable;
+        free(table.data);
+        free(table as ptr);
+    }
+
+    private fill(keys: ptr[], count: u32): void
+    {
+        // odd, so that every byte of the hash takes part in `%`; at most a quarter full after growing
+        let capacity = 31 as u32;
+        while (capacity < count * (4 as u32))
+            capacity = capacity * (2 as u32) + (1 as u32);
+        if (capacity === this.capacity)
+        {
+            for (let i = 0 as u32; i < capacity; i++)
+                this.buckets[i] = 0 as u32;
+        }
+        else
+        {
+            this.capacity = capacity;
+            // allocated at once: `push` would allocate for every bucket. A zeroed slot is a free bucket.
+            const table = this.buckets as ptr as SlotTable;
+            free(table.data);
+            table.data = calloc(capacity, 8 as u32);
+            table.length = capacity;
+        }
+        for (let i = 0 as u32; i < count; i++)
+            this.place(keys[i], i);
+        this.stale = false;
+    }
+
+    /** whether `find` may be used now; refills a stale index once enough lookups asked for it */
+    ready(keys: ptr[], count: u32): boolean
+    {
+        if (!this.stale)
+            return true;
+        this.waited = this.waited + (1 as u32);
+        if (this.waited < (16 as u32))
+            return false;
+        this.fill(keys, count);
+        return true;
+    }
+
+    find(keys: ptr[], name: ptr): number
+    {
+        let bucket = PropertyIndex.hash(name) % this.capacity;
+        while (this.buckets[bucket] !== (0 as u32))
+        {
+            const position = this.buckets[bucket] - (1 as u32);
+            const candidate = keys[position];
+            if (candidate === name || strcmp(candidate, name) === 0)
+                return position as number;
+            bucket = (bucket + (1 as u32)) % this.capacity;
+        }
+        return 0 - 1;
+    }
+
+    /** `name` was just appended at `position` */
+    add(name: ptr, position: u32): void
+    {
+        if (this.stale)
+            return;
+        // more than half full: refill with more room later
+        if ((position + (1 as u32)) * (2 as u32) > this.capacity)
+            this.invalidate();
+        else
+            this.place(name, position);
+    }
+
+    invalidate(): void
+    {
+        this.stale = true;
+        this.waited = 0 as u32;
+    }
+
+    static release(index: PropertyIndex): void
+    {
+        PropertyIndex.freeBuckets(index.buckets);
+        free(index as ptr);
+    }
+}
+
 export class JSObject
 {
     proto: JSObject;
@@ -49,6 +168,8 @@ export class JSObject
     onKeys: () => ptr;
     /** the name (a C string) of the class whose prototype this is, for `console.log` */
     className: ptr;
+    // only once there are more than a few properties
+    private index: PropertyIndex;
 
     constructor(proto: JSObject)
     {
@@ -57,6 +178,7 @@ export class JSObject
         this.slots = [];
         this.count = 0;
         this.className = undefined as ptr;
+        this.index = undefined as PropertyIndex;
     }
 
     static nameClass(prototype: JSObject, name: ptr): void
@@ -104,6 +226,8 @@ export class JSObject
         free(keys as ptr);
         free(slots.data);
         free(slots as ptr);
+        if (target.index)
+            PropertyIndex.release(target.index);
         free(target as ptr);
     }
 
@@ -159,6 +283,14 @@ export class JSObject
 
     private findOwn(key: ptr): number
     {
+        // a few names are quicker to scan, mostly settled by pointer equality
+        if (this.count > 8)
+        {
+            if (!this.index)
+                this.index = new PropertyIndex();
+            if (this.index.ready(this.keys, this.count as u32))
+                return this.index.find(this.keys, key);
+        }
         for (let i = 0; i < this.count; i++)
         {
             const candidate = this.keys[i];
@@ -202,10 +334,15 @@ export class JSObject
         const hook = this.onGet;
         if (hook && !JSObject.isInternal(key))
             return hook(key);
-        const holder = this.owner(key);
-        if (!holder)
-            return undefined;
-        return holder.slots[holder.findOwn(key)];
+        let current = this;
+        while (current)
+        {
+            const index = current.findOwn(key);
+            if (index >= 0)
+                return current.slots[index];
+            current = current.proto;
+        }
+        return undefined;
     }
 
     /** always defines / overwrites an own property */
@@ -222,6 +359,8 @@ export class JSObject
         {
             this.keys.push(key);
             this.slots.push(value);
+            if (this.index)
+                this.index.add(key, this.count as u32);
             this.count = this.count + 1;
         }
         else
@@ -245,6 +384,8 @@ export class JSObject
         this.keys.pop();
         this.slots.pop();
         this.count = this.count - 1;
+        if (this.index)
+            this.index.invalidate();
         return true;
     }
 

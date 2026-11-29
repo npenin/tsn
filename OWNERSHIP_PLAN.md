@@ -37,6 +37,8 @@ Constraints from `AGENTS.md`:
 | D8 | **The borrow of `this` is inferred.** A method that writes through `this`, or calls something that does, borrows it exclusively; otherwise readonly. (User choice, 2026-11-26.) | **decided** |
 | D10 | **Destructible classes have one owner, enforced.** For a class with `drop()` or owned fields, what could create a second pointer is an error, not a silent leak. Other classes keep leaking when unsure. (User choice, 2026-11-27.) | **decided** |
 | D9 | **Ownership is part of the LLVM extension.** A garbage-collected target (JavaScript, MSIL) has no use for it. Code in `src/compiler/llvm/plugins/ownership/`, registered by `createLLVMExtension`. (User, 2026-11-27.) | **decided** |
+| D11 | **Shared ownership is a trusted `Shared<T>` class**, reference counted and released automatically, with read-only access; copying was the alternative. (User choice, 2026-11-29.) Not implemented: task 7f. | **decided** |
+| D12 | **Module globals can own values**; assigning one destroys the previous value. The alternative was passing one state object around. (User choice, 2026-11-29.) Not implemented: task 7c. | **decided** |
 | D5 | **No `&` operator.** Words only. `borrow readonly` is a shared read-only borrow and plain `borrow` is an exclusive mutable one. The safe form is the longer one, and `readonly` is an existing keyword. (Decided by the user: `&` clashes with bitwise-and. The `readonly` swap was decided on 2026-11-26.) | **decided** |
 
 ## 4. Surface syntax
@@ -267,6 +269,24 @@ class Foo { owned run(): void {} }  // a single method
 - [x] Update `agent-guide/extensions-recipes.md` (section 10 table). Also `architecture.md` (phase list) and `llvm-backend.md` (new section 9.8). (2026-11-27)
 - [x] Add `examples/ownership.tsn`.
 - [x] Update `AGENTS.md` if a new rule is needed. No new rule; one line about `owned`.
+
+### Stage 7: what DialDeck needs (`DIALDECK_PLAN.md`, added 2026-11-29)
+
+"Probe" means a small program run on 2026-11-29 with a `dist` built before `ea81543` and `c8da6b0`, which both touch
+ownership: reproduce it with a failing test before fixing. "Limit" means it is already recorded in stage 4 or 5.
+Each task is done when the correct program runs without a leak and each misuse is a compile error.
+
+- [ ] 7a. Cross-module checks and destructors. Probe: with an imported owned class, a use after `move` compiles and no destructor call is emitted. Also a limit (5a, 5b, 5e).
+- [ ] 7b. Recursive types. Probe: with a `next: Node | null` field, only the head is freed, with no error.
+- [ ] 7c. Owned module globals (D12): assigning destroys the previous value. Probe: `current = new Doc()` is an error. Still to design: whether anything is destroyed at exit, and moving a value out of a global (7e).
+- [ ] 7d. Owned `List<T>` (and `Text`, `Buffer`, `Arena` dialect classes); iteration on `OwnedMap`. Probe: `items.push(new Item())` is an error. Limit (5d, 5e).
+- [ ] 7e. Take a value out of an owned field (`take` / swap). Limit (5c).
+- [ ] 7f. Shared ownership (D11): a trusted `Shared<T>` dialect class. `clone` adds a holder, the last release destroys `T`; holders get `borrow readonly` only. Also a handle that keeps the whole value alive while pointing at one part of it (DialDeck's `dj_sub`): how it is written is not designed, and 7h limits apply to it.
+- [ ] 7g. Hand an owned value to C and take it back (`user_data`), and C calling into owned callbacks. Not designed; `Lend` covers neither.
+- [ ] 7h. Borrow limits: a field borrowed on its own; a value holding borrows returned or stored; methods with inheritance or overloading. Limit (4a to 4d).
+- [ ] 7i. Strict mode (freestanding): whatever ownership cannot follow is a compile error, not a leak.
+
+Closure capture by move (5d) stays open but does not block DialDeck: its callbacks are plain functions with `user_data`.
 
 ## 7. Testing approach
 

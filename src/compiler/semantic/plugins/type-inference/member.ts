@@ -48,6 +48,18 @@ function pointeeType(pointee: { kind: string }): Type<any>
     return { kind: 'native', native: { kind: pointee.kind === 'i8' ? 'u8' : pointee.kind } } as Type<any>;
 }
 
+/** whether indexing reads a character: a string, or one that may be absent (`s?.[0]` on `string | undefined`) */
+function isStringSource(type: Type<any>): boolean
+{
+    if (type.kind === 'union')
+    {
+        const present = type.members.filter(member => !(member.kind === 'primitive' && (member.name === 'undefined' || member.name === 'null')));
+        return present.length > 0 && present.every(isStringSource);
+    }
+    return type.kind === 'primitive' && type.name === 'string' || type.kind === 'class' && type.name === 'String'
+        || type.kind === 'literal' && type.parent.kind === 'primitive' && type.parent.name === 'string';
+}
+
 export class TypeInferenceMemberExpressionWalkerPlugin
     extends extendWalker<'inferType', TypeInferenceContext<Type<any>>, LocatedASTNode, Located & MemberExpression<any, any, any>, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, TypeInferenceAnalyzer<any>>('inferType',
         function (expression: ExpressionLite | Statement): expression is Located & MemberExpression<any, any, any>
@@ -99,9 +111,7 @@ export class TypeInferenceMemberExpressionWalkerPlugin
             {
                 case ExpressionType.ConstantExpression: {
                     // `s[0]` on a string
-                    if (typeof (expression.member as ConstantExpression<unknown>).value === 'number'
-                        && ((sourceType.kind === 'primitive' && sourceType.name === 'string') || (sourceType.kind === 'class' && sourceType.name === 'String')
-                            || (sourceType.kind === 'literal' && sourceType.parent.kind === 'primitive' && sourceType.parent.name === 'string')))
+                    if (typeof (expression.member as ConstantExpression<unknown>).value === 'number' && isStringSource(sourceType))
                     {
                         context.setType(expression, stringType);
                         break;
@@ -137,8 +147,7 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                     break;
                 default:
                     // `s[i]` on a string is the one-character string
-                    if ((sourceType.kind === 'primitive' && sourceType.name === 'string') || (sourceType.kind === 'class' && sourceType.name === 'String')
-                        || (sourceType.kind === 'literal' && sourceType.parent.kind === 'primitive' && sourceType.parent.name === 'string'))
+                    if (isStringSource(sourceType))
                     {
                         context.setType(expression, stringType);
                         break;

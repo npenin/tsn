@@ -42,6 +42,21 @@ function show(s?: string)
 `), ['', '0', 'a', 'none', '-1', 'none']);
     });
 
+    it('a character of a string that may be absent', () =>
+    {
+        assert.deepStrictEqual(lines(`
+function first(s?: string) { puts(s?.[0]?.toUpperCase() ?? "none"); }
+function at(i: number, s?: string) { puts(s?.[i] ?? "none"); }
+function narrowed(s: string | null) { if (s) { puts(s[0] ?? "none"); } }
+`, `
+    first("a1");
+    first();
+    at(1, "é1");
+    at(0);
+    narrowed("a");
+`), ['A', 'none', '1', 'none', 'a']);
+    });
+
     it('a falsy value held as any is a value', () =>
     {
         assert.deepStrictEqual(lines(`

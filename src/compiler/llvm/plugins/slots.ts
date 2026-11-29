@@ -1,11 +1,20 @@
 import type { LLVMCodeGenContext } from '../codeGenContext.js';
 import { f64Type, i64Type, i8Type, type LLVMIRType, type LLVMIRValue } from '../../../llvm-adapter/llvm-ir-ast.js';
 
-/** Pointer-sized slots: how values of unknown static type (collections, generics, object properties) are stored. */
+/**
+ * Pointer-sized slots: how values of unknown static type (collections, generics, object properties) are stored.
+ *
+ * A `number` in a slot is NaN-boxed as `value.tsn` encodes it (the bits of the double plus `numberOffset`), so a reader that
+ * does not know the type can use the slot as it is. An empty slot reads as NaN. Integers (native types) stay raw.
+ * Booleans and pointers are not boxed yet (DYNAMIC_CALL_PLAN.md).
+ */
 export const slotType: LLVMIRType = { kind: 'ptr', to: i8Type };
 
 /** Byte size of one slot: the larger of a pointer and a double, 8 on every supported target. */
 export const slotSize = 8;
+
+/** 0x000F000000000000 */
+const numberOffset: LLVMIRValue = { kind: 'const-int', value: 4222124650659840, type: i64Type };
 
 export function cast(context: LLVMCodeGenContext, op: 'bitcast' | 'inttoptr' | 'ptrtoint' | 'zext' | 'sext' | 'trunc' | 'fpext' | 'fptrunc', value: LLVMIRValue, toType: LLVMIRType): LLVMIRValue
 {
@@ -27,6 +36,26 @@ const integerBits = (type: LLVMIRType): number | undefined =>
     }
 };
 
+function offsetBy(context: LLVMCodeGenContext, op: 'add' | 'sub', bits: LLVMIRValue): LLVMIRValue
+{
+    const result = context.nextSSA();
+    context.currentBlock!.instructions.push({ kind: 'binop', op, result, type: i64Type, left: bits, right: numberOffset });
+    return { kind: 'ssa', name: result, type: i64Type };
+}
+
+/** any other NaN pattern could wrap around when the offset is added, and read back as a pointer */
+function canonicalNaN(context: LLVMCodeGenContext, value: LLVMIRValue): LLVMIRValue
+{
+    const isNaN = context.nextSSA();
+    context.currentBlock!.instructions.push({ kind: 'fcmp', result: isNaN, type: f64Type, cond: 'uno', left: value, right: value });
+    const result = context.nextSSA();
+    context.currentBlock!.instructions.push({
+        kind: 'select', result, condition: { kind: 'ssa', name: isNaN, type: { kind: 'i1' } },
+        trueValue: { kind: 'const-float', value: NaN, type: f64Type }, falseValue: value, type: f64Type,
+    });
+    return { kind: 'ssa', name: result, type: f64Type };
+}
+
 export function toSlot(context: LLVMCodeGenContext, value: LLVMIRValue): LLVMIRValue | undefined
 {
     const type = value.type;
@@ -35,7 +64,7 @@ export function toSlot(context: LLVMCodeGenContext, value: LLVMIRValue): LLVMIRV
     if (type.kind === 'float')
         return toSlot(context, cast(context, 'fpext', value, f64Type));
     if (type.kind === 'double')
-        return cast(context, 'inttoptr', cast(context, 'bitcast', value, i64Type), slotType);
+        return cast(context, 'inttoptr', offsetBy(context, 'add', cast(context, 'bitcast', canonicalNaN(context, value), i64Type)), slotType);
     const bits = integerBits(type);
     if (bits === undefined)
         return undefined;
@@ -49,9 +78,9 @@ export function fromSlot(context: LLVMCodeGenContext, slot: LLVMIRValue, target:
         return target.kind === 'ptr' && target.to.kind === 'i8' ? slot : cast(context, 'bitcast', slot, target);
     const bits = cast(context, 'ptrtoint', slot, i64Type);
     if (target.kind === 'double')
-        return cast(context, 'bitcast', bits, f64Type);
+        return cast(context, 'bitcast', offsetBy(context, 'sub', bits), f64Type);
     if (target.kind === 'float')
-        return cast(context, 'fptrunc', cast(context, 'bitcast', bits, f64Type), target);
+        return cast(context, 'fptrunc', cast(context, 'bitcast', offsetBy(context, 'sub', bits), f64Type), target);
     const width = integerBits(target);
     if (width === undefined)
         return undefined;

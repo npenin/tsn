@@ -131,8 +131,11 @@ export class Value
     {
         if (kind === 1)
             return Value.fromBoolean(flag);
+        // a `number` in a slot is boxed already (slots.ts)
         if (kind === 2)
-            return Value.fromNumber(num);
+            return slot as Value;
+        if (kind === 6)
+            return Value.fromNumber(wordsOf(slot).low as number);
         if (kind === 3 || kind === 4 || kind === 5 || kind === 8)
             return Value.fromPointer(kind, slot);
         if (kind === 7)
@@ -153,13 +156,9 @@ export class Value
         const kinds = items.kinds();
         const kind = kinds % 16;
         const slot = items.at(index);
-        if (kind === 0)
+        // boxes already, as `number` slots are
+        if (kind === 0 || kind === 1)
             return slot as Value;
-        if (kind === 1)
-        {
-            const double = (wordsOf(slot) as ValueNumberView).value;
-            return Value.fromNumber(double);
-        }
         if (kind === 2 || kind === 3 || kind === 4)
         {
             const low = wordsOf(slot).low as number;
@@ -284,7 +283,7 @@ export class Value
         return bitsOf(words);
     }
 
-    /** the value as a typed slot holds it (arrays, collections): the bits of a number, 0 / 1 for a boolean, else the pointer */
+    /** the value as a typed slot holds it (arrays, collections): a number stays boxed, 0 / 1 for a boolean, else the pointer */
     static toSlot(value: Value): ptr
     {
         const tag = Value.tagOf(value);
@@ -294,13 +293,9 @@ export class Value
             words.high = 0 as u32;
             return bitsOf(words);
         }
+        // a `number` slot holds the box
         if (tag === 2)
-        {
-            const number = Value.toNumber(value);
-            const cell = valueScratch();
-            cell.value = number;
-            return bitsOf(cell as ValueWordView);
-        }
+            return value as ptr;
         return Value.toPointer(value);
     }
 

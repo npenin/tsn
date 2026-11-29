@@ -1,6 +1,6 @@
 # NaN boxing for every ECMAScript value
 
-Status: **decided** (2026-11-29), nothing built.
+Status: **decided** (2026-11-29). Done: `number` is boxed in every slot (step 1, first slice).
 
 > All ecmascript types should use nan boxing, including functions.
 > Box them too [typed locals, direct calls, class fields], but operations on native types should be unboxed.
@@ -68,10 +68,12 @@ of a representation it was not compiled for.
 
 Each ends with the full test suite passing.
 
-1. **Slots.** Closure arguments and results, captures, array and tuple elements, `Map` / `Set`, generic `T`: all go
-   through `toSlot` / `fromSlot` (`llvm/plugins/slots.ts`), which box and unbox. They have to change together:
-   array methods pass raw elements straight to callbacks. Runtime `.tsn` code that reads a slot by casting it from a
-   raw `ptr[]` must be found and fixed.
+1. **Slots**, one kind of value at a time: numbers (done: integer arithmetic in `slots.ts`, no runtime call), then
+   booleans and pointers. A tagged pointer can be unboxed by masking the tag off, which also accepts a bare pointer,
+   so pointers can move site by site.
+   One conversion point serves closure arguments and results, captures, array and tuple elements, `Map` / `Set` and
+   generic `T`: `toSlot` / `fromSlot` (`llvm/plugins/slots.ts`). Each kind of value changes there for all of them at
+   once. Runtime `.tsn` code that reads a slot by casting it from a raw `ptr[]` must be found and fixed.
 2. Delete the side channels listed above. Calling an `any` value becomes legal; callbacks work on `any` arrays.
 3. Parameters, results and locals of ECMAScript types lower to `Value`.
 4. Class fields.

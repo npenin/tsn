@@ -684,8 +684,10 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         const restValues: LLVMIRValue[] = [];
         // `xs.push(v)` on an `any[]` / `unknown[]`: the elements are tagged boxes, so a rest value is boxed
         const receiverElement = receiverTypeArguments?.[0];
-        const boxRestValues = boxingEnabled(context) && emittedMethodName.startsWith('ECMAScriptArray.') && receiverElement?.kind === 'primitive'
-            && (receiverElement.name === 'any' || receiverElement.name === 'unknown');
+        // (the same holds for elements that may be absent numbers or booleans, `(number | undefined)[]`: they are boxes too)
+        const loweredReceiverElement = receiverElement && typeContext ? lowerSemanticType(receiverElement, typeContext) : undefined;
+        const boxRestValues = boxingEnabled(context) && emittedMethodName.startsWith('ECMAScriptArray.')
+            && loweredReceiverElement?.kind === 'native' && isValuePointer(loweredReceiverElement.native);
         for (let i = 0; i < expression.arguments.length; i++)
         {
             const arg = expression.arguments[i];
@@ -718,6 +720,16 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             }
             if (!parameterType)
                 return context.reportUnrecoverableError(`Missing parameter type ${i} for call to ${emittedMethodName}`, expression.loc);
+
+            // `m.set(k, null)` on a `Map<K, number | null>`: the slot parameter does not say that `null` has a word of its own,
+            // the signature at this call does
+            if ((actualValue as { nullLiteral?: boolean }).nullLiteral && isSlotType(parameterType) && boxingEnabled(context) && typeContext)
+            {
+                const declared = callableSemanticType?.kind === 'function' ? callableSemanticType.parameters[i]?.type : undefined;
+                const lowered = declared ? lowerSemanticType(declared, typeContext) : undefined;
+                if (lowered?.kind === 'native' && isValuePointer(lowered.native))
+                    actualValue = boxValue(context, actualValue) ?? actualValue;
+            }
 
             if ((isSlotType(parameterType) && !isSlotType(actualValue.type)) || (isValuePointer(parameterType) && !isValuePointer(actualValue.type)))
                 actualValue = convertArgument(context, concreteForSlot(context, actualValue, typeContext ? getSemanticType(typeContext, arg as ASTNode as LocatedASTNode) : undefined), parameterType);

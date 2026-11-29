@@ -9,7 +9,7 @@ import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
 import { LLVMEmitPlugin, type CompilerResult, type ILLVMEmitPlugin } from '../../emit-plugin.js';
 import { coerceNumeric } from '../../numeric-coerce.js';
 import { fromSlot, slotSize, toSlot } from '../slots.js';
-import { boxingEnabled, isValuePointer, valuePointer } from '../value-emit.js';
+import { boxValue, boxingEnabled, isValuePointer, valuePointer } from '../value-emit.js';
 import { opaqueSlots, slotKind } from '../../array-kinds.js';
 import { arrayStructName } from '../../../runtime-classes.js';
 import { arrayHeader } from '../../object-header.js';
@@ -354,8 +354,13 @@ export class ArrayEmitPlugin extends LLVMEmitPlugin<Located & NewExpression<any>
                 for (const unionMember of (semanticType.typeArgs[0] as { members: { kind: string; name?: string }[] }).members)
                     if (unionMember.kind === 'primitive' && unionMember.name === 'number')
                         unionHasNumber = true;
-            if (unionHasNumber)
+            // (an absent element is no number: converting it would make it NaN)
+            const absent = tupleElement as { undefinedLiteral?: boolean; nullLiteral?: boolean };
+            if (unionHasNumber && !absent.undefinedLiteral)
                 tupleElement = coerceNumeric(tupleElement, f64Type, context) ?? tupleElement;
+            // a slot read as a value tells `null` from `undefined`
+            if (mixedElements && absent.nullLiteral && boxingEnabled(context))
+                tupleElement = boxValue(context, tupleElement) ?? tupleElement;
             const item = mixedElements ? toSlot(context, tupleElement) ?? tupleElement : coerceElement(context, itemResult.output, loweredElementType);
             storeElement(context, data, { kind: 'const-int', value: index, type: i32Type }, item);
         }

@@ -4,7 +4,7 @@ import { declareValueTypeIfUsed } from '../value-emit.js';
 import { LLVMEmitPlugin, type CompilerResult, type LLVMTypeInferenceContext } from '../../emit-plugin.js';
 import type { Expression } from '../../../../parser/expressions/expression.js';
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
-import { i32Type, isValue, type LLVMIRType, type LLVMIRValue, type LLVMIRFunction, type LLVMIRBasicBlock, llvmVoidType } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { i32Type, isValue, type LLVMIRType, type LLVMIRValue, type LLVMIRFunction, type LLVMIRBasicBlock, llvmVoidType, type LLVMIRInstruction } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { BlockStatement, FunctionDeclaration, Statement } from '../../../../parser/statements/index.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import type { NativeType, Type } from '../../../semantic/plugins/type-inference/_types.js';
@@ -224,7 +224,7 @@ export class FunctionDeclarationEmitPlugin
                     // shared storage: read the pointer, then use it like any local variable
                     const slot = loadCapture(context, { kind: 'ssa', name: '__env', type: bytePointer }, i, bytePointer);
                     const pointer = context.nextSSA();
-                    context.currentBlock!.instructions.push({ kind: 'cast', op: 'bitcast', result: pointer, value: slot, toType: { kind: 'ptr', to: capture.type } });
+                    context.currentBlock!.instructions.push({ kind: 'cast', op: 'bitcast', result: pointer, value: slot, toType: { kind: 'ptr', to: capture.type }, variableStorage: true } as LLVMIRInstruction);
                     context.registerVariable({
                         name: capture.name, type: { kind: 'native', native: capture.type } as NativeType<LLVMIRType>,
                         mutable: true, ssa: pointer, exported: false, isCell: true,

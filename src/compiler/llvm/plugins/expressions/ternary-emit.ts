@@ -134,7 +134,8 @@ export class TernaryEmitPlugin extends LLVMEmitPlugin<Located & TernaryExpressio
         // Branches of different numeric types (e.g. `0 - x` with a double `x`) share the floating-point one.
         const isFloat = (t: { kind: string }): boolean => t.kind === 'float' || t.kind === 'double';
         const floatBranch = [trueValue, falseValue.output].find(v => isFloat(v.type));
-        if (floatBranch && !isFloat(resultType))
+        // (not over a boxed result, which also says `undefined`)
+        if (floatBranch && !isFloat(resultType) && !(boxingEnabled(context) && isValuePointer(resultType)))
             resultType = floatBranch.type;
         // a result typed `any` / `unknown` is a tagged box: a concrete branch is boxed (same LLVM kind, a pointer, is not enough)
         const asResult = (value: LLVMIRValue): LLVMIRValue => boxingEnabled(context) && isValuePointer(resultType) && !isValuePointer(value.type)

@@ -54,7 +54,9 @@ export function expandDestructuring<T>(declaration: Located & VariableDeclaratio
             result.push({ statementKind: 'variable-declaration', name: read, mutable: false, isConst: false, optional: false, exported: false, declaredType: undefined, initializer: value, loc } as unknown as Located & VariableDeclaration<T>);
             const reference = (name: string) => Object.assign(new ParameterExpression(name), { loc });
             const absent = { type: 'binary', operator: '===', left: reference(read), right: reference('undefined'), loc };
-            value = Object.assign(new TernaryExpression(absent as never, TernaryOperator.Question, fallback as never, reference(read) as never), { loc });
+            // (this branch only runs when `read` is not undefined, and is typed so, like `read!`)
+            const present = Object.assign(reference(read), { assertedPresent: true });
+            value = Object.assign(new TernaryExpression(absent as never, TernaryOperator.Question, fallback as never, present as never), { loc });
         }
         if (target.type === 'param' && typeof target.name === 'string')
             result.push({ statementKind: 'variable-declaration', name: target.name, mutable: declaration.mutable, isConst: declaration.isConst, optional: false, exported: declaration.exported, declaredType: undefined, initializer: value, loc } as unknown as Located & VariableDeclaration<T>);

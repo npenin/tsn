@@ -329,7 +329,10 @@ export class TypeInferenceCallExpressionWalkerPlugin
                         // `u32`, `i32`, `u8`, ... (64-bit integers do not all fit in a number)
                         || (plainType.kind === 'native' && smallNumberKinds.has((plainType.native as { kind: string }).kind))
                         || (plainType.kind === 'literal' && plainType.parent.kind === 'primitive' && plainType.parent.name === 'number'));
-                if (isNumber && isToString)
+                // (a `number | undefined` is turned into text by the value, which knows when it is absent)
+                const declared = previous ? context.getType(previous) as Type<any> | undefined : undefined;
+                const mayBeAbsent = declared?.kind === 'union' && declared.members.some(member => member.kind === 'primitive' && (member.name === 'undefined' || member.name === 'null'));
+                if (isNumber && !mayBeAbsent && isToString)
                 {
                     const marker = { type: ExpressionType.ConstantExpression, value: NumberRuntimeMarker, loc: expression.loc } as unknown as Located & ExpressionLite;
                     context.setType(marker, numberRuntimeType as Type<any>);

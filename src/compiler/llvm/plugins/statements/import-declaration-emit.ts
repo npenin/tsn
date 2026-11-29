@@ -1,6 +1,6 @@
 import { arrayStructName } from '../../../runtime-classes.js';
 import { ensureArrayType } from '../parser/array-emit.js';
-import type { LLVMIRModule } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import type { LLVMIRModule, LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import { LLVMEmitPlugin, type CompilerResult } from '../../emit-plugin.js';
 
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
@@ -88,6 +88,14 @@ export class ImportDeclarationEmitPlugin
                 continue;
             if (!context.module.globals.some(existing => existing.name === name))
                 context.module.globals.push({ kind: 'global', name, type: global.type, external: true });
+            // a number or boolean of the program is held in a slot there, and is read here as in its own module (box-storage.ts)
+            const element = (global as { boxedElement?: LLVMIRType }).boxedElement;
+            if (element)
+            {
+                const declared = context.module.globals.find(existing => existing.name === name)!;
+                Object.assign(declared, { type: element, boxedElement: element });
+                Object.assign(variable, { type: { kind: 'native', native: element } });
+            }
             Object.assign(variable, { isGlobal: true, ssa: name });
             // the struct the global points to must be declared here too (`%class.JSObject` for a plain-class instance)
             const target = global.type.kind === 'ptr' ? global.type.to : undefined;

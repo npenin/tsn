@@ -1,8 +1,6 @@
 # NaN boxing for every ECMAScript value
 
-Status: **decided** (2026-11-29). Steps 1 and 2 are done, and of step 3: `any` values can be called, callbacks work on `any` arrays,
-and collections of unknown shape are read as values. Left of step 3: array kinds, shapes and return kinds still serve
-native integers and native objects in slots; a wrong argument type is not detected.
+Status: **decided** (2026-11-29), and steps 1 to 5 are done as described under "Where it stands".
 
 > All ecmascript types should use nan boxing, including functions.
 > Box them too [typed locals, direct calls, class fields], but operations on native types should be unboxed.
@@ -92,3 +90,17 @@ Each ends with the full test suite passing.
    `Map` shapes, return kinds. Calling an `any` value becomes legal; callbacks work on `any` arrays.
 4. **Locals, parameters and results** of ECMAScript types.
 5. **Class fields.** Then measure, and remove the conversions LLVM leaves behind where it matters.
+
+## Where it stands (2026-11-29)
+
+- Locals, captured and module variables, parameters and results of `number` and `boolean` are held boxed
+  (`src/compiler/llvm/box-storage.ts`). Each read unboxes, so this changes no program's output.
+- A value that may be absent (`number | undefined`, `x?: number`) stays boxed while it is used: that is what changes output.
+- Fields of ordinary classes were already values (they are properties of a plain object).
+- Machine values remain in: the runtime's own modules, C functions, the fields of `'use native'` classes, and the
+  parameters and results of the `web` target (the signature pass runs only where the CLI writes LLVM or native output).
+- Parameters and results are rewritten once over all modules, since an imported function is declared before its module is
+  compiled. An indirect call made by the program is assumed to reach a function of the program.
+- Cost on a loop and `fib(35)` (CPU time, one machine, 3 runs): +14 % without `-O`, +10 % with it; same binary size.
+  The self-hosted compiler was not timed.
+- Still wrong: an element read past the end, or a generic `v?: T` holding a number, gives `NaN`.

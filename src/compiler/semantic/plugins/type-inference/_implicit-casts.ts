@@ -278,8 +278,17 @@ export function insertImplicitCast<Kind>(
         contextualizeObjectLiteral(expression, targetType, context);
     if (!source || !target || isAssignableTo(source, target))
         return expression;
+    // text made of a `number | undefined` says `undefined`: casting it as the number would lose that. The value itself is
+    // turned into text where the string is built
+    if (source.kind === 'union' && (target.kind === 'primitive' && target.name === 'string' || target.kind === 'class' && target.name === 'String')
+        && source.members.some(member => member.kind === 'primitive' && (member.name === 'undefined' || member.name === 'null'))
+        // (only these: a `string | undefined` still needs its cast to what `puts` takes)
+        && source.members.some(member => member.kind === 'primitive' && (member.name === 'number' || member.name === 'boolean')))
+        return expression;
 
-    const operator = findCastOperator(source, target);
+    // a `string | undefined` (`puts(names.pop())`) is converted as the string it holds
+    const present = source.kind === 'union' ? source.members.filter(member => !(member.kind === 'primitive' && (member.name === 'undefined' || member.name === 'null'))) : [];
+    const operator = findCastOperator(source, target) ?? (present.length === 1 ? findCastOperator(resolveTypeReference(present[0], context)!, target) : undefined);
     if (!operator)
         return expression;
 

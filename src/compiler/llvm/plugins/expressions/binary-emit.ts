@@ -156,6 +156,10 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
             && (rightType.kind === 'float' || rightType.kind === 'double')
             && operandType.kind !== 'float' && operandType.kind !== 'double' && operandType.kind !== 'ptr')
             operandType = rightType;
+        // `<` on a boxed operand (`number | undefined`, `any`) compares numbers, not the words: `undefined < 1` is false
+        if (['<', '<=', '>', '>='].includes(expression.operator) && boxingEnabled(context)
+            && (isValuePointer(leftResult.output.type) || isValuePointer(rightResult.output.type)))
+            operandType = f64Type;
         if (!operandType)
             return context.reportRecoverableError(`Unable to determine operand type for '${expression.operator}'`, expression.loc);
 

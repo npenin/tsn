@@ -562,6 +562,7 @@ export const TypeScriptExtension: Extension<any> = {
                 replace(context, left)
                 {
                     const type = context.getType(left)!;
+                    (left as { assertedPresent?: boolean }).assertedPresent = true;
 
                     if (type)
                     {

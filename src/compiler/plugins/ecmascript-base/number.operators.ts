@@ -1,4 +1,5 @@
-import { i32Type, type LLVMIRType, type LLVMIRValue } from "../../../llvm-adapter/llvm-ir-ast.js";
+import { coerceNumeric } from '../../llvm/numeric-coerce.js';
+import { f64Type, i32Type, type LLVMIRType, type LLVMIRValue } from "../../../llvm-adapter/llvm-ir-ast.js";
 import type { LLVMCodeGenContext } from "../../llvm/codeGenContext.js";
 import { int32ToNumber, toInt32 } from "../../llvm/int32.js";
 import { AssignmentExpression } from "../../../parser/expressions/assignment-expression.js";
@@ -423,10 +424,21 @@ export const numberOperators: Operator<any, ExpressionLite>[] = [
         precedence: 90,
         associativity: 'right',
         parsingModes: ['expressions'],
+        emit(context: LLVMCodeGenContext, operand: LLVMIRValue)
+        {
+            const number = coerceNumeric(operand, f64Type, context);
+            if (!number)
+                return { error: "Operand of '-' must be a number" };
+            const result = context.nextSSA();
+            // (a multiplication, not `0 - x`: the sign of zero flips too)
+            context.currentBlock!.instructions.push({ kind: 'binop', op: 'fmul', result, type: f64Type, left: number, right: { kind: 'const-float', value: -1, type: f64Type } });
+            return { kind: 'ssa', name: result, type: f64Type };
+        },
         replace(context, arg: (Located & ExpressionLite)): Located & ExpressionLite
         {
             if (arg.type !== 'unary')
                 return arg;
+            const { overloads } = arg as unknown as { overloads?: unknown };
             arg = (arg as Located & UnaryExpression).operand as Located & ExpressionLite;
             if (arg.type === 'binary' && (arg as Located & BinaryExpression).operator === 'as' &&
                 (arg as Located & BinaryExpression<TypeExpression<Type<any>>>).right.internalType?.kind === 'primitive' &&
@@ -439,7 +451,7 @@ export const numberOperators: Operator<any, ExpressionLite>[] = [
                 return newExp;
             }
 
-            return Object.assign(new UnaryExpression(arg, '-'), { loc: arg.loc });
+            return Object.assign(new UnaryExpression(arg, '-'), { loc: arg.loc, overloads });
         }
     },
     {

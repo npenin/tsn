@@ -1876,6 +1876,24 @@ function isArityCompatible<Kind>(fn: FunctionType<Kind>, argCount: number): bool
     return argCount >= required && argCount <= max;
 }
 
+function isNumberType<Kind>(type: Type<Kind>): boolean
+{
+    return type?.kind === 'primitive' && type.name === 'number'
+        || type?.kind === 'literal' && type.parent.kind === 'primitive' && type.parent.name === 'number';
+}
+
+/** `n` for a `number | undefined` or `number | null`, else `type` itself */
+function presentNumber<Kind>(type: Type<Kind>): Type<Kind>
+{
+    if (type?.kind !== 'union')
+        return type;
+    const members = type.members.filter(member => !(member.kind === 'primitive' && (member.name === 'undefined' || member.name === 'null')));
+    return members.length === 1 && members.length < type.members.length && isNumberType(members[0]!) ? members[0]! : type;
+}
+
+/**
+ * The overload of `functions` that takes `args`; unions are resolved member by member.
+ */
 export function findOverload<Kind, TFunc extends FunctionType<Kind>>(
     functions: TFunc[],
     ...args: Type<Kind>[]
@@ -1900,6 +1918,11 @@ export function findOverloadFor<Kind, TFunc extends FunctionType<Kind>>(
 
     if (matches.length === 0)
     {
+        // arithmetic on a number that was not proven present (`if (n) n * 2`, or after an assignment): it is the number, and
+        // an absent one converts at run time as in ECMAScript (NaN, or 0 for `null`)
+        const present = args.map(presentNumber);
+        if (present.some((type, index) => type !== args[index]) && present.every(isNumberType))
+            return findOverloadFor<Kind, TFunc>(functions, present);
         for (let i = 0; i < args.length; i++)
         {
             if (args[i]?.kind == 'union')

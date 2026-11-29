@@ -235,7 +235,8 @@ export class LLVMCodeGenContext extends CodeGenContextImpl<LLVMIRBasicBlock, LLV
                     kind: 'cast', op: 'bitcast', result: ssa!,
                     value: { kind: 'ssa', name: raw, type: { kind: 'ptr', to: { kind: 'i8' } } },
                     toType: { kind: 'ptr', to: type },
-                });
+                    variableStorage: true,
+                } as LLVMIRInstruction);
                 (this.currentScope.variables.get(variable.name) as { isCell?: boolean } | undefined)!.isCell = true;
                 return;
             }

@@ -27,9 +27,9 @@ import { arrayElementOf, numberType, anyType, ArrayClassType, booleanType, strin
 import type { ClassDeclaration } from '../../../../parser/statements/index.js';
 
 
-/** `f(...pair)` where `pair` is a variable of a tuple type: the length is known, so it is `f(pair[0], pair[1])` */
 const smallNumberKinds = new Set(['i8', 'i16', 'i32', 'u8', 'u16', 'u32', 'float', 'double']);
 
+/** `f(...pair)` where `pair` is a variable of a tuple type: the length is known, so it is `f(pair[0], pair[1])` */
 function expandTupleSpreads(expression: Located & CallExpression<any, any>, context: TypeInferenceContext<any>): void
 {
     const args = expression.arguments as unknown as { type?: string; source?: { type?: string; name?: string; loc?: Located['loc'] } }[];

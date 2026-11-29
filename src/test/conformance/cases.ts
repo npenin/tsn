@@ -141,8 +141,11 @@ export const cases: Record<string, ConformanceCase[]> = {
         { name: 'forEach on an array held as any', main: 'const a: any = [1, 2]; a.forEach((x: number) => console.log(`${x}`));' },
         { name: 'sort on an array held as any', main: 'const a: any = [3, 1, 2]; a.sort((x: number, y: number) => x - y); console.log(a.join(","));' },
         { name: 'element of a mixed array', main: 'const a = [1, "a"]; console.log(`${a[0]} ${a[1]}`);' },
-        { name: 'Map holding undefined', main: 'const m = new Map<string, number | undefined>(); m.set("a", undefined); console.log(m.get("a"));', known: 'wrong-output' },
-        { name: 'Map holding undefined in a template', main: 'const m = new Map<string, number | undefined>(); m.set("a", undefined); console.log(`${m.get("a")}`);', known: 'wrong-output' },
+        { name: 'Map holding undefined', main: 'const m = new Map<string, number | undefined>(); m.set("a", undefined); console.log(m.get("a"));' },
+        { name: 'Map holding undefined in a template', main: 'const m = new Map<string, number | undefined>(); m.set("a", undefined); console.log(`${m.get("a")}`);' },
+        { name: 'push of undefined', main: 'const a: (number | undefined)[] = []; a.push(undefined); a.push(2); console.log(`${a[0]} ${a[1]}`);' },
+        { name: 'array literal with undefined', main: 'const a = [1, undefined, 3]; console.log(`${a[0]} ${a[1]} ${a[2]}`);' },
+        { name: 'null in a Set and a Map', decls: 'type Z = number | null;', main: 'const m: Map<string, Z> = new Map<string, Z>(); m.set("n", null); const s: Set<Z> = new Set<Z>(); s.add(null); console.log(`${m.get("n")}`); console.log(s.has(null)); console.log(s);' },
     ],
     'reported bugs': [
         { name: 'adding a Map value to a number', main: 'const m = new Map<string, number>(); m.set("a", 2); let sum = 0; sum = sum + m.get("a")!; console.log(`${sum}`);' },

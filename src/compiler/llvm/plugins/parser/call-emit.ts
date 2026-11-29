@@ -1,4 +1,4 @@
-import { guardedByChain } from './optional-chain.js';
+import { emitPresence, guardedByChain } from './optional-chain.js';
 import type { CompilerResult, ILLVMEmitPlugin, LLVMEmitPlugin } from '../../emit-plugin.js';
 import { bytePointer } from '../statements/closure-types.js';
 import { ConstantExpression } from '../../../../parser/expressions/constant-expression.js';
@@ -258,7 +258,7 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         const source = sourceResult.output;
         const resultType = (context.getType(expression) ?? i32Type) as LLVMIRType;
         const instructions = () => context.currentBlock!.instructions;
-        const present = source.type.kind === 'ptr' ? emitTruthiness(source, context) : undefined;
+        const present = emitPresence(source, context);
         const bodyLabel = context.nextLabel('optcall_body'), endLabel = context.nextLabel('optcall_end');
         const hasValue = resultType.kind !== 'void';
         let slotValue: LLVMIRValue | undefined;

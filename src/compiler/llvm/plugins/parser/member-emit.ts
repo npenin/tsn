@@ -1,4 +1,4 @@
-import { guardedByChain } from './optional-chain.js';
+import { emitPresence, guardedByChain } from './optional-chain.js';
 import type { FunctionType } from '../../../semantic/plugins/type-inference/_types.js';
 import { LLVMEmitPlugin, type CompilerResult, type IEmitPlugin, type ILLVMEmitPlugin, type LLVMOutput, type LLVMTypeInferenceContext } from '../../emit-plugin.js';
 
@@ -62,7 +62,7 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
         instructions().push({ kind: 'alloca', result: slot, type: resultType });
         const slotValue: LLVMIRValue = { kind: 'ssa', name: slot, type: { kind: 'ptr', to: resultType } };
         instructions().push({ kind: 'store', value: zero, ptr: slotValue });
-        const present = source.type.kind === 'ptr' ? emitTruthiness(source, context) : undefined;
+        const present = emitPresence(source, context);
         const bodyLabel = context.nextLabel('opt_body'), endLabel = context.nextLabel('opt_end');
         if (present)
             instructions().push({ kind: 'condbr', condition: present, thenLabel: bodyLabel, elseLabel: endLabel }, { kind: 'label', text: bodyLabel });

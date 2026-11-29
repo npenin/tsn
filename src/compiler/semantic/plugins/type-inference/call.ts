@@ -28,6 +28,8 @@ import type { ClassDeclaration } from '../../../../parser/statements/index.js';
 
 
 /** `f(...pair)` where `pair` is a variable of a tuple type: the length is known, so it is `f(pair[0], pair[1])` */
+const smallNumberKinds = new Set(['i8', 'i16', 'i32', 'u8', 'u16', 'u32', 'float', 'double']);
+
 function expandTupleSpreads(expression: Located & CallExpression<any, any>, context: TypeInferenceContext<any>): void
 {
     const args = expression.arguments as unknown as { type?: string; source?: { type?: string; name?: string; loc?: Located['loc'] } }[];
@@ -306,12 +308,28 @@ export class TypeInferenceCallExpressionWalkerPlugin
                         return context.pass((rewrittenResult.output ?? rewritten) as any) as any;
                     }
                 }
+                const isToString = expression.method.type === ExpressionType.ConstantExpression
+                    && (expression.method as ConstantExpression<string>).value === 'toString' && expression.arguments.length === 0;
+                // `(a === b).toString()` -> `(a === b) ? 'true' : 'false'`
+                if (isToString && plainType !== undefined
+                    && (plainType.kind === 'primitive' && plainType.name === 'boolean'
+                        || plainType.kind === 'literal' && plainType.parent.kind === 'primitive' && plainType.parent.name === 'boolean'
+                        // what comparing two fixed-width numbers gives
+                        || plainType.kind === 'native' && (plainType.native as { kind: string }).kind === 'i1'))
+                {
+                    const at = <T extends object>(node: T): T => Object.assign(node, { loc: expression.loc });
+                    const chosen = at(new TernaryExpression(previous as never, TernaryOperator.Question,
+                        at(new ConstantExpression('true')) as never, at(new ConstantExpression('false')) as never));
+                    const chosenResult = walker.inferType(chosen as unknown as LocatedASTNode, context, walker);
+                    augmentResults(context, chosenResult);
+                    return context.pass((chosenResult.output ?? chosen) as any) as any;
+                }
                 const isNumber = plainType !== undefined
                     && ((plainType.kind === 'primitive' && plainType.name === 'number')
+                        // `u32`, `i32`, `u8`, ... (64-bit integers do not all fit in a number)
+                        || (plainType.kind === 'native' && smallNumberKinds.has((plainType.native as { kind: string }).kind))
                         || (plainType.kind === 'literal' && plainType.parent.kind === 'primitive' && plainType.parent.name === 'number'));
-                if (isNumber && expression.method.type === ExpressionType.ConstantExpression
-                    && (expression.method as ConstantExpression<string>).value === 'toString'
-                    && expression.arguments.length === 0)
+                if (isNumber && isToString)
                 {
                     const marker = { type: ExpressionType.ConstantExpression, value: NumberRuntimeMarker, loc: expression.loc } as unknown as Located & ExpressionLite;
                     context.setType(marker, numberRuntimeType as Type<any>);

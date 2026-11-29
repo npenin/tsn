@@ -5,7 +5,8 @@
  */
 
 import { emitTruthiness } from '../../truthiness.js';
-import { type CompilerResult, LLVMEmitPlugin } from '../../emit-plugin.js';
+import { type CompilerResult, LLVMEmitPlugin, type LLVMTypeInferenceContext } from '../../emit-plugin.js';
+import { getSemanticType } from '../type-inference/inferred-type.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 import { TernaryExpression } from '../../../../parser/expressions/ternary-expression.js';
 import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
@@ -15,7 +16,7 @@ import { i1Type, isValue, type LLVMIRICmp, type LLVMIRSelect, type LLVMIRValue }
 import { coerceNumeric } from '../../numeric-coerce.js';
 import { convertArgument } from '../erasure.js';
 import { boxingEnabled, isValuePointer, callValueFunction } from '../value-emit.js';
-import type { Located } from '../../../../shared/extensions.js';
+import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
 
 const pureOperators = new Set(['+', '-', '*', '<', '>', '<=', '>=', '==', '!=', '===', '!==']);
@@ -34,6 +35,14 @@ function isSimple(node: ExpressionLite): boolean
         default:
             return false;
     }
+}
+
+/** whether the operand is declared `u8` with no `undefined` in its type (an element of a `Uint8Array`) */
+function isPlainByte(context: LLVMCodeGenContext, node: ExpressionLite): boolean
+{
+    const typeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext | undefined;
+    const semantic = typeContext ? getSemanticType(typeContext, node as unknown as LocatedASTNode) : undefined;
+    return semantic?.kind === 'native' && (semantic.native as { kind: string }).kind === 'u8';
 }
 
 export class TernaryEmitPlugin extends LLVMEmitPlugin<Located & TernaryExpression<any>>
@@ -73,6 +82,9 @@ export class TernaryEmitPlugin extends LLVMEmitPlugin<Located & TernaryExpressio
             else if ((present = context.nextSSA()) && (operandType.kind === 'double' || operandType.kind === 'float'))
                 // `undefined` for a number is NaN: present = ordered
                 context.currentBlock!.instructions.push({ kind: 'fcmp', result: present, type: operandType, cond: 'ord', left: condition.output, right: condition.output });
+            else if (isPlainByte(context, expression.first))
+                // a byte read has no spare value for `undefined`: 255 is a byte like the others
+                context.currentBlock!.instructions.push({ kind: 'icmp', result: present, type: operandType, cond: 'eq', left: condition.output, right: condition.output });
             else if (operandType.kind === 'i1')
                 // a boolean has no value of its own for `undefined` (it reads as false): `-1` would be `true`
                 context.currentBlock!.instructions.push({ kind: 'icmp', result: present, type: operandType, cond: 'eq', left: condition.output, right: condition.output });

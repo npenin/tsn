@@ -9,7 +9,9 @@ import { ECMAScriptArray } from './ecmascript-array.js';
 
 // Runtime behind `RegExp` (literals `/x/g` become `new RegExp("x", "g")`).
 //
-// Backtracking VM over the BYTES of the subject (right for ASCII, bytes for anything else).
+// Backtracking VM over the UTF-8 BYTES of the subject. Positions it hands out (`index`, `lastIndex`) count
+// characters, like the string methods; `.` and classes consume a whole character (a code point). Case is
+// ignored for ASCII letters only.
 // The pattern is compiled to parallel arrays: op / argA / argB. Supported: literals, `.`, classes
 // `[a-z^]`, escapes `\d \w \s \b \B \n \t ...`, `^ $`, groups `( )`, `(?: )`, lookahead `(?= )` `(?! )`,
 // alternation, `* + ? {n,m}` with lazy `?` suffix. Flags: g y i m.
@@ -52,6 +54,10 @@ export class RegExp
     argB: number[];
     classes: number[];
     classCount: number;
+    // the characters above 127 a class names: (class, first, last) code points
+    rangeClass: number[];
+    rangeLow: number[];
+    rangeHigh: number[];
     groupCount: number;
     caps: number[];
     subject: Uint8Array;
@@ -75,6 +81,9 @@ export class RegExp
         this.argB = [];
         this.classes = [];
         this.classCount = 0;
+        this.rangeClass = [];
+        this.rangeLow = [];
+        this.rangeHigh = [];
         this.groupCount = 0;
         this.caps = [];
         this.subject = source.buffer;
@@ -174,6 +183,24 @@ export class RegExp
         return this.pattern[this.cursor as u32] as number;
     }
 
+    // whether byte `pos` continues a UTF-8 character
+    private isContinuation(pos: number, bytes: Uint8Array, length: number): boolean
+    {
+        if (pos >= length)
+            return false;
+        const c = bytes[pos as u32] as number;
+        return c >= 128 && c < 192;
+    }
+
+    // the position after the character that starts at byte `pos`
+    private nextCharacter(pos: number): number
+    {
+        let next = pos + 1;
+        while (this.isContinuation(next, this.subject, this.subjectLength))
+            next++;
+        return next;
+    }
+
     private fold(c: number): number
     {
         if (this.ignoreCase && c >= 65 && c <= 90)
@@ -206,6 +233,10 @@ export class RegExp
                 return;
             const atomStart = this.ops.length;
             this.parseAtom();
+            // the other bytes of a non-ASCII character: a quantifier applies to all of them
+            if (c >= 192)
+                while (this.isContinuation(this.cursor, this.pattern, this.patternLength))
+                    this.parseAtom();
             this.parseQuantifier(atomStart);
         }
     }
@@ -355,8 +386,72 @@ export class RegExp
 
     private classRange(base: number, lo: number, hi: number): void
     {
-        for (let c = lo; c <= hi; c++)
+        for (let c = lo; c <= hi && c < 128; c++)
             this.classAdd(base, c);
+        if (hi >= 128)
+        {
+            this.rangeClass.push(base);
+            this.rangeLow.push(lo > 128 ? lo : 128);
+            this.rangeHigh.push(hi);
+        }
+    }
+
+    // the code point of the UTF-8 character starting at byte `pos`
+    private codePoint(bytes: Uint8Array, pos: number, length: number): number
+    {
+        const lead = bytes[pos as u32] as number;
+        if (lead < 192)
+            return lead;
+        let value = lead >= 240 ? lead - 240 : lead >= 224 ? lead - 224 : lead - 192;
+        let next = pos + 1;
+        while (this.isContinuation(next, bytes, length))
+        {
+            value = value * 64 + (bytes[next as u32] as number) - 128;
+            next++;
+        }
+        return value;
+    }
+
+    // the character at the cursor of the pattern, consumed
+    private readCharacter(): number
+    {
+        const value = this.codePoint(this.pattern, this.cursor, this.patternLength);
+        this.cursor++;
+        while (this.isContinuation(this.cursor, this.pattern, this.patternLength))
+            this.cursor++;
+        return value;
+    }
+
+    // whether the class at `base` names code point `c`, before negation
+    private classHas(base: number, c: number): boolean
+    {
+        if (c < 128)
+            return this.classes[base + c] === 1;
+        // `\D`, `\W`, `\S`: every character above 127
+        if (this.classes[base + 128] === 1)
+            return true;
+        for (let i = 0; i < this.rangeClass.length; i++)
+            if (this.rangeClass[i] === base && c >= this.rangeLow[i] && c <= this.rangeHigh[i])
+                return true;
+        return false;
+    }
+
+    // an escaped literal: the UTF-8 bytes of code point `c`
+    private emitCharacter(c: number): void
+    {
+        if (c < 128)
+        {
+            this.emit(OP_CHAR, this.fold(c), 0);
+            return;
+        }
+        if (c < 2048)
+            this.emit(OP_CHAR, 192 + (c - c % 64) / 64, 0);
+        else
+        {
+            this.emit(OP_CHAR, 224 + (c - c % 4096) / 4096, 0);
+            this.emit(OP_CHAR, 128 + (c % 4096 - c % 64) / 64, 0);
+        }
+        this.emit(OP_CHAR, 128 + c % 64, 0);
     }
 
     // `\d \w \s` families into a class table (negate = \D \W \S)
@@ -440,8 +535,7 @@ export class RegExp
         while (this.cursor < this.patternLength && (this.peek() !== 93 || first))
         {
             first = false;
-            let c = this.peek();
-            this.cursor++;
+            let c = this.readCharacter();
             if (c === 92)
             {
                 const e = this.peek();
@@ -474,8 +568,7 @@ export class RegExp
             if (this.peek() === 45 && this.cursor + 1 < this.patternLength && this.pattern[(this.cursor + 1) as u32] !== 93)
             {
                 this.cursor++;
-                let hi = this.peek();
-                this.cursor++;
+                let hi = this.readCharacter();
                 if (hi === 92)
                 {
                     const e2 = this.peek();
@@ -493,16 +586,13 @@ export class RegExp
                     else
                         hi = this.escapeValue(e2);
                 }
-                this.classRange(base, c, hi > 255 ? 255 : hi);
+                this.classRange(base, c, hi);
             }
-            else if (c < 256)
-                this.classAdd(base, c);
+            else
+                this.classRange(base, c, c);
         }
         this.cursor++; // ']'
-        if (negate)
-            for (let i = 0; i < 256; i++)
-                this.classes[base + i] = this.classes[base + i] === 1 ? 0 : 1;
-        this.emit(OP_CLASS, base, 0);
+        this.emit(OP_CLASS, base, negate ? 1 : 0);
     }
 
     private parseAtom(): void
@@ -563,13 +653,13 @@ export class RegExp
             if (e === 120)
             {
                 const h = this.readHex(2);
-                this.emit(OP_CHAR, h < 0 ? 120 : this.fold(h), 0);
+                this.emitCharacter(h < 0 ? 120 : h);
                 return;
             }
             if (e === 117)
             {
                 const h = this.readHex(4);
-                this.emit(OP_CHAR, h < 0 ? 117 : this.fold(h), 0);
+                this.emitCharacter(h < 0 ? 117 : h);
                 return;
             }
             this.emit(OP_CHAR, this.fold(this.escapeValue(e)), 0);
@@ -612,16 +702,16 @@ export class RegExp
                 const c = this.subject[pos as u32] as number;
                 if (c === 10 || c === 13)
                     return 0 - 1;
-                pos++;
+                pos = this.nextCharacter(pos);
                 pc++;
             }
             else if (op === OP_CLASS)
             {
                 if (pos >= this.subjectLength)
                     return 0 - 1;
-                if (this.classes[this.argA[pc] + (this.subject[pos as u32] as number)] !== 1)
+                if (this.classHas(this.argA[pc], this.codePoint(this.subject, pos, this.subjectLength)) === (this.argB[pc] === 1))
                     return 0 - 1;
-                pos++;
+                pos = this.nextCharacter(pos);
                 pc++;
             }
             else if (op === OP_BOL)
@@ -698,8 +788,16 @@ export class RegExp
         let start = 0;
         if (this.global || this.sticky)
             start = this.lastIndex;
-        for (let s = start; s <= this.subjectLength; s++)
+        // `lastIndex` counts characters, the VM counts bytes
+        const characters = input.length as number;
+        let from = this.subjectLength + 1;
+        if (start <= characters)
+            from = input.byteOffset((start < 0 ? 0 : start) as u32) as number;
+        for (let s = from; s <= this.subjectLength; s++)
         {
+            // no match starts inside a character
+            if (this.isContinuation(s, this.subject, this.subjectLength))
+                continue;
             this.resetCaps();
             const end = this.run(0, s);
             if (end >= 0)
@@ -707,19 +805,20 @@ export class RegExp
                 const result = new RegExpExecArray();
                 // (built as a class instance, not by the compiler's array code: it says itself that it is an array)
                 (result as ECMAScriptArray<ECMAScriptString>).header = 8 as u32;
-                result.index = s;
+                const index = input.charIndex(s as u32) as number;
+                result.index = index;
                 for (let g = 0; g <= this.groupCount; g++)
                 {
                     const a = this.caps[g * 2];
                     const b = this.caps[g * 2 + 1];
                     if (a >= 0 && b >= 0)
-                        result.push(input.slice(a as u32, b as u32));
+                        result.push(input.byteRange(a as u32, b as u32));
                     else
                         result.push(undefined);
                 }
-                this.matchIndex = s;
+                this.matchIndex = index;
                 if (this.global || this.sticky)
-                    this.lastIndex = end;
+                    this.lastIndex = input.charIndex(end as u32) as number;
                 return result;
             }
             if (this.sticky)
@@ -827,7 +926,7 @@ export class RegExp
                 }
                 if (used > 0)
                 {
-                    out = ECMAScriptString.concat(out, replacement.slice(literalStart as u32, i as u32));
+                    out = ECMAScriptString.concat(out, replacement.byteRange(literalStart as u32, i as u32));
                     out = ECMAScriptString.concat(out, piece);
                     i = i + used;
                     literalStart = i;
@@ -836,7 +935,7 @@ export class RegExp
             }
             i = i + 1;
         }
-        return ECMAScriptString.concat(out, replacement.slice(literalStart as u32, length as u32));
+        return ECMAScriptString.concat(out, replacement.byteRange(literalStart as u32, length as u32));
     }
 
     // `input.replace(re, text)` (first match, or every match when the regex is global) and `replaceAll`
@@ -864,14 +963,14 @@ export class RegExp
         }
         this.global = wasGlobal;
         this.lastIndex = saved;
-        return ECMAScriptString.concat(out, input.slice(copied as u32, input.buffer.length as u32));
+        return ECMAScriptString.concat(out, input.slice(copied as u32, input.length));
     }
 
     // `input.split(re)`: the pieces between matches (an empty match splits nothing)
     split(input: ECMAScriptString): ECMAScriptString[]
     {
         const out: ECMAScriptString[] = [];
-        const length = input.buffer.length as number;
+        const length = input.length as number;
         const wasGlobal = this.global;
         const saved = this.lastIndex;
         this.global = true;

@@ -158,7 +158,8 @@ export const stringOperators: Operator<any, ExpressionLite>[] = [
             const text = (value: string) => Object.assign(new ConstantExpression(value), { loc: literal.loc }) as unknown as ExpressionLite;
             const nullish = right as { type?: string; name?: string; isNull?: boolean };
             const isNullish = nullish.type === ExpressionType.ParameterExpression && nullish.name === 'undefined';
-            const isBoolean = literal.type !== ExpressionType.ConstantExpression && plain?.kind === 'primitive' && plain.name === 'boolean';
+            const isBoolean = literal.type !== ExpressionType.ConstantExpression && (plain?.kind === 'primitive' && plain.name === 'boolean'
+                || plain?.kind === 'native' && (plain.native as { kind: string }).kind === 'i1');
             const converted = isNullish ? text(nullish.isNull ? 'null' : 'undefined')
                 : isBoolean ? Object.assign(new TernaryExpression(right, TernaryOperator.Question, text('true'), text('false')), { loc: literal.loc }) as unknown as ExpressionLite
                 : isStringLike ? right

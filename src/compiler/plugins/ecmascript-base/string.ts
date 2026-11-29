@@ -41,7 +41,7 @@ export class ECMAScriptString
 
     // Positions in the API count characters (code points), the buffer holds UTF-8 bytes: these two convert.
     /** the byte where character `index` starts; the end of the buffer past the last character */
-    private byteOffset(index: u32): u32
+    byteOffset(index: u32): u32
     {
         const size = this.buffer.length as u32;
         if (index >= this.strLength)
@@ -63,7 +63,7 @@ export class ECMAScriptString
     }
 
     /** the number of characters before byte `offset` */
-    private charIndex(offset: u32): u32
+    charIndex(offset: u32): u32
     {
         if (this.strLength === (this.buffer.length as u32))
             return offset;
@@ -91,7 +91,7 @@ export class ECMAScriptString
     }
 
     /** the bytes from `from` up to `to`, which must be character boundaries */
-    private byteRange(from: u32, to: u32): ECMAScriptString
+    byteRange(from: u32, to: u32): ECMAScriptString
     {
         return new ECMAScriptString(this.buffer.subarray(from, to));
     }

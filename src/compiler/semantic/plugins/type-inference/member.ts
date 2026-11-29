@@ -40,6 +40,14 @@ function indexedValue(signature: { valueType: Type<any>; keyPrefix?: string } | 
     return signature.valueType;
 }
 
+/** what `p[i]` reads from a raw pointer: the pointee, a byte being unsigned (`ptr` is `i8*`) so it widens without a sign */
+function pointeeType(pointee: { kind: string }): Type<any>
+{
+    if (pointee.kind === 'struct' || pointee.kind === 'ptr')
+        return anyType;
+    return { kind: 'native', native: { kind: pointee.kind === 'i8' ? 'u8' : pointee.kind } } as Type<any>;
+}
+
 export class TypeInferenceMemberExpressionWalkerPlugin
     extends extendWalker<'inferType', TypeInferenceContext<Type<any>>, LocatedASTNode, Located & MemberExpression<any, any, any>, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, TypeInferenceAnalyzer<any>>('inferType',
         function (expression: ExpressionLite | Statement): expression is Located & MemberExpression<any, any, any>
@@ -230,9 +238,7 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                         && sourceType.native !== null
                         && 'to' in sourceType.native)
                     {
-                        // `p[i]` on a raw pointer reads the pointee (`ptr` is `i8*`: a byte)
-                        const pointee = (sourceType.native as { to: { kind: string } }).to;
-                        context.setType(expression, pointee.kind === 'struct' || pointee.kind === 'ptr' ? anyType : { kind: 'native', native: pointee } as Type<any>);
+                        context.setType(expression, pointeeType((sourceType.native as { to: { kind: string } }).to));
                     }
                     else if (sourceType.kind === 'primitive' && (sourceType.name === 'any' || sourceType.name === 'unknown')
                         || sourceType.kind === 'typeParam' || sourceType.kind === 'typeRef' || sourceType.kind === 'intersection' || sourceType.kind === 'union')
@@ -366,6 +372,9 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                 break;
 
             case 'native':
+                // `p[0]`: a constant index reads the pointee like a computed one
+                if (typeof member === 'number' && 'to' in sourceType.native)
+                    return pointeeType((sourceType.native as unknown as { to: { kind: string } }).to);
                 if (sourceType.native.kind === 'struct')
                 {
                     result = sourceType.native.fields.get(member)?.type;

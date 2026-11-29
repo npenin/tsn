@@ -135,11 +135,11 @@ export const cases: Record<string, ConformanceCase[]> = {
     ],
     // failures listed in DYNAMIC_CALL_PLAN.md
     'dynamic call plan': [
-        { name: 'calling an any value', decls: 'function call(f: any) { const r: any = f(2); console.log(`${r}`); }', main: 'call((x: number) => x + 1);', known: 'compile-error' },
+        { name: 'calling an any value', decls: 'function call(f: any) { const r: any = f(2); console.log(`${r}`); }', main: 'call((x: number) => x + 1);' },
         { name: 'calling a function member of an any object', main: 'const o: any = { g: (n: number) => n + 1 }; console.log(`${o.g(7)}`);' },
-        { name: 'map and filter on an array held as any', main: 'const a: any = [1, 2, 3]; console.log(a.map((x: number) => x * 2).filter((x: number) => x > 2).join(","));', known: 'crash' },
-        { name: 'forEach on an array held as any', main: 'const a: any = [1, 2]; a.forEach((x: number) => console.log(`${x}`));', known: 'crash' },
-        { name: 'sort on an array held as any', main: 'const a: any = [3, 1, 2]; a.sort((x: number, y: number) => x - y); console.log(a.join(","));', known: 'crash' },
+        { name: 'map and filter on an array held as any', main: 'const a: any = [1, 2, 3]; console.log(a.map((x: number) => x * 2).filter((x: number) => x > 2).join(","));' },
+        { name: 'forEach on an array held as any', main: 'const a: any = [1, 2]; a.forEach((x: number) => console.log(`${x}`));' },
+        { name: 'sort on an array held as any', main: 'const a: any = [3, 1, 2]; a.sort((x: number, y: number) => x - y); console.log(a.join(","));' },
         { name: 'element of a mixed array', main: 'const a = [1, "a"]; console.log(`${a[0]} ${a[1]}`);' },
         { name: 'Map holding undefined', main: 'const m = new Map<string, number | undefined>(); m.set("a", undefined); console.log(m.get("a"));', known: 'wrong-output' },
         { name: 'Map holding undefined in a template', main: 'const m = new Map<string, number | undefined>(); m.set("a", undefined); console.log(`${m.get("a")}`);', known: 'compile-error' },
@@ -147,9 +147,9 @@ export const cases: Record<string, ConformanceCase[]> = {
     'reported bugs': [
         { name: 'adding a Map value to a number', main: 'const m = new Map<string, number>(); m.set("a", 2); let sum = 0; sum = sum + m.get("a")!; console.log(`${sum}`);' },
         { name: 'compound add of a Map value', main: 'const m = new Map<string, number>(); m.set("a", 2); let sum = 0; sum += m.get("a")!; console.log(`${sum}`);' },
-        { name: 'toString of a comparison', main: 'const a = 1; const b = 2; console.log((a === b).toString());', known: 'compile-error' },
-        { name: 'regex dot on a non-ASCII character', main: 'console.log(`${/^.$/.test("é")}`);', known: 'wrong-output' },
-        { name: 'regex class on non-ASCII text', main: 'console.log("aé€b".replace(/[é€]/g, "_"));', known: 'wrong-output' },
+        { name: 'toString of a comparison', main: 'const a = 1; const b = 2; console.log((a === b).toString());' },
+        { name: 'regex dot on a non-ASCII character', main: 'console.log(`${/^.$/.test("é")}`);' },
+        { name: 'regex class on non-ASCII text', main: 'console.log("aé€b".replace(/[é€]/g, "_"));' },
     ],
     'memory': [
         { name: '3 million short-lived strings', main: 'let t = 0; for (let i = 0; i < 3000000; i++) { const s = "x" + i; t += 1; } console.log(`${t}`);' },

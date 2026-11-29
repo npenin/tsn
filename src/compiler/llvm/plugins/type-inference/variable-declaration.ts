@@ -44,7 +44,8 @@ export class LLVMTypeInferenceVariableDeclarationWalkerPlugin
             }
 
             context.setType(statement, inferredType);
-            if (statement.initializer)
+            // (a call giving an array into an `any`: the call keeps its type, its result is boxed where stored; see the semantic side)
+            if (statement.initializer && !(statement as { callGivesArray?: boolean }).callGivesArray)
             {
                 context.setType(statement.initializer, inferredType);
             }

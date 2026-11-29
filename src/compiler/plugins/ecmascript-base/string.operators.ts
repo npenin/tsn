@@ -147,10 +147,12 @@ export const stringOperators: Operator<any, ExpressionLite>[] = [
             const rightType = (context as { getType?: (node: ExpressionLite) => Type<any> | undefined }).getType?.(right);
             const plain = rightType?.kind === 'literal' ? rightType.parent : rightType;
             // `any` / a type parameter is converted by the inference (`value.toString()`)
-            const isStringLike = !plain || plain.kind === 'primitive' && (plain.name === 'any' || plain.name === 'unknown') || plain.kind === 'typeParam' || plain.kind === 'typeRef' && !plain.base || plain.kind === 'primitive' && plain.name === 'string' || plain.kind === 'class' && plain.name === 'String'
+            // (`U[]` is a reference without a base too, and is not text yet)
+            const isArray = plain?.kind === 'typeRef' && (plain.name === 'Array' || !!plain.name?.startsWith('Array<') || !!plain.name?.endsWith('[]'));
+            const isStringLike = !isArray && (!plain || plain.kind === 'primitive' && (plain.name === 'any' || plain.name === 'unknown') || plain.kind === 'typeParam' || plain.kind === 'typeRef' && !plain.base || plain.kind === 'primitive' && plain.name === 'string' || plain.kind === 'class' && plain.name === 'String'
                 || plain.kind === 'typeRef' && (plain.name === 'string' || plain.name === 'String') || plain.kind === 'union' && plain.members.every(member =>
                     member.kind === 'primitive' && (member.name === 'string' || member.name === 'undefined') || member.kind === 'class' && member.name === 'String' || member.kind === 'typeRef' && !member.base || member.kind === 'typeParam' || member.kind === 'primitive' && (member.name === 'any' || member.name === 'unknown') || member.kind === 'literal' && member.parent.kind === 'primitive' && member.parent.name === 'string')
-                || plain.kind === 'enum' && [...plain.members.values()].every(value => typeof value === 'string');
+                || plain.kind === 'enum' && [...plain.members.values()].every(value => typeof value === 'string'));
             const literal = right as { type?: string; value?: unknown; loc?: unknown };
             // a number / boolean literal is converted right here
             const text = (value: string) => Object.assign(new ConstantExpression(value), { loc: literal.loc }) as unknown as ExpressionLite;

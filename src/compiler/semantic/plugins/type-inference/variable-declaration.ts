@@ -1,4 +1,5 @@
 import { arrayElementOf } from './_types.js';
+import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
 import { adoptDeclaredTypeArguments } from './_contextual.js';
 import { contextualizeLambdas, contextualizeObjectLiteral } from './_implicit-casts.js';
 import type { TypeInferenceAnalyzer } from '../type-inference.js';
@@ -115,8 +116,16 @@ export const BaseFactory = function <TNative>()
             context.setType(statement, inferredType);
             if (statement.initializer)
             {
-                rememberArrayType(statement.initializer, context.getType(statement.initializer) as Type<any> | undefined);
-                context.setType(statement.initializer, inferredType);
+                const own = context.getType(statement.initializer) as Type<any> | undefined;
+                rememberArrayType(statement.initializer, own);
+                // `const m: any = xs.map(..)`: the call still gives an array, which is boxed where it is stored (a literal, on the
+                // other hand, is built as what it is declared)
+                const callGivesArray = (statement.initializer as { type?: unknown }).type === ExpressionType.CallExpression && !!own && !!arrayElementOf(own)
+                    && inferredType.kind === 'primitive' && (inferredType.name === 'any' || inferredType.name === 'unknown');
+                if (callGivesArray)
+                    (statement as { callGivesArray?: boolean }).callGivesArray = true;
+                else
+                    context.setType(statement.initializer, inferredType);
             }
 
             return context.pass(statement);

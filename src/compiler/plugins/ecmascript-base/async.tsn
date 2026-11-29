@@ -3,7 +3,7 @@
 // js-object first: these are plain (prototype based) classes.
 import { JSObject } from './js-object';
 import { Error } from './error';
-import { usleep } from 'std:libc';
+import { usleep, write, strlen, exit } from 'std:libc';
 
 // The event loop, timers and `Promise`. Promises hold their value as `any`; the compiler converts it back where it is
 // awaited. The program's entry runs the loop before it returns.
@@ -36,6 +36,24 @@ export class EventLoop
     static lastTimer: number = 0;
     /** milliseconds the loop has slept so far: the time timers are measured from */
     static now: number = 0;
+
+    /** promises rejected while nothing was waiting on them: still so once the microtasks are done, the program fails */
+    static rejected: Promise[] = [];
+
+    static checkRejections(): void
+    {
+        for (let i = 0; i < EventLoop.rejected.length; i++)
+        {
+            const promise = EventLoop.rejected[i]!;
+            if (promise.__handled)
+                continue;
+            const reason = promise.__value as Error;
+            const line: string = "Uncaught (in promise) Error: " + reason.message + "\n";
+            write(2 as i32, line, strlen(line));
+            exit(1 as u32);
+        }
+        EventLoop.rejected = [];
+    }
 
     static queue(run: () => void): void
     {
@@ -70,6 +88,7 @@ export class EventLoop
         }
         EventLoop.tasks = [];
         EventLoop.next = 0;
+        EventLoop.checkRejections();
     }
 
     static run(): void
@@ -111,6 +130,8 @@ export class Promise
     /** the value, or the reason of a rejection */
     __value: any = undefined;
     __waiting: Task[] = [];
+    /** something waits for the outcome (`then`, `catch`, `await`) */
+    __handled: boolean = false;
 
     constructor(executor?: (resolve: (value: any) => void, reject: (reason: any) => void) => void)
     {
@@ -150,6 +171,8 @@ export class Promise
             return;
         this.__state = state;
         this.__value = value;
+        if (state === 2 && !this.__handled)
+            EventLoop.rejected.push(this);
         for (let i = 0; i < this.__waiting.length; i++)
             EventLoop.queue(this.__waiting[i]!.run);
         this.__waiting = [];
@@ -158,6 +181,7 @@ export class Promise
     /** runs `run` as a microtask once the promise is settled */
     __whenDone(run: () => void): void
     {
+        this.__handled = true;
         if (this.__state !== 0)
             EventLoop.queue(run);
         else

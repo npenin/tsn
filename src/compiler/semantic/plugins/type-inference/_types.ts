@@ -205,6 +205,8 @@ export interface ClassType<TNative>
     genericOrigin?: ClassType<TNative>;
     /** names of the instance methods this class declares itself (not inherited) */
     ownMethods?: Set<string>;
+    /** names of the static fields: read from their storage, even when they hold a function (unlike a static method) */
+    staticFields?: Set<string>;
     /**
      * Virtual dispatch table layout (method names, base slots first). Present on every class of an
      * inheritance hierarchy; instances then carry the table pointer in their first field (`__vtable`).

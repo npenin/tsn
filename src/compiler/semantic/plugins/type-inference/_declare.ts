@@ -254,6 +254,7 @@ function declareClass(program: Program, declaration: ClassDeclaration<any>, dept
         instanceType: { kind: 'object', properties, callSignatures: [], indexSignature: undefined },
         staticType: { kind: 'object', properties: staticProperties, callSignatures: [], indexSignature: undefined },
         ownMethods: new Set(declaration.methods.filter(method => !method.static).map(method => method.name)),
+        staticFields: new Set(declaration.properties.filter(property => property.static).map(property => property.name)),
     };
     let programShells = shells.get(program);
     if (!programShells)

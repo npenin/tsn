@@ -291,7 +291,7 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
         if (cls?.native !== false || typeof field !== 'string' || cls.staticType.kind !== 'object')
             return undefined;
         const descriptor = cls.staticType.properties.get(field);
-        return descriptor && descriptor.type.kind !== 'function' ? cls : undefined;
+        return descriptor && (descriptor.type.kind !== 'function' || cls.staticFields?.has(field)) ? cls : undefined;
     }
 
     /** `Class.field = ...` on a static property: the name of the global holding it. */
@@ -305,7 +305,7 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
         if (!cls || typeof field !== 'string' || cls.staticType.kind !== 'object')
             return undefined;
         const descriptor = cls.staticType.properties.get(field);
-        return descriptor && descriptor.type.kind !== 'function' ? `${cls.name}.${field}` : undefined;
+        return descriptor && (descriptor.type.kind !== 'function' || cls.staticFields?.has(field)) ? `${cls.name}.${field}` : undefined;
     }
 
     /** `a && b` / `a || b` on any operands (JS truthiness); `b` is only evaluated when `a` does not decide */

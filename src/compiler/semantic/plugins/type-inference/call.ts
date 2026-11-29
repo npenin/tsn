@@ -23,7 +23,7 @@ import { declareFromAnyModule } from './_declare.js';
 import { resolveDeclared } from './interface.js';
 import { resolveImportedFunction } from './class.js';
 import { rewriteCallAndBind } from './_function-methods.js';
-import { numberType, anyType, ArrayClassType, booleanType, stringType, unknownType, voidType } from './_types.js';
+import { arrayElementOf, numberType, anyType, ArrayClassType, booleanType, stringType, unknownType, voidType } from './_types.js';
 import type { ClassDeclaration } from '../../../../parser/statements/index.js';
 
 
@@ -327,6 +327,30 @@ export class TypeInferenceCallExpressionWalkerPlugin
                 if (method)
                     return method;
             }
+            // an array as text is its elements joined with commas. A tuple (`[3, 4]` written in place, or inside an unannotated
+            // array) is stored another way, which `join` cannot read: say so rather than print what is not there
+            const joined = (expression.method as { value?: unknown }).value;
+            if (previous && expression.method.type === ExpressionType.ConstantExpression && (joined === 'join' || joined === 'toString'))
+            {
+                let receiver = oneOf(widen(context.getType(previous as ExpressionLite) ?? unknownType) as Type<any>);
+                let element = isArrayLike(receiver) ? arrayElementOf(receiver) : undefined;
+                // `const a = [[1,2],[3,4]]`: the type of every entry listed once each, which is one type
+                if (element && oneOf(element) !== element)
+                {
+                    element = oneOf(element);
+                    receiver = { kind: 'typeRef', name: 'Array', typeArgs: [element] } as Type<any>;
+                }
+                if (isArrayLike(receiver))
+                {
+                    context.setType(previous as ExpressionLite, receiver);
+                    // a literal written in place is read here, not by the `any` parameter around it: it holds plain elements
+                    delete (previous as { boxedElements?: boolean }).boxedElements;
+                }
+                if (receiver.kind === 'tuple' || element?.kind === 'tuple')
+                    return context.reportRecoverableError('cannot turn a tuple into text: give the array a type, as in `const a: number[][] = ..`', expression.loc);
+                if (joined === 'toString' && expression.arguments.length === 0 && isArrayLike(receiver))
+                    (expression as { method: unknown }).method = Object.assign(new ConstantExpression('join'), { loc: expression.loc });
+            }
             // `xs.indexOf(x)` / `xs.includes(x)` -> `xs.findIndex(v => v === x)` / `xs.some(v => v === x)`
             // `xs.join(sep)` -> `xs.reduce((a, v, i) => (i === 0 ? "" : a + sep) + v, "")`
             if (previous && expression.method.type === ExpressionType.ConstantExpression && expression.arguments.length <= 1
@@ -348,13 +372,18 @@ export class TypeInferenceCallExpressionWalkerPlugin
                     const separator = expression.arguments[0] ?? at(new ConstantExpression(','));
                     const parameter = (name: string) => ({ name, type: 'parameter-declaration', declaredType: undefined, mutable: true, optional: false, exported: false, rest: false, initializer: undefined, loc });
                     const concat = (left: unknown, right: unknown) => at(new BinaryExpression(left as ExpressionLite, '+', right as ExpressionLite));
+                    // an array element is joined itself (`[[1, 2], [3]]` reads "1,2,3")
+                    const element = arrayElementOf(arrayish);
+                    const text = () => element && isArrayLike(element)
+                        ? at(new CallExpression(at(new ParameterExpression('$v')) as never, at(new ConstantExpression('join')) as never, [] as never, false))
+                        : at(new ParameterExpression('$v'));
                     // `(i === 0 ? "" : a + sep) + v` (a bare `v` branch would return the element unconverted)
                     const pick = concat(at(new TernaryExpression(
                         at(new BinaryExpression(at(new ParameterExpression('$i')) as ExpressionLite, '===', at(new ConstantExpression(0)) as ExpressionLite)) as ExpressionLite,
                         TernaryOperator.Question,
                         at(new ConstantExpression('')) as ExpressionLite,
                         concat(at(new ParameterExpression('$a')), separator),
-                    )), at(new ParameterExpression('$v')));
+                    )), text());
                     const lambda = {
                         type: 'function-declaration', name: 'anonymous<' + crypto.randomUUID() + '>', isAsync: false, returnType: undefined,
                         parameters: [parameter('$a'), parameter('$v'), parameter('$i')],
@@ -688,6 +717,9 @@ export class TypeInferenceCallExpressionWalkerPlugin
                         else if (candidates.length && candidates.every(type => typesEqual(type, candidates[0]!)))
                             valueType = candidates[0];
                     }
+                    // an `any` object: the keys are strings all the same
+                    else if (objectType?.kind === 'primitive' && (objectType.name === 'any' || objectType.name === 'unknown'))
+                        valueType = anyType;
                     // an object with property hooks (`Proxy`): its values are what `__get` returns
                     else if ((objectType?.kind === 'typeRef' && objectType.base?.kind === 'class' ? objectType.base : objectType)?.kind === 'class')
                     {
@@ -898,6 +930,12 @@ function calleeSignature(expression: CallExpression<any, any>, context: TypeInfe
 
 
 
+/** a union listing the same type several times is that type */
+function oneOf(type: Type<any>): Type<any>
+{
+    return type.kind === 'union' && type.members.length && type.members.every(member => typesEqual(member, type.members[0]!)) ? type.members[0]! : type;
+}
+
 /** a callee that is itself an expression giving the function, not the name of one */
 export function isComputedCallee(method: unknown): boolean
 {
@@ -909,6 +947,16 @@ export function isComputedCallee(method: unknown): boolean
 function calleeFromElement(expression: any, context: TypeInferenceContext<any>, walker: TypeInferenceAnalyzer<any>): void
 {
     const key = expression.method as { type?: unknown; value?: unknown; name?: unknown };
+    // `C.field(x)`, a static field holding a function: the callee is what the field holds
+    const owner = (expression.source as { name?: unknown } | undefined)?.name;
+    const ownerType = typeof owner === 'string' ? context.lookupVariable(owner)?.type : undefined;
+    if (ownerType?.kind === 'class' && ownerType.name === owner && typeof key.value === 'string' && ownerType.staticFields?.has(key.value))
+    {
+        augmentResults(context, walker.inferType(expression.source as ASTNode as LocatedASTNode, context, walker));
+        expression.method = Object.assign(new MemberExpression(expression.source, expression.method, false), { loc: expression.loc });
+        expression.source = undefined;
+        return;
+    }
     const numeric = typeof key.value === 'number';
     if (!expression.source || !numeric && key.type === ExpressionType.ConstantExpression)
         return;

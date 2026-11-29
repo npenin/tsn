@@ -1,4 +1,5 @@
 import { guardedByChain } from './optional-chain.js';
+import type { FunctionType } from '../../../semantic/plugins/type-inference/_types.js';
 import { LLVMEmitPlugin, type CompilerResult, type IEmitPlugin, type ILLVMEmitPlugin, type LLVMOutput, type LLVMTypeInferenceContext } from '../../emit-plugin.js';
 
 import { MemberExpression } from '../../../../parser/expressions/member-expression.js';
@@ -18,7 +19,7 @@ import { erasedSlotType, getActiveSemanticVariableType, getSemanticType, lowerSe
 import { ensureFunctionDeclared, emitMethodCallOn } from '../statements/vtable.js';
 import { isBoxedTypeParamName, lookupRegisteredClass } from '../../../semantic/plugins/type-inference/_inheritance.js';
 import { emitTruthiness } from '../../truthiness.js';
-import { closurePointer } from '../statements/closure.js';
+import { closurePointer, emitFunctionValue } from '../statements/closure.js';
 import { coerceNumeric } from '../../numeric-coerce.js';
 import { cast, fromSlot, slotType } from '../slots.js';
 import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
@@ -100,8 +101,11 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
         const cls = lookupRegisteredClass(source.name.replace(/^#/, ''));
         const fieldName = String((expression.member as ConstantExpression<unknown>).value);
         const descriptor = cls?.staticType.kind === 'object' ? cls.staticType.properties.get(fieldName) : undefined;
-        if (!cls || !descriptor || descriptor.type.kind === 'function' || cls.accessors?.get(fieldName)?.static)
+        if (!cls || !descriptor || cls.accessors?.get(fieldName)?.static)
             return undefined;
+        // (a static method is its function, also in a plain class: the closure on the constructor object expects a receiver)
+        if (descriptor.type.kind === 'function' && !cls.staticFields?.has(fieldName))
+            return this.emitStaticMethodValue(expression, context, cls.name, fieldName, descriptor.type);
         const type = context.getType(expression);
         if (!type)
             return context.reportRecoverableError(`Unable to determine type of static '${cls.name}.${fieldName}'`, expression.loc);
@@ -113,6 +117,22 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
         const result = context.nextSSA();
         context.currentBlock!.instructions.push({ kind: 'load', result, type, ptr: { kind: 'var', name: globalName, type: { kind: 'ptr', to: type } } });
         return context.pass({ kind: 'ssa', name: result, type });
+    }
+
+    /** `const f = C.method`: a closure around the static method, like a named function used as a value */
+    private emitStaticMethodValue(expression: Located & MemberExpression<any, any, any>, context: LLVMCodeGenContext, className: string, method: string, signature: FunctionType<any>): CompilerResult
+    {
+        const typeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext;
+        const lower = (type: Type<any>): LLVMIRType | undefined =>
+        {
+            const lowered = lowerSemanticType(type, typeContext);
+            return lowered?.kind === 'native' ? lowered.native : undefined;
+        };
+        const returnType = lower(signature.returnType);
+        const parameters = signature.parameters.map(parameter => ({ name: String(parameter.name), type: lower(parameter.type) }));
+        if (!returnType || parameters.some(parameter => !parameter.type))
+            return context.reportRecoverableError(`Unable to take '${className}.${method}' as a value`, expression.loc);
+        return context.pass(emitFunctionValue(context, `${className}.${method}`, returnType, parameters as { name: string; type: LLVMIRType }[]));
     }
 
     /**

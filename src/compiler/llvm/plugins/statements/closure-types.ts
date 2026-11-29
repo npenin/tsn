@@ -4,10 +4,10 @@ import { boxTagOfStruct } from '../../../runtime-classes.js';
 /** Function values are closures `{ i8* fn, i8* env }` (see closure.ts). */
 export const bytePointer: LLVMIRType = { kind: 'ptr', to: i8Type };
 /**
- * `{ header, fn, env, flags, props }`. `props` is the lazily created property bag of the function OBJECT (`f.prototype = x`, see `JSObject.functionProps`). `flags` = 1 marks a METHOD closure (a method stored on a class prototype): its `env` slot is not used, a call through
+ * `{ header, fn, env, flags, takes, props }`. `props` is the lazily created property bag of the function OBJECT (`f.prototype = x`, see `JSObject.functionProps`). `flags` = 1 marks a METHOD closure (a method stored on a class prototype): its `env` slot is not used, a call through
  * an object property passes the receiver there instead (`callClosure` with a receiver), so one call site serves object-literal functions and methods.
  */
-export const closureStruct = { kind: 'struct' as const, name: 'class.Closure', fields: new Map<string, LLVMIRType>([['header', { kind: 'i32' }], ['fn', bytePointer], ['env', bytePointer], ['flags', { kind: 'i32' }], ['props', bytePointer]]) };
+export const closureStruct = { kind: 'struct' as const, name: 'class.Closure', fields: new Map<string, LLVMIRType>([['header', { kind: 'i32' }], ['fn', bytePointer], ['env', bytePointer], ['flags', { kind: 'i32' }], ['takes', { kind: 'i32' }], ['props', bytePointer]]) };
 /** bytes of a closure object */
 export const closureSize = 40;
 export const closurePointer: LLVMIRType = { kind: 'ptr', to: closureStruct };
@@ -52,4 +52,28 @@ export function returnKindOf(type: LLVMIRType): number
         case 'double': case 'float': return 2;
         default: return 6;
     }
+}
+
+/**
+ * What a closure takes, 4 bits per parameter for the first 8: what a caller that does not know its type must hand it
+ * (`AnyMembers.argument`). 0 anything, 1 boolean, 2 number, 3 string, 4 plain object, 5 function, 6 a native object, 8 an array.
+ */
+export function parameterKindsOf(parameters: readonly { type: LLVMIRType }[], rest: boolean): number
+{
+    let kinds = 0;
+    let weight = 1;
+    // (a rest parameter takes any number of anything)
+    const checked = rest ? parameters.length - 1 : parameters.length;
+    for (let i = 0; i < checked && i < 8; i++)
+    {
+        const kind = returnKindOf(parameters[i]!.type);
+        const type = parameters[i]!.type;
+        // native integers and raw pointers are not checked
+        const takes = kind === 1 || kind === 2 ? kind
+            : type.kind !== 'ptr' || type.to.kind !== 'struct' || kind === 7 ? 0
+                : kind >= 10 ? 6 : kind;
+        kinds += takes * weight;
+        weight *= 16;
+    }
+    return kinds | 0;
 }

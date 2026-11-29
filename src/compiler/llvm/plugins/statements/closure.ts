@@ -12,7 +12,7 @@ import { coerceNumeric } from '../../numeric-coerce.js';
  * of pointer-sized slots holding the captured variables (captured by value).
  */
 export { bytePointer, closureStruct, closurePointer } from './closure-types.js';
-import { bytePointer, closureSize, closureStruct, closurePointer, returnKindOf, returnKindShift } from './closure-types.js';
+import { bytePointer, closureSize, closureStruct, closurePointer, returnKindOf, returnKindShift, parameterKindsOf } from './closure-types.js';
 import { closureHeader } from '../../object-header.js';
 
 export function ensureClosureType(context: LLVMCodeGenContext): void
@@ -34,7 +34,7 @@ function fieldPointer(context: LLVMCodeGenContext, closure: LLVMIRValue, index: 
     const result = context.nextSSA();
     context.currentBlock!.instructions.push({
         kind: 'gep', result, type: closureStruct, ptr: closure,
-        // (field numbers are counted after the header: fn 0, env 1, flags 2)
+        // (field numbers are counted after the header: fn 0, env 1, flags 2, takes 3)
         indices: [{ kind: 'const-int', value: 0, type: i32Type }, { kind: 'const-int', value: index + 1, type: i32Type }],
     });
     return { kind: 'ssa', name: result, type: { kind: 'ptr', to: type } };
@@ -132,6 +132,9 @@ export function emitClosure(context: LLVMCodeGenContext, concrete: { name: strin
     const flags = (asMethod ? 1 : 0) + (shape?.rest ? 2 : 0) + returnKindOf(concrete.returnType) * 256 + (shape ? Math.min(shape.arity, 255) * 65536 : 0); // `returnKindShift` of closure-types.ts (an imported constant is not a number operand yet)
     if (flags)
         context.currentBlock!.instructions.push({ kind: 'store', value: { kind: 'const-int', value: flags, type: i32Type }, ptr: fieldPointer(context, closure, 2, i32Type) });
+    const takes = parameterKindsOf(concrete.parameters.slice(1), !!shape?.rest);
+    if (takes)
+        context.currentBlock!.instructions.push({ kind: 'store', value: { kind: 'const-int', value: takes, type: i32Type }, ptr: fieldPointer(context, closure, 3, i32Type) });
     return closure;
 }
 

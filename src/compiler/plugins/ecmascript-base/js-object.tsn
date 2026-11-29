@@ -24,6 +24,7 @@ export class FunctionObject
     fn: ptr;
     env: ptr;
     flags: i32;
+    takes: u32;
     props: ptr;
 }
 

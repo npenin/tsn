@@ -10,6 +10,7 @@ import { ECMAScriptArray } from './ecmascript-array.js';
 import { JSObject } from './js-object.js';
 import { ObjectRuntime } from './object-runtime.js';
 import { Value } from './value.js';
+import { FunctionObject } from './js-object.js';
 
 // `x.name` and `x.name(..)` where `x` is `any`: only the value knows what it is. A plain object has its own properties
 // (the compiler calls those itself); everything else gets its built-in members here.
@@ -176,6 +177,45 @@ export class AnyMembers
         if (Value.tagOf(value as Value) !== 5)
             throw notAFunction(ObjectRuntime.fromKey(name) as unknown as string);
         return Value.toPointer(value as Value);
+    }
+
+    /**
+     * Argument `index` of a call of `closure` by code that does not know what it takes: the slot to hand over, or an error
+     * when the function was compiled for another type
+     */
+    static argument(closure: ptr, index: number, value: any): any
+    {
+        if (index >= 8)
+            return value;
+        const fn = closure as FunctionObject;
+        let takes = fn.takes;
+        for (let i = 0; i < index; i++)
+            takes = takes / (16 as u32);
+        const kind = (takes % (16 as u32)) as number;
+        const tag = Value.tagOf(value as Value);
+        if (kind === 0)
+            return value;
+        // absent: a number slot reads NaN, a boolean one false, any other a null pointer
+        if (tag === 0 || tag === 9)
+            return undefined;
+        if (kind === 6 && (tag === 6 || tag >= 10))
+            return Value.fromBits(Value.toPointer(value as Value));
+        if (kind === tag)
+            return value;
+        let wanted: string = "a native object";
+        if (kind === 1)
+            wanted = "a boolean";
+        else if (kind === 2)
+            wanted = "a number";
+        else if (kind === 3)
+            wanted = "a string";
+        else if (kind === 4)
+            wanted = "an object";
+        else if (kind === 5)
+            wanted = "a function";
+        else if (kind === 8)
+            wanted = "an array";
+        throw new Error("argument " + NumberRuntime.toString(index + 1) + " must be " + wanted);
     }
 
     /** `value.name` */

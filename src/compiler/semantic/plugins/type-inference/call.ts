@@ -309,7 +309,10 @@ export class TypeInferenceCallExpressionWalkerPlugin
                 const isNumber = plainType !== undefined
                     && ((plainType.kind === 'primitive' && plainType.name === 'number')
                         || (plainType.kind === 'literal' && plainType.parent.kind === 'primitive' && plainType.parent.name === 'number'));
-                if (isNumber && expression.method.type === ExpressionType.ConstantExpression
+                // (a `number | undefined` is turned into text by the value, which knows when it is absent)
+                const declared = previous ? context.getType(previous) as Type<any> | undefined : undefined;
+                const mayBeAbsent = declared?.kind === 'union' && declared.members.some(member => member.kind === 'primitive' && (member.name === 'undefined' || member.name === 'null'));
+                if (isNumber && !mayBeAbsent && expression.method.type === ExpressionType.ConstantExpression
                     && (expression.method as ConstantExpression<string>).value === 'toString'
                     && expression.arguments.length === 0)
                 {

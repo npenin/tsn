@@ -23,7 +23,7 @@ function nullableMember(type: Type<LLVMIRType>): Type<LLVMIRType> | undefined
     if (type.kind !== 'union')
         return undefined;
     const isAbsent = (member: Type<LLVMIRType>): boolean =>
-        member.kind === 'primitive' && (member.name === 'undefined' || member.name === 'null' || member.name === 'void');
+        (member.kind === 'primitive' || member.kind === 'typeRef' && !member.base) && (member.name === 'undefined' || member.name === 'null' || member.name === 'void');
     const present = type.members.filter(member => !isAbsent(member));
     return present.length === 1 && present.length < type.members.length ? present[0] : undefined;
 }
@@ -253,9 +253,9 @@ export function lowerSemanticType(
         // step 4). The runtime's own modules are native code.
         const present = optionalMember.kind === 'literal' ? optionalMember.parent : optionalMember;
         const source = (context?.executedPhases.parse as unknown as { sourceFileName?: string } | undefined)?.sourceFileName;
-        // (not `x?: number`, whose signature is lowered from `number` alone: that one still uses NaN)
-        if (present.kind === 'primitive' && (present.name === 'number' || present.name === 'boolean') && !source?.includes('/ecmascript-base/')
-            && !(resolvedType as { optionalParameter?: boolean }).optionalParameter)
+        // (a type argument, `Map<string, number | undefined>`, may still name them by reference)
+        const named = present as { kind: string; name?: string; base?: unknown };
+        if ((named.kind === 'primitive' || named.kind === 'typeRef' && !named.base) && (named.name === 'number' || named.name === 'boolean') && !source?.includes('/ecmascript-base/'))
             return { kind: 'native', native: { kind: 'ptr', to: { kind: 'struct', name: 'class.Value', fields: new Map() } } };
         return lowerSemanticType(optionalMember, context);
     }

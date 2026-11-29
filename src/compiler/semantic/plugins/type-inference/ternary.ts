@@ -85,6 +85,10 @@ export class TypeInferenceTernaryExpressionWalkerPlugin
                     inferredType = thirdType;
                 else if (literalOf(thirdType, secondType))
                     inferredType = secondType;
+                // `c ? undefined : x` may be absent: a number or a boolean has no way to say so but the union (the other types
+                // are pointers, which can be null)
+                else if (isAbsent(secondType) && isPrimitiveValue(thirdType) || isAbsent(thirdType) && isPrimitiveValue(secondType))
+                    inferredType = unionOf([secondType, thirdType]);
                 // `c ? "a" : "b"` is `"a" | "b"`
                 else if (secondType.kind === 'literal' && thirdType.kind === 'literal' && typesEqual(secondType.parent, thirdType.parent))
                     inferredType = unionOf([secondType, thirdType]);
@@ -125,4 +129,14 @@ export class TypeInferenceTernaryExpressionWalkerPlugin
         })
 {
 
+}
+function isAbsent(type: Type<any>): boolean
+{
+    return type.kind === 'primitive' && (type.name === 'undefined' || type.name === 'null');
+}
+
+function isPrimitiveValue(type: Type<any>): boolean
+{
+    const plain = type.kind === 'literal' ? type.parent : type;
+    return plain.kind === 'primitive' && (plain.name === 'number' || plain.name === 'boolean');
 }

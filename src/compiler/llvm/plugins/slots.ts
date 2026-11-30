@@ -12,7 +12,7 @@ import { f64Type, i64Type, i8Type, type LLVMIRType, type LLVMIRValue } from '../
 export const slotType: LLVMIRType = { kind: 'ptr', to: i8Type };
 
 /** Byte size of one slot: the larger of a pointer and a double, 8 on every supported target. */
-export const slotSize = 8;
+export const slotSize: number = 8;
 
 /** the word of `false`; `true` is the next one */
 const booleanTag: LLVMIRValue = { kind: 'const-int', value: 6, type: i64Type };

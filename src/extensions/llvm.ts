@@ -172,8 +172,24 @@ const pairTypes = (pair: unknown): unknown[] =>
             types.push(element.type);
     return types;
 };
+/** a key type that may hold a string or something else (`string | number`, `PropertyKey`): compared by content when it is text */
+const mayBeStringKey = (key: unknown): boolean =>
+{
+    let type = key as { kind?: string; name?: string; base?: unknown; members?: unknown[] } | undefined;
+    if (type?.kind === 'typeRef' && type.name === 'PropertyKey')
+        return true;
+    while (type?.kind === 'typeRef' && type.base)
+        type = type.base as typeof type;
+    if (type?.kind !== 'union' || !type.members)
+        return false;
+    for (const member of type.members)
+        if (isStringKey([member]) === 1)
+            return true;
+    return false;
+};
 const keyKind = (types: readonly unknown[], slotCode: (type: unknown) => number): number =>
-    isStringKey(types) === 1 || slotCode(types[0]) === slotKind({ kind: 'ptr', to: { kind: 'struct', name: 'class.ECMAScriptString', fields: {} } } as never) ? 1 : 0;
+    isStringKey(types) === 1 || slotCode(types[0]) === slotKind({ kind: 'ptr', to: { kind: 'struct', name: 'class.ECMAScriptString', fields: {} } } as never) ? 1
+        : mayBeStringKey(types[0]) ? 2 : 0;
 // (without type arguments, `new Set(items)` / `new Map(pairs)` take them from the data: strings must compare by content)
 registerHiddenConstructorArguments('Map', (written, slotCode, dataElement) =>
 {

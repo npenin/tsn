@@ -98,7 +98,7 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
         const source = expression.source as { type?: string; name?: unknown };
         if (source.type !== 'param' || typeof source.name !== 'string')
             return undefined;
-        const cls = lookupRegisteredClass(source.name.replace(/^#/, ''));
+        const cls = lookupRegisteredClass(String(source.name).replace(/^#/, ''));
         const fieldName = String((expression.member as ConstantExpression<unknown>).value);
         const descriptor = cls?.staticType.kind === 'object' ? cls.staticType.properties.get(fieldName) : undefined;
         if (!cls || !descriptor || cls.accessors?.get(fieldName)?.static)
@@ -563,7 +563,7 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
             return context.pass(context.getType(expression)?.kind === 'double' ? coerceNumeric(lengthValue, f64Type, context) ?? lengthValue : lengthValue);
         }
 
-        const accessorClass = lookupRegisteredClass(sourceType.to.name.replace(/^%?class\./, ''));
+        const accessorClass = lookupRegisteredClass(String(sourceType.to.name).replace(/^%?class\./, ''));
         if (accessorClass?.accessors?.get(memberName)?.get && !accessorClass.accessors.get(memberName)!.static)
         {
             const value = emitMethodCallOn(context, sourceResult.output, accessorClass, `__get_${memberName}`, []);
@@ -574,7 +574,7 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
 
         const structType = sourceType.to;
         // `result.index` on what `exec` returned: the array is a `RegExpExecArray` (regexp.tsn), whose extra field the array struct does not name
-        if (memberName === 'index' && structType.name.replace(/^%?class\./, '') === 'ECMAScriptArray')
+        if (memberName === 'index' && String(structType.name).replace(/^%?class\./, '') === 'ECMAScriptArray')
         {
             // layout of a `RegExpExecArray` (`{ i8** vtable, i32 header, i8* data, i32 length, i32 kind, double index }`): `index` is at byte 32
             const bytes = asPointer(context, sourceResult.output, { kind: 'ptr', to: { kind: 'i8' } });

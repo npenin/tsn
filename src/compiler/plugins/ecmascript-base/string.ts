@@ -217,6 +217,12 @@ export class ECMAScriptString
         return left.matches(right);
     }
 
+    /** a string, not another object a `string` slot may hold */
+    isText(): boolean
+    {
+        return this.header === (3 as u32);
+    }
+
     /** are the two the very same object? (by address: `===` on them would compare text again) */
     private static sameObject(left: ECMAScriptString, right: ECMAScriptString): boolean
     {

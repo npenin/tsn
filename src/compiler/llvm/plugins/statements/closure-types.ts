@@ -9,7 +9,7 @@ export const bytePointer: LLVMIRType = { kind: 'ptr', to: i8Type };
  */
 export const closureStruct = { kind: 'struct' as const, name: 'class.Closure', fields: new Map<string, LLVMIRType>([['header', { kind: 'i32' }], ['fn', bytePointer], ['env', bytePointer], ['flags', { kind: 'i32' }], ['takes', { kind: 'i32' }], ['props', bytePointer]]) };
 /** bytes of a closure object */
-export const closureSize = 40;
+export const closureSize: number = 40;
 export const closurePointer: LLVMIRType = { kind: 'ptr', to: closureStruct };
 
 
@@ -36,7 +36,7 @@ export function declareClosureTypeIfReferenced(module: LLVMIRModule): void
  * the returned slot: 0 nothing, 1 boolean, 2 number, 3 string, 4 object, 5 function, 6 a native integer, 7 an `any` / `unknown` box, 8 an array
  * (the tags of `Value`, where they match).
  */
-export const returnKindShift = 256;
+export const returnKindShift: number = 256;
 export function returnKindOf(type: LLVMIRType): number
 {
     switch (type.kind)

@@ -241,7 +241,7 @@ export const ArrayClassType = {
     },
     staticType: {
         kind: 'object',
-        properties: new Map(),
+        properties: new Map<PropertyKey, any>(),
         callSignatures: [],
         indexSignature: undefined
     }
@@ -355,7 +355,7 @@ export const TypedArrayClassType = {
     constructors: [...ArrayClassType.constructors],
     superClass: { kind: 'typeRef', name: 'Array', base: ArrayClassType, typeArgs: [{ kind: 'typeRef', name: 'T' }] },
     instanceType: {
-        properties: new Map(),
+        properties: new Map<PropertyKey, any>(),
         callSignatures: [],
         indexSignature: undefined,
         kind: 'object',
@@ -433,7 +433,7 @@ export const Uint8ArrayClassType = {
     },
     interfaces: [],
     name: 'Uint8Array',
-    staticType: { kind: 'object', properties: new Map(), callSignatures: [], indexSignature: undefined },
+    staticType: { kind: 'object', properties: new Map<PropertyKey, any>(), callSignatures: [], indexSignature: undefined },
     typeParams: []
 } satisfies ClassType<LLVMIRType>;
 
@@ -646,8 +646,8 @@ export const MapClassType: ClassType<PrimitiveKind> = {
     superClass: undefined,
     interfaces: [],
     constructors: [],
-    instanceType: { kind: 'object', callSignatures: [], indexSignature: undefined, properties: new Map() },
-    staticType: { kind: 'object', callSignatures: [], indexSignature: undefined, properties: new Map() },
+    instanceType: { kind: 'object', callSignatures: [], indexSignature: undefined, properties: new Map<PropertyKey, any>() },
+    staticType: { kind: 'object', callSignatures: [], indexSignature: undefined, properties: new Map<PropertyKey, any>() },
 };
 // `new Map(entries)`: an optional array of `[key, value]` pairs (the compiler adds the hidden `kind` after it)
 MapClassType.constructors.push({ kind: 'function', parameters: [{ name: 'entries', optional: true, rest: false, type: arrayOf({ kind: 'tuple', elements: [{ type: typeParamRef('K') }, { type: typeParamRef('V') }] }) }], returnType: selfRef('Map', MapClassType, ['K', 'V']) });
@@ -677,8 +677,8 @@ export const ErrorClassType: ClassType<PrimitiveKind> = {
     superClass: undefined,
     interfaces: [],
     constructors: [],
-    instanceType: { kind: 'object', callSignatures: [], indexSignature: undefined, properties: new Map() },
-    staticType: { kind: 'object', callSignatures: [], indexSignature: undefined, properties: new Map() },
+    instanceType: { kind: 'object', callSignatures: [], indexSignature: undefined, properties: new Map<PropertyKey, any>() },
+    staticType: { kind: 'object', callSignatures: [], indexSignature: undefined, properties: new Map<PropertyKey, any>() },
 };
 ErrorClassType.constructors.push({ kind: 'function', parameters: [{ name: 'message', optional: true, rest: false, type: stringType }], returnType: ErrorClassType });
 (ErrorClassType.staticType as ObjectType<PrimitiveKind>).properties.set('captureStackTrace', { type: { kind: 'function', parameters: [{ name: 'target', optional: false, rest: false, type: anyType }], returnType: voidType }, optional: false, readonly: false });
@@ -692,8 +692,8 @@ export const SetClassType: ClassType<PrimitiveKind> = {
     superClass: undefined,
     interfaces: [],
     constructors: [],
-    instanceType: { kind: 'object', callSignatures: [], indexSignature: undefined, properties: new Map() },
-    staticType: { kind: 'object', callSignatures: [], indexSignature: undefined, properties: new Map() },
+    instanceType: { kind: 'object', callSignatures: [], indexSignature: undefined, properties: new Map<PropertyKey, any>() },
+    staticType: { kind: 'object', callSignatures: [], indexSignature: undefined, properties: new Map<PropertyKey, any>() },
 };
 // `new Set(values)`: an optional array of values (the compiler adds the hidden `kind` after it)
 SetClassType.constructors.push({ kind: 'function', parameters: [{ name: 'values', optional: true, rest: false, type: arrayOf(typeParamRef('T')) }], returnType: selfRef('Set', SetClassType, ['T']) });
@@ -715,8 +715,8 @@ export const RegExpClassType: ClassType<PrimitiveKind> = {
     native: true,
     superClass: undefined,
     interfaces: [],
-    instanceType: { kind: 'object', properties: new Map(), callSignatures: [], indexSignature: undefined },
-    staticType: { kind: 'object', properties: new Map(), callSignatures: [], indexSignature: undefined },
+    instanceType: { kind: 'object', properties: new Map<PropertyKey, any>(), callSignatures: [], indexSignature: undefined },
+    staticType: { kind: 'object', properties: new Map<PropertyKey, any>(), callSignatures: [], indexSignature: undefined },
     constructors: [],
 };
 RegExpClassType.constructors.push({
@@ -841,7 +841,7 @@ export const BuiltInTypes = {
     Record: {
         kind: 'generic',
         name: 'Record',
-        base: { kind: 'object', properties: new Map(), callSignatures: [], indexSignature: { keyType: { kind: 'typeRef', name: 'K' }, valueType: { kind: 'typeRef', name: 'V' } } },
+        base: { kind: 'object', properties: new Map<PropertyKey, any>(), callSignatures: [], indexSignature: { keyType: { kind: 'typeRef', name: 'K' }, valueType: { kind: 'typeRef', name: 'V' } } },
         typeParams: [{ kind: 'typeParam', name: 'K' }, { kind: 'typeParam', name: 'V' }]
     },
     // `Iterable<T>`: what `for..of` accepts. Arrays, Sets and Maps are native, so a parameter typed so is an `Array<T>`;

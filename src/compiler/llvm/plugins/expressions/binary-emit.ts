@@ -301,7 +301,7 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
         const source = left.source as { type?: string; name?: unknown };
         if (source.type !== 'param' || typeof source.name !== 'string' || context.lookupVariable(source.name))
             return undefined;
-        const cls = lookupRegisteredClass(source.name.replace(/^#/, ''));
+        const cls = lookupRegisteredClass(String(source.name).replace(/^#/, ''));
         const field = (left.member as { value?: unknown }).value;
         if (cls?.native !== false || typeof field !== 'string' || cls.staticType.kind !== 'object')
             return undefined;
@@ -317,7 +317,7 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
         const source = left.source as { type?: string; name?: unknown };
         if (source.type !== 'param' || typeof source.name !== 'string' || context.lookupVariable(source.name))
             return undefined;
-        const cls = lookupRegisteredClass(source.name.replace(/^#/, ''));
+        const cls = lookupRegisteredClass(String(source.name).replace(/^#/, ''));
         const field = (left.member as { value?: unknown }).value;
         if (!cls || typeof field !== 'string' || cls.staticType.kind !== 'object')
             return undefined;
@@ -652,7 +652,7 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
                 if (!fieldName)
                     return context.reportRecoverableError('Assignment target field must have a name', expression.left.loc);
 
-                const accessorClass = lookupRegisteredClass(sourceType.to.name.replace(/^%?class\./, ''));
+                const accessorClass = lookupRegisteredClass(String(sourceType.to.name).replace(/^%?class\./, ''));
                 if (accessorClass?.accessors?.get(fieldName)?.set && !accessorClass.accessors.get(fieldName)!.static)
                 {
                     // (asked first: a `void` setter's `undefined` result and the `null` of a missing method are one value natively)

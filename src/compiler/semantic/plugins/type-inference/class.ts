@@ -90,7 +90,7 @@ export class TypeInferenceClassDeclarationPlugin
                     kind: 'object',
                     callSignatures: [],
                     indexSignature: undefined,
-                    properties: new Map()
+                    properties: new Map<PropertyKey, any>()
                 },
                 interfaces: [],
                 name: classDecl.name,
@@ -98,7 +98,7 @@ export class TypeInferenceClassDeclarationPlugin
                     kind: 'object',
                     callSignatures: [],
                     indexSignature: undefined,
-                    properties: new Map()
+                    properties: new Map<PropertyKey, any>()
                 },
                 superClass: base?.type,
                 native: isNative,
@@ -439,7 +439,7 @@ function inheritFromConstructorValue(classDecl: Located & ClassDeclaration<Type<
             name: `${classDecl.name}$base`,
             constructors: [],
             instanceType: { kind: 'object', callSignatures: [], indexSignature: undefined, properties },
-            staticType: { kind: 'object', callSignatures: [], indexSignature: undefined, properties: new Map() },
+            staticType: { kind: 'object', callSignatures: [], indexSignature: undefined, properties: new Map<PropertyKey, any>() },
             interfaces: [],
             native: false,
             constructorValueBase: true,

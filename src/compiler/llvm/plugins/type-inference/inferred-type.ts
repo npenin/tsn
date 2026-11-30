@@ -373,7 +373,7 @@ export function registerSemanticIndexType(
             name,
             type: {
                 kind: 'object',
-                properties: new Map(),
+                properties: new Map<PropertyKey, any>(),
                 callSignatures: [],
                 indexSignature: {
                     keyType: { kind: 'native', native: i32Type },

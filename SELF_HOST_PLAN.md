@@ -30,12 +30,11 @@ Before each commit: `pnpm build` (zero `error TS`), `pnpm test`; end commit mess
 
 ## NEXT (in order)
 1. DONE 2026-11-30 (`parseProgram` on `hello-world.tsn` read from a file, driver `tmp-selfhost-drv2/hello.tsn`).
-2. NOW: driver `tmp-selfhost-drv2/full.tsn` (`N=full sh tmp-selfhost-drv2/err.sh`; `sh tmp-selfhost-drv2/dbg.sh` also runs it in lldb) is going through `resolveImport` (see `SELF_HOST_DONE.md`
-   for the walls passed). Node twin of the driver: `full.mjs`.
-   2026-11-30 state: the native compiler compiles `ecmascript-array.tsn` completely and is on `uint8array.tsn` (loaded from `llvmInferType` of `hello-world.tsn`). It stops in its `inferType`:
-   no overload for `<` at line 36, because `const requestedEnd = end ?? this.length` is typed as an unbound `TIn` (the branches are `u32 | undefined` and `u32`; logging in `ternary.ts`
-   showed nothing, so check whether `??` is typed there natively at all). The Node twin compiles `hello-world`. A small driver (`tmp-selfhost-drv2/tm.tsn`, 90 s) isolates `_type-match.ts`.
-   An uninitialised read is suspected too (once, the same binary behaved differently under lldb).
+2. DONE 2026-11-30: the natively compiled compiler runs every phase through `emit` on `hello-world.tsn` and its runtime modules and reports `compiled` (driver `tmp-selfhost-drv2/full.tsn`,
+   `N=full sh tmp-selfhost-drv2/err.sh`; `sh tmp-selfhost-drv2/dbg.sh` also runs it in lldb; Node twin `full.mjs`; `tm.tsn` is a 90 s driver for the type-matching modules).
+   DONE 2026-11-30: the native compiler serializes its result and all five `.ll` files (hello-world and the four runtime modules) are byte-identical to what the Node driver writes
+   (`tmp-selfhost-drv2/{node,native}-ir/`). NOW: the native binary is slow (about a minute for hello-world, `--no-gc`, no `-O`). It crashed intermittently before the
+   last fix; eight runs in a row finished after it (not proven fixed). Then: build it with the collector, drive it through the CLI path, and have it compile itself.
    Run the semantic phases natively (inference, then llvm). Expect new walls in indexed access on boxed `any` (a general `Value.indexAt`: tag 8 array -> element box, tag 3 string -> charAt, object -> property by key; `member-emit.ts` ~371).
 3. Extern-library mechanism (PCRE2, Ryu), generics audit.
 
@@ -63,6 +62,8 @@ Before each commit: `pnpm build` (zero `error TS`), `pnpm test`; end commit mess
 - `new Map(pairs)` without type arguments, with the pairs written `as const`, still compares string keys by pointer.
 - A string-keyed `Map` / `Set` asked for a number (`string | number` key) reads it as a string and crashes, where JavaScript just does not find it.
 - Callbacks returning a non-boolean where a boolean is wanted are coerced only for arrows typed by their callee (`p => p.name`); a named function or an arrow with every parameter annotated is not.
+- A `new Map()` nested in a literal typed by an unimported interface may get no key type (compiler property maps now spell `<PropertyKey, any>`).
+- `export const n = 8` imported inside an import cycle: the importer reads it as a `number` (double) while the module stores an integer (silent garbage). Annotate `: number`.
 - Destructuring defaults (`{x = 1}`) and a call spread into non-rest parameters (rest parameters are handled since 2026-11-30).
 - `X ?? []` on arrays of a generic reads `never` (cast workaround in `_type-match.ts`; other `?? []` sites may hit it).
 - Indexed access on a boxed `any` / `class.Value` ("Indexed access is not supported on class.Value"): needs `Value.indexAt`.

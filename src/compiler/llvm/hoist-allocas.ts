@@ -49,7 +49,7 @@ function hoist(func: LLVMIRFunction): void
         const value = node as { kind?: string; name?: string };
         if ((value.kind === 'ssa' || value.kind === 'var') && typeof value.name === 'string')
         {
-            const to = renamed.get(value.name.replace(/^%/, ''));
+            const to = renamed.get(String(value.name).replace(/^%/, ''));
             if (to)
                 value.name = value.name.startsWith('%') ? `%${to}` : to;
         }

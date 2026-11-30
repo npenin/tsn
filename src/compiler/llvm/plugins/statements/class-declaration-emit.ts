@@ -84,7 +84,7 @@ export class ClassDeclarationEmitPlugin
                 throw new Error(`Expected native type for property ${prop.name}, got ${propType.kind}`);
             if (propType.native.kind == 'ptr' && propType.native.to.kind === 'struct')
             {
-                const classMatch = propType.native.to.name.match(/^%?class\.([A-Za-z_$][A-Za-z0-9_$]*)$/);
+                const classMatch = String(propType.native.to.name).match(/^%?class\.([A-Za-z_$][A-Za-z0-9_$]*)$/);
                 if (classMatch?.[1] && classMatch[1] !== classDecl.name)
                 {
                     referencedClassNames.add(classMatch[1]);

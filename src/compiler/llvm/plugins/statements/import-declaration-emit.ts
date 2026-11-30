@@ -104,17 +104,19 @@ export class ImportDeclarationEmitPlugin
                 if (target.name === arrayStructName())
                     ensureArrayType(context);
                 else if (!context.module.globals.some(existing => existing.name === target.name))
-                    this.importClassLayout(target.name.replace(/^class\./, ''), context);
+                    this.importClassLayout(String(target.name).replace(/^class\./, ''), context);
             }
             return;
         }
         // the exporting module has not been emitted yet (an import cycle): its `export const name` is a global of the type the import was lowered to
-        if (variable && variable.ssa === undefined)
+        if (variable && (variable.ssa === undefined || variable.ssa === name))
         {
             let declared = false;
+            // the runtime's own modules are native code: only the program's globals are held boxed (box-storage.ts)
+            let ofRuntime = false;
             const knownModules = context.options.compiledModules;
             if (knownModules)
-                for (const mdule of knownModules.values())
+                for (const [modulePath, mdule] of knownModules)
                 {
                     if (mdule.output?.exports?.[name]?.kind === 'function')
                         continue;
@@ -126,14 +128,25 @@ export class ImportDeclarationEmitPlugin
                         const candidate = (statement as { statementKind?: string; declaration?: { statementKind?: string; name?: unknown; isConst?: boolean } }).statementKind === 'export-declaration'
                             ? (statement as { declaration?: { statementKind?: string; name?: unknown } }).declaration : undefined;
                         if (candidate?.statementKind === 'variable-declaration' && candidate.name === name)
+                        {
                             declared = true;
+                            ofRuntime = modulePath.includes('/ecmascript-base/');
+                        }
                     }
                 }
             const native = (variable as { type?: { kind?: string; native?: unknown } }).type;
             if (declared && native?.kind === 'native' && native.native)
             {
                 if (!context.module.globals.some(existing => existing.name === name))
-                    context.module.globals.push({ kind: 'global', name, type: native.native as LLVMIRModule['globals'][number]['type'], external: true });
+                {
+                    const type = native.native as LLVMIRModule['globals'][number]['type'];
+                    const kind: string = (type as { kind: string }).kind;
+                    const global = { kind: 'global' as const, name, type, external: true };
+                    // a number or boolean is in a slot where it is defined: unboxed on each read here too
+                    if (!ofRuntime && (kind === 'double' || kind === 'i1'))
+                        Object.assign(global, { boxedElement: type });
+                    context.module.globals.push(global);
+                }
                 Object.assign(variable, { isGlobal: true, ssa: name });
             }
         }
@@ -172,7 +185,7 @@ export class ImportDeclarationEmitPlugin
                 if (target.name === arrayStructName())
                     ensureArrayType(context);
                 else if (!context.module.globals.some(global => global.name === target.name))
-                    this.importClassLayout(target.name.replace(/^class\./, ''), context);
+                    this.importClassLayout(String(target.name).replace(/^class\./, ''), context);
             }
             return;
         }

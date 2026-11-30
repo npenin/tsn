@@ -10,7 +10,7 @@ import { anyType, unknownType, type ClassType, type Type, type TypeReference } f
 import { memberTypeOf } from './member.js';
 import { bindTypeParams } from './call.js';
 import { needsClassSpecialization, specializeInstantiatedClass } from './_generic-calls.js';
-import { resolveTypeReference } from './_implicit-casts.js';
+import { resolveTypeReference, collectionAsArray } from './_implicit-casts.js';
 import { substituteTypeParams } from './_type-match.js';
 import { findClassDeclaration, lookupTypeAliasParams } from './_inheritance.js';
 import { ConstantExpression, MemberExpression } from '../../../../parser/expressions/index.js';
@@ -71,6 +71,20 @@ export class TypeInferenceInstantiateExpressionWalkerPlugin
                 augmentResults(context, newArg);
                 if (newArg.output)
                     expression.callExpression.arguments[i] = newArg.output as any;
+            }
+            // `new Set(set)` / `new Map(map)`: the constructors take an array, so the collection is handed over as its `values()` / `entries()`
+            const copied = constructed.name ?? constructed.value;
+            if ((copied === 'Map' || copied === 'Set') && expression.callExpression.arguments.length === 1)
+            {
+                const data = expression.callExpression.arguments[0] as unknown as ExpressionLite;
+                const asArray = collectionAsArray(data, context.getType(data), context, node =>
+                {
+                    const result = walker.inferType(node as unknown as LocatedASTNode, context, walker);
+                    augmentResults(context, result);
+                    return (result.output ?? node) as ExpressionLite;
+                });
+                if (asArray)
+                    expression.callExpression.arguments[0] = asArray as never;
             }
             if (specializesClass)
             {

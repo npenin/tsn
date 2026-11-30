@@ -213,7 +213,10 @@ export function contextualizeObjectLiteral<Kind>(expression: ExpressionLite | un
     const literal = expression as { newType?: string; init?: { member?: { name?: unknown; value?: unknown }; source?: ExpressionLite }[]; contextualType?: Type<Kind> };
     if (literal.newType === '{')
     {
-        const target = resolveTypeReference(targetType, context);
+        let target = resolveTypeReference(targetType, context);
+        // `staticType: { properties: new Map<PropertyKey, any>() }`: the property's declared type (`ObjectType<K>`) is not imported by this module
+        if (!target && targetType.kind === 'typeRef' && !targetType.base && targetType.name && !targetType.modulePath)
+            target = declareFromAnyModule(context as never, targetType.name) as Type<Kind> | undefined;
         if (!target)
             return;
         literal.contextualType = target;

@@ -17,8 +17,8 @@ export const ecmascriptStringType: ClassType<LLVMIRType> = {
     name: 'ECMAScriptString',
     superClass: undefined,
     interfaces: [],
-    instanceType: { kind: 'object', properties: new Map(), callSignatures: [] },
-    staticType: { kind: 'object', properties: new Map(), callSignatures: [] },
+    instanceType: { kind: 'object', properties: new Map<PropertyKey, any>(), callSignatures: [] },
+    staticType: { kind: 'object', properties: new Map<PropertyKey, any>(), callSignatures: [] },
     constructors: [],
 };
 ecmascriptStringType.staticType.properties.set('concat', {

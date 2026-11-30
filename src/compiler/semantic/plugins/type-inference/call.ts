@@ -421,11 +421,16 @@ export class TypeInferenceCallExpressionWalkerPlugin
                 const name = (expression.method as ConstantExpression<string>).value;
                 let arrayish = widen(context.getType(previous as ExpressionLite) ?? unknownType) as Type<any>;
                 // `xs?.includes(v)` on `T[] | undefined`: the method of the array (the absence is tested before the call)
+                let mayBeAbsent = false;
                 if (arrayish.kind === 'union')
                 {
                     const presentMembers = arrayish.members.filter(member => !(member.kind === 'primitive' && (member.name === 'undefined' || member.name === 'null')));
                     if (presentMembers.length === 1)
+                    {
+                        // `a?.b.find(f)`: the `?.` earlier in the chain means there may be no array at all
+                        mayBeAbsent = presentMembers.length < arrayish.members.length;
                         arrayish = widen(presentMembers[0]!) as Type<any>;
+                    }
                 }
                 const isArray = isArrayLike(arrayish);
                 // `xs.find(f)` -> `((a) => { const i = a.findIndex(f); return i < 0 ? undefined : a[i]; })(xs)`: the receiver and `f` run once, and the
@@ -436,7 +441,16 @@ export class TypeInferenceCallExpressionWalkerPlugin
                     const at = <T extends object>(node: T): T => Object.assign(node, { loc });
                     const identifier = (id: string) => at(new ParameterExpression(id)) as ExpressionLite;
                     // `xs?.find(f)`: no array, no index (`$a?.findIndex(f) ?? -1`), so the miss branch is taken
-                    const isOptional = !!(expression as { optional?: boolean }).optional;
+                    // (a `?.` anywhere in the receiver (`a?.b.items.find(f)`) short-circuits this call too)
+                    let chained = false;
+                    let link = previous as unknown as { optional?: boolean; source?: unknown } | undefined;
+                    for (let depth = 0; link && depth < 12; depth++)
+                    {
+                        if (link.optional)
+                            chained = true;
+                        link = link.source as typeof link;
+                    }
+                    const isOptional = mayBeAbsent || chained || !!(expression as { optional?: boolean }).optional;
                     const search = at(new CallExpression(identifier('$a') as any, at(new ConstantExpression('findIndex')) as any, [expression.arguments[0]! as never], isOptional));
                     const index = isOptional
                         ? at(new TernaryExpression(search as ExpressionLite, TernaryOperator.Question, search as ExpressionLite, at(new ConstantExpression(-1)) as ExpressionLite))

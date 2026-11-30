@@ -805,3 +805,14 @@ the `case x => ..` form still runs its own body only); `new Map()` / `new Set()`
 The native compiler then compiled the whole array runtime. Fixed (with tests): `xs?.find(f)` crashed on a missing array (`optional-find`); an arrow returning a non-boolean to
 `every` / `some` / `filter` / `find` read as `false` (`callback-truthiness`). Source edits: member lookup by index uses the name as text; method parameter lists in
 `class-declaration-emit.ts` use typed loops; `callableParameters` has a named element type.
+
+## 2026-11-30: the native compiler compiles `hello-world.tsn` (all phases)
+
+Last walls, fixed with tests: `new Map(map)` / `new Set(set)` gave empty collections (`collection-copy`); `a?.b.find(f)` and `find` on a possibly missing array crashed (`optional-find`);
+`Map<string | number, ..>` / `Set<PropertyKey>` compared text by address (`union-keyed-collection`, new key kind 2 in `collections.tsn`). Source edits: struct names read as `any` go
+through `String(..)` before `replace` / `match`; property maps spell their key type. The IR it produces has not been written out or compared yet.
+
+## 2026-11-30: the native compiler's IR matches Node's byte for byte (hello-world)
+
+The one difference found: `slotSize`, imported inside an import cycle, was read raw while its module stores it boxed (`cyclic-numeric-const`); exported numeric constants of the compiler
+are also annotated `: number`.

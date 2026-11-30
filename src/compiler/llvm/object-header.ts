@@ -3,6 +3,6 @@
  * their constructors; the compiler sets the ones of the objects it builds itself. Native objects (`Map`, `Set`, other
  * `'use native'` classes) have none.
  */
-export const stringHeader = 3;
-export const closureHeader = 5;
-export const arrayHeader = 8;
+export const stringHeader: number = 3;
+export const closureHeader: number = 5;
+export const arrayHeader: number = 8;

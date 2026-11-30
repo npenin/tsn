@@ -397,7 +397,7 @@ export class LLVMCodeGenContext extends CodeGenContextImpl<LLVMIRBasicBlock, LLV
      */
     getFieldIndex(className: LLVMIRStructType, fieldName: string): number
     {
-        const normalizedName = className.name.replace(/^%?class\./, '').replace(/^%?/, '');
+        const normalizedName = String(className.name).replace(/^%?class\./, '').replace(/^%?/, '');
         const fieldMap = this.classFieldMap.get(normalizedName) ?? this.classFieldMap.get(className.name) ?? this.classFieldMap.get(`%class.${normalizedName}`);
 
         if (fieldMap?.has(fieldName))

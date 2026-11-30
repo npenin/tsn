@@ -549,7 +549,7 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
                 : context.getType(expression.source);
             if (!staticClassName && receiverType?.kind === 'ptr' && receiverType.to.kind === 'struct')
             {
-                let className = receiverType.to.name.replace(/^%?class\./, '');
+                let className = String(receiverType.to.name).replace(/^%?class\./, '');
                 virtualSlot = semanticClass(context, className)?.virtualSlots?.indexOf(methodName) ?? -1;
                 const definer = this.definingClassName(context, sourceSemanticType?.kind === 'class' ? sourceSemanticType : lookupRegisteredClass(className), methodName);
                 if (definer)
@@ -605,7 +605,7 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
                 && constructorType?.kind === 'ptr'
                 && constructorType.to.kind === 'struct')
             {
-                const className = constructorType.to.name.replace(/^%?class\./, '');
+                const className = String(constructorType.to.name).replace(/^%?class\./, '');
                 const constructorName = `${className}.constructor`;
                 const constructor = context.module.functions.find(func => func.name === constructorName);
                 const semanticContext = context.executedPhases.inferType as TypeInferenceContext<LLVMIRType> | undefined;

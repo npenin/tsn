@@ -1,22 +1,23 @@
 import type { LLVMIRType, LLVMIRValue } from '../../llvm-adapter/llvm-ir-ast.js';
 import type { LLVMCodeGenContext } from './codeGenContext.js';
+import { irKind, isPointer } from '../../llvm-adapter/llvm-ir-ast.js';
 
 // (plain: no `any` boxing, see numeric-coerce.ts) Implicit int<->int, int<->float and float<->float conversion shared by binary ops and calls.
 export function coercePlain(value: LLVMIRValue, targetType: LLVMIRType, context: LLVMCodeGenContext): LLVMIRValue | undefined
 {
-    if (value.type.kind === targetType.kind)
+    if (irKind(value.type) === irKind(targetType))
         return value;
     if (value.type.kind === 'opaque' || targetType.kind === 'opaque')
         return undefined;
 
     // pointer targets: `undefined` / `0` literals are the null pointer; other pointers are bitcast
-    if (targetType.kind === 'ptr' || targetType.kind === 'cstring')
+    if (isPointer(targetType) || targetType.kind === 'cstring')
     {
         if (value.kind === 'const-null')
             return { ...value, type: targetType };
         if (value.kind === 'const-int' && (value.value === 0 || value.value === -1))
             return { kind: 'const-null', type: targetType };
-        if (value.type.kind === 'ptr' || value.type.kind === 'cstring')
+        if (isPointer(value.type) || value.type.kind === 'cstring')
         {
             const result = context.nextSSA();
             context.currentBlock!.instructions.push({ kind: 'cast', op: 'bitcast', result, value, toType: targetType });

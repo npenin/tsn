@@ -24,6 +24,7 @@ import { coerceNumeric } from '../../numeric-coerce.js';
 import { cast, fromSlot, slotType } from '../slots.js';
 import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
 import { emitArrayFieldPointer, isLLVMArrayType, loadElement } from './array-emit.js';
+import { pointeeOf, isPointer } from '../../../../llvm-adapter/llvm-ir-ast.js';
 
 export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<any, any, any>>
 {
@@ -346,7 +347,7 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
         // a string literal is typed `i64` while inferring and becomes an `ECMAScriptString` when emitted (`'abc'.length`): the emitted value decides
         const inferredSourceType = context.getType(expression.source);
         const sourceType = expression.source.type === ExpressionType.ConstantExpression && typeof (expression.source as ConstantExpression<unknown>).value === 'string'
-            && isValue(sourceResult.output) && sourceResult.output.type.kind === 'ptr' ? sourceResult.output.type : inferredSourceType;
+            && isValue(sourceResult.output) && isPointer(sourceResult.output.type) ? sourceResult.output.type : inferredSourceType;
         // `s[i]` on a string: `s.charAt(i)`
         if (isIndexAccess && sourceType?.kind === 'ptr' && sourceType.to.kind === 'struct' && sourceType.to.name === 'class.ECMAScriptString' && isValue(sourceResult.output))
         {
@@ -388,16 +389,17 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
                 const indexTypeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext | undefined;
                 const indexedSemantic = indexTypeContext ? getSemanticType(indexTypeContext, expression.source as unknown as LocatedASTNode) : undefined;
                 const holdsBoxes = indexedSemantic?.kind === 'primitive' && (indexedSemantic.name === 'any' || indexedSemantic.name === 'unknown');
-                if (expectedElement && !isValuePointer(expectedElement) && expectedElement.kind === 'ptr')
+                if (expectedElement && !isValuePointer(expectedElement) && isPointer(expectedElement))
                     return context.pass(holdsBoxes ? convertResult(context, boxedElement, expectedElement) : cast(context, 'bitcast', boxedElement, expectedElement));
                 return context.pass(boxedElement);
             }
         }
         if (isIndexAccess)
         {
-            if (!sourceType || sourceType.kind !== 'ptr' || !isValue(sourceResult.output))
+            if (!sourceType || !isPointer(sourceType) || !isValue(sourceResult.output))
                 return context.reportRecoverableError('Indexed access requires a pointer-backed value', expression.loc);
 
+            const pointee = pointeeOf(sourceType);
             const indexResult = walker.emit(expression.member as ASTNode as LocatedASTNode, context, walker);
             if (!indexResult?.success || !indexResult.output || !isValue(indexResult.output))
                 return indexResult ?? context.reportRecoverableError('Failed to emit array index', expression.loc);
@@ -412,7 +414,7 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
                 : rawIndex;
 
             let dataPointer = sourceResult.output;
-            let elementType = sourceType.to;
+            let elementType = pointee;
             let tupleTarget: LLVMIRType | undefined;
             if (isLLVMArrayType(sourceType))
             {
@@ -457,7 +459,7 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
                 }
                 return context.pass(element);
             }
-            else if (sourceType.to.kind === 'opaque')
+            else if (pointee.kind === 'opaque')
             {
                 elementType = { kind: 'i8' };
                 const castResult = context.nextSSA();
@@ -470,18 +472,18 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
                 });
                 dataPointer = { kind: 'ssa', name: castResult, type: { kind: 'ptr', to: elementType } };
             }
-            else if (sourceType.to.kind === 'struct' && sourceType.to.name === 'class.Uint8Array')
+            else if (pointee.kind === 'struct' && pointee.name === 'class.Uint8Array')
             {
                 const dataField = context.nextSSA();
                 const dataType = { kind: 'ptr', to: { kind: 'i8' } } as const;
                 context.currentBlock!.instructions.push({
                     kind: 'gep',
                     result: dataField,
-                    type: sourceType.to,
+                    type: pointee,
                     ptr: sourceResult.output,
                     indices: [
                         { kind: 'const-int', value: 0, type: i32Type },
-                        { kind: 'const-int', value: context.getFieldIndex(sourceType.to, 'data'), type: i32Type },
+                        { kind: 'const-int', value: context.getFieldIndex(pointee, 'data'), type: i32Type },
                     ],
                 });
                 const dataValue = context.nextSSA();
@@ -495,12 +497,12 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
                 // unsigned: a byte above 127 must not widen with a sign
                 elementType = { kind: 'u8' };
             }
-            else if (sourceType.to.kind === 'struct')
+            else if (pointee.kind === 'struct')
             {
             {
                 const typeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext | undefined;
                 const semantic = typeContext ? getSemanticType(typeContext, expression.source as unknown as LocatedASTNode) : undefined;
-                return context.reportRecoverableError(`Indexed access is not supported on ${(sourceType.to as { name?: string }).name}`, expression.loc);
+                return context.reportRecoverableError(`Indexed access is not supported on ${(pointee as { name?: string }).name}`, expression.loc);
             }
             }
 
@@ -513,9 +515,9 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
                 indices: [indexValue],
             });
             const memberType = tupleTarget ? slotType
-                : sourceType.to.kind === 'opaque'
+                : pointee.kind === 'opaque'
                 ? elementType
-                : sourceType.to.kind === 'struct' && sourceType.to.name === 'class.Uint8Array'
+                : pointee.kind === 'struct' && pointee.name === 'class.Uint8Array'
                 ? elementType
                 : context.getType(expression) ?? elementType;
             const loadResult = context.nextSSA();

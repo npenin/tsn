@@ -11,6 +11,7 @@ import { isValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
 import { emitDrops } from '../ownership/drops.js';
+import { irKind } from '../../../../llvm-adapter/llvm-ir-ast.js';
 
 export class ReturnStatementEmitPlugin
     extends LLVMEmitPlugin<Located & ReturnStatement>
@@ -38,7 +39,7 @@ export class ReturnStatementEmitPlugin
             // returned from a `u8` / `double` function) to its declared return type.
             const returnType = context.currentReturnType;
             const crossesAnyBoundary = !!returnType && boxingEnabled(context) && isValuePointer(returnType) !== isValuePointer(value.output.type);
-            const returned = returnType && returnType.kind !== 'void' && (crossesAnyBoundary || returnType.kind !== value.output.type.kind)
+            const returned = returnType && returnType.kind !== 'void' && (crossesAnyBoundary || irKind(returnType) !== irKind(value.output.type))
                 ? coerceNumeric(value.output, returnType, context) ?? value.output
                 : value.output;
             // leaving a `try` by returning removes its exception handlers

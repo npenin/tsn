@@ -32,6 +32,7 @@ import { typesEqual } from '../../../semantic/plugins/type-inference/_type-match
 import { getActiveSemanticVariableType, getSemanticType, lowerSemanticType, resolveLLVMTypeReference } from '../type-inference/inferred-type.js';
 import { arrayElementType, emitArrayValues } from './array-emit.js';
 import { isComputedCallee } from '../../../semantic/plugins/type-inference/call.js';
+import { irKind, isPointer } from '../../../../llvm-adapter/llvm-ir-ast.js';
 
 /** the name of the method a call expression calls by name (`a.m()`: a constant, `m()`: a parameter expression) */
 function calleeName(expression: CallExpression<any, any>): string | undefined
@@ -606,7 +607,7 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
                         ?? (loweredParameter?.kind === 'native' ? loweredParameter.native : undefined);
                     if (!parameterType)
                         return context.reportRecoverableError(`Constructor '${className}' does not accept argument ${i}`, expression.loc);
-                    const argValue = argResult.output.type.kind === parameterType.kind
+                    const argValue = irKind(argResult.output.type) === irKind(parameterType)
                         ? argResult.output
                         : this.coerceIntegerArgument(argResult.output, parameterType, context);
                     if (!argValue)
@@ -733,9 +734,9 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
 
             if ((isSlotType(parameterType) && !isSlotType(actualValue.type)) || (isValuePointer(parameterType) && !isValuePointer(actualValue.type)))
                 actualValue = convertArgument(context, concreteForSlot(context, actualValue, typeContext ? getSemanticType(typeContext, arg as ASTNode as LocatedASTNode) : undefined), parameterType);
-            else if (actualValue.type.kind === 'ptr' && parameterType.kind === 'ptr')
+            else if (isPointer(actualValue.type) && isPointer(parameterType))
                 actualValue = this.upcastPointer(actualValue, parameterType, context);
-            if (actualValue.type.kind !== parameterType.kind)
+            if (irKind(actualValue.type) !== irKind(parameterType))
             {
                 const coerced = this.coerceIntegerArgument(actualValue, parameterType, context);
                 if (!coerced)
@@ -771,7 +772,7 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             {
                 const t = parameter.type;
                 argValues.push(t.kind === 'double' || t.kind === 'float' ? { kind: 'const-float', value: NaN, type: t }
-                    : t.kind === 'ptr' || t.kind === 'cstring' ? { kind: 'const-null', type: t }
+                    : isPointer(t) || t.kind === 'cstring' ? { kind: 'const-null', type: t }
                         : { kind: 'const-int', value: -1, type: t });
             }
         }
@@ -875,7 +876,7 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             let value = emitted.output;
             if ((isSlotType(parameterType) && !isSlotType(value.type)) || (isValuePointer(parameterType) && !isValuePointer(value.type)))
                 value = convertArgument(context, concreteForSlot(context, value, typeContext ? getSemanticType(typeContext, argument) : undefined), parameterType);
-            else if (value.type.kind !== parameterType.kind)
+            else if (irKind(value.type) !== irKind(parameterType))
                 value = this.coerceIntegerArgument(value, parameterType, context) ?? value;
             args.push(value);
         }
@@ -947,7 +948,7 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
                 boxes.push(isValuePointer(value.type) ? value : convertArgument(context, concreteForSlot(context, value, getSemanticType(typeContext, argument)), valuePointer));
             if ((isSlotType(parameterType) && !isSlotType(value.type)) || (isValuePointer(parameterType) && !isValuePointer(value.type)))
                 value = convertArgument(context, concreteForSlot(context, value, getSemanticType(typeContext, argument)), parameterType);
-            else if (value.type.kind !== parameterType.kind)
+            else if (irKind(value.type) !== irKind(parameterType))
                 value = this.coerceIntegerArgument(value, parameterType, context) ?? value;
             args.push(value);
         }
@@ -1087,7 +1088,7 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             let value = emitted.output;
             if ((isSlotType(parameterType) && !isSlotType(value.type)) || (isValuePointer(parameterType) && !isValuePointer(value.type)))
                 value = convertArgument(context, concreteForSlot(context, value, getSemanticType(typeContext, argument)), parameterType);
-            else if (value.type.kind !== parameterType.kind)
+            else if (irKind(value.type) !== irKind(parameterType))
                 value = this.coerceIntegerArgument(value, parameterType, context) ?? value;
             args.push(value);
         }
@@ -1187,9 +1188,9 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             let value = emitted.output;
             if ((isSlotType(parameterType) && !isSlotType(value.type)) || (isValuePointer(parameterType) && !isValuePointer(value.type)))
                 value = convertArgument(context, value, parameterType);
-            else if (value.type.kind === 'ptr' && parameterType.kind === 'ptr')
+            else if (isPointer(value.type) && isPointer(parameterType))
                 value = this.upcastPointer(value, parameterType, context);
-            else if (value.type.kind !== parameterType.kind)
+            else if (irKind(value.type) !== irKind(parameterType))
                 value = this.coerceIntegerArgument(value, parameterType, context) ?? value;
             args.push(value);
         }
@@ -1232,9 +1233,9 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             if (!parameterType)
                 return context.reportRecoverableError(`'${baseName}' constructor does not accept argument ${i}`, expression.loc);
             let value = argResult.output;
-            if (value.type.kind === 'ptr' && parameterType.kind === 'ptr')
+            if (isPointer(value.type) && isPointer(parameterType))
                 value = this.upcastPointer(value, parameterType, context);
-            else if (value.type.kind !== parameterType.kind)
+            else if (irKind(value.type) !== irKind(parameterType))
                 value = this.coerceIntegerArgument(value, parameterType, context) ?? value;
             args.push(value);
         }

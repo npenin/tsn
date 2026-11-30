@@ -14,6 +14,7 @@ import { coerceNumeric } from '../../numeric-coerce.js';
 export { bytePointer, closureStruct, closurePointer } from './closure-types.js';
 import { bytePointer, closureSize, closureStruct, closurePointer, returnKindOf, returnKindShift, parameterKindsOf } from './closure-types.js';
 import { closureHeader } from '../../object-header.js';
+import { isPointer } from '../../../../llvm-adapter/llvm-ir-ast.js';
 
 export function ensureClosureType(context: LLVMCodeGenContext): void
 {
@@ -68,7 +69,7 @@ function emitSlotEntry(context: LLVMCodeGenContext, concrete: { name: string; re
     try
     {
         const environment: LLVMIRValue = { kind: 'ssa', name: '__env', type: bytePointer };
-        const args: LLVMIRValue[] = [asMethod && concrete.parameters[0] && concrete.parameters[0].type.kind === 'ptr' && !isSlotType(concrete.parameters[0].type)
+        const args: LLVMIRValue[] = [asMethod && concrete.parameters[0] && isPointer(concrete.parameters[0].type) && !isSlotType(concrete.parameters[0].type)
             ? cast(context, 'bitcast', environment, concrete.parameters[0].type)
             : environment];
         explicit.forEach((parameter, i) =>

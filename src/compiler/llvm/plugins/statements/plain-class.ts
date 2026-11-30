@@ -16,6 +16,7 @@ import { emitECMAScriptStringToCString } from '../operators/ecmascript-string-cs
 import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
 import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
 import { getActiveSemanticVariableType, getSemanticType, resolveLLVMTypeReference } from '../type-inference/inferred-type.js';
+import { isBytePointer, isPointer } from '../../../../llvm-adapter/llvm-ir-ast.js';
 
 /**
  * Plain (non-native) classes are ECMAScript objects: every instance is a `JSObject`
@@ -108,7 +109,7 @@ export function call(context: LLVMCodeGenContext, name: string, args: LLVMIRValu
 
 export function asPointer(context: LLVMCodeGenContext, value: LLVMIRValue, target: LLVMIRType): LLVMIRValue
 {
-    if (value.type.kind === 'ptr' && target.kind === 'ptr' && llvmTypesEqual(value.type.to, target.to))
+    if (isPointer(value.type) && isPointer(target) && llvmTypesEqual(value.type, target))
         return value;
     const result = context.nextSSA();
     context.currentBlock!.instructions.push({ kind: 'cast', op: 'bitcast', result, value, toType: target });
@@ -172,7 +173,7 @@ export function asPlainObject(context: LLVMCodeGenContext, value: LLVMIRValue): 
     const type = value.type;
     if (type.kind === 'ptr' && type.to.kind === 'struct' && type.to.name === 'class.JSObject')
         return value;
-    if (type.kind === 'ptr' && (type.to.kind === 'i8' || type.to.kind === 'struct' && type.to.name === 'class.Value'))
+    if (isBytePointer(type) || type.kind === 'ptr' && type.to.kind === 'struct' && type.to.name === 'class.Value')
         return convertResult(context, value, jsObjectPointer);
     return undefined;
 }
@@ -206,7 +207,7 @@ function slotValueOf(context: LLVMCodeGenContext, value: LLVMIRValue, semantic: 
 /** the C string of a runtime string value used as a property key */
 export function emitDynamicKey(context: LLVMCodeGenContext, key: LLVMIRValue): LLVMIRValue
 {
-    if (key.type.kind === 'ptr' && key.type.to.kind === 'i8')
+    if (isBytePointer(key.type))
         return key;
     const converted = emitECMAScriptStringToCString(key, context, key.kind === 'var');
     if ('error' in converted)

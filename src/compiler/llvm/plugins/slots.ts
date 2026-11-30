@@ -1,15 +1,15 @@
 import type { LLVMCodeGenContext } from '../codeGenContext.js';
-import { f64Type, i64Type, i8Type, type LLVMIRType, type LLVMIRValue } from '../../../llvm-adapter/llvm-ir-ast.js';
+import { f64Type, i64Type, isBytePointer, jsValueType, type LLVMIRType, type LLVMIRValue } from '../../../llvm-adapter/llvm-ir-ast.js';
 
 /**
- * Pointer-sized slots: how values of unknown static type (collections, generics, object properties) are stored.
+ * Pointer-sized slots, holding a `JSValue`: how values of unknown static type (collections, generics, object properties) are stored.
  *
  * A `number` in a slot is NaN-boxed as `value.tsn` encodes it (the bits of the double plus `numberOffset`), so a reader that
  * does not know the type can use the slot as it is. An empty slot reads as NaN. A `boolean` is boxed too (`false` 6, `true` 7); an empty
  * slot reads as false. Integers (native types) stay raw. A pointer to an ECMAScript
  * object is its own box.
  */
-export const slotType: LLVMIRType = { kind: 'ptr', to: i8Type };
+export const slotType: LLVMIRType = jsValueType;
 
 /** Byte size of one slot: the larger of a pointer and a double, 8 on every supported target. */
 export const slotSize = 8;
@@ -65,8 +65,11 @@ export function toSlot(context: LLVMCodeGenContext, value: LLVMIRValue): LLVMIRV
     if ((value as { undefinedLiteral?: boolean }).undefinedLiteral)
         return { kind: 'const-null', type: slotType };
     const type = value.type;
+    // an `i8*` is already the word: only its type changes
+    if (isBytePointer(type))
+        return { ...value, type: slotType };
     if (type.kind === 'ptr' || type.kind === 'cstring')
-        return type.kind === 'ptr' && type.to.kind === 'i8' ? value : cast(context, 'bitcast', value, slotType);
+        return cast(context, 'bitcast', value, slotType);
     if (type.kind === 'float')
         return toSlot(context, cast(context, 'fpext', value, f64Type));
     if (type.kind === 'double')
@@ -82,8 +85,10 @@ export function toSlot(context: LLVMCodeGenContext, value: LLVMIRValue): LLVMIRV
 
 export function fromSlot(context: LLVMCodeGenContext, slot: LLVMIRValue, target: LLVMIRType): LLVMIRValue | undefined
 {
+    if (isBytePointer(target))
+        return { ...slot, type: target };
     if (target.kind === 'ptr' || target.kind === 'cstring')
-        return target.kind === 'ptr' && target.to.kind === 'i8' ? slot : cast(context, 'bitcast', slot, target);
+        return cast(context, 'bitcast', slot, target);
     const bits = cast(context, 'ptrtoint', slot, i64Type);
     if (target.kind === 'double')
         return cast(context, 'bitcast', offsetBy(context, 'sub', bits, numberOffset), f64Type);

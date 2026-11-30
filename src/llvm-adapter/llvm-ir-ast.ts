@@ -8,6 +8,12 @@ export type LLVMIRTypeType = { kind: 'type', fields: LLVMIRType[] };
 export type LLVMIRArrayType = { kind: 'array', elementType: LLVMIRType, count: number };
 export type LLVMIRPointerType = { kind: 'ptr', to: LLVMIRType };
 export type LLVMIRCStringType = { kind: 'cstring' };
+/**
+ * An ECMAScript value: one 64-bit word, encoded as `llvm/plugins/slots.ts` says (DYNAMIC_CALL_PLAN.md). The IR writes it
+ * `i8*`, as it writes an address of bytes (`ptr`): only the compiler tells them apart.
+ */
+export type LLVMIRJSValueType = { kind: 'jsvalue' };
+export const jsValueType: LLVMIRJSValueType = { kind: 'jsvalue' };
 export type LLVMIRVariadicType = { kind: 'vararg' };
 export type LLVMIRFunctionType = { kind: 'function', returnType: LLVMIRType, parameters: { name: string, type: LLVMIRType }[] };
 
@@ -59,6 +65,7 @@ export type LLVMIRType =
     | { kind: 'opaque' }
     | LLVMIRVariadicType
     | LLVMIRPointerType
+    | LLVMIRJSValueType
     | LLVMIRArrayType
     | LLVMIRStructType
     | LLVMIRTypeType
@@ -66,6 +73,18 @@ export type LLVMIRType =
     | LLVMIRCStringType;
 
 // export type LLVMIRTypeKin = LLVMIRType['kind'];
+
+/** the kind the IR sees: a JSValue is written, compared and cast as a pointer */
+export const irKind = (type: LLVMIRType): Exclude<LLVMIRType['kind'], 'jsvalue'> => type.kind === 'jsvalue' ? 'ptr' : type.kind;
+
+/** a pointer in the IR: an address, or a JSValue */
+export const isPointer = (type: LLVMIRType): type is LLVMIRPointerType | LLVMIRJSValueType => type.kind === 'ptr' || type.kind === 'jsvalue';
+
+/** an `i8*` in the IR: a JSValue, or an address of bytes */
+export const isBytePointer = (type: LLVMIRType): boolean => type.kind === 'jsvalue' || type.kind === 'ptr' && type.to.kind === 'i8';
+
+/** what an `i8*` read as an address points at: indexing a JSValue reads the bytes at the word (the conversion is explicit here) */
+export const pointeeOf = (type: LLVMIRPointerType | LLVMIRJSValueType): LLVMIRType => type.kind === 'jsvalue' ? i8Type : type.to;
 
 export function isLLVMType(type: unknown): type is LLVMIRType
 {
@@ -517,6 +536,7 @@ export function llvmToType(type: LLVMIRType): Type<LLVMIRType>
             return { kind: 'primitive', name: 'any' }
         case "vararg":
         case "ptr":
+        case "jsvalue":
             return { kind: 'primitive', name: 'unknown' }
         case "array":
             return {

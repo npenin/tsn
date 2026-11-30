@@ -15,6 +15,7 @@ import { arrayStructName } from '../../../runtime-classes.js';
 import { arrayHeader } from '../../object-header.js';
 import { arrayElementOf } from '../../../semantic/plugins/type-inference/_types.js';
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
+import { irKind, isBytePointer, isPointer } from '../../../../llvm-adapter/llvm-ir-ast.js';
 
 // the layout of the array class (`ecmascript-array.tsn`); only its name is configuration
 const arrayLayout = {
@@ -124,13 +125,15 @@ export function arrayElementType(context: LLVMCodeGenContext, node: unknown): LL
 /** Converts a value to the array's element type (numeric conversion, else bitcast). */
 function coerceElement(context: LLVMCodeGenContext, value: LLVMIRValue, elementType: LLVMIRType): LLVMIRValue
 {
-    if (value.type.kind === elementType.kind && value.type.kind !== 'ptr')
+    if (irKind(value.type) === irKind(elementType) && !isPointer(value.type))
         return value;
     return coerceNumeric(value, elementType, context) ?? emitCast(context, value, elementType);
 }
 
 function emitCast(context: LLVMCodeGenContext, value: LLVMIRValue, toType: LLVMIRType): LLVMIRValue
 {
+    if (isBytePointer(value.type) && isBytePointer(toType))
+        return { ...value, type: toType };
     if (value.type.kind === toType.kind
         && value.type.kind === 'ptr'
         && toType.kind === 'ptr'
@@ -139,7 +142,7 @@ function emitCast(context: LLVMCodeGenContext, value: LLVMIRValue, toType: LLVMI
             && toType.to.kind === 'struct'
             && value.type.to.name === toType.to.name))
         return value;
-    if (value.type.kind === toType.kind && value.type.kind !== 'ptr')
+    if (irKind(value.type) === irKind(toType) && !isPointer(value.type))
         return value;
 
     const result = context.nextSSA();

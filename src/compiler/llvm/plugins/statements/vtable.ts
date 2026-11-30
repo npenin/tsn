@@ -10,6 +10,7 @@ import { castArrayValue, emitCall } from '../parser/array-emit.js';
 import { convertArgument, isSlotType } from '../erasure.js';
 import { lowerSemanticType } from '../type-inference/inferred-type.js';
 import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
+import { isPointer } from '../../../../llvm-adapter/llvm-ir-ast.js';
 
 const bytePointer: LLVMIRType = { kind: 'ptr', to: i8Type };
 /** the dispatch table: an array of function pointers stored (as `i8*`) in the first field of an instance */
@@ -280,7 +281,7 @@ export function emitMethodCallOn(context: LLVMCodeGenContext, receiver: LLVMIRVa
         const target = parameters[i]?.type;
         if (!target)
             return arg;
-        if (arg.type.kind === 'ptr' && target.kind === 'ptr' && !isSlotType(target))
+        if (isPointer(arg.type) && target.kind === 'ptr' && !isSlotType(target))
             return upcastPointer(context, arg, target);
         return convertArgument(context, arg, target);
     });

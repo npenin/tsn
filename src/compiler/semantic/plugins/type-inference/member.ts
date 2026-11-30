@@ -43,7 +43,7 @@ function indexedValue(signature: { valueType: Type<any>; keyPrefix?: string } | 
 /** what `p[i]` reads from a raw pointer: the pointee, a byte being unsigned (`ptr` is `i8*`) so it widens without a sign */
 function pointeeType(pointee: { kind: string }): Type<any>
 {
-    if (pointee.kind === 'struct' || pointee.kind === 'ptr')
+    if (pointee.kind === 'struct' || pointee.kind === 'ptr' || pointee.kind === 'jsvalue')
         return anyType;
     return { kind: 'native', native: { kind: pointee.kind === 'i8' ? 'u8' : pointee.kind } } as Type<any>;
 }

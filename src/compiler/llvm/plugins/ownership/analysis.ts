@@ -90,7 +90,7 @@ function isScalar(type: Node | undefined): boolean
 function isRawPointer(type: Node | undefined): boolean
 {
     if (type?.['kind'] === 'native')
-        return type['native']?.kind === 'ptr' && type['native'].to?.kind !== 'struct';
+        return type['native']?.kind === 'jsvalue' || type['native']?.kind === 'ptr' && type['native'].to?.kind !== 'struct';
     return type?.['name'] === 'ptr';
 }
 

@@ -15,6 +15,7 @@ import { emitPlainClassSupport, ensureJSObjectRuntime, jsObjectStruct } from './
 import { ensureArrayType } from '../parser/array-emit.js';
 import { emitVtableInit, semanticClass } from './vtable.js';
 import { lowerSemanticType } from '../type-inference/inferred-type.js';
+import { isPointer } from '../../../../llvm-adapter/llvm-ir-ast.js';
 
 function getParameterNativeType(
     context: LLVMCodeGenContext,
@@ -241,7 +242,7 @@ export class ClassDeclarationEmitPlugin
                 kind: 'global',
                 name: staticName,
                 type,
-                value: initial ?? (type.kind === 'ptr' ? { kind: 'const-null', type } : type.kind === 'double' || type.kind === 'float' ? { kind: 'const-float', value: 0, type } : { kind: 'const-int', value: 0, type }),
+                value: initial ?? (isPointer(type) ? { kind: 'const-null', type } : type.kind === 'double' || type.kind === 'float' ? { kind: 'const-float', value: 0, type } : { kind: 'const-int', value: 0, type }),
             } as any);
         }
 

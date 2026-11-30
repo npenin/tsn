@@ -48,6 +48,7 @@ export function emitTruthiness(value: LLVMIRValue, context: LLVMCodeGenContext):
             block.instructions.push({ kind: 'icmp', result, type, cond: 'ne', left: value, right: { kind: 'const-int', value: 0, type } });
             break;
         case 'ptr':
+        case 'jsvalue':
         case 'cstring':
             block.instructions.push({ kind: 'icmp', result, type, cond: 'ne', left: value, right: { kind: 'const-null', type } });
             break;

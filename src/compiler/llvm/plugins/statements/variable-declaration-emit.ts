@@ -10,6 +10,7 @@ import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
 import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
 import type { NativeType } from '../../../semantic/plugins/type-inference/_types.js';
+import { isPointer } from '../../../../llvm-adapter/llvm-ir-ast.js';
 
 /** constructor priorities grow in emission (= dependency) order, so imported modules initialise first */
 let nextConstructorPriority = 1000;
@@ -92,7 +93,7 @@ export class VariableDeclarationEmitPlugin
         if (isGlobal)
         {
             const isConstant = initial === undefined || initial.kind === 'const-int' || initial.kind === 'const-float' || initial.kind === 'const-bool' || initial.kind === 'const-null';
-            const zero: LLVMIRValue = type.kind === 'ptr' ? { kind: 'const-null', type } : type.kind === 'double' || type.kind === 'float' ? { kind: 'const-float', value: 0, type } : { kind: 'const-int', value: 0, type };
+            const zero: LLVMIRValue = isPointer(type) ? { kind: 'const-null', type } : type.kind === 'double' || type.kind === 'float' ? { kind: 'const-float', value: 0, type } : { kind: 'const-int', value: 0, type };
             const needsInitialiser = !isConstant || (scratch?.instructions.length ?? 0) > 0;
             context.module.globals.push({
                 kind: 'global',

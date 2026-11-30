@@ -11,6 +11,7 @@ import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
 import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
 import { substituteTypeParams } from '../../../semantic/plugins/type-inference/_type-match.js';
 import { llvmTypesEqual } from './_type-match.js';
+import { jsValueType } from '../../../../llvm-adapter/llvm-ir-ast.js';
 
 type InferenceNode = ExpressionLite | Statement;
 
@@ -115,7 +116,7 @@ function exportedAliasByName(context: LLVMTypeInferenceContext, name: string): T
 }
 
 /** The representation of a value whose static type is a type parameter: a pointer-sized slot. */
-export const erasedSlotType: LLVMIRType = { kind: 'ptr', to: { kind: 'i8' } };
+export const erasedSlotType: LLVMIRType = jsValueType;
 const erasedSlot: Type<LLVMIRType> = { kind: 'native', native: erasedSlotType };
 /** a value of a plain generic's type parameter is a tagged `Value` box (like `any`) */
 const boxedSlot: Type<LLVMIRType> = { kind: 'native', native: { kind: 'ptr', to: { kind: 'struct', name: 'class.Value', fields: new Map() } } };

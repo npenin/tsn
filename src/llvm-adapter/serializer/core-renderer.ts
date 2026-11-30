@@ -5,6 +5,7 @@ import type {
     LLVMIRValue
 } from '../llvm-ir-ast.js';
 import type { LLVMAstNode } from './types.js';
+import { isPointer } from '../llvm-ir-ast.js';
 
 export interface RenderContext
     extends PipelineContext<'llvm-serialize'>
@@ -24,7 +25,7 @@ export class LLVMNodeRenderEngine extends PhaseHolder<LLVMIRType, 'llvm-serializ
 
     renderType(type: LLVMIRType): string
     {
-        if (type.kind === 'cstring')
+        if (type.kind === 'cstring' || type.kind === 'jsvalue')
             return 'i8*';
         if (type.kind === 'ptr')
             return this.renderType(type.to) + '*';
@@ -64,7 +65,7 @@ export class LLVMNodeRenderEngine extends PhaseHolder<LLVMIRType, 'llvm-serializ
                     return slotOf.kind === 'const-int'
                         ? `inttoptr (i64 ${6 + Number(slotOf.value)} to i8*)`
                         : `inttoptr (i64 add (i64 bitcast (double ${this.renderValue(slotOf)} to i64), i64 562949953421312) to i8*)`;
-                return value.type.kind === 'ptr' || value.type.kind === 'cstring'
+                return isPointer(value.type) || value.type.kind === 'cstring'
                     ? 'null'
                     : String(value.value);
             case 'const-float':

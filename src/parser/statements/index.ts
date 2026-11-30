@@ -208,6 +208,10 @@ export interface FunctionSignature<TNative> extends ExpressionLite
     readonly isAsync: boolean;
     /** `owned function`: an ownership scope (see the ownership extension) */
     readonly isOwned?: boolean | undefined;
+    /** `native function`: a C function (exact name, C ABI) */
+    readonly isNative?: boolean | undefined;
+    /** a `native function` without a body: defined by C or Rust */
+    readonly isExternalDeclaration?: boolean | undefined;
     /** `): borrow(x) T`: the result is a reference into what these parameters borrow */
     readonly returnBorrow?: BorrowSyntax | undefined;
 }

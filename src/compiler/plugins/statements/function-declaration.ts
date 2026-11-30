@@ -36,6 +36,9 @@ export class FunctionDeclarationPlugin<TNative> implements ParserWalkerPlugin<Lo
     {
         token.registerKeyword(parser);
         parser.registerScopedModifier({ modifier: 'Async', token: async }, 'function');
+        // `native function` is a C function: exact name, C ABI; without a body it is defined by C or Rust
+        parser.registerScopedModifier({ modifier: 'Native', token: new Token('native') }, 'function');
+        parser.nonReservedKeywords.add('native');
     }
 
     can_parse(source: StringCursor, context: ParseContext, parser: Parser<TNative>, previous?: ExpressionLite): boolean
@@ -100,34 +103,51 @@ export class FunctionDeclarationPlugin<TNative> implements ParserWalkerPlugin<Lo
             source.skipWhitespaceAndComments(context.tokens);
         }
 
-        // Body
-        context.enterMode('statements')
-        // the registered block plugin, found by `instanceof` (a class is not a value in the dialect)
-        let blockPlugin: object | undefined;
-        const registeredPlugins = parser.pluginList();
-        for (let pluginIndex = 0; pluginIndex < registeredPlugins.length; pluginIndex++)
-            if (registeredPlugins[pluginIndex] instanceof BraceBlockStatementPlugin)
-            {
-                blockPlugin = registeredPlugins[pluginIndex];
-                break;
-            }
-        if (!blockPlugin)
-            return context.reportUnrecoverableError(`Parser plugin 'BraceBlockStatementPlugin' is not registered`, source.getPosition()) as never;
-        const bodyResult = parseInModifierScope(parser, modifiers, () => parser.parseInstance(blockPlugin as never, source, context));
-        context.exitMode('statements')
-        if (!bodyResult.success || !bodyResult.output)
-            return asFailure<FunctionDeclaration<TNative>>(bodyResult);
+        // `native function f(): T;`: no body, only a declaration of a function defined outside
+        const external = !!modifiers.isNative && source.char !== '{';
+        let body: Located & BlockStatement;
+        if (external)
+        {
+            source.read(';');
+            const here = source.getPosition();
+            body = { statementKind: 'block', statements: [], loc: { start: here, end: here } } as Located & BlockStatement;
+        }
+        else
+        {
+            // Body
+            context.enterMode('statements')
+            // the registered block plugin, found by `instanceof` (a class is not a value in the dialect)
+            let blockPlugin: object | undefined;
+            const registeredPlugins = parser.pluginList();
+            for (let pluginIndex = 0; pluginIndex < registeredPlugins.length; pluginIndex++)
+                if (registeredPlugins[pluginIndex] instanceof BraceBlockStatementPlugin)
+                {
+                    blockPlugin = registeredPlugins[pluginIndex];
+                    break;
+                }
+            if (!blockPlugin)
+                return context.reportUnrecoverableError(`Parser plugin 'BraceBlockStatementPlugin' is not registered`, source.getPosition()) as never;
+            const bodyResult = parseInModifierScope(parser, modifiers, () => parser.parseInstance(blockPlugin as never, source, context));
+            context.exitMode('statements')
+            if (!bodyResult.success || !bodyResult.output)
+                return asFailure<FunctionDeclaration<TNative>>(bodyResult);
 
-        let body = bodyResult.output as Located & BlockStatement;
+            body = bodyResult.output as Located & BlockStatement;
 
-        if (body.statementKind !== 'block')
-            body = {
-                statementKind: 'block',
-                statements: [body],
-                loc: { start: body.loc.start, end: body.loc.end }
-            } as Located & BlockStatement;
+            if (body.statementKind !== 'block')
+                body = {
+                    statementKind: 'block',
+                    statements: [body],
+                    loc: { start: body.loc.start, end: body.loc.end }
+                } as Located & BlockStatement;
+        }
 
         prependDefaultParameterInit(parameters, body, start);
+
+        // `...args` of a function defined outside is the C `...`, not an array: the shape `std:libc` uses for `printf`
+        const last = parameters.at(-1);
+        if (external && last?.rest)
+            parameters[parameters.length - 1] = { ...last, name: '...', rest: false, declaredType: { kind: 'native', native: { kind: 'vararg' } } as unknown as Type<TNative> };
 
         const statement: Located & FunctionDeclaration<TNative> = {
             type: 'function-declaration',
@@ -136,6 +156,8 @@ export class FunctionDeclarationPlugin<TNative> implements ParserWalkerPlugin<Lo
             isAsync: modifiers.isAsync ?? false,
             ...(isGenerator ? { isGenerator: true } : {}),
             isOwned: modifiers.isOwned ?? false,
+            ...(modifiers.isNative ? { isNative: true } : {}),
+            ...(external ? { isExternalDeclaration: true } : {}),
             returnType: returnType,
             ...(returnBorrow ? { returnBorrow } : {}),
             body: body as Located & BlockStatement,

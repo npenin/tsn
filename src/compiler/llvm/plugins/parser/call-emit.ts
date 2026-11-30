@@ -29,12 +29,29 @@ import { Uint8ArrayClassType } from '../../../semantic/plugins/type-inference/_t
 import type { TypeInferenceContext } from '../../../semantic/plugins/type-inference.js';
 import { expandFunctionAlias } from '../../../semantic/plugins/type-inference/call.js';
 import { typesEqual } from '../../../semantic/plugins/type-inference/_type-match.js';
+import { foreignFunctions } from '../../../../shared/foreign-functions.js';
 import { getActiveSemanticVariableType, getSemanticType, lowerSemanticType, resolveLLVMTypeReference } from '../type-inference/inferred-type.js';
 import { arrayElementType, emitAppendAll, emitArrayPush, emitArrayValues } from './array-emit.js';
 import { isComputedCallee } from '../../../semantic/plugins/type-inference/call.js';
 import { irKind, isPointer } from '../../../../llvm-adapter/llvm-ir-ast.js';
 
 /** the node an argument evaluates: `xs` for `...xs` */
+/** the symbol of the function an argument names (`qsort(.., compare)`), if it names one and not a variable */
+function namedFunction(node: LocatedASTNode, context: LLVMCodeGenContext): string | undefined
+{
+    const name = (node as { name?: unknown }).name;
+    if (!('type' in node) || node.type !== 'param' || typeof name !== 'string')
+        return undefined;
+    const variable = context.lookupVariable(name) as { isExternal?: boolean; ssa?: string; isGlobal?: boolean } | undefined;
+    if (variable && !(variable.isExternal && !variable.ssa && !variable.isGlobal))
+        return undefined;
+    const symbol = context.resolveName(name);
+    const typeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext | undefined;
+    const semantic = typeContext ? getActiveSemanticVariableType(typeContext, name) : undefined;
+    const resolved = semantic && typeContext ? resolveLLVMTypeReference(typeContext, semantic) : undefined;
+    return resolved?.kind === 'function' || context.module.functions.some(func => func.name === symbol) ? symbol : undefined;
+}
+
 function argumentNode(argument: unknown): LocatedASTNode
 {
     const node = argument as { type?: string; source?: unknown };
@@ -724,6 +741,15 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         for (let i = 0; i < expression.arguments.length; i++)
         {
             const arg = expression.arguments[i];
+            // a pointer parameter of C: a named function is passed as its address
+            const declared = funcType.parameters[i + firstExplicitParameter]?.type;
+            const foreign = declared && isPointer(declared) && foreignFunctions.has(emittedMethodName) ? declared : undefined;
+            const symbol = foreign ? namedFunction(argumentNode(arg), context) : undefined;
+            if (symbol)
+            {
+                argValues.push({ kind: 'var', name: symbol, type: foreign! } as LLVMIRValue);
+                continue;
+            }
             const argResult = walker.emit(argumentNode(arg), context, walker);
             if (!argResult || !argResult.success || !argResult.output)
             {
@@ -732,6 +758,10 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             let actualValue = argResult.output;
             if (!isValue(actualValue))
                 return context.reportUnrecoverableError('Call argument did not produce a value');
+            // a closure has no C form
+            const written = actualValue.type.kind === 'ptr' ? actualValue.type.to : undefined;
+            if (foreign && written?.kind === 'struct' && written.name === 'class.Closure')
+                return context.reportUnrecoverableError(`'${emittedMethodName}' is a C function: pass it a named function, not a closure`, expression.loc);
 
             if (restParameter && i >= restParameterIndex)
             {

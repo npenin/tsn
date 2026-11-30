@@ -45,6 +45,7 @@ import { findJSValueMixes } from './compiler/llvm/jsvalue-check.js';
 import { buildImportGraph, formatAnalysisError, llvmSerialize, Parser, renderImportTree } from './index.js';
 import type { LLVMIRModule, LLVMIRType } from './llvm-adapter/llvm-ir-ast.js';
 import type { PipelineRunResult } from './pipeline/types.js';
+import { libraryLinkFlags } from './ffi/library-modules.js';
 // import { llvmSerialize, type LLVMIRModule, type LLVMIRType } from './llvm-adapter/llvm-ir-ast.js';
 // import type { LLVMOutput } from './compiler/llvm/index.js';
 
@@ -515,7 +516,9 @@ async function handleNativeOutput(ir: LLVMIRModule, options: CLIOptions, modules
             await compileShim();
         collecting = ` "${shim}" "${collector.library}"`;
     }
-    await runCommand(`${linker} ${lto ? '-O2 -flto ' : ''}${allObjects}${collecting} -o ${exeFile}`);
+    // the libraries the program imports (`lib:name`)
+    const libraries = libraryLinkFlags(modules.keys()).map(flags => ` ${flags}`).join('');
+    await runCommand(`${linker} ${lto ? '-O2 -flto ' : ''}${allObjects}${collecting}${libraries} -o ${exeFile}`);
 
     // Reached only on success: a failed build leaves its intermediates for inspection
     await fs.rm(buildDir, { recursive: true, force: true });

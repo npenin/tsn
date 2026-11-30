@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import type { ClassDeclaration, FunctionDeclaration, Program } from '../../../../parser/statements/index.js';
 import type { ImportDeclaration, ImportSpecifier } from '../../../plugins/statements/import-declaration.js';
 import { ModuleScheduler } from '../../../module-scheduler.js';
+import { parseLibrarySpecifier } from '../../../../shared/library-specifier.js';
 import { injectHostGlobalImports } from './global-imports.js';
 import { isStandardLibrary, StandardLibraries } from '../../../llvm/plugins/stdlib-handler.js';
 import { augmentResults, DefaultPipelineContext, PhaseHolder, type PhaseName, type PipelineContext, type PipelineRunResult, type PhaseSupport } from '../../../../pipeline/index.js';
@@ -195,10 +196,16 @@ export function resolveImportPath(importPath: string, baseDir: string): string
     if (shim)
         return runtimeFile(shim);
 
-    if (isStandardLibrary(importPath))
+    // `lib:name`: a module made from a C header, not a file (ffi/library-modules.ts)
+    if (isStandardLibrary(importPath) || importPath.startsWith('lib:'))
     {
         return importPath;
     }
+
+    // a path to a library or a crate (`./libfoo.a`, `./crate/Cargo.toml`) names the file itself
+    const library = parseLibrarySpecifier(importPath);
+    if (library)
+        return path.resolve(baseDir, library.name) + (library.header === undefined ? '' : `?header=${library.header}`);
 
     if (importPath.startsWith('file://'))
     {

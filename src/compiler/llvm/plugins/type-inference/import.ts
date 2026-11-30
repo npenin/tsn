@@ -72,7 +72,11 @@ export class LLVMTypeInferenceImportStatementPlugin
                 if (exportType === undefined)
                 {
                     if (!x.typeOnly)
-                        context.reportUnrecoverableError(`Module ${expression.from} does not export ${x.name}`, expression.loc);
+                    {
+                        // a C function of a library whose signature cannot be represented says why
+                        const reason = (moduleInfo.output as { unsupported?: Map<string, string> }).unsupported?.get(x.name);
+                        context.reportUnrecoverableError(reason ? `Cannot import ${x.name} from ${expression.from.split('?')[0]}: ${reason}` : `Module ${expression.from} does not export ${x.name}`, expression.loc);
+                    }
                 }
                 else
                 {

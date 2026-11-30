@@ -1,4 +1,6 @@
 
+import { foreignFunctions } from '../../../../shared/foreign-functions.js';
+import { arrayStructName } from '../../../runtime-classes.js';
 import { enterParameterDrops, leaveParameterDrops } from '../ownership/drops.js';
 import { declareValueTypeIfUsed } from '../value-emit.js';
 import { LLVMEmitPlugin, type CompilerResult, type LLVMTypeInferenceContext } from '../../emit-plugin.js';
@@ -13,6 +15,16 @@ import { zeroValue } from '../erasure.js';
 import { assignedNames, declareParameter } from './parameters.js';
 import { bytePointer, capturedByLambdas, captureSlot, collectNames, emitClosure, loadCapture } from './closure.js';
 import { lowerSemanticType } from '../type-inference/inferred-type.js';
+
+/** whether a value of this type means something to C: no ECMAScript value (headered, boxed) crosses a `native function` */
+function isCType(type: LLVMIRType, declared: unknown): boolean
+{
+    if ((declared as { name?: string } | undefined)?.name === 'number')
+        return false;
+    const target = type.kind === 'ptr' ? type.to : undefined;
+    const struct = target?.kind === 'struct' ? String(target.name) : undefined;
+    return struct !== 'class.JSObject' && struct !== 'class.Value' && struct !== 'class.ECMAScriptString' && struct !== arrayStructName();
+}
 
 export class FunctionDeclarationEmitPlugin
     extends LLVMEmitPlugin<Located & FunctionDeclaration<LLVMIRType>>
@@ -72,6 +84,26 @@ export class FunctionDeclarationEmitPlugin
             return context.reportRecoverableError(`Unable to lower return type of '${statement.name}' to an LLVM type`, statement.loc);
         const returnNative = loweredReturn.native;
 
+        if (statement.isNative)
+        {
+            for (let i = 0; i < statement.parameters.length; i++)
+                if (!isCType(parameterTypes[i]!, statement.parameters[i]!.declaredType))
+                    return context.reportRecoverableError(`Parameter '${String(statement.parameters[i]!.name)}' of native function '${statement.name}' must have a native type`, statement.parameters[i]!.loc);
+            if (!isCType(returnNative, statement.returnType))
+                return context.reportRecoverableError(`Native function '${statement.name}' must return a native type`, statement.loc);
+        }
+
+        if (statement.isExternalDeclaration)
+        {
+            foreignFunctions.add(statement.name);
+            const parameters = statement.parameters.map((param, index) => ({ name: param.name as string, type: parameterTypes[index]! }));
+            const known = context.module.functions.findIndex(existing => existing.name === statement.name && existing.blocks.length === 0);
+            if (known >= 0)
+                context.module.functions.splice(known, 1);
+            context.module.functions.push({ kind: 'function', name: statement.name, returnType: returnNative, parameters, blocks: [], linkage: 'external' });
+            return context;
+        }
+
         // Build LLVMIRFunction node
         const func: LLVMIRFunction = {
             kind: 'function',
@@ -80,7 +112,7 @@ export class FunctionDeclarationEmitPlugin
             parameters: statement.parameters.map((param, index) => ({ name: param.name as string, type: parameterTypes[index]! })),
             blocks: [],
             // a module-private function must not clash with the same name in another module at link time
-            ...(statement.exported || statement.name === 'main' ? {} : { linkage: 'internal' as const }),
+            ...(statement.exported || statement.isNative || statement.name === 'main' ? {} : { linkage: 'internal' as const }),
         };
         // a call emitted before this definition (function declared later in the module) left a `declare`: replace it
         const stale = context.module.functions.findIndex(existing => existing.name === statement.name && existing.blocks.length === 0);

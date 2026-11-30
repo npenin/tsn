@@ -3,6 +3,7 @@
  */
 
 
+import { parseLibrarySpecifier } from '../../../shared/library-specifier.js';
 import type { ParseContext, Parser, StringCursor } from '../../../parser/parser.js';
 import type { PipelineRunResult } from '../../../pipeline/types.js';
 import { Token } from '../../../parser/helpers/token.js';
@@ -91,9 +92,48 @@ export class ImportDeclarationPlugin<TNative> implements StatementParserPlugin<L
         if (!imports.success)
             return asFailure(imports);
 
+        // `from 'lib:curl' with { header: 'curl/curl.h' }`: carried by the module path, which names the module
+        let from = imports.output!.from;
+        const clause = source.freeze();
+        clause.skipWhitespaceAndComments(context.tokens);
+        if (parseLibrarySpecifier(from) && clause.read('with'))
+        {
+            source.skipWhitespaceAndComments(context.tokens);
+            source.read('with');
+            context.tokens.push({ start: source.offset - 'with'.length, end: source.offset, type: 'keyword' });
+            let header: string | undefined;
+            for (const expected of ['{', 'header', ':'])
+            {
+                source.skipWhitespaceAndComments(context.tokens);
+                if (!source.read(expected))
+                    return context.reportRecoverableError(`Expected '${expected}' in the import attributes`, source.getPosition());
+            }
+            source.skipWhitespaceAndComments(context.tokens);
+            const quote = source.char;
+            if (quote === "'" || quote === '"')
+            {
+                source.read(quote);
+                header = '';
+                while (!source.eof && source.char !== quote)
+                {
+                    const character: string = source.char!;
+                    header += character;
+                    source.read(character);
+                }
+                source.read(quote);
+            }
+            source.skipWhitespaceAndComments(context.tokens);
+            if (!header || !source.read('}'))
+                return context.reportRecoverableError(`Expected { header: '..' } after 'with'`, source.getPosition());
+            from += `?header=${header}`;
+            source.skipWhitespaceAndComments(context.tokens);
+            source.read(';');
+        }
+
         const statement: Located & ImportDeclaration = {
             statementKind: 'import-declaration',
             ...imports.output!,
+            from,
             loc: { start, end: source.getPosition() }
         };
 

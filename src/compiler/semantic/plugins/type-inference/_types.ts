@@ -1,5 +1,6 @@
 import type { TokenType } from "../../../../shared/token-type.js";
 import { i32Type, jsValueType, u32Type, u8Type, type LLVMIRType } from "../../../../llvm-adapter/llvm-ir-ast.js";
+import { i16Type, u16Type, i64Type, u64Type, f32Type, f64Type } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { ExpressionLite } from "../../../../parser/expressions/index.js";
 import type { VariableDeclarationTarget } from "../../../../parser/statements/index.js";
 import type { PhaseName, PipelineContext } from "../../../../pipeline/index.js";
@@ -624,7 +625,17 @@ export const JSValue = { kind: 'native', native: jsValueType } satisfies NativeT
 export const u32 = { kind: 'native', native: u32Type } satisfies NativeType<LLVMIRType>;
 export const i32 = { kind: 'native', native: i32Type } satisfies NativeType<LLVMIRType>;
 
-export const MandatoryType = { kind: 'typeRef', name: '##Mandatory' } satisfies Type<any>;
+// the other integer and float widths of C
+export const i16 = { kind: 'native', native: i16Type } satisfies NativeType<LLVMIRType>;
+export const u16 = { kind: 'native', native: u16Type } satisfies NativeType<LLVMIRType>;
+export const i64 = { kind: 'native', native: i64Type } satisfies NativeType<LLVMIRType>;
+export const u64 = { kind: 'native', native: u64Type } satisfies NativeType<LLVMIRType>;
+export const f32 = { kind: 'native', native: f32Type } satisfies NativeType<LLVMIRType>;
+export const f64 = { kind: 'native', native: f64Type } satisfies NativeType<LLVMIRType>;
+/** the address of NUL-terminated bytes, as C takes text */
+export const cstring = { kind: 'native', native: { kind: 'cstring' } } satisfies NativeType<LLVMIRType>;
+
+export const MandatoryType ={ kind: 'typeRef', name: '##Mandatory' } satisfies Type<any>;
 
 const typeParamRef = (name: string): Type<PrimitiveKind> => ({ kind: 'typeRef', name });
 const selfRef = (name: string, base: ClassType<PrimitiveKind>, params: string[]): Type<PrimitiveKind> =>
@@ -826,6 +837,13 @@ export const BuiltInTypes = {
     u32: u32,
     i32: i32,
     u8: u8,
+    i16: i16,
+    u16: u16,
+    i64: i64,
+    u64: u64,
+    f32: f32,
+    f64: f64,
+    cstring: cstring,
     ptr: ptr,
     JSValue: JSValue,
     Exclude: {

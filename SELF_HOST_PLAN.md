@@ -87,6 +87,11 @@ Before each commit: `pnpm build` (zero `error TS`), `pnpm test`; end commit mess
    Failing cases carry `known` in `cases.ts`; delete it when you fix one. Add a case before working on a new feature.
 
 ## Pending: language / backend gaps
+
+- `Exclude<..>` / `Extract<..>` as a return type is not a string natively: lowering drops the alias's arguments (a function returning `Exclude<'a' | 'b', 'b'>` comes out `void`, an
+  arrow returns a `JSObject` signature), and the checker's own `Exclude` over string literals gives `never`. The fix belongs in the type checker. Worked around in `irKind`.
+- An instance method of a class imported into a runtime module is declared without `this`, so its arguments are checked against shifted parameters (worked around with the static
+  `JSObject.define`).
 - Boxed values (decided and done for objects): `Value` is NaN-boxed (offset variant, layout in `value.tsn`) and every `JSObject` property slot holds one.
   STILL RAW: array / collection elements (`o.a[1]` through `any` reads garbage), closure arguments of dynamic calls (`Value.rawSlot`; hence the transitional
   rule "a bare pointer reads as an object"), generic `T` slots. `Record<string, i32>` through `Object.values` yields double bits. No GC; a conservative one

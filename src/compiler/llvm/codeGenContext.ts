@@ -44,6 +44,7 @@ export class LLVMCodeGenContext extends CodeGenContextImpl<LLVMIRBasicBlock, LLV
                         internalType: typeDecl,
                     };
                 case 'ptr':
+                case 'jsvalue':
                 case 'function':
                 case 'array':
                 case 'void':

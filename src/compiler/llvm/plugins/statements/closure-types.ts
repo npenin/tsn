@@ -43,6 +43,7 @@ export function returnKindOf(type: LLVMIRType): number
     {
         case 'void': return 0;
         case 'i1': return 1;
+        case 'jsvalue': return 4;
         case 'ptr':
             if (type.to.kind === 'struct')
                 return type.to.name === 'class.ECMAScriptString' ? 3 : type.to.name === 'class.Closure' ? 5 : type.to.name === 'class.Value' ? 7 : type.to.name.startsWith('class.ECMAScriptArray') ? 8

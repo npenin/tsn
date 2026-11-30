@@ -23,6 +23,7 @@ export function slotKind(type: LLVMIRType): number
         case 'i8': case 'i16': case 'i32': case 'i64': return SlotKind.signed;
         case 'u8': case 'u16': case 'u32': case 'u64': return SlotKind.unsigned;
         case 'i1': return SlotKind.boolean;
+        case 'jsvalue': return SlotKind.pointer;
         case 'ptr':
             if (type.to.kind !== 'struct')
                 return SlotKind.pointer;

@@ -18,6 +18,7 @@ import { convertArgument } from '../erasure.js';
 import { boxingEnabled, isValuePointer, callValueFunction } from '../value-emit.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
+import { irKind, isPointer } from '../../../../llvm-adapter/llvm-ir-ast.js';
 
 const pureOperators = new Set(['+', '-', '*', '<', '>', '<=', '>=', '==', '!=', '===', '!==']);
 
@@ -90,7 +91,7 @@ export class TernaryEmitPlugin extends LLVMEmitPlugin<Located & TernaryExpressio
                 context.currentBlock!.instructions.push({ kind: 'icmp', result: present, type: operandType, cond: 'eq', left: condition.output, right: condition.output });
             else
             {
-                const missingValue: LLVMIRValue = operandType.kind === 'ptr'
+                const missingValue: LLVMIRValue = isPointer(operandType)
                     ? { kind: 'const-null', type: operandType }
                     : { kind: 'const-int', value: -1, type: operandType };
                 const presentCheck: LLVMIRICmp = { kind: 'icmp', result: present, type: operandType, cond: 'ne', left: condition.output, right: missingValue };
@@ -147,7 +148,7 @@ export class TernaryEmitPlugin extends LLVMEmitPlugin<Located & TernaryExpressio
         // a result typed `any` / `unknown` is a tagged box: a concrete branch is boxed (same LLVM kind, a pointer, is not enough)
         const asResult = (value: LLVMIRValue): LLVMIRValue => boxingEnabled(context) && isValuePointer(resultType) && !isValuePointer(value.type)
             ? convertArgument(context, value, resultType!)
-            : value.type.kind !== resultType!.kind ? coerceNumeric(value, resultType!, context) ?? value : value;
+            : irKind(value.type) !== irKind(resultType!) ? coerceNumeric(value, resultType!, context) ?? value : value;
         trueValue = asResult(trueValue);
         const falseOutput = asResult(falseValue.output);
 
@@ -209,7 +210,7 @@ export class TernaryEmitPlugin extends LLVMEmitPlugin<Located & TernaryExpressio
             // a branch of a ternary typed `unknown` / `any` (a tagged box) that is a concrete value: box it
             const value = boxingEnabled(context) && isValuePointer(resultType) && !isValuePointer(emitted.output.type)
                 ? convertArgument(context, emitted.output, resultType)
-                : emitted.output.type.kind !== resultType.kind ? coerceNumeric(emitted.output, resultType, context) ?? emitted.output : emitted.output;
+                : irKind(emitted.output.type) !== irKind(resultType) ? coerceNumeric(emitted.output, resultType, context) ?? emitted.output : emitted.output;
             instructions().push({ kind: 'store', value, ptr: slotValue }, { kind: 'br', label: endLabel });
             if (label === elseLabel)
                 instructions().push({ kind: 'label', text: elseLabel });

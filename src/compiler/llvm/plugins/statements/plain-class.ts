@@ -2,7 +2,7 @@ import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 import { utf8Bytes } from '../../../../shared/utf8.js';
 import { llvmTypesEqual } from '../type-inference/_type-match.js';
 import { boxingEnabled, boxValue, declareValueTypeIfUsed, ensureValueType, isValuePointer, valuePointer } from '../value-emit.js';
-import { cast } from '../slots.js';
+import { slotType, cast } from '../slots.js';
 import { i32Type, i8Type, llvmVoidType, type LLVMIRBasicBlock, type LLVMIRFunction, type LLVMIRModule, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { ClassType } from '../../../semantic/plugins/type-inference/_types.js';
 import { lookupRegisteredAlias, lookupRegisteredClass } from '../../../semantic/plugins/type-inference/_inheritance.js';
@@ -16,6 +16,7 @@ import { emitECMAScriptStringToCString } from '../operators/ecmascript-string-cs
 import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
 import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
 import { getActiveSemanticVariableType, getSemanticType, resolveLLVMTypeReference } from '../type-inference/inferred-type.js';
+import { isBytePointer, isPointer } from '../../../../llvm-adapter/llvm-ir-ast.js';
 
 /**
  * Plain (non-native) classes are ECMAScript objects: every instance is a `JSObject`
@@ -108,7 +109,7 @@ export function call(context: LLVMCodeGenContext, name: string, args: LLVMIRValu
 
 export function asPointer(context: LLVMCodeGenContext, value: LLVMIRValue, target: LLVMIRType): LLVMIRValue
 {
-    if (value.type.kind === 'ptr' && target.kind === 'ptr' && llvmTypesEqual(value.type.to, target.to))
+    if (isPointer(value.type) && isPointer(target) && llvmTypesEqual(value.type, target))
         return value;
     const result = context.nextSSA();
     context.currentBlock!.instructions.push({ kind: 'cast', op: 'bitcast', result, value, toType: target });
@@ -163,7 +164,7 @@ function fromPropertySlot(context: LLVMCodeGenContext, slot: LLVMIRValue, expect
 function toPropertySlot(context: LLVMCodeGenContext, value: LLVMIRValue): LLVMIRValue
 {
     const boxed = boxingEnabled(context) ? boxValue(context, value) : undefined;
-    return boxed ? cast(context, 'bitcast', boxed, bytePointer) : convertArgument(context, value, bytePointer);
+    return boxed ? cast(context, 'bitcast', boxed, slotType) : convertArgument(context, value, slotType);
 }
 
 /** a value typed `object` / `unknown` that is a plain object: a tagged box is unboxed, a raw pointer reinterpreted; undefined for anything else */
@@ -172,7 +173,7 @@ export function asPlainObject(context: LLVMCodeGenContext, value: LLVMIRValue): 
     const type = value.type;
     if (type.kind === 'ptr' && type.to.kind === 'struct' && type.to.name === 'class.JSObject')
         return value;
-    if (type.kind === 'ptr' && (type.to.kind === 'i8' || type.to.kind === 'struct' && type.to.name === 'class.Value'))
+    if (isBytePointer(type) || type.kind === 'ptr' && type.to.kind === 'struct' && type.to.name === 'class.Value')
         return convertResult(context, value, jsObjectPointer);
     return undefined;
 }
@@ -199,14 +200,14 @@ export function writePropertyByKey(context: LLVMCodeGenContext, object: LLVMIRVa
 function slotValueOf(context: LLVMCodeGenContext, value: LLVMIRValue, semantic: Type<any> | undefined): LLVMIRValue
 {
     if ((value as { undefinedLiteral?: boolean }).undefinedLiteral && !(value as { nullLiteral?: boolean }).nullLiteral)
-        return { kind: 'const-null', type: bytePointer };
+        return { kind: 'const-null', type: slotType };
     return toPropertySlot(context, concreteForSlot(context, value, semantic));
 }
 
 /** the C string of a runtime string value used as a property key */
 export function emitDynamicKey(context: LLVMCodeGenContext, key: LLVMIRValue): LLVMIRValue
 {
-    if (key.type.kind === 'ptr' && key.type.to.kind === 'i8')
+    if (isBytePointer(key.type))
         return key;
     const converted = emitECMAScriptStringToCString(key, context, key.kind === 'var');
     if ('error' in converted)

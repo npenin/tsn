@@ -150,16 +150,16 @@ export class Value
      * The result of a call whose callee was only known at run time: the closure hands back a slot and tells (`kind`, see `returnKindOf`) what it is.
      * `num` is the slot read as a number, `flag` as a boolean.
      */
-    static fromDynamic(kind: number, slot: ptr, num: number, flag: boolean): Value
+    static fromDynamic(kind: number, slot: JSValue, num: number, flag: boolean): Value
     {
         // a `boolean` or a `number` in a slot is boxed already (slots.ts)
         if (kind === 1 || kind === 2)
             return slot as Value;
         if (kind === 6)
-            return Value.fromNumber(wordsOf(slot).low as number);
+            return Value.fromNumber(wordsOf(slot as ptr).low as number);
         // (10 and up: a native object)
         if (kind === 3 || kind === 4 || kind === 5 || kind === 8 || kind >= 10)
-            return Value.fromPointer(kind, slot);
+            return Value.fromPointer(kind, slot as ptr);
         if (kind === 7)
             return slot as Value;
         return undefined as Value;
@@ -169,11 +169,11 @@ export class Value
     {
         // (0 or less: nothing more is known here than what the array already says; the slots are read as values)
         if (items !== undefined && kinds > 0)
-            (items as ECMAScriptArray<ptr>).describe(kinds);
+            (items as ECMAScriptArray<JSValue>).describe(kinds);
     }
 
     /** element `index` of an array seen as `any`: its header says how the slot is to be read */
-    static element(items: ECMAScriptArray<ptr>, index: number): Value
+    static element(items: ECMAScriptArray<JSValue>, index: number): Value
     {
         const kinds = items.kinds();
         const kind = kinds % 16;
@@ -183,21 +183,21 @@ export class Value
             return slot as Value;
         // (an array nothing was written to yet holds no box)
         if (kind === 4)
-            return Value.fromBoolean((wordsOf(slot).low as number) % 2 === 1);
+            return Value.fromBoolean((wordsOf(slot as ptr).low as number) % 2 === 1);
         if (kind === 2 || kind === 3)
         {
-            const low = wordsOf(slot).low as number;
+            const low = wordsOf(slot as ptr).low as number;
             return Value.fromNumber(kind === 2 && low >= 2147483648 ? low - 4294967296 : low);
         }
         if (kind === 7)
         {
-            Value.stampArray(slot, (kinds - kind) / 16);
-            return Value.fromPointer(8, slot);
+            Value.stampArray(slot as ptr, (kinds - kind) / 16);
+            return Value.fromPointer(8, slot as ptr);
         }
         // a class with a tag of its own
         if (kind >= 10)
-            return Value.fromPointer(kind, slot);
-        return Value.fromPointer(kind === 5 ? 3 : kind === 6 ? 4 : kind === 8 ? 5 : 6, slot);
+            return Value.fromPointer(kind, slot as ptr);
+        return Value.fromPointer(kind === 5 ? 3 : kind === 6 ? 4 : kind === 8 ? 5 : 6, slot as ptr);
     }
 
     /** `value[index]` on a tagged value: an array gives its element box, a string its character, anything else `undefined` */
@@ -206,7 +206,7 @@ export class Value
         const tag = Value.tagOf(value);
         if (tag === 8)
         {
-            const items = Value.toPointer(value) as ECMAScriptArray<ptr>;
+            const items = Value.toPointer(value) as ECMAScriptArray<JSValue>;
             if (index < 0 || index >= items.length)
                 return undefined as Value;
             return Value.element(items, index);
@@ -226,7 +226,7 @@ export class Value
     {
         const tag = Value.tagOf(value);
         if (tag === 8)
-            return Value.fromNumber((Value.toPointer(value) as ECMAScriptArray<ptr>).length as number);
+            return Value.fromNumber((Value.toPointer(value) as ECMAScriptArray<JSValue>).length as number);
         if (tag === 3)
             return Value.fromNumber((Value.toPointer(value) as ECMAScriptString).length as number);
         if (tag !== 4)
@@ -287,44 +287,44 @@ export class Value
      * An argument of a call whose callee is only known at run time: a boxed string / object / function / array goes in as the thing itself
      * (the callee's parameter is typed), numbers and booleans stay boxed.
      */
-    static rawSlot(value: Value): ptr
+    static rawSlot(value: Value): JSValue
     {
         if (value === undefined)
-            return undefined as ptr;
+            return undefined as JSValue;
         if (Value.tagOf(value) >= 3)
-            return Value.toPointer(value);
-        return value as ptr;
+            return Value.toPointer(value) as JSValue;
+        return value as JSValue;
     }
 
     // the bits of a box moved to or from a raw slot, untouched: elsewhere a cast between `any` and `ptr` boxes or unboxes
-    static fromBits(slot: ptr): Value
+    static fromBits(slot: JSValue): Value
     {
         return slot as Value;
     }
 
-    static bitsAsSlot(value: Value): ptr
+    static bitsAsSlot(value: Value): JSValue
     {
-        return value as ptr;
+        return value as JSValue;
     }
 
     /** an integer slot holds the integer itself, not the bits of a double */
-    static integerSlot(number: number): ptr
+    static integerSlot(number: number): JSValue
     {
         const words = valueScratch() as ValueWordView;
         const integer = number as i32;
         words.low = integer as u32;
         words.high = 0 as u32;
-        return bitsOf(words);
+        return bitsOf(words) as JSValue;
     }
 
     /** the value as a typed slot holds it (arrays, collections): a boolean or a number stays boxed, else the pointer */
-    static toSlot(value: Value): ptr
+    static toSlot(value: Value): JSValue
     {
         const tag = Value.tagOf(value);
         // a `boolean` or a `number` slot holds the box
         if (tag === 1 || tag === 2)
-            return value as ptr;
-        return Value.toPointer(value);
+            return value as JSValue;
+        return Value.toPointer(value) as JSValue;
     }
 
     /** the object behind a value: itself, or what a `JSNative` wraps (null for anything that is no object) */

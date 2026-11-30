@@ -41,6 +41,7 @@ import os from 'node:os';
 import { spawn } from 'node:child_process';
 import { collectorFiles, useCollectorAllocator } from './shared/gc.js';
 import { compileCached } from './shared/object-cache.js';
+import { findJSValueMixes } from './compiler/llvm/jsvalue-check.js';
 import { buildImportGraph, formatAnalysisError, llvmSerialize, Parser, renderImportTree } from './index.js';
 import type { LLVMIRModule, LLVMIRType } from './llvm-adapter/llvm-ir-ast.js';
 import type { PipelineRunResult } from './pipeline/types.js';
@@ -63,6 +64,8 @@ interface CLIOptions
     gc?: boolean;
     /** reuse the object files of the runtime modules from earlier builds (the default) */
     cache?: boolean;
+    /** list where a JSValue and a `ptr` meet without a conversion */
+    checkValues?: boolean;
     debug?: boolean;
     extensions: string[];
     run?: boolean;
@@ -117,6 +120,9 @@ function parseArgs(args: string[]): CLIOptions
         } else if (arg === '--no-gc')
         {
             options.gc = false;
+        } else if (arg === '--check-values')
+        {
+            options.checkValues = true;
         } else if (arg === '--no-cache')
         {
             options.cache = false;
@@ -181,6 +187,7 @@ Options:
   -O, --optimize          Optimize native output (whole program, link time)
       --no-gc             Native output without the garbage collector (nothing is ever freed)
       --no-cache          Recompile the runtime modules instead of reusing their object files
+      --check-values      List where a JSValue and a ptr meet without a conversion
   -g, --debug             Include debug information
   -p, --preset <preset>   Extension preset (none, minimal, basic, full)
   -e, --extension <path>  Load additional extension from path
@@ -348,6 +355,10 @@ async function runPipeline(source: string, options: CLIOptions): Promise<void>
             if (path.resolve(modulePath) !== root && module.success && module.output?.ir)
                 program.push({ source: modulePath, ir: module.output.ir as LLVMIRModule });
         boxSignatures(program);
+        if (options.checkValues)
+            for (const { source, ir } of program)
+                for (const mix of findJSValueMixes(ir))
+                    console.log(`JSValue mix: ${path.relative(process.cwd(), source)} ${mix.in}: ${mix.what}${mix.of ? ` of ${mix.of}` : ''} expects ${mix.expected}`);
     }
 
     switch (options.target)

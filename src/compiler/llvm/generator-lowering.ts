@@ -13,6 +13,7 @@
 import { Parser, ParseContext, StringCursor } from '../../parser/parser.js';
 import type { CompilationOptions } from '../types.js';
 import { generatorClassName } from '../semantic/plugins/type-inference/generator.js';
+import { irKind } from '../../llvm-adapter/llvm-ir-ast.js';
 
 type Node = Record<string, any>;
 type Types = { getType(node: unknown): any };
@@ -246,7 +247,7 @@ class StateMachine
         if (!type)
             throw new GeneratorLoweringError(`Cannot tell the type of '${name}', which has to live across 'yield'`, node);
         const known = this.locals.get(name) as any;
-        if (known && known !== type && (known.kind !== type.kind || known.name !== type.name))
+        if (known && known !== type && (irKind(known) !== irKind(type) || known.name !== type.name))
             throw new GeneratorLoweringError(`A generator cannot yet declare '${name}' twice with different types`, node);
         this.locals.set(name, type);
     }

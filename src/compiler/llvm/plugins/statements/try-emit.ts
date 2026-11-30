@@ -4,10 +4,11 @@ import type { BlockStatement, TryStatement } from '../../../../parser/statements
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { i1Type, i32Type, llvmVoidType, type LLVMIRBasicBlock, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import { emitCall } from '../parser/array-emit.js';
-import { fromSlot } from '../slots.js';
+import { slotType, fromSlot } from '../slots.js';
 import { ensureFunctionDeclared } from './vtable.js';
 import { bytePointer } from './closure.js';
 import type { NativeType } from '../../../semantic/plugins/type-inference/_types.js';
+import { isBytePointer } from '../../../../llvm-adapter/llvm-ir-ast.js';
 
 /** `ExceptionRuntime.<name>(args)` (the runtime lives in ecmascript-base/exceptions.tsn) */
 export function callExceptionRuntime(context: LLVMCodeGenContext, name: 'push' | 'pop' | 'raise' | 'current', args: LLVMIRValue[]): LLVMIRValue | undefined
@@ -26,11 +27,11 @@ export function callExceptionRuntime(context: LLVMCodeGenContext, name: 'push' |
 /** `throw value`: store it as the current exception and jump to the innermost handler */
 export function emitThrow(context: LLVMCodeGenContext, value: LLVMIRValue): void
 {
-    const slot = value.type.kind === 'ptr' && value.type.to.kind === 'i8' ? value : (() =>
+    const slot = isBytePointer(value.type) ? { ...value, type: slotType } : (() =>
     {
         const result = context.nextSSA();
-        context.currentBlock!.instructions.push({ kind: 'cast', op: 'bitcast', result, value, toType: bytePointer });
-        return { kind: 'ssa' as const, name: result, type: bytePointer };
+        context.currentBlock!.instructions.push({ kind: 'cast', op: 'bitcast', result, value, toType: slotType });
+        return { kind: 'ssa' as const, name: result, type: slotType };
     })();
     callExceptionRuntime(context, 'raise', [slot]);
 }
@@ -168,7 +169,7 @@ export class TryStatementEmitPlugin extends LLVMEmitPlugin<Located & TryStatemen
                 {
                     const thrown = callExceptionRuntime(context, 'current', [])!;
                     const variableType = (context.lookupVariable(statement.catchVariable)?.type as NativeType<LLVMIRType> | undefined)?.native ?? bytePointer;
-                    const value = variableType.kind === 'ptr' && variableType.to.kind === 'i8' ? thrown : fromSlot(context, thrown, variableType) ?? thrown;
+                    const value = isBytePointer(variableType) ? thrown : fromSlot(context, thrown, variableType) ?? thrown;
                     context.registerVariable({
                         name: statement.catchVariable, type: { kind: 'native', native: variableType } as NativeType<LLVMIRType>,
                         mutable: true, isParameter: true, ssa: (value as { name: string }).name, exported: false,

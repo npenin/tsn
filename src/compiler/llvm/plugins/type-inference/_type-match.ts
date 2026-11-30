@@ -1,3 +1,4 @@
+import { isBytePointer, isPointer } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { LLVMIRFunctionType, LLVMIRStructType, LLVMIRType } from "../../../../llvm-adapter/llvm-ir-ast.js";
 
 const _typeIds = new WeakMap<object, number>();
@@ -69,6 +70,8 @@ function isFloatKind(kind: string): kind is typeof floatKinds[number]
 export function llvmTypesEqual(a: LLVMIRType, b: LLVMIRType, seen: Seen = mkSeen()): boolean
 {
     if (a === b) return true;
+    // the same `i8*` in the IR, whatever it holds
+    if (isBytePointer(a) && isBytePointer(b)) return true;
     if (a.kind !== b.kind) return false;
 
     const key = pair(a, b);
@@ -94,6 +97,7 @@ export function llvmTypesEqual(a: LLVMIRType, b: LLVMIRType, seen: Seen = mkSeen
         case 'cstring':
         case 'opaque':
         case 'vararg':
+        case 'jsvalue':
             return true;
         case 'ptr':
             return llvmTypesEqual(a.to, (b as any).to, seen);
@@ -149,7 +153,7 @@ export function llvmIsAssignableTo(source: LLVMIRType, target: LLVMIRType, seen:
 
 export function llvmIsImplicitlyConvertible(source: LLVMIRType, target: LLVMIRType): boolean
 {
-    if (source.kind === 'ptr' || target.kind === 'ptr') return false;
+    if (isPointer(source) || isPointer(target)) return false;
     if (source.kind === 'array' || target.kind === 'array') return false;
     if (source.kind === 'struct' || target.kind === 'struct') return false;
     if (source.kind === 'type' || target.kind === 'type') return false;

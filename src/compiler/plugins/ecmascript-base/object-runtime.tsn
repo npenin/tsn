@@ -34,10 +34,17 @@ export class ObjectRuntime
         const record = JSObject.create(undefined as JSObject);
         if (object.header === (8 as u32))
         {
-            const items = object as ptr as ECMAScriptArray<ptr>;
+            const items = object as ptr as ECMAScriptArray<JSValue>;
             const length = items.length as number;
+            // (the box itself is what a property slot holds: read back through a view of the cell as values)
+            const cell: Value[] = [];
+            cell.push(undefined as Value);
+            const slot = cell as ptr as JSValue[];
             for (let i = 0; i < length; i++)
-                record.set(ObjectRuntime.indexKey(i), Value.element(items, i) as ptr);
+            {
+                cell[0] = Value.element(items, i);
+                JSObject.define(record, ObjectRuntime.indexKey(i), slot[0]);
+            }
         }
         return record;
     }
@@ -62,21 +69,21 @@ export class ObjectRuntime
         return key;
     }
 
-    static keys(object: JSObject): ptr[]
+    static keys(object: JSObject): JSValue[]
     {
-        const result: ptr[] = [];
+        const result: JSValue[] = [];
         object = ObjectRuntime.recordOf(object);
         if (!object)
             return result;
         const names = object.ownKeyList();
         for (let i = 0; i < names.length; i++)
-            result.push(ObjectRuntime.fromKey(names[i]) as ptr);
+            result.push(ObjectRuntime.fromKey(names[i]) as JSValue);
         return result;
     }
 
-    static values(object: JSObject): ptr[]
+    static values(object: JSObject): JSValue[]
     {
-        const result: ptr[] = [];
+        const result: JSValue[] = [];
         object = ObjectRuntime.recordOf(object);
         if (!object)
             return result;
@@ -92,38 +99,38 @@ export class ObjectRuntime
         return result;
     }
 
-    static entries(object: JSObject): ptr[]
+    static entries(object: JSObject): JSValue[]
     {
-        const result: ptr[] = [];
+        const result: JSValue[] = [];
         object = ObjectRuntime.recordOf(object);
         if (!object)
             return result;
         const names = object.ownKeyList();
         for (let i = 0; i < names.length; i++)
         {
-            const pair: ptr[] = [];
-            pair.push(ObjectRuntime.fromKey(names[i]) as ptr);
+            const pair: JSValue[] = [];
+            pair.push(ObjectRuntime.fromKey(names[i]) as JSValue);
             pair.push(object.onKeys ? object.get(names[i]) : object.slots[i]);
-            result.push(pair as ptr);
+            result.push(pair as JSValue);
         }
         return result;
     }
 
-    static typedValues(object: JSObject): ptr[]
+    static typedValues(object: JSObject): JSValue[]
     {
         const boxes = ObjectRuntime.values(object);
-        const result: ptr[] = [];
+        const result: JSValue[] = [];
         for (let i = 0; i < boxes.length; i++)
             result.push(Value.toSlot(boxes[i] as Value));
         return result;
     }
 
-    static typedEntries(object: JSObject): ptr[]
+    static typedEntries(object: JSObject): JSValue[]
     {
         const result = ObjectRuntime.entries(object);
         for (let i = 0; i < result.length; i++)
         {
-            const pair = result[i] as ptr[];
+            const pair = result[i] as JSValue[];
             pair[1] = Value.toSlot(pair[1] as Value);
         }
         return result;

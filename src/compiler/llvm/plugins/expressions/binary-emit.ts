@@ -29,6 +29,7 @@ import { f64Type, i1Type, isValue, type LLVMIRBinaryOp, type LLVMIRFCmp, type LL
 import type { PipelineContext } from '../../../../pipeline/types.js';
 import { LLVMEmitPlugin, type CompilerResult } from '../../emit-plugin.js';
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
+import { pointeeOf, isPointer } from '../../../../llvm-adapter/llvm-ir-ast.js';
 
 const integerComparisons: Record<string, LLVMIRICmp['cond']> = {
     '==': 'eq',
@@ -165,7 +166,7 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
         const rightType = rightIsUndefined ? undefined : context.getType(expression.right) ?? rightResult.output.type;
         if (operandType && rightType && !leftIsUndefined
             && (rightType.kind === 'float' || rightType.kind === 'double')
-            && operandType.kind !== 'float' && operandType.kind !== 'double' && operandType.kind !== 'ptr')
+            && operandType.kind !== 'float' && operandType.kind !== 'double' && !isPointer(operandType))
             operandType = rightType;
         // `<` on a boxed operand (`number | undefined`, `any`) compares numbers, not the words: `undefined < 1` is false
         if (['<', '<=', '>', '>='].includes(expression.operator) && boxingEnabled(context)
@@ -174,7 +175,7 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
         if (!operandType)
             return context.reportRecoverableError(`Unable to determine operand type for '${expression.operator}'`, expression.loc);
 
-        const pointerComparison = operandType.kind === 'ptr'
+        const pointerComparison = isPointer(operandType)
             && (expression.operator === '==' || expression.operator === '===' || expression.operator === '!=' || expression.operator === '!==');
         const leftValue = pointerComparison && leftIsUndefined
             ? { kind: 'const-null' as const, type: operandType }
@@ -333,10 +334,10 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
         const slot = context.nextSSA();
         instructions().push({ kind: 'alloca', result: slot, type: resultType });
         const slotValue: LLVMIRValue = { kind: 'ssa', name: slot, type: { kind: 'ptr', to: resultType } };
-        const absent: LLVMIRValue = resultType.kind === 'ptr' ? { kind: 'const-null', type: resultType } : resultType.kind === 'double' || resultType.kind === 'float' ? { kind: 'const-float', value: 0, type: resultType } : { kind: 'const-int', value: 0, type: resultType } as LLVMIRValue;
+        const absent: LLVMIRValue = isPointer(resultType) ? { kind: 'const-null', type: resultType } : resultType.kind === 'double' || resultType.kind === 'float' ? { kind: 'const-float', value: 0, type: resultType } : { kind: 'const-int', value: 0, type: resultType } as LLVMIRValue;
         const isAnd = expression.operator === '&&';
         // the `undefined` literal is the absent value of a pointer result
-        const toResult = (value: LLVMIRValue): LLVMIRValue => value.kind === 'const-int' && resultType.kind === 'ptr' ? { kind: 'const-null', type: resultType } : isValuePointer(resultType) && !isValuePointer(value.type) ? convertArgument(context, value, resultType) : convertResult(context, value, resultType);
+        const toResult = (value: LLVMIRValue): LLVMIRValue => value.kind === 'const-int' && isPointer(resultType) ? { kind: 'const-null', type: resultType } : isValuePointer(resultType) && !isValuePointer(value.type) ? convertArgument(context, value, resultType) : convertResult(context, value, resultType);
         // the operand kept as the result when the test decides: `a` for `||`, the absent value for `&&`
         instructions().push({ kind: 'store', value: isAnd ? absent : toResult(left), ptr: slotValue });
         const rightLabel = context.nextLabel('sc_right'), endLabel = context.nextLabel('sc_end');
@@ -556,15 +557,16 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
                 || typeof assignedMember.value !== 'string';
             if (isIndexAccess)
             {
-                if (!sourceType || sourceType.kind !== 'ptr')
+                if (!sourceType || !isPointer(sourceType))
                     return context.reportRecoverableError('Indexed assignment requires a pointer-backed value', expression.left.loc);
+                const pointee = pointeeOf(sourceType);
                 const indexResult = walker.emit(expression.left.member, context, walker);
                 if (!indexResult.success || !isValue(indexResult.output))
                     return indexResult;
 
                 let dataPointer = sourceResult.output;
-                let elementType = sourceType.to;
-                if (sourceType.to.kind === 'opaque')
+                let elementType = pointee;
+                if (pointee.kind === 'opaque')
                 {
                     elementType = { kind: 'i8' };
                     const castResult = context.nextSSA();
@@ -577,18 +579,18 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
                     });
                     dataPointer = { kind: 'ssa', name: castResult, type: { kind: 'ptr', to: elementType } };
                 }
-                if (sourceType.to.kind === 'struct' && sourceType.to.name === 'class.Uint8Array')
+                if (pointee.kind === 'struct' && pointee.name === 'class.Uint8Array')
                 {
                     const dataField = context.nextSSA();
                     const dataType = { kind: 'ptr', to: { kind: 'i8' } } as const;
                     context.currentBlock!.instructions.push({
                         kind: 'gep',
                         result: dataField,
-                        type: sourceType.to,
+                        type: pointee,
                         ptr: sourceResult.output,
                         indices: [
                             { kind: 'const-int', value: 0, type: { kind: 'i32' } },
-                            { kind: 'const-int', value: context.getFieldIndex(sourceType.to, 'data'), type: { kind: 'i32' } },
+                            { kind: 'const-int', value: context.getFieldIndex(pointee, 'data'), type: { kind: 'i32' } },
                         ],
                     });
                     const dataValue = context.nextSSA();
@@ -615,7 +617,7 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
                     elementType = arrayElement;
                     slotStorage = true;
                 }
-                else if (sourceType.to.kind === 'struct')
+                else if (pointee.kind === 'struct')
                 {
                     return context.reportRecoverableError(`Indexed assignment is not supported on this value`, expression.left.loc);
                 }

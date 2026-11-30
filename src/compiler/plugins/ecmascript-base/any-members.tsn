@@ -18,8 +18,8 @@ import { FunctionObject } from './js-object.js';
 /** the fields of a `Map` and of a `Set` (collections.tsn) */
 class AnyMap
 {
-    keys: ECMAScriptArray<ptr>;
-    values: ECMAScriptArray<ptr>;
+    keys: ECMAScriptArray<JSValue>;
+    values: ECMAScriptArray<JSValue>;
     kind: number;
     size: number;
     keyShape: number;
@@ -28,7 +28,7 @@ class AnyMap
 
 class AnySet
 {
-    values: ECMAScriptArray<ptr>;
+    values: ECMAScriptArray<JSValue>;
     kind: number;
     size: number;
     shape: number;
@@ -77,7 +77,7 @@ function notAFunction(name: string): Error
 }
 
 /** `value` as a slot of an array whose header says `shape`: a typed array cannot hold anything else */
-function slotFor(shape: number, value: Value): ptr
+function slotFor(shape: number, value: Value): JSValue
 {
     const kind = shape % 16;
     // (the slots are values already; -1: built by generic code, which stores them so)
@@ -118,7 +118,7 @@ function same(left: Value, right: Value): boolean
     return a !== a && b !== b;
 }
 
-function indexIn(items: ECMAScriptArray<ptr>, wanted: Value): number
+function indexIn(items: ECMAScriptArray<JSValue>, wanted: Value): number
 {
     for (let i = 0; i < items.length; i++)
         if (same(Value.element(items, i), wanted))
@@ -126,7 +126,7 @@ function indexIn(items: ECMAScriptArray<ptr>, wanted: Value): number
     return 0 - 1;
 }
 
-function joined(items: ECMAScriptArray<ptr>, separator: string): string
+function joined(items: ECMAScriptArray<JSValue>, separator: string): string
 {
     let result: string = "";
     for (let i = 0; i < items.length; i++)
@@ -136,14 +136,14 @@ function joined(items: ECMAScriptArray<ptr>, separator: string): string
         const element = Value.element(items, i);
         const tag = Value.tagOf(element);
         if (tag === 8)
-            result = result + joined(Value.toPointer(element) as ECMAScriptArray<ptr>, ",");
+            result = result + joined(Value.toPointer(element) as ECMAScriptArray<JSValue>, ",");
         else if (tag !== 0 && tag !== 9)
             result = result + Value.toString(element);
     }
     return result;
 }
 
-function copy(items: ECMAScriptArray<ptr>, from: number, to: number): any[]
+function copy(items: ECMAScriptArray<JSValue>, from: number, to: number): any[]
 {
     const result: any[] = [];
     for (let i = from; i < to; i++)
@@ -151,9 +151,9 @@ function copy(items: ECMAScriptArray<ptr>, from: number, to: number): any[]
     return result;
 }
 
-function removeAt(items: ECMAScriptArray<ptr>, index: number): void
+function removeAt(items: ECMAScriptArray<JSValue>, index: number): void
 {
-    const slots = items as ptr as ptr[];
+    const slots = items as ptr as JSValue[];
     for (let i = index; i < items.length - 1; i++)
         slots[i] = slots[i + 1];
     items.pop();
@@ -199,7 +199,7 @@ export class AnyMembers
         if (tag === 0 || tag === 9)
             return undefined;
         if (kind === 6 && (tag === 6 || tag >= 10))
-            return Value.fromBits(Value.toPointer(value as Value));
+            return Value.fromBits(Value.toPointer(value as Value) as JSValue);
         if (kind === tag)
             return value;
         let wanted: string = "a native object";
@@ -255,7 +255,7 @@ export class AnyMembers
             return boxText(Value.toString(value as Value) as unknown as ECMAScriptString);
         const pointer = Value.toPointer(value as Value);
         if (tag === 8)
-            return AnyMembers.onArray(pointer as ECMAScriptArray<ptr>, method, args);
+            return AnyMembers.onArray(pointer as ECMAScriptArray<JSValue>, method, args);
         if (tag === 3)
             return AnyMembers.onString(pointer as ECMAScriptString, method, args);
         if (tag === 10)
@@ -265,7 +265,7 @@ export class AnyMembers
         throw notAFunction(method);
     }
 
-    private static onArray(items: ECMAScriptArray<ptr>, method: string, args: any[]): any
+    private static onArray(items: ECMAScriptArray<JSValue>, method: string, args: any[]): any
     {
         const shape = items.kinds();
         const length = items.length as number;
@@ -312,7 +312,7 @@ export class AnyMembers
                     result.push(other);
                 else
                 {
-                    const list = Value.toPointer(other) as ECMAScriptArray<ptr>;
+                    const list = Value.toPointer(other) as ECMAScriptArray<JSValue>;
                     for (let j = 0; j < list.length; j++)
                         result.push(Value.element(list, j));
                 }
@@ -321,7 +321,7 @@ export class AnyMembers
         }
         if (method === "reverse")
         {
-            const slots = items as ptr as ptr[];
+            const slots = items as ptr as JSValue[];
             for (let i = 0; i < length - 1 - i; i++)
             {
                 const first = slots[i];
@@ -358,7 +358,7 @@ export class AnyMembers
     }
 
     /** the methods that hand each element to a callback */
-    private static visit(items: ECMAScriptArray<ptr>, method: string, args: any[]): any
+    private static visit(items: ECMAScriptArray<JSValue>, method: string, args: any[]): any
     {
         const callback: any = argument(args, 0);
         const array = Value.fromPointer(8, items as ptr);
@@ -393,9 +393,9 @@ export class AnyMembers
     }
 
     /** a stable (insertion) sort of the slots: by `compare`, else by the text of the elements */
-    private static sort(items: ECMAScriptArray<ptr>, compare: any): void
+    private static sort(items: ECMAScriptArray<JSValue>, compare: any): void
     {
-        const slots = items as ptr as ptr[];
+        const slots = items as ptr as JSValue[];
         for (let i = 1; i < items.length; i++)
         {
             const slot = slots[i];
@@ -519,7 +519,7 @@ export class AnyMembers
                 map.size = map.size + 1;
             }
             else
-                (map.values as ptr as ptr[])[at] = slot;
+                (map.values as ptr as JSValue[])[at] = slot;
             return Value.fromPointer(10, map as ptr);
         }
         if (method === "clear")

@@ -8,13 +8,14 @@ import { lowerSemanticType, getSemanticType } from '../type-inference/inferred-t
 import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
 import { LLVMEmitPlugin, type CompilerResult, type ILLVMEmitPlugin } from '../../emit-plugin.js';
 import { coerceNumeric } from '../../numeric-coerce.js';
-import { fromSlot, slotSize, toSlot } from '../slots.js';
+import { fromSlot, slotSize, slotType, toSlot } from '../slots.js';
 import { boxValue, boxingEnabled, isValuePointer, valuePointer } from '../value-emit.js';
 import { opaqueSlots, slotKind } from '../../array-kinds.js';
 import { arrayStructName } from '../../../runtime-classes.js';
 import { arrayHeader } from '../../object-header.js';
 import { arrayElementOf } from '../../../semantic/plugins/type-inference/_types.js';
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
+import { irKind, isBytePointer, isPointer } from '../../../../llvm-adapter/llvm-ir-ast.js';
 
 // the layout of the array class (`ecmascript-array.tsn`); only its name is configuration
 const arrayLayout = {
@@ -85,10 +86,10 @@ export function sizeOfElement(_type: LLVMIRType): number
 /** Pointer to the slot holding element `index` of the raw data pointer `data` (an `i8*`). */
 export function slotAddress(context: LLVMCodeGenContext, data: LLVMIRValue, index: LLVMIRValue): LLVMIRValue
 {
-    const slots = emitCast(context, data, { kind: 'ptr', to: bytePointer });
+    const slots = emitCast(context, data, { kind: 'ptr', to: slotType });
     const result = context.nextSSA();
-    context.currentBlock!.instructions.push({ kind: 'gep', result, type: bytePointer, ptr: slots, indices: [index] });
-    return { kind: 'ssa', name: result, type: { kind: 'ptr', to: bytePointer } };
+    context.currentBlock!.instructions.push({ kind: 'gep', result, type: slotType, ptr: slots, indices: [index] });
+    return { kind: 'ssa', name: result, type: { kind: 'ptr', to: slotType } };
 }
 
 /** Reads element `index` (an integer value) of the array data `data` (an `i8*`), converted to `elementType`. */
@@ -96,8 +97,8 @@ export function loadElement(context: LLVMCodeGenContext, data: LLVMIRValue, inde
 {
     const address = slotAddress(context, data, index);
     const slot = context.nextSSA();
-    context.currentBlock!.instructions.push({ kind: 'load', result: slot, type: bytePointer, ptr: address });
-    const slotValue: LLVMIRValue = { kind: 'ssa', name: slot, type: bytePointer };
+    context.currentBlock!.instructions.push({ kind: 'load', result: slot, type: slotType, ptr: address });
+    const slotValue: LLVMIRValue = { kind: 'ssa', name: slot, type: slotType };
     return fromSlot(context, slotValue, elementType) ?? slotValue;
 }
 
@@ -124,13 +125,15 @@ export function arrayElementType(context: LLVMCodeGenContext, node: unknown): LL
 /** Converts a value to the array's element type (numeric conversion, else bitcast). */
 function coerceElement(context: LLVMCodeGenContext, value: LLVMIRValue, elementType: LLVMIRType): LLVMIRValue
 {
-    if (value.type.kind === elementType.kind && value.type.kind !== 'ptr')
+    if (irKind(value.type) === irKind(elementType) && !isPointer(value.type))
         return value;
     return coerceNumeric(value, elementType, context) ?? emitCast(context, value, elementType);
 }
 
 function emitCast(context: LLVMCodeGenContext, value: LLVMIRValue, toType: LLVMIRType): LLVMIRValue
 {
+    if (isBytePointer(value.type) && isBytePointer(toType))
+        return { ...value, type: toType };
     if (value.type.kind === toType.kind
         && value.type.kind === 'ptr'
         && toType.kind === 'ptr'
@@ -139,7 +142,7 @@ function emitCast(context: LLVMCodeGenContext, value: LLVMIRValue, toType: LLVMI
             && toType.to.kind === 'struct'
             && value.type.to.name === toType.to.name))
         return value;
-    if (value.type.kind === toType.kind && value.type.kind !== 'ptr')
+    if (irKind(value.type) === irKind(toType) && !isPointer(value.type))
         return value;
 
     const result = context.nextSSA();

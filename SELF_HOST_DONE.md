@@ -816,3 +816,8 @@ through `String(..)` before `replace` / `match`; property maps spell their key t
 
 The one difference found: `slotSize`, imported inside an import cycle, was read raw while its module stores it boxed (`cyclic-numeric-const`); exported numeric constants of the compiler
 are also annotated `: number`.
+
+## 2026-11-30: still identical after merging the `JSValue` IR type from upstream
+
+Pulled `origin/self-host-llvm` (`JSValue` is its own IR type, `--check-values`). The runtime additions are typed `JSValue` where the check asked for it, and `irKind` is annotated
+`: string`: its `Exclude<..>` return type was not a string natively, so every kind comparison was false. The five IR files for `hello-world.tsn` match Node's byte for byte again.

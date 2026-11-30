@@ -161,12 +161,12 @@ export class JSObject
     header: u32;
     proto: JSObject;
     keys: ptr[];
-    slots: ptr[];
+    slots: JSValue[];
     count: number;
     // exotic objects (`Proxy`): when set, reads / writes / `in` / `delete` of ordinary names go to these closures instead of the property table.
     // Keys are C strings, values are tagged `Value` boxes (what an `unknown` property holds). Names starting with `__` are internal and never trapped.
-    onGet: (key: ptr) => ptr;
-    onSet: (key: ptr, value: ptr) => boolean;
+    onGet: (key: ptr) => JSValue;
+    onSet: (key: ptr, value: JSValue) => boolean;
     onHas: (key: ptr) => boolean;
     onDelete: (key: ptr) => boolean;
     /** the own enumerable names, as an array of C strings (`ptr[]` seen as one pointer) */
@@ -213,7 +213,7 @@ export class JSObject
     }
 
     /** makes `target` an exotic object: the four hooks of a `Proxy` */
-    static makeExotic(target: JSObject, onGet: (key: ptr) => ptr, onSet: (key: ptr, value: ptr) => boolean, onHas: (key: ptr) => boolean, onDelete: (key: ptr) => boolean, onKeys: () => ptr): void
+    static makeExotic(target: JSObject, onGet: (key: ptr) => JSValue, onSet: (key: ptr, value: JSValue) => boolean, onHas: (key: ptr) => boolean, onDelete: (key: ptr) => boolean, onKeys: () => ptr): void
     {
         target.onKeys = onKeys;
         target.onGet = onGet;
@@ -380,7 +380,7 @@ export class JSObject
     }
 
     /** reads through the prototype chain; a missing property reads as the null slot */
-    get(key: ptr): ptr
+    get(key: ptr): JSValue
     {
         if (!this.isPlain())
             return undefined as ptr;
@@ -398,8 +398,14 @@ export class JSObject
         return undefined;
     }
 
+    /** `set`, for other runtime modules: a static call, whose declaration there lists every parameter */
+    static define(target: JSObject, key: ptr, value: JSValue): void
+    {
+        target.set(key, value);
+    }
+
     /** always defines / overwrites an own property */
-    set(key: ptr, value: ptr): void
+    set(key: ptr, value: JSValue): void
     {
         const hook = this.onSet;
         if (hook && !JSObject.isInternal(key))

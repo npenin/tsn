@@ -1,6 +1,7 @@
 import { i1Type, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 import { boxingEnabled, callValueFunction, isValuePointer } from '../value-emit.js';
+import { isPointer } from '../../../../llvm-adapter/llvm-ir-ast.js';
 
 /**
  * What `?.` tests: only `null` and `undefined` are absent, `false`, `0` and `""` are values (this is not truthiness).
@@ -9,7 +10,7 @@ import { boxingEnabled, callValueFunction, isValuePointer } from '../value-emit.
 export function emitPresence(value: LLVMIRValue, context: LLVMCodeGenContext): LLVMIRValue | undefined
 {
     const type = value.type;
-    if (type.kind !== 'ptr')
+    if (!isPointer(type))
         return undefined;
     // an `any` box says what it holds
     const boxed = boxingEnabled(context) && isValuePointer(type);

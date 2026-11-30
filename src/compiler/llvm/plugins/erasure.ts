@@ -5,6 +5,7 @@ import { isBoxedTypeParamName, isTypeParamName } from '../../semantic/plugins/ty
 import { coerceNumeric } from '../numeric-coerce.js';
 import { boxingEnabled, isValuePointer } from './value-emit.js';
 import { cast, fromSlot, toSlot } from './slots.js';
+import { irKind, isBytePointer, isPointer } from '../../../llvm-adapter/llvm-ir-ast.js';
 
 /**
  * Generic erasure. A value whose declared type is a type parameter (`T`) is stored and passed as a
@@ -13,7 +14,7 @@ import { cast, fromSlot, toSlot } from './slots.js';
  */
 export function isSlotType(type: LLVMIRType | undefined): boolean
 {
-    return type?.kind === 'ptr' && type.to.kind === 'i8';
+    return type !== undefined && isBytePointer(type);
 }
 
 /** is the declared (semantic) type a type parameter? */
@@ -47,9 +48,11 @@ export function convertArgument(context: LLVMCodeGenContext, value: LLVMIRValue,
     {
         if (isSlotType(value.type))
             return value;
-        return toSlot(context, value) ?? value;
+        // converted for what the parameter is: a `ptr` parameter takes an address, not a value
+        const converted = toSlot(context, value);
+        return converted ? { ...converted, type: parameter } : value;
     }
-    return value.type.kind === parameter.kind ? value : coerceNumeric(value, parameter, context) ?? value;
+    return irKind(value.type) === irKind(parameter) ? value : coerceNumeric(value, parameter, context) ?? value;
 }
 
 /**
@@ -70,8 +73,10 @@ export function convertResult(context: LLVMCodeGenContext, value: LLVMIRValue, e
     // a plain generic returns a tagged box (`Value*`): the caller sees the concrete type
     if (expected && isValuePointer(value.type) && !isValuePointer(expected) && !isSlotType(expected) && boxingEnabled(context))
         return coerceNumeric(value, expected, context) ?? value;
-    if (!expected || !isSlotType(value.type) || isSlotType(expected))
+    if (!expected || !isSlotType(value.type))
         return value;
+    if (isSlotType(expected))
+        return { ...value, type: expected };
     return fromSlot(context, value, expected) ?? value;
 }
 
@@ -79,7 +84,7 @@ export function convertResult(context: LLVMCodeGenContext, value: LLVMIRValue, e
 export function undefinedFor(type: LLVMIRType): LLVMIRValue
 {
     return type.kind === 'double' || type.kind === 'float' ? { kind: 'const-float', value: NaN, type }
-        : type.kind === 'ptr' || type.kind === 'cstring' ? { kind: 'const-null', type }
+        : isPointer(type) || type.kind === 'cstring' ? { kind: 'const-null', type }
             // a missing boolean is falsy (-1 would read as true)
             : { kind: 'const-int', value: type.kind === 'i1' ? 0 : -1, type };
 }
@@ -94,6 +99,6 @@ export function padArguments(args: LLVMIRValue[], parameters: { type: LLVMIRType
 export function zeroValue(type: LLVMIRType): LLVMIRValue
 {
     return type.kind === 'double' || type.kind === 'float' ? { kind: 'const-float', value: 0, type }
-        : type.kind === 'ptr' || type.kind === 'cstring' ? { kind: 'const-null', type }
+        : isPointer(type) || type.kind === 'cstring' ? { kind: 'const-null', type }
             : { kind: 'const-int', value: 0, type };
 }

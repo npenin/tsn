@@ -1,9 +1,10 @@
-import { f64Type, i1Type, type LLVMIRType, type LLVMIRValue } from '../../../llvm-adapter/llvm-ir-ast.js';
+import { f64Type, i1Type, i8Type, type LLVMIRType, type LLVMIRValue } from '../../../llvm-adapter/llvm-ir-ast.js';
 import type { LLVMCodeGenContext } from '../codeGenContext.js';
 import { coercePlain } from '../numeric-convert.js';
 import { cast, slotType } from './slots.js';
 import { declareRuntimeFunction } from './runtime-declare.js';
 import { boxTagOfStruct } from '../../runtime-classes.js';
+import { isBytePointer, isPointer } from '../../../llvm-adapter/llvm-ir-ast.js';
 
 /**
  * `any` / `unknown` at runtime: a `JSValue` (`value.tsn`, class `Value`): the bits of the pointer are the value, it is
@@ -13,6 +14,7 @@ import { boxTagOfStruct } from '../../runtime-classes.js';
  */
 export const valueStruct = { kind: 'struct' as const, name: 'class.Value', fields: new Map<string, LLVMIRType>() };
 export const valuePointer: LLVMIRType = { kind: 'ptr', to: valueStruct };
+const addressType: LLVMIRType = { kind: 'ptr', to: i8Type };
 
 export function isValuePointer(type: LLVMIRType | undefined): boolean
 {
@@ -113,11 +115,12 @@ export function boxValue(context: LLVMCodeGenContext, value: LLVMIRValue): LLVMI
     if (value.type.kind === 'i1')
         return callValue(context, 'fromBoolean', [value], valuePointer);
     // a slot (`T`, a property) holds a value already: a number or boolean boxed, an object as its bare pointer
-    if (value.type.kind === 'ptr' && value.type.to.kind === 'i8' && !(value as { arrayKinds?: number }).arrayKinds)
+    if (isBytePointer(value.type) && !(value as { arrayKinds?: number }).arrayKinds)
         return cast(context, 'bitcast', value, valuePointer);
-    if (value.type.kind === 'ptr' || value.type.kind === 'cstring')
+    if (isPointer(value.type) || value.type.kind === 'cstring')
     {
-        const raw = value.type.kind === 'ptr' && value.type.to.kind === 'i8' ? value : cast(context, 'bitcast', value, slotType);
+        // the address of the thing, whatever it was seen as
+        const raw = isBytePointer(value.type) ? { ...value, type: addressType } : cast(context, 'bitcast', value, addressType);
         // a typed array becoming `any`: say in its header what the slots hold
         const arrayKinds = (value as { arrayKinds?: number }).arrayKinds;
         if (arrayKinds)
@@ -135,10 +138,10 @@ export function unboxValue(context: LLVMCodeGenContext, value: LLVMIRValue, targ
         return value;
     if (target.kind === 'i1')
         return callValue(context, 'truthy', [value], i1Type);
-    if (target.kind === 'ptr' || target.kind === 'cstring')
+    if (isPointer(target) || target.kind === 'cstring')
     {
         const raw = callValue(context, 'toPointer', [value], slotType);
-        return target.kind === 'ptr' && target.to.kind === 'i8' ? raw : cast(context, 'bitcast', raw, target);
+        return isBytePointer(target) ? raw : cast(context, 'bitcast', raw, target);
     }
     const number = callValue(context, target.kind === 'double' || target.kind === 'float' ? 'toDouble' : 'toNumber', [value], f64Type);
     return coercePlain(number, target, context);

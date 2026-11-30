@@ -9,7 +9,7 @@ import { realloc } from 'std:libc';
 // This is the object behind every `T[]`. The compiler creates it (literals, rest arguments) with the layout below and
 // reads `length` and the slots directly for `a.length` / `a[i]`, so the fields must stay `data` then `length`.
 // Elements are stored as slots (erased `T`, like `collections.tsn`); the compiler converts values to and from slots
-// at the boundary. The methods see the same object as a raw slot array (`ptr[]`), the one native array the compiler
+// at the boundary. The methods see the same object as a raw slot array (`JSValue[]`), the one native array the compiler
 // still builds itself.
 
 export class ECMAScriptArray<T>
@@ -33,23 +33,23 @@ export class ECMAScriptArray<T>
 
     at(index: number): T
     {
-        const slots = this as ptr as ptr[];
+        const slots = this as ptr as JSValue[];
         const i = index < 0 ? slots.length + index : index;
         return slots[i] as T;
     }
 
     set(index: number, value: T): void
     {
-        const slots = this as ptr as ptr[];
-        slots[index] = value as ptr;
+        const slots = this as ptr as JSValue[];
+        slots[index] = value as JSValue;
     }
 
     // `push` and `pop` are written on the layout (`data`, `length`) and on slot indexing, never on each other: this class is what a
     // `T[]` is, so a method here cannot be built from `push` of a raw slot array
     push(...items: T[]): number
     {
-        const slots = this as ptr as ptr[];
-        const added = items as ptr as ptr[];
+        const slots = this as ptr as JSValue[];
+        const added = items as ptr as JSValue[];
         const count = added.length;
         const length = this.length;
         this.data = realloc(this.data, (length + count) * 8);
@@ -61,7 +61,7 @@ export class ECMAScriptArray<T>
 
     pop(): T
     {
-        const slots = this as ptr as ptr[];
+        const slots = this as ptr as JSValue[];
         if (this.length === 0)
             return undefined;
         const last = this.length - 1;
@@ -72,7 +72,7 @@ export class ECMAScriptArray<T>
 
     slice(start?: number, end?: number): T[]
     {
-        const slots = this as ptr as ptr[];
+        const slots = this as ptr as JSValue[];
         const length = slots.length;
         let from = start === undefined ? 0 : start;
         if (from < 0)
@@ -84,7 +84,7 @@ export class ECMAScriptArray<T>
             to = length + to;
         if (to > length)
             to = length;
-        const result: ptr[] = [];
+        const result: JSValue[] = [];
         for (let i = from; i < to; i++)
             result.push(slots[i]);
         return result as ptr as T[];
@@ -92,7 +92,7 @@ export class ECMAScriptArray<T>
 
     shift(): T
     {
-        const slots = this as ptr as ptr[];
+        const slots = this as ptr as JSValue[];
         if (slots.length === 0)
             return undefined;
         const first = slots[0];
@@ -104,8 +104,8 @@ export class ECMAScriptArray<T>
 
     unshift(...items: T[]): number
     {
-        const slots = this as ptr as ptr[];
-        const added = items as ptr as ptr[];
+        const slots = this as ptr as JSValue[];
+        const added = items as ptr as JSValue[];
         const count = added.length;
         const length = slots.length;
         for (let i = 0; i < count; i++)
@@ -119,8 +119,8 @@ export class ECMAScriptArray<T>
 
     splice(start: number, deleteCount: number, ...items: T[]): T[]
     {
-        const slots = this as ptr as ptr[];
-        const added = items as ptr as ptr[];
+        const slots = this as ptr as JSValue[];
+        const added = items as ptr as JSValue[];
         const length = slots.length;
         let from = start < 0 ? length + start : start;
         if (from < 0)
@@ -132,10 +132,10 @@ export class ECMAScriptArray<T>
             count = length - from;
         if (count < 0)
             count = 0;
-        const removed: ptr[] = [];
+        const removed: JSValue[] = [];
         for (let i = 0; i < count; i++)
             removed.push(slots[from + i]);
-        const tail: ptr[] = [];
+        const tail: JSValue[] = [];
         for (let i = from + count; i < length; i++)
             tail.push(slots[i]);
         this.length = from;
@@ -148,7 +148,7 @@ export class ECMAScriptArray<T>
 
     reverse(): T[]
     {
-        const slots = this as ptr as ptr[];
+        const slots = this as ptr as JSValue[];
         let low = 0;
         let high = slots.length - 1;
         while (low < high)
@@ -164,14 +164,14 @@ export class ECMAScriptArray<T>
 
     concat(...others: T[][]): T[]
     {
-        const slots = this as ptr as ptr[];
-        const result: ptr[] = [];
+        const slots = this as ptr as JSValue[];
+        const result: JSValue[] = [];
         for (let i = 0; i < slots.length; i++)
             result.push(slots[i]);
-        const lists = others as ptr as ptr[];
+        const lists = others as ptr as JSValue[];
         for (let i = 0; i < lists.length; i++)
         {
-            const list = lists[i] as ptr as ptr[];
+            const list = lists[i] as ptr as JSValue[];
             for (let j = 0; j < list.length; j++)
                 result.push(list[j]);
         }
@@ -180,41 +180,41 @@ export class ECMAScriptArray<T>
 
     indexOf(item: T): number
     {
-        const slots = this as ptr as ptr[];
+        const slots = this as ptr as JSValue[];
         for (let i = 0; i < slots.length; i++)
-            if (slots[i] === (item as ptr))
+            if (slots[i] === (item as JSValue))
                 return i;
         return 0 - 1;
     }
 
     lastIndexOf(item: T): number
     {
-        const slots = this as ptr as ptr[];
+        const slots = this as ptr as JSValue[];
         for (let i = slots.length - 1; i >= 0; i--)
-            if (slots[i] === (item as ptr))
+            if (slots[i] === (item as JSValue))
                 return i;
         return 0 - 1;
     }
 
     // `[index, value]` pairs: each a tuple = an array of two slots (typed `[number, T][]` in _types.ts)
-    entries(): ptr[]
+    entries(): JSValue[]
     {
-        const slots = this as ptr as ptr[];
-        const result: ptr[] = [];
+        const slots = this as ptr as JSValue[];
+        const result: JSValue[] = [];
         for (let i = 0; i < slots.length; i++)
         {
-            const pair: ptr[] = [];
-            pair.push(i as ptr);
+            const pair: JSValue[] = [];
+            pair.push(i as JSValue);
             pair.push(slots[i]);
-            result.push(pair as ptr);
+            result.push(pair as JSValue);
         }
         return result;
     }
 
     values(): T[]
     {
-        const slots = this as ptr as ptr[];
-        const result: ptr[] = [];
+        const slots = this as ptr as JSValue[];
+        const result: JSValue[] = [];
         for (let i = 0; i < slots.length; i++)
             result.push(slots[i]);
         return result as ptr as T[];
@@ -222,27 +222,27 @@ export class ECMAScriptArray<T>
 
     forEach(fn: (value: T, index: number) => void): void
     {
-        const slots = this as ptr as ptr[];
+        const slots = this as ptr as JSValue[];
         for (let i = 0; i < slots.length; i++)
             fn(slots[i] as T, i);
     }
 
     map<U>(fn: (value: T, index: number) => U): U[]
     {
-        const slots = this as ptr as ptr[];
-        const result: ptr[] = [];
+        const slots = this as ptr as JSValue[];
+        const result: JSValue[] = [];
         for (let i = 0; i < slots.length; i++)
-            result.push(fn(slots[i] as T, i) as ptr);
+            result.push(fn(slots[i] as T, i) as JSValue);
         return result as ptr as U[];
     }
 
     flatMap<U>(fn: (value: T, index: number) => U[]): U[]
     {
-        const slots = this as ptr as ptr[];
-        const result: ptr[] = [];
+        const slots = this as ptr as JSValue[];
+        const result: JSValue[] = [];
         for (let i = 0; i < slots.length; i++)
         {
-            const inner = fn(slots[i] as T, i) as ptr as ptr[];
+            const inner = fn(slots[i] as T, i) as ptr as JSValue[];
             for (let j = 0; j < inner.length; j++)
                 result.push(inner[j]);
         }
@@ -251,8 +251,8 @@ export class ECMAScriptArray<T>
 
     filter(fn: (value: T, index: number) => boolean): T[]
     {
-        const slots = this as ptr as ptr[];
-        const result: ptr[] = [];
+        const slots = this as ptr as JSValue[];
+        const result: JSValue[] = [];
         for (let i = 0; i < slots.length; i++)
             if (fn(slots[i] as T, i))
                 result.push(slots[i]);
@@ -261,7 +261,7 @@ export class ECMAScriptArray<T>
 
     some(fn: (value: T, index: number) => boolean): boolean
     {
-        const slots = this as ptr as ptr[];
+        const slots = this as ptr as JSValue[];
         for (let i = 0; i < slots.length; i++)
             if (fn(slots[i] as T, i))
                 return true;
@@ -270,7 +270,7 @@ export class ECMAScriptArray<T>
 
     every(fn: (value: T, index: number) => boolean): boolean
     {
-        const slots = this as ptr as ptr[];
+        const slots = this as ptr as JSValue[];
         for (let i = 0; i < slots.length; i++)
             if (!fn(slots[i] as T, i))
                 return false;
@@ -279,7 +279,7 @@ export class ECMAScriptArray<T>
 
     findIndex(fn: (value: T, index: number) => boolean): number
     {
-        const slots = this as ptr as ptr[];
+        const slots = this as ptr as JSValue[];
         for (let i = 0; i < slots.length; i++)
             if (fn(slots[i] as T, i))
                 return i;
@@ -288,7 +288,7 @@ export class ECMAScriptArray<T>
 
     find(fn: (value: T, index: number) => boolean): T
     {
-        const slots = this as ptr as ptr[];
+        const slots = this as ptr as JSValue[];
         for (let i = 0; i < slots.length; i++)
             if (fn(slots[i] as T, i))
                 return slots[i] as T;
@@ -297,7 +297,7 @@ export class ECMAScriptArray<T>
 
     reduce<U>(fn: (acc: U, value: T, index: number) => U, initial: U): U
     {
-        const slots = this as ptr as ptr[];
+        const slots = this as ptr as JSValue[];
         let acc = initial;
         for (let i = 0; i < slots.length; i++)
             acc = fn(acc, slots[i] as T, i);
@@ -306,7 +306,7 @@ export class ECMAScriptArray<T>
 
     sort(compare: (a: T, b: T) => number): T[]
     {
-        const slots = this as ptr as ptr[];
+        const slots = this as ptr as JSValue[];
         for (let i = 1; i < slots.length; i++)
         {
             const key = slots[i];

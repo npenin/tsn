@@ -23,7 +23,7 @@ export class ExceptionHandler
 }
 
 let top: ExceptionHandler;
-let thrown: ptr;
+let thrown: JSValue;
 
 export class ExceptionRuntime
 {
@@ -37,7 +37,7 @@ export class ExceptionRuntime
         top = top.next;
     }
 
-    static raise(value: ptr): void
+    static raise(value: JSValue): void
     {
         thrown = value;
         const handler = top;
@@ -50,7 +50,7 @@ export class ExceptionRuntime
         longjmp(handler.buffer, 1 as u32);
     }
 
-    static current(): ptr
+    static current(): JSValue
     {
         return thrown;
     }

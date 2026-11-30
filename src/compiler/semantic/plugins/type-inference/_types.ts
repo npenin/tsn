@@ -1,5 +1,5 @@
 import type { TokenType } from "../../../../shared/token-type.js";
-import { i32Type, u32Type, u8Type, type LLVMIRType } from "../../../../llvm-adapter/llvm-ir-ast.js";
+import { i32Type, jsValueType, u32Type, u8Type, type LLVMIRType } from "../../../../llvm-adapter/llvm-ir-ast.js";
 import type { ExpressionLite } from "../../../../parser/expressions/index.js";
 import type { VariableDeclarationTarget } from "../../../../parser/statements/index.js";
 import type { PhaseName, PipelineContext } from "../../../../pipeline/index.js";
@@ -619,6 +619,8 @@ export type Type<NativeKind> =
 
 export const u8 = { kind: 'native', native: u8Type } satisfies NativeType<LLVMIRType>;
 export const ptr = { kind: 'native', native: { kind: 'ptr', to: { kind: 'i8' } } } satisfies NativeType<LLVMIRType>;
+/** runtime code writes `JSValue` where it holds an ECMAScript value and `ptr` where it holds an address (DYNAMIC_CALL_PLAN.md) */
+export const JSValue = { kind: 'native', native: jsValueType } satisfies NativeType<LLVMIRType>;
 export const u32 = { kind: 'native', native: u32Type } satisfies NativeType<LLVMIRType>;
 export const i32 = { kind: 'native', native: i32Type } satisfies NativeType<LLVMIRType>;
 
@@ -825,6 +827,7 @@ export const BuiltInTypes = {
     i32: i32,
     u8: u8,
     ptr: ptr,
+    JSValue: JSValue,
     Exclude: {
         kind: 'generic',
         name: 'Exclude',

@@ -9,6 +9,8 @@ declare global
     type f32 = number & { readonly __brand: 'f32' };
     type f64 = number & { readonly __brand: 'f64' };
     type ptr = number & { readonly __brand: 'ptr' } & { [index: number]: u8 };
+    /** an ECMAScript value held by the runtime; the same bits as `ptr` */
+    type JSValue = ptr;
 }
 
 export { };

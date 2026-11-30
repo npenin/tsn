@@ -2,7 +2,7 @@ import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 import { utf8Bytes } from '../../../../shared/utf8.js';
 import { llvmTypesEqual } from '../type-inference/_type-match.js';
 import { boxingEnabled, boxValue, declareValueTypeIfUsed, ensureValueType, isValuePointer, valuePointer } from '../value-emit.js';
-import { cast } from '../slots.js';
+import { slotType, cast } from '../slots.js';
 import { i32Type, i8Type, llvmVoidType, type LLVMIRBasicBlock, type LLVMIRFunction, type LLVMIRModule, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { ClassType } from '../../../semantic/plugins/type-inference/_types.js';
 import { lookupRegisteredAlias, lookupRegisteredClass } from '../../../semantic/plugins/type-inference/_inheritance.js';
@@ -164,7 +164,7 @@ function fromPropertySlot(context: LLVMCodeGenContext, slot: LLVMIRValue, expect
 function toPropertySlot(context: LLVMCodeGenContext, value: LLVMIRValue): LLVMIRValue
 {
     const boxed = boxingEnabled(context) ? boxValue(context, value) : undefined;
-    return boxed ? cast(context, 'bitcast', boxed, bytePointer) : convertArgument(context, value, bytePointer);
+    return boxed ? cast(context, 'bitcast', boxed, slotType) : convertArgument(context, value, slotType);
 }
 
 /** a value typed `object` / `unknown` that is a plain object: a tagged box is unboxed, a raw pointer reinterpreted; undefined for anything else */
@@ -200,7 +200,7 @@ export function writePropertyByKey(context: LLVMCodeGenContext, object: LLVMIRVa
 function slotValueOf(context: LLVMCodeGenContext, value: LLVMIRValue, semantic: Type<any> | undefined): LLVMIRValue
 {
     if ((value as { undefinedLiteral?: boolean }).undefinedLiteral && !(value as { nullLiteral?: boolean }).nullLiteral)
-        return { kind: 'const-null', type: bytePointer };
+        return { kind: 'const-null', type: slotType };
     return toPropertySlot(context, concreteForSlot(context, value, semantic));
 }
 

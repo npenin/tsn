@@ -4,7 +4,7 @@ import type { BlockStatement, TryStatement } from '../../../../parser/statements
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { i1Type, i32Type, llvmVoidType, type LLVMIRBasicBlock, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import { emitCall } from '../parser/array-emit.js';
-import { fromSlot } from '../slots.js';
+import { slotType, fromSlot } from '../slots.js';
 import { ensureFunctionDeclared } from './vtable.js';
 import { bytePointer } from './closure.js';
 import type { NativeType } from '../../../semantic/plugins/type-inference/_types.js';
@@ -27,11 +27,11 @@ export function callExceptionRuntime(context: LLVMCodeGenContext, name: 'push' |
 /** `throw value`: store it as the current exception and jump to the innermost handler */
 export function emitThrow(context: LLVMCodeGenContext, value: LLVMIRValue): void
 {
-    const slot = isBytePointer(value.type) ? value : (() =>
+    const slot = isBytePointer(value.type) ? { ...value, type: slotType } : (() =>
     {
         const result = context.nextSSA();
-        context.currentBlock!.instructions.push({ kind: 'cast', op: 'bitcast', result, value, toType: bytePointer });
-        return { kind: 'ssa' as const, name: result, type: bytePointer };
+        context.currentBlock!.instructions.push({ kind: 'cast', op: 'bitcast', result, value, toType: slotType });
+        return { kind: 'ssa' as const, name: result, type: slotType };
     })();
     callExceptionRuntime(context, 'raise', [slot]);
 }

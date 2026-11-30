@@ -12,7 +12,7 @@ import type { TypeExpression } from '../../../../parser/types.js';
 import { boxingEnabled, isValuePointer } from '../value-emit.js';
 import { coerceNumeric } from '../../numeric-coerce.js';
 import type { LLVMCodeGenerator } from '../../codeGenerator.js';
-import { irKind } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { irKind, isBytePointer } from '../../../../llvm-adapter/llvm-ir-ast.js';
 
 export class AsOperatorEmitPlugin
     implements PhaseSupport<'emit', LLVMCodeGenContext, LocatedASTNode, Located & AsExpression<TypeExpression<Type<LLVMIRType>>>, LLVMOutput, LLVMOutput, Located & ExpressionLite, LLVMCodeGenerator>
@@ -32,6 +32,9 @@ export class AsOperatorEmitPlugin
             const boxed = coerceNumeric(result.output, targetType, context);
             return boxed ? context.pass(boxed) : result;
         }
+        // `x as JSValue`, `x as ptr`: the same `i8*`, now meant as the other
+        if (isBytePointer(result.output.type) && isBytePointer(targetType))
+            return context.pass({ ...result.output, type: targetType });
         if (irKind(result.output.type) === irKind(targetType))
             return result;
 

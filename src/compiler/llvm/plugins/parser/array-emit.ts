@@ -8,7 +8,7 @@ import { lowerSemanticType, getSemanticType } from '../type-inference/inferred-t
 import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
 import { LLVMEmitPlugin, type CompilerResult, type ILLVMEmitPlugin } from '../../emit-plugin.js';
 import { coerceNumeric } from '../../numeric-coerce.js';
-import { fromSlot, slotSize, toSlot } from '../slots.js';
+import { fromSlot, slotSize, slotType, toSlot } from '../slots.js';
 import { boxValue, boxingEnabled, isValuePointer, valuePointer } from '../value-emit.js';
 import { opaqueSlots, slotKind } from '../../array-kinds.js';
 import { arrayStructName } from '../../../runtime-classes.js';
@@ -86,10 +86,10 @@ export function sizeOfElement(_type: LLVMIRType): number
 /** Pointer to the slot holding element `index` of the raw data pointer `data` (an `i8*`). */
 export function slotAddress(context: LLVMCodeGenContext, data: LLVMIRValue, index: LLVMIRValue): LLVMIRValue
 {
-    const slots = emitCast(context, data, { kind: 'ptr', to: bytePointer });
+    const slots = emitCast(context, data, { kind: 'ptr', to: slotType });
     const result = context.nextSSA();
-    context.currentBlock!.instructions.push({ kind: 'gep', result, type: bytePointer, ptr: slots, indices: [index] });
-    return { kind: 'ssa', name: result, type: { kind: 'ptr', to: bytePointer } };
+    context.currentBlock!.instructions.push({ kind: 'gep', result, type: slotType, ptr: slots, indices: [index] });
+    return { kind: 'ssa', name: result, type: { kind: 'ptr', to: slotType } };
 }
 
 /** Reads element `index` (an integer value) of the array data `data` (an `i8*`), converted to `elementType`. */
@@ -97,8 +97,8 @@ export function loadElement(context: LLVMCodeGenContext, data: LLVMIRValue, inde
 {
     const address = slotAddress(context, data, index);
     const slot = context.nextSSA();
-    context.currentBlock!.instructions.push({ kind: 'load', result: slot, type: bytePointer, ptr: address });
-    const slotValue: LLVMIRValue = { kind: 'ssa', name: slot, type: bytePointer };
+    context.currentBlock!.instructions.push({ kind: 'load', result: slot, type: slotType, ptr: address });
+    const slotValue: LLVMIRValue = { kind: 'ssa', name: slot, type: slotType };
     return fromSlot(context, slotValue, elementType) ?? slotValue;
 }
 

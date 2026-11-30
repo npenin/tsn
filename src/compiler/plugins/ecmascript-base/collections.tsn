@@ -19,8 +19,8 @@ import { SlotTable } from './js-object.js';
 
 export class Map<K, V>
 {
-    keySlots: ptr[];
-    valueSlots: ptr[];
+    keySlots: JSValue[];
+    valueSlots: JSValue[];
     kind: number;
     size: number;
     // how the slots are read by `console.log` (-1: not known, read as values); the layout up to here is also in inspect.tsn
@@ -41,10 +41,10 @@ export class Map<K, V>
         this.index = undefined as KeyIndex;
         if (entries !== undefined)
         {
-            const pairs = entries as ptr as ptr[];
+            const pairs = entries as ptr as JSValue[];
             for (let i = 0; i < pairs.length; i++)
             {
-                const pair = pairs[i] as ptr as ptr[];
+                const pair = pairs[i] as ptr as JSValue[];
                 this.set(pair[0] as K, pair[1] as V);
             }
         }
@@ -58,7 +58,7 @@ export class Map<K, V>
             if (!this.index)
                 this.index = new KeyIndex();
             if (this.index.ready(this.keySlots, this.size as u32, this.kind))
-                return this.index.find(this.keySlots, key as ptr, this.kind);
+                return this.index.find(this.keySlots, key as JSValue, this.kind);
         }
         for (let i = 0; i < this.size; i++)
         {
@@ -67,7 +67,7 @@ export class Map<K, V>
                 if (ECMAScriptString.equals(this.keySlots[i] as ECMAScriptString, key as ECMAScriptString))
                     return i;
             }
-            else if (this.keySlots[i] === (key as ptr))
+            else if (this.keySlots[i] === (key as JSValue))
                 return i;
         }
         return 0 - 1;
@@ -86,14 +86,14 @@ export class Map<K, V>
         const index = this.find(key);
         if (index < 0)
         {
-            this.keySlots.push(key as ptr);
-            this.valueSlots.push(value as ptr);
+            this.keySlots.push(key as JSValue);
+            this.valueSlots.push(value as JSValue);
             if (this.index)
-                this.index.add(key as ptr, this.size as u32, this.kind);
+                this.index.add(key as JSValue, this.size as u32, this.kind);
             this.size = this.size + 1;
         }
         else
-            this.valueSlots[index] = value as ptr;
+            this.valueSlots[index] = value as JSValue;
         return this;
     }
 
@@ -134,32 +134,32 @@ export class Map<K, V>
         return "[object Map]";
     }
 
-    keys(): ptr[]
+    keys(): JSValue[]
     {
-        const result: ptr[] = [];
+        const result: JSValue[] = [];
         for (let i = 0; i < this.size; i++)
             result.push(this.keySlots[i]);
         return result;
     }
 
-    values(): ptr[]
+    values(): JSValue[]
     {
-        const result: ptr[] = [];
+        const result: JSValue[] = [];
         for (let i = 0; i < this.size; i++)
             result.push(this.valueSlots[i]);
         return result;
     }
 
     // each entry is a tuple = an array of two slots
-    entries(): ptr[]
+    entries(): JSValue[]
     {
-        const result: ptr[] = [];
+        const result: JSValue[] = [];
         for (let i = 0; i < this.size; i++)
         {
-            const pair: ptr[] = [];
+            const pair: JSValue[] = [];
             pair.push(this.keySlots[i]);
             pair.push(this.valueSlots[i]);
-            result.push(pair as ptr);
+            result.push(pair as JSValue);
         }
         return result;
     }
@@ -176,7 +176,7 @@ class KeyIndex
     // lookups asked since it became stale
     waited: u32;
     // one slot, to read a key's bits byte by byte
-    probe: ptr[];
+    probe: JSValue[];
 
     constructor()
     {
@@ -197,7 +197,7 @@ class KeyIndex
     }
 
     /** equal keys (as `matches` sees them) hash alike */
-    private hash(key: ptr, kind: number): u32
+    private hash(key: JSValue, kind: number): u32
     {
         let hash = 0 as u32;
         if (kind === 1)
@@ -230,14 +230,14 @@ class KeyIndex
         return this.mix(this.mix(high) + low);
     }
 
-    private matches(left: ptr, right: ptr, kind: number): boolean
+    private matches(left: JSValue, right: JSValue, kind: number): boolean
     {
         if (kind === 1)
             return ECMAScriptString.equals(left as ECMAScriptString, right as ECMAScriptString);
         return left === right;
     }
 
-    private place(key: ptr, position: u32, kind: number): void
+    private place(key: JSValue, position: u32, kind: number): void
     {
         let bucket = this.hash(key, kind) % this.capacity;
         while (this.buckets[bucket] !== (0 as u32))
@@ -245,7 +245,7 @@ class KeyIndex
         this.buckets[bucket] = position + (1 as u32);
     }
 
-    private fill(keys: ptr[], count: u32, kind: number): void
+    private fill(keys: JSValue[], count: u32, kind: number): void
     {
         // odd, so that every byte of the hash takes part in `%`; at most a quarter full after growing
         let capacity = 31 as u32;
@@ -272,7 +272,7 @@ class KeyIndex
     }
 
     /** whether `find` may be used now; refills a stale index once enough lookups asked for it */
-    ready(keys: ptr[], count: u32, kind: number): boolean
+    ready(keys: JSValue[], count: u32, kind: number): boolean
     {
         if (!this.stale)
             return true;
@@ -283,7 +283,7 @@ class KeyIndex
         return true;
     }
 
-    find(keys: ptr[], key: ptr, kind: number): number
+    find(keys: JSValue[], key: JSValue, kind: number): number
     {
         let bucket = this.hash(key, kind) % this.capacity;
         while (this.buckets[bucket] !== (0 as u32))
@@ -297,7 +297,7 @@ class KeyIndex
     }
 
     /** `key` was just appended at `position` */
-    add(key: ptr, position: u32, kind: number): void
+    add(key: JSValue, position: u32, kind: number): void
     {
         if (this.stale)
             return;
@@ -317,7 +317,7 @@ class KeyIndex
 
 export class Set<T>
 {
-    slots: ptr[];
+    slots: JSValue[];
     kind: number;
     size: number;
     // as in `Map`
@@ -335,7 +335,7 @@ export class Set<T>
         this.index = undefined as KeyIndex;
         if (values !== undefined)
         {
-            const items = values as ptr as ptr[];
+            const items = values as ptr as JSValue[];
             for (let i = 0; i < items.length; i++)
                 this.add(items[i] as T);
         }
@@ -349,7 +349,7 @@ export class Set<T>
             if (!this.index)
                 this.index = new KeyIndex();
             if (this.index.ready(this.slots, this.size as u32, this.kind))
-                return this.index.find(this.slots, value as ptr, this.kind);
+                return this.index.find(this.slots, value as JSValue, this.kind);
         }
         for (let i = 0; i < this.size; i++)
         {
@@ -358,7 +358,7 @@ export class Set<T>
                 if (ECMAScriptString.equals(this.slots[i] as ECMAScriptString, value as ECMAScriptString))
                     return i;
             }
-            else if (this.slots[i] === (value as ptr))
+            else if (this.slots[i] === (value as JSValue))
                 return i;
         }
         return 0 - 1;
@@ -368,9 +368,9 @@ export class Set<T>
     {
         if (this.find(value) < 0)
         {
-            this.slots.push(value as ptr);
+            this.slots.push(value as JSValue);
             if (this.index)
-                this.index.add(value as ptr, this.size as u32, this.kind);
+                this.index.add(value as JSValue, this.size as u32, this.kind);
             this.size = this.size + 1;
         }
         return this;
@@ -403,9 +403,9 @@ export class Set<T>
             this.index.invalidate();
     }
 
-    values(): ptr[]
+    values(): JSValue[]
     {
-        const result: ptr[] = [];
+        const result: JSValue[] = [];
         for (let i = 0; i < this.size; i++)
             result.push(this.slots[i]);
         return result;

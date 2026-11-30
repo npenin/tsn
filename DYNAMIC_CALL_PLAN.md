@@ -103,7 +103,8 @@ Each ends with the full test suite passing.
   compiled. An indirect call made by the program is assumed to reach a function of the program.
 - Cost on a loop and `fib(35)` (CPU time, one machine, 3 runs): +14 % without `-O`, +10 % with it; same binary size.
   The self-hosted compiler was not timed.
-- `JSValue` is an IR type of the compiler (`jsValueType`, `llvm-ir-ast.ts`), written `i8*`: slots, erased `T` and boxed
-  storage have it, `ptr` does not. Not enforced yet: runtime `.tsn` code still spells values `ptr`, so nothing rejects one
-  used as the other. `any` / `unknown` are still `%class.Value*`.
+- `JSValue` is a type of its own, written `i8*` in the IR: slots, erased `T` and boxed storage have it, and runtime
+  `.tsn` code writes `JSValue` where it holds a value, `ptr` where it holds an address. `x as JSValue` and `x as ptr`
+  convert for free. `--check-values` lists where the two still meet without one (`llvm/jsvalue-check.ts`); nothing is
+  rejected yet. `any` / `unknown` are still `%class.Value*`.
 - Still wrong: an element read past the end, or a generic `v?: T` holding a number, gives `NaN`.

@@ -106,8 +106,8 @@ function isIdentifier(text: string): boolean
 /** the fields of a `Map` and of a `Set` (collections.tsn) */
 class MapSlots
 {
-    keys: ECMAScriptArray<ptr>;
-    values: ECMAScriptArray<ptr>;
+    keys: ECMAScriptArray<JSValue>;
+    values: ECMAScriptArray<JSValue>;
     kind: number;
     size: number;
     keyShape: number;
@@ -116,7 +116,7 @@ class MapSlots
 
 class SetSlots
 {
-    values: ECMAScriptArray<ptr>;
+    values: ECMAScriptArray<JSValue>;
     kind: number;
     size: number;
     shape: number;
@@ -185,7 +185,7 @@ export class Inspector
         let numeric = tag === 8;
         if (tag === 8)
         {
-            const items = pointer as ECMAScriptArray<ptr>;
+            const items = pointer as ECMAScriptArray<JSValue>;
             for (let i = 0; i < items.length; i++)
             {
                 const element = Value.element(items, i);
@@ -380,7 +380,7 @@ export class JsonWriter
         const entries: string[] = [];
         if (tag === 8)
         {
-            const items = pointer as ECMAScriptArray<ptr>;
+            const items = pointer as ECMAScriptArray<JSValue>;
             for (let i = 0; i < items.length; i++)
             {
                 const text = this.format(Value.element(items, i), inner);

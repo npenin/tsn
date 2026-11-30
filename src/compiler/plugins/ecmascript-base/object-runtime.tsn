@@ -24,20 +24,20 @@ export class ObjectRuntime
         return new ECMAScriptString(bytes, 0 as u32);
     }
 
-    static keys(object: JSObject): ptr[]
+    static keys(object: JSObject): JSValue[]
     {
-        const result: ptr[] = [];
+        const result: JSValue[] = [];
         if (!object)
             return result;
         const names = object.ownKeyList();
         for (let i = 0; i < names.length; i++)
-            result.push(ObjectRuntime.fromKey(names[i]) as ptr);
+            result.push(ObjectRuntime.fromKey(names[i]) as JSValue);
         return result;
     }
 
-    static values(object: JSObject): ptr[]
+    static values(object: JSObject): JSValue[]
     {
-        const result: ptr[] = [];
+        const result: JSValue[] = [];
         if (!object)
             return result;
         if (object.onKeys)
@@ -52,37 +52,37 @@ export class ObjectRuntime
         return result;
     }
 
-    static entries(object: JSObject): ptr[]
+    static entries(object: JSObject): JSValue[]
     {
-        const result: ptr[] = [];
+        const result: JSValue[] = [];
         if (!object)
             return result;
         const names = object.ownKeyList();
         for (let i = 0; i < names.length; i++)
         {
-            const pair: ptr[] = [];
-            pair.push(ObjectRuntime.fromKey(names[i]) as ptr);
+            const pair: JSValue[] = [];
+            pair.push(ObjectRuntime.fromKey(names[i]) as JSValue);
             pair.push(object.onKeys ? object.get(names[i]) : object.slots[i]);
-            result.push(pair as ptr);
+            result.push(pair as JSValue);
         }
         return result;
     }
 
-    static typedValues(object: JSObject): ptr[]
+    static typedValues(object: JSObject): JSValue[]
     {
         const boxes = ObjectRuntime.values(object);
-        const result: ptr[] = [];
+        const result: JSValue[] = [];
         for (let i = 0; i < boxes.length; i++)
             result.push(Value.toSlot(boxes[i] as Value));
         return result;
     }
 
-    static typedEntries(object: JSObject): ptr[]
+    static typedEntries(object: JSObject): JSValue[]
     {
         const result = ObjectRuntime.entries(object);
         for (let i = 0; i < result.length; i++)
         {
-            const pair = result[i] as ptr[];
+            const pair = result[i] as JSValue[];
             pair[1] = Value.toSlot(pair[1] as Value);
         }
         return result;

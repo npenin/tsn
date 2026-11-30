@@ -48,7 +48,9 @@ export function convertArgument(context: LLVMCodeGenContext, value: LLVMIRValue,
     {
         if (isSlotType(value.type))
             return value;
-        return toSlot(context, value) ?? value;
+        // converted for what the parameter is: a `ptr` parameter takes an address, not a value
+        const converted = toSlot(context, value);
+        return converted ? { ...converted, type: parameter } : value;
     }
     return irKind(value.type) === irKind(parameter) ? value : coerceNumeric(value, parameter, context) ?? value;
 }

@@ -1,4 +1,4 @@
-import { f64Type, i1Type, type LLVMIRType, type LLVMIRValue } from '../../../llvm-adapter/llvm-ir-ast.js';
+import { f64Type, i1Type, i8Type, type LLVMIRType, type LLVMIRValue } from '../../../llvm-adapter/llvm-ir-ast.js';
 import type { LLVMCodeGenContext } from '../codeGenContext.js';
 import { coercePlain } from '../numeric-convert.js';
 import { cast, slotType } from './slots.js';
@@ -14,6 +14,7 @@ import { isBytePointer, isPointer } from '../../../llvm-adapter/llvm-ir-ast.js';
  */
 export const valueStruct = { kind: 'struct' as const, name: 'class.Value', fields: new Map<string, LLVMIRType>() };
 export const valuePointer: LLVMIRType = { kind: 'ptr', to: valueStruct };
+const addressType: LLVMIRType = { kind: 'ptr', to: i8Type };
 
 export function isValuePointer(type: LLVMIRType | undefined): boolean
 {
@@ -118,7 +119,8 @@ export function boxValue(context: LLVMCodeGenContext, value: LLVMIRValue): LLVMI
         return cast(context, 'bitcast', value, valuePointer);
     if (isPointer(value.type) || value.type.kind === 'cstring')
     {
-        const raw = isBytePointer(value.type) ? value : cast(context, 'bitcast', value, slotType);
+        // the address of the thing, whatever it was seen as
+        const raw = isBytePointer(value.type) ? { ...value, type: addressType } : cast(context, 'bitcast', value, addressType);
         // a typed array becoming `any`: say in its header what the slots hold
         const arrayKinds = (value as { arrayKinds?: number }).arrayKinds;
         if (arrayKinds)

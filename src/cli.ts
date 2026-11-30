@@ -40,6 +40,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { spawn } from 'node:child_process';
 import { collectorFiles, useCollectorAllocator } from './shared/gc.js';
+import { compileCached } from './shared/object-cache.js';
 import { buildImportGraph, formatAnalysisError, llvmSerialize, Parser, renderImportTree } from './index.js';
 import type { LLVMIRModule, LLVMIRType } from './llvm-adapter/llvm-ir-ast.js';
 import type { PipelineRunResult } from './pipeline/types.js';
@@ -60,6 +61,8 @@ interface CLIOptions
     optimize?: boolean;
     /** native output: use the garbage collector (the default with the libc runtime) */
     gc?: boolean;
+    /** reuse the object files of the runtime modules from earlier builds (the default) */
+    cache?: boolean;
     debug?: boolean;
     extensions: string[];
     run?: boolean;
@@ -114,6 +117,9 @@ function parseArgs(args: string[]): CLIOptions
         } else if (arg === '--no-gc')
         {
             options.gc = false;
+        } else if (arg === '--no-cache')
+        {
+            options.cache = false;
         } else if (arg === '-O' || arg === '--optimize')
         {
             options.optimize = true;
@@ -174,6 +180,7 @@ Options:
       --runtime <runtime> Native runtime for executable targets (libc, musl)
   -O, --optimize          Optimize native output (whole program, link time)
       --no-gc             Native output without the garbage collector (nothing is ever freed)
+      --no-cache          Recompile the runtime modules instead of reusing their object files
   -g, --debug             Include debug information
   -p, --preset <preset>   Extension preset (none, minimal, basic, full)
   -e, --extension <path>  Load additional extension from path
@@ -431,9 +438,12 @@ async function handleNativeOutput(ir: LLVMIRModule, options: CLIOptions, modules
     // `-O`: every module becomes bitcode and the link optimizes the whole program, so calls into the runtime (boxing, ...)
     // are inlined across modules. `musl-gcc` cannot link bitcode, so there each module is only optimized on its own.
     const lto = !!options.optimize && runtime !== 'musl';
-    const compileObject = (source: string, object: string): Promise<number> => runCommand(lto
-        ? `clang -c -O2 -flto -Wno-override-module --target=${triple} "${source}" -o "${object}"`
-        : `llc ${options.optimize ? '-O2 ' : ''}-filetype=obj -mtriple=${triple} "${source}" -o "${object}"`);
+    const compileTool = lto ? 'clang' : 'llc';
+    const compileOptions = lto
+        ? `-c -O2 -flto -Wno-override-module --target=${triple}`
+        : `${options.optimize ? '-O2 ' : ''}-filetype=obj -mtriple=${triple}`;
+    const compileObject = (source: string, object: string): Promise<number> =>
+        runCommand(`${compileTool} ${compileOptions} "${source}" -o "${object}"`);
 
     console.log('Compiling to object file...');
     await compileObject(llFile, objFile);
@@ -443,7 +453,11 @@ async function handleNativeOutput(ir: LLVMIRModule, options: CLIOptions, modules
     {
         const moduleObj = moduleLl.replace(/\.ll$/i, '.o');
         moduleObjFiles.push(moduleObj);
-        await compileObject(moduleLl, moduleObj);
+        // only the runtime is cached: the program's own modules change from build to build
+        if (options.cache !== false && /\/ecmascript-base\//.test(modulePathOfFile.get(moduleLl)!))
+            await compileCached({ tool: compileTool, options: compileOptions, inputs: [moduleLl], output: moduleObj, compile: () => compileObject(moduleLl, moduleObj) });
+        else
+            await compileObject(moduleLl, moduleObj);
     }
 
     // Link with clang
@@ -480,7 +494,14 @@ async function handleNativeOutput(ir: LLVMIRModule, options: CLIOptions, modules
     if (collector)
     {
         const shim = path.join(buildDir, 'gc-shim.o');
-        await runCommand(`clang -c -O2 -I"${collector.include}" "${collector.shim}" -o "${shim}"`);
+        const compileShim = (): Promise<number> => runCommand(`clang -c -O2 -I"${collector.include}" "${collector.shim}" -o "${shim}"`);
+        if (options.cache !== false)
+        {
+            const headers = (await fs.readdir(collector.include, { recursive: true })).filter(name => name.endsWith('.h')).sort();
+            await compileCached({ tool: 'clang', options: '-c -O2', inputs: [collector.shim, ...headers.map(name => path.join(collector.include, name))], output: shim, compile: compileShim });
+        }
+        else
+            await compileShim();
         collecting = ` "${shim}" "${collector.library}"`;
     }
     await runCommand(`${linker} ${lto ? '-O2 -flto ' : ''}${allObjects}${collecting} -o ${exeFile}`);

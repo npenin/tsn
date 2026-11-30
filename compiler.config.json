@@ -18,6 +18,6 @@
     "compiler": {
         "target": "llvm-ir",
         "optimize": false,
-        "debug": true
+        "debug": false
     }
 }

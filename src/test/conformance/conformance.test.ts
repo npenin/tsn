@@ -27,6 +27,8 @@ interface Result
 {
     outcome: 'pass' | Failure;
     detail: string;
+    /** what `--check-values` reported, however the case ends */
+    mixes?: string[];
 }
 
 async function run(test: ConformanceCase): Promise<Result>
@@ -46,16 +48,17 @@ async function run(test: ConformanceCase): Promise<Result>
         assert.ok(node.ok, `invalid case, Node rejects it:\n${node.log}`);
 
         const build = await execute(process.execPath, [path.join(repoRoot, 'dist/cli.js'), source, '-t', process.arch, '-o', executable,
-            '-c', path.join(repoRoot, 'compiler.config.json')], dir, 300_000);
+            '--check-values', '-c', path.join(repoRoot, 'compiler.config.json')], dir, 300_000);
+        const mixes = build.stdout.split('\n').filter(line => line.startsWith('JSValue mix'));
         if (!build.ok || !fs.existsSync(executable))
-            return { outcome: 'compile-error', detail: build.log.slice(-3000) };
+            return { outcome: 'compile-error', detail: build.log.slice(-3000), mixes };
 
         const native = await execute(executable, [], dir, 60_000);
         if (!native.ok)
-            return { outcome: 'crash', detail: native.log.slice(-3000) };
+            return { outcome: 'crash', detail: native.log.slice(-3000), mixes };
         if (native.stdout !== node.stdout)
-            return { outcome: 'wrong-output', detail: `expected ${JSON.stringify(node.stdout)}, got ${JSON.stringify(native.stdout)}` };
-        return { outcome: 'pass', detail: '' };
+            return { outcome: 'wrong-output', detail: `expected ${JSON.stringify(node.stdout)}, got ${JSON.stringify(native.stdout)}`, mixes };
+        return { outcome: 'pass', detail: '', mixes };
     }
     finally
     {
@@ -85,6 +88,7 @@ describe('ECMAScript conformance', () =>
                     assert.equal(result.outcome, expected, result.outcome === 'pass'
                         ? `now passes: delete its \`known\` in cases.ts`
                         : `${result.outcome} (expected ${expected})\n${result.detail}`);
+                    assert.deepEqual(result.mixes, [], 'a JSValue is used as a ptr, or the reverse, without a conversion');
                     // only reached when the case failed the way it is known to: reported, but not counted as a pass
                     if (test.known)
                         context.todo(`known ${test.known}`);

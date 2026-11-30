@@ -12,9 +12,15 @@ import { fromSlot, slotType, toSlot } from './plugins/slots.js';
 
 const slotPointer: LLVMIRType = { kind: 'ptr', to: slotType };
 
-const isBoxedKind = (type: LLVMIRType | undefined): boolean => type?.kind === 'double' || type?.kind === 'i1';
+function isBoxedKind(type: LLVMIRType | undefined): boolean
+{
+    return type?.kind === 'double' || type?.kind === 'i1';
+}
 
-const bare = (name: string): string => name.replace(/^%/, '');
+function bare(name: string): string
+{
+    return name.replace(/^%/, '');
+}
 
 export function boxStorage(module: LLVMIRModule): void
 {
@@ -46,7 +52,11 @@ export function boxStorage(module: LLVMIRModule): void
         for (const block of func.blocks)
         {
             const out: LLVMIRInstruction[] = [];
-            const builder = { currentBlock: { instructions: out }, nextSSA: () => `box.${counter++}` } as unknown as LLVMCodeGenContext;
+            const builder = { currentBlock: { instructions: out }, nextSSA: () =>
+            {
+                counter++;
+                return boxName(counter);
+            } } as unknown as LLVMCodeGenContext;
             for (const instruction of block.instructions)
             {
                 const pointer = instruction.kind === 'load' || instruction.kind === 'store' ? instruction.ptr as { kind: string; name?: string } : undefined;
@@ -73,7 +83,10 @@ export function boxStorage(module: LLVMIRModule): void
     }
 }
 
-const globalName = (name: string): string => name.replace(/^@/, '');
+function globalName(name: string): string
+{
+    return name.replace(/^@/, '');
+}
 
 /**
  * Module-level variables. `boxedElement` says what a global that is now a slot holds: an importing module reads it, and
@@ -111,7 +124,8 @@ function constantOf(value: LLVMIRValue, element: LLVMIRType): LLVMIRValue
     const raw = (value as { value?: unknown }).value;
     return element.kind === 'i1'
         ? { kind: 'const-int', value: raw ? 1 : 0, type: element }
-        : { kind: 'const-float', value: Number(raw ?? 0), type: element };
+        // (spelled out: `Number(x)` is not available to the self-compiled compiler)
+        : { kind: 'const-float', value: typeof raw === 'number' ? raw : raw ? 1 : 0, type: element };
 }
 
 /** every mention of a slot's pointer is now a pointer to a slot */
@@ -155,9 +169,15 @@ export interface CompiledModule
     ir: LLVMIRModule;
 }
 
-const isRuntime = (source: string): boolean => source.includes('/ecmascript-base/');
+function isRuntime(source: string): boolean
+{
+    return source.includes('/ecmascript-base/');
+}
 
-const hasBoxedSignature = (func: LLVMIRFunction): boolean => isBoxedKind(func.returnType) || func.parameters.some(parameter => isBoxedKind(parameter.type));
+function hasBoxedSignature(func: LLVMIRFunction): boolean
+{
+    return isBoxedKind(func.returnType) || func.parameters.some(parameter => isBoxedKind(parameter.type));
+}
 
 /**
  * Parameters and results of the program's functions are slots too. The callers must agree, and an imported function is
@@ -231,14 +251,16 @@ function boxCalls(instructions: LLVMIRInstruction[], boxed: Set<string>, program
         }
         const args = instruction.args.map(arg => isBoxedKind(arg.type) ? toSlot(builderInto(out, next), arg)! : arg);
         const signature = instruction.func.type as { kind: string; returnType?: LLVMIRType; parameters?: { name: string; type: LLVMIRType }[] };
-        const func = signature.kind !== 'function' ? instruction.func : {
-            ...instruction.func,
-            type: {
-                ...signature,
-                returnType: isBoxedKind(signature.returnType) ? slotType : signature.returnType,
-                parameters: signature.parameters!.map(parameter => isBoxedKind(parameter.type) ? { ...parameter, type: slotType } : parameter),
-            },
-        } as typeof instruction.func;
+        let func = instruction.func;
+        if (signature.kind === 'function')
+        {
+            const returnType: LLVMIRType | undefined = isBoxedKind(signature.returnType) ? slotType : signature.returnType;
+            const parameters = signature.parameters!.map(parameter => isBoxedKind(parameter.type) ? { name: parameter.name, type: slotType } : parameter);
+            const type: unknown = { ...signature, returnType, parameters };
+            const callee = instruction.func as unknown as { kind: 'var'; name: string; type: unknown };
+            const rebuilt: any = { kind: callee.kind, name: callee.name, type };
+            func = rebuilt;
+        }
         const returned = instruction.type;
         if (instruction.result !== undefined && isBoxedKind(returned))
         {
@@ -279,4 +301,9 @@ function boxDefinition(func: LLVMIRFunction, next: () => string): void
         }
     }
     func.blocks[0]?.instructions.unshift(...entry);
+}
+
+function boxName(id: number): string
+{
+    return `box.${id}`;
 }

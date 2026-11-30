@@ -1,3 +1,4 @@
+import type { ClassType } from '../semantic/plugins/type-inference/_types.js';
 import type { LLVMIRValue } from '../../llvm-adapter/llvm-ir-ast.js';
 import { i1Type } from '../../llvm-adapter/llvm-ir-ast.js';
 import { boxingEnabled, callValueFunction, isValuePointer } from './plugins/value-emit.js';
@@ -16,8 +17,15 @@ export function emitTruthiness(value: LLVMIRValue, context: LLVMCodeGenContext):
         return callValueFunction(context, 'truthy', [value], i1Type);
 
     // a class that decides its own truthiness (`static __truthy(value)`, e.g. an empty string is falsy)
-    const className = type.kind === 'ptr' && type.to.kind === 'struct' ? type.to.name?.replace(/^%?class\./, '') : undefined;
-    const cls = className ? lookupRegisteredClass(className) : undefined;
+    let className: string | undefined = undefined;
+    if (type.kind === 'ptr' && type.to.kind === 'struct')
+    {
+        const structName: string | undefined = (type.to as { name?: string }).name;
+        className = structName?.replace(/^%?class\./, '');
+    }
+    let cls: ClassType<any> | undefined = undefined;
+    if (className)
+        cls = lookupRegisteredClass(className);
     if (cls?.staticType.kind === 'object' && cls.staticType.properties.has('__truthy'))
     {
         const hook = ensureFunctionDeclared(context, `${className}.__truthy`);

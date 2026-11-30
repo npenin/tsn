@@ -1,3 +1,5 @@
+import { contextualizeObjectLiteral } from './_implicit-casts.js';
+import type { CompilationOptions } from '../../../types.js';
 import type { TypeInferenceAnalyzer } from '../type-inference.js';
 import { resolveIndexedAccess } from './interface.js';
 import { expandFunctionAlias } from './call.js';
@@ -127,6 +129,9 @@ export class TypeInferenceFunctionDeclarationWalkerPlugin
                             const initializerType = context.getType(param.initializer as never) as Type<any> | undefined;
                             paramType = initializerType?.kind === 'literal' ? initializerType.parent as Type<any> : initializerType;
                         }
+                        // `(seen: Set<string> = new Set())`
+                        if (param.initializer && paramType)
+                            contextualizeObjectLiteral(param.initializer as never, paramType, context as never);
                         if (typeof param.name !== 'string')
                             return context.reportUnrecoverableError('Destructured parameters are not yet supported')
                         context.registerVariable({
@@ -205,7 +210,7 @@ export class TypeInferenceFunctionDeclarationWalkerPlugin
             // a generator returns an instance of its own class, declared here (and put in the module by the backend)
             if (statement.isGenerator)
             {
-                const options = (context.executedPhases.resolveImport as unknown as { options: never }).options;
+                const options = (context.executedPhases.resolveImport as unknown as { options: CompilationOptions<any> }).options;
                 const declaration = generatorClass(options, statement.name, yieldedType(yields));
                 augmentResults(context, walker.inferType(declaration as unknown as LocatedASTNode, context, walker));
                 const declared = context.lookupVariable(generatorClassName(statement.name))?.type;
@@ -234,7 +239,7 @@ export class TypeInferenceFunctionDeclarationWalkerPlugin
 
             if (statement.isAsync)
             {
-                const options = (context.executedPhases.resolveImport as unknown as { options: never }).options;
+                const options = (context.executedPhases.resolveImport as unknown as { options: CompilationOptions<any> }).options;
                 const promise = context.lookupVariable('Promise')?.type;
                 if (!promise)
                     return context.reportRecoverableError("'async' needs the 'Promise' runtime", statement.loc) as never;

@@ -121,11 +121,13 @@ export class LLVMTypeInferenceMemberExpressionWalkerPlugin
             if (expression.member.type === ExpressionType.ConstantExpression)
             {
                 const memberName = (expression.member as ConstantExpression<string | number>).value;
+                // (an index is looked up as its text: natively a string-keyed map cannot be asked for a number)
+                const propertyName = String(memberName);
                 if (sourceType?.kind === 'class' && sourceType.instanceType.kind === 'object')
-                    semanticMemberType = sourceType.instanceType.properties.get(memberName)?.type;
+                    semanticMemberType = sourceType.instanceType.properties.get(propertyName)?.type;
                 else if (sourceType?.kind === 'object')
                     // a constant key that is not a declared property reads through the index signature (`t["a"]` on `{ [key: string]: unknown }`)
-                    semanticMemberType = sourceType.properties.get(memberName)?.type ?? sourceType.indexSignature?.valueType;
+                    semanticMemberType = sourceType.properties.get(propertyName)?.type ?? sourceType.indexSignature?.valueType;
                 else if (sourceType?.kind === 'native')
                     // (a raw pointer has no fields: `p[0]` is typed like `p[i]`, below)
                     semanticMemberType = (sourceType.native as Partial<LLVMIRStructType>).fields?.get(String(memberName))
@@ -177,7 +179,9 @@ export class LLVMTypeInferenceMemberExpressionWalkerPlugin
                 {
                     if (llvmSourceType.native.kind === 'ptr' && llvmSourceType.native.to.kind === 'struct')
                     {
-                        const sourceClassName = llvmSourceType.native.to.name.replace(/^class\./, '');
+                        // (through a `string` local: natively `replace` is not among the methods found on an `any`)
+                        const structName: string = llvmSourceType.native.to.name;
+                        const sourceClassName = structName.replace(/^class\./, '');
                         for (let i = context.scopeStack.length - 1; i >= 0 && !semanticMemberType; i--)
                         {
                             const classInfo = context.scopeStack[i]!.types.get(sourceClassName);

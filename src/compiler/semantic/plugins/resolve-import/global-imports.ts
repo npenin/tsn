@@ -34,18 +34,26 @@ export function injectHostGlobalImports(program: Located & Program, sourcePath: 
             if (typeof value !== 'object' || value === null || seen.has(value))
                 return;
             seen.add(value);
-            const candidate = value as { type?: string; kind?: string; name?: unknown };
+            // (arrays and native objects first, elements read through `any`: natively a field read needs a plain object,
+            // and only an index of an `any` looks at how the array stores its elements)
+            if (Array.isArray(value))
+            {
+                const items: any = value;
+                for (let i = 0; i < items.length; i++)
+                    scan(items[i]);
+                return;
+            }
+            if (value instanceof Map || value instanceof Set || value instanceof RegExp)
+                return;
+            // (`type` is a node's kind or a parameter's declared type: natively a field typed `string` is not checked when read)
+            const candidate = value as { type?: unknown; kind?: unknown; name?: unknown };
             if (candidate.type === 'param' && candidate.name === name || triggeredBy?.(candidate))
                 used = true;
             // `WeakMap` is the runtime `Map`: every mention (value or type) is renamed
             if (exportName && candidate.name === name && (candidate.type === 'param' || candidate.kind === 'typeRef'))
                 renamed.push(candidate);
-            if (Array.isArray(value))
-                for (const child of value as unknown[])
-                    scan(child);
-            else
-                for (const child of Object.values(value))
-                    scan(child);
+            for (const child of Object.values(value))
+                scan(child);
         };
         for (const statement of program.statements)
             if (statement.statementKind !== 'import-declaration')

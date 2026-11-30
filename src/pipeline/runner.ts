@@ -50,7 +50,7 @@ export class PipelineRunner<TContextMap extends { [key in PhaseName]: PipelineCo
             throw new Error('PipelineRunner requires a list of phases to run');
 
         if (options.debug)
-            DefaultPipelineContext.captureStacks = true;
+            DefaultPipelineContext.enableStackCapture();
 
         this.phases = options.phases.map(toPhaseConfig);
 
@@ -161,7 +161,13 @@ export class PipelineRunner<TContextMap extends { [key in PhaseName]: PipelineCo
             if ('finalize' in phase.root && typeof phase.root.finalize == 'function')
                 phase.root.finalize(context);
 
-            context.executedPhases = { ...context.executedPhases, [phaseName]: phaseContext };
+            // (copied key by key: the self-compiled compiler gets a computed key in a spread literal wrong)
+            const executed: { [key: string]: unknown } = {};
+            const before = context.executedPhases as unknown as { [key: string]: unknown };
+            for (const key of Object.keys(before))
+                executed[key] = before[key];
+            executed[phaseName] = phaseContext;
+            context.executedPhases = executed as typeof context.executedPhases;
             currentArtifact = result.output ?? currentArtifact;
         }
 

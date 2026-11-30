@@ -472,6 +472,14 @@ function propertyKeyName(key: unknown): string
 /** a member's type: type plugins hand back the `Type` itself, a type-expression wraps it in `internalType` */
 function typeOfMember<TNative>(source: unknown): Type<TNative>
 {
+    // a method signature (`has(key: string): boolean`) is a property holding a function
+    const method = source as { type?: unknown; parameters?: { name: unknown; declaredType?: unknown; optional?: boolean; rest?: boolean }[]; returnType?: unknown };
+    if (method.type === 'function-declaration')
+        return {
+            kind: 'function',
+            parameters: (method.parameters ?? []).map(parameter => ({ name: String(parameter.name), optional: !!parameter.optional, rest: !!parameter.rest, type: parameter.declaredType ?? { kind: 'primitive', name: 'unknown' } })),
+            returnType: method.returnType ?? { kind: 'primitive', name: 'void' },
+        } as Type<TNative>;
     const wrapper = source as { internalType?: Type<TNative>; kind?: unknown };
     return (wrapper.internalType ?? (wrapper.kind !== undefined ? wrapper : undefined)) as Type<TNative>;
 }

@@ -125,6 +125,7 @@ import { i32Operators as i32Operators } from "../compiler/plugins/ecmascript-bas
 import { ptrOperators as ptrOperators, identityOperators } from "../compiler/plugins/ecmascript-base/ptr.js";
 import { operatorPlugin, operatorPluginOf } from '../shared/operator-registry.js';
 
+import { slotKind } from '../compiler/llvm/array-kinds.js';
 import { configureArrayClass, registerHiddenConstructorArguments, registerBoxTag, registerImplicitImport, registerRuntimeModule } from '../compiler/runtime-classes.js';
 
 // The language runtime is written in the language itself (`src/`, next to `dist/`): which module defines which class.
@@ -160,11 +161,34 @@ const isStringKey = (typeArguments: readonly unknown[]): number =>
     return isString ? 1 : 0;
 };
 // ... then how their slots are read, to print them
-registerHiddenConstructorArguments('Map', (types, slotCode) => [isStringKey(types), slotCode(types[0]), slotCode(types[1])]);
-registerHiddenConstructorArguments('Set', (types, slotCode) => [isStringKey(types), slotCode(types[0])]);
+// (a key whose slots are strings counts too: a type alias or a union of literals is not spelled `string`)
+/** the key and value types of a `[key, value]` pair type */
+const pairTypes = (pair: unknown): unknown[] =>
+{
+    const found = pair as { kind?: string; elements?: { type?: unknown }[] } | undefined;
+    const types: unknown[] = [];
+    if (found?.kind === 'tuple' && found.elements)
+        for (const element of found.elements)
+            types.push(element.type);
+    return types;
+};
+const keyKind = (types: readonly unknown[], slotCode: (type: unknown) => number): number =>
+    isStringKey(types) === 1 || slotCode(types[0]) === slotKind({ kind: 'ptr', to: { kind: 'struct', name: 'class.ECMAScriptString', fields: {} } } as never) ? 1 : 0;
+// (without type arguments, `new Set(items)` / `new Map(pairs)` take them from the data: strings must compare by content)
+registerHiddenConstructorArguments('Map', (written, slotCode, dataElement) =>
+{
+    const types = written.length ? written : pairTypes(dataElement);
+    return [keyKind(types, slotCode), slotCode(types[0]), slotCode(types[1])];
+});
+registerHiddenConstructorArguments('Set', (written, slotCode, dataElement) =>
+{
+    const types = written.length || dataElement === undefined ? written : [dataElement];
+    return [keyKind(types, slotCode), slotCode(types[0])];
+});
 // (keep in sync with value.tsn and inspect.tsn)
 registerBoxTag('Map', 10);
 registerBoxTag('Set', 11);
+registerBoxTag('RegExp', 13);
 registerImplicitImport({ name: 'OwnedMap', from: runtimeSource('owned-map.tsn'), when: 'used' });
 registerImplicitImport({ name: 'Math', from: runtimeSource('number.tsn'), when: 'used' });
 registerImplicitImport({ name: 'Lend', from: runtimeSource('lend.tsn'), when: 'used' });
@@ -172,7 +196,7 @@ registerImplicitImport({ name: 'Number', from: runtimeSource('number.tsn'), when
 registerImplicitImport({ name: 'Infinity', from: runtimeSource('number.tsn'), when: 'used' });
 registerImplicitImport({ name: 'NaN', from: runtimeSource('number.tsn'), when: 'used' });
 // `async function` becomes code using these two
-const isAsyncFunction = (node: unknown): boolean => (node as { type?: string }).type === 'function-declaration' && !!(node as { isAsync?: boolean }).isAsync;
+const isAsyncFunction = (node: unknown): boolean => (node as { type?: unknown }).type === 'function-declaration' && !!(node as { isAsync?: boolean }).isAsync;
 registerImplicitImport({ name: 'AsyncTask', from: runtimeSource('async.tsn'), when: 'used', triggeredBy: isAsyncFunction });
 registerImplicitImport({ name: 'Promise', from: runtimeSource('async.tsn'), when: 'used', triggeredBy: isAsyncFunction });
 registerImplicitImport({ name: 'Date', from: runtimeSource('date.tsn'), when: 'used' });

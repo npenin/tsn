@@ -3,7 +3,7 @@
  * value then has somewhere to say it is absent (DYNAMIC_CALL_PLAN.md, steps 4 and 5). Only `number` and `boolean` need it,
  * the other types are pointers, which can be null. Applies to parameters, class fields, interface members and object types.
  */
-import { undefinedType } from './_types.js';
+import { booleanType, undefinedType } from './_types.js';
 
 type Node = Record<string, any>;
 
@@ -11,6 +11,14 @@ type Node = Record<string, any>;
 function boxed(type: Node | undefined): Node | undefined
 {
     return type && (type['name'] === 'number' || type['name'] === 'boolean') ? { kind: 'union', members: [type, undefinedType] } : undefined;
+}
+
+/** whether a defaulted parameter is a boolean: written so, or typed by a `true` / `false` default */
+function isBoolean(type: Node | undefined, initializer: Node): boolean
+{
+    if (type)
+        return type['name'] === 'boolean';
+    return initializer['value'] === true || initializer['value'] === false || initializer['name'] === 'true' || initializer['name'] === 'false';
 }
 
 export function boxOptionalDeclarations(node: unknown, seen: Set<object> = new Set()): void
@@ -28,8 +36,13 @@ export function boxOptionalDeclarations(node: unknown, seen: Set<object> = new S
     const parameters = current['parameters'];
     if (Array.isArray(parameters))
         for (const parameter of parameters as Node[])
+        {
             if (parameter?.['optional'] && !parameter['initializer'])
                 parameter['declaredType'] = boxed(parameter['declaredType']) ?? parameter['declaredType'];
+            // `flag = false`: a plain boolean has no spare value for "not passed", `true` would read as omitted
+            else if (parameter?.['initializer'] && isBoolean(parameter['declaredType'], parameter['initializer']))
+                parameter['declaredType'] = boxed(booleanType as unknown as Node);
+        }
 
     if (current['statementKind'] === 'class-property' && current['optional'] && !current['initializer'])
         current['type'] = boxed(current['type']) ?? current['type'];

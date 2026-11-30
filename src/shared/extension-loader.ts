@@ -63,8 +63,9 @@ export class ExtensionLoader<TType>
     {
         const output = new PluginRegistry<TPhase, TContext, TAnyInput, TAnyOutput, TOutput, TPrevious, TRoot>(phase);
 
-        output.registerPlugins(this.phasedRegistries[phase]?.plugins as any);
-        output.registerPlugins(this.phasedRegistries['walk']?.plugins as any);
+        // (arrays: a `Set` cast `as any` would not be adapted to the `Iterable` of the self-compiled compiler)
+        output.registerPlugins(this.phasedRegistries[phase]?.pluginList() as any);
+        output.registerPlugins(this.phasedRegistries['walk']?.pluginList() as any);
 
         return output;
     }

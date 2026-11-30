@@ -68,7 +68,6 @@ export const BaseFactory = function <TNative>()
 
             if (!inferredType)
                 return context.reportRecoverableError('Could not infer type for variable declaration', statement.loc);
-
             switch (typeof statement.name)
             {
                 case 'string':

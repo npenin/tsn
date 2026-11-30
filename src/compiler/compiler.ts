@@ -77,10 +77,8 @@ export class Compiler<Kind, TOutput>
                 this.options.phases = ['parse', 'resolveImport', 'inferType', 'emit'];
             else
             {
-                const resolvePhaseName = (phase: PhaseName | { name: PhaseName } | undefined): PhaseName | undefined =>
-                    typeof phase === 'string' ? phase : phase?.name;
-
-                const phaseSet = new Set<PhaseName>(['parse', 'emit']);
+                // (plain loops below: the self-compiled compiler has no `new Set([..])`, and an array and a `Set` share no iteration)
+                const phaseSet = new Set<PhaseName>();
                 const adjacency = new Map<PhaseName, Set<PhaseName>>();
                 const indegree = new Map<PhaseName, number>();
                 const explicitBoundaryUsage = new Set<PhaseName>();
@@ -98,19 +96,38 @@ export class Compiler<Kind, TOutput>
                     }
                 };
 
-                for (const phase of phaseSet)
+                registerPhase('parse');
+                registerPhase('emit');
+
+                /** the phases that had to wait for `phase` no longer do */
+                const release = (phase: PhaseName) =>
                 {
-                    registerPhase(phase);
-                }
+                    const next = adjacency.get(phase);
+                    if (next)
+                        for (const nextPhase of next)
+                            indegree.set(nextPhase, (indegree.get(nextPhase) ?? 0) - 1);
+                };
 
                 for (const phases of extensionPhases)
                 {
-                    if (!Array.isArray(phases))
+                    // (`!phases`: natively `Array.isArray` answers from the declared type, which says nothing of a missing value)
+                    if (!phases || !Array.isArray(phases))
                         continue;
 
-                    const normalizedPhases = phases.filter(phase => typeof phase === 'string' || phase.enabled)
-                        .map(resolvePhaseName)
-                        .filter((phase): phase is PhaseName => Boolean(phase));
+                    const normalizedPhases: PhaseName[] = [];
+                    for (const declared of phases)
+                    {
+                        const phase: any = declared;
+                        if (phase.name === undefined || phase.enabled)
+                        {
+                            // (`string` locals: a value out of `any` becomes the text itself, which the sets below compare)
+                            let name: string = phase;
+                            if (phase.name !== undefined)
+                                name = phase.name;
+                            if (name)
+                                normalizedPhases.push(name as PhaseName);
+                        }
+                    }
 
                     for (const phase of normalizedPhases)
                     {
@@ -134,52 +151,36 @@ export class Compiler<Kind, TOutput>
                 }
 
                 const result: PhaseName[] = [];
-                const remaining = new Set(phaseSet);
+                const taken = new Set<PhaseName>();
 
-                while (remaining.size > 0)
+                // `parse` first and `emit` last whenever the order of the others allows it
+                while (taken.size < phaseSet.size)
                 {
-                    const available = Array.from(remaining).filter((phase) => (indegree.get(phase) ?? 0) === 0);
-
-                    if (available.includes('parse'))
+                    // ('' for none)
+                    let chosen: string = '';
+                    for (const phase of phaseSet)
                     {
-                        result.push('parse');
-                        remaining.delete('parse');
-                        for (const nextPhase of adjacency.get('parse') ?? [])
+                        if (taken.has(phase) || (indegree.get(phase) ?? 0) !== 0)
+                            continue;
+                        if (phase === 'parse')
                         {
-                            indegree.set(nextPhase, (indegree.get(nextPhase) ?? 0) - 1);
+                            chosen = phase;
+                            break;
                         }
-                        continue;
+                        if (chosen === '' || chosen === 'emit')
+                            chosen = phase;
                     }
-
-                    const emitCandidate = available.find((phase) => phase === 'emit');
-                    const nonBoundaryAvailable = available.filter((phase) => phase !== 'emit');
-
-                    if (emitCandidate && nonBoundaryAvailable.length === 0)
-                    {
-                        result.push('emit');
-                        remaining.delete('emit');
-                        for (const nextPhase of adjacency.get('emit') ?? [])
-                        {
-                            indegree.set(nextPhase, (indegree.get(nextPhase) ?? 0) - 1);
-                        }
-                        continue;
-                    }
-
-                    const nextPhase = nonBoundaryAvailable[0] ?? available[0];
-                    if (!nextPhase)
+                    if (chosen === '')
                         break;
 
-                    result.push(nextPhase);
-                    remaining.delete(nextPhase);
-                    for (const next of adjacency.get(nextPhase) ?? [])
-                    {
-                        indegree.set(next, (indegree.get(next) ?? 0) - 1);
-                    }
+                    result.push(chosen as PhaseName);
+                    taken.add(chosen as PhaseName);
+                    release(chosen as PhaseName);
                 }
 
-                if (!result.includes('parse'))
+                if (!taken.has('parse'))
                     result.unshift('parse');
-                if (!result.includes('emit'))
+                if (!taken.has('emit'))
                     result.push('emit');
 
                 this.options.phases = result;

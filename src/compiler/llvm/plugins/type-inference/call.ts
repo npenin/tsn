@@ -126,8 +126,10 @@ export class LLVMTypeInferenceCallExpressionWalkerPlugin
             else if (expression.method.type === 'const')
             {
                 const f = context.lookupVariable((expression.method as unknown as { value: string }).value);
-                const nativeFunction = f?.type.kind === 'native' && f.type.native.kind === 'function'
-                    ? f.type.native
+                // (read through `any`: the self-compiled compiler does not narrow through `?.`)
+                const declared: any = f?.type;
+                const nativeFunction = declared && declared.kind === 'native' && declared.native.kind === 'function'
+                    ? declared.native
                     : undefined;
                 let semanticCalleeType = getSemanticType(context, expression.method)
                     ?? getActiveSemanticVariableType(context, (expression.method as unknown as { value: string }).value);

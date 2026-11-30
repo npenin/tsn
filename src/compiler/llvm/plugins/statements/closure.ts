@@ -155,6 +155,9 @@ export function captureSlot(context: LLVMCodeGenContext, value: LLVMIRValue): LL
     return toSlot(context, value) ?? value;
 }
 
+/** how many argument slots a call of a function value passes at least */
+const paddedArguments = 6;
+
 /** `closure(args)`: load `fn` and `env`, call `fn(env, args...)` (slots in, slot out: see `emitSlotEntry`) */
 export function callClosure(context: LLVMCodeGenContext, closure: LLVMIRValue, returnType: LLVMIRType, parameters: { name: string; type: LLVMIRType }[], args: LLVMIRValue[], receiver?: LLVMIRValue): LLVMIRValue | undefined
 {
@@ -188,6 +191,10 @@ export function callClosure(context: LLVMCodeGenContext, closure: LLVMIRValue, r
         const converted = parameters[i] ? convertArgument(context, arg, parameters[i]!.type) : arg;
         return isSlotType(converted.type) ? converted : toSlot(context, converted) ?? converted;
     });
+    // the closure may declare more parameters than this call knows (optional ones left out of a call by name or through
+    // a narrower signature): the extra slots are `undefined`, not what the registers happen to hold. Ignored otherwise.
+    while (slotArgs.length < paddedArguments)
+        slotArgs.push({ kind: 'const-null', type: slotType });
     const slotReturn: LLVMIRType = returnType.kind === 'void' ? returnType : slotType;
     const functionType = { kind: 'function' as const, returnType: slotReturn, parameters: [{ name: '__env', type: bytePointer }, ...slotArgs.map((arg, i) => ({ name: slotName(i), type: arg.type }))] };
     const callee = cast(context, 'bitcast', { kind: 'ssa', name: rawFn, type: bytePointer }, { kind: 'ptr', to: functionType });

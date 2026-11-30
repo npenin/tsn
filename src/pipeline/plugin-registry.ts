@@ -98,7 +98,9 @@ No plugin handled the input (${source.char}) at phase ${this.phase}`, position);
     public registerPlugin<TInput extends TAnyInput>(plugin: PhaseSupport<TPhase, TContext, TAnyInput, TInput, TAnyOutput, TOutput, TPrevious, TRoot>): void
     {
         this.plugins.add(plugin as any);
-        if ('phaseRoot' in plugin && plugin.phaseRoot === this.phase)
+        // (read through `any`: natively a read typed by the interface does not find the field of the class)
+        const declared: any = plugin;
+        if ('phaseRoot' in declared && declared.phaseRoot === this.phase)
             this.roots.add(plugin as any);
     }
 

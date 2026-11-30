@@ -43,7 +43,9 @@ export class OwnedModifierPlugin implements ParserPlugin<LocatedASTNode, any>
 {
     initializeParser(parser: Parser<any>): void
     {
-        parser.registerScopedModifier({ modifier: OWNED_MODIFIER, token: new Token('owned') }, ...OWNED_SCOPES);
+        // (one scope per call: the self-compiled compiler has no call spread)
+        for (const scope of OWNED_SCOPES)
+            parser.registerScopedModifier({ modifier: OWNED_MODIFIER, token: new Token('owned') }, scope);
         parser.registerScopedModifier({ modifier: COPY_MODIFIER, token: new Token('copy') }, 'class');
         parser.nonReservedKeywords.add('copy');
         // `owned` stays a valid identifier everywhere else

@@ -17,14 +17,13 @@ export class TypeInferenceImportStatementPlugin
         return 'statementKind' in expression && expression.statementKind === 'import-declaration';
     },
         function (
-            this: TypeInferenceImportStatementPlugin,
             expression: Located & ImportDeclaration,
             context: TypeInferenceContext<Type<any>>,
             walker: TypeInferenceAnalyzer<any>
         ): PipelineRunResult<LocatedASTNode>
         {
             const resolveImportContext = context.executedPhases.resolveImport as ImportResolverContext<Type<any>> | undefined;
-            const moduleInfo = this.ensureModuleInfo(expression, context, resolveImportContext);
+            const moduleInfo = ensureModuleInfo(expression, context, resolveImportContext);
 
             for (const x of expression.imports)
             {
@@ -52,43 +51,43 @@ export class TypeInferenceImportStatementPlugin
 
             return context.pass(expression);
         })
+{ }
+
+function ensureModuleInfo(
+    expression: Located & ImportDeclaration,
+    context: TypeInferenceContext<Type<any>>,
+    resolveImportContext?: ImportResolverContext<Type<any>>
+): PipelineRunResult<CompiledModuleInfo<any>> | undefined
 {
-    private ensureModuleInfo(
-        expression: Located & ImportDeclaration,
-        context: TypeInferenceContext<Type<any>>,
-        resolveImportContext?: ImportResolverContext<Type<any>>
-    ): PipelineRunResult<CompiledModuleInfo<any>> | undefined
+    const cached = context.modules.get(expression.from);
+    if (cached)
+        return cached;
+
+    const resolvedPath = resolveImportContext?.baseDir
+        ? resolveImportPath(expression.from, resolveImportContext.baseDir)
+        : expression.from;
+
+    const cachedResolved = resolvedPath && resolvedPath !== expression.from ? context.modules.get(resolvedPath) : undefined;
+    if (cachedResolved)
     {
-        const cached = context.modules.get(expression.from);
-        if (cached)
-            return cached;
+        context.modules.set(expression.from, cachedResolved);
+        return cachedResolved;
+    }
 
-        const resolvedPath = resolveImportContext?.baseDir
-            ? resolveImportPath(expression.from, resolveImportContext.baseDir)
-            : expression.from;
+    if (!resolvedPath || resolvedPath === expression.from)
+        return undefined;
 
-        const cachedResolved = resolvedPath && resolvedPath !== expression.from ? context.modules.get(resolvedPath) : undefined;
-        if (cachedResolved)
-        {
-            context.modules.set(expression.from, cachedResolved);
-            return cachedResolved;
-        }
+    try
+    {
 
-        if (!resolvedPath || resolvedPath === expression.from)
-            return undefined;
+        const resolved = ImportResolverAnalyzer.importModule(resolvedPath, resolveImportContext?.options!)
 
-        try
-        {
-
-            const resolved = ImportResolverAnalyzer.importModule(resolvedPath, resolveImportContext?.options!)
-
-            context.modules.set(expression.from, resolved);
-            return resolved;
-        }
-        catch (error)
-        {
-            context.reportWarning(`Could not load module ${expression.from}: ${error instanceof Error ? error.message : String(error)}`, expression.loc);
-            return undefined;
-        }
+        context.modules.set(expression.from, resolved);
+        return resolved;
+    }
+    catch (error)
+    {
+        context.reportWarning(`Could not load module ${expression.from}: ${error instanceof Error ? error.message : String(error)}`, expression.loc);
+        return undefined;
     }
 }

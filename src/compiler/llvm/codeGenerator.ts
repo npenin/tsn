@@ -1,4 +1,4 @@
-import { variableLLVMType } from './plugins/statements/variable-declaration-emit.js';
+import { moduleInitBlock, variableLLVMType } from './plugins/statements/variable-declaration-emit.js';
 import { isValuePointer, valueStruct } from './plugins/value-emit.js';
 import { collectPendingDeclarations } from '../semantic/plugins/type-inference/_pending.js';
 import { capturedByLambdas } from './plugins/statements/closure.js';
@@ -34,6 +34,9 @@ export interface LLVMVariable extends VariableInfo<LLVMIRType>
     // internalType?: LLVMIRType;
 }
 
+/** the statements that do something when a module is loaded (declarations are handled by their own emitters) */
+const runsAtModuleLevel = new Set(['expression', 'if', 'for', 'for-of', 'for-in', 'while', 'do-while', 'switch', 'try', 'block', 'throw']);
+
 export class LLVMCodeGenerator extends PhaseHolder<LLVMIRType, 'emit', LLVMCodeGenContext, LocatedASTNode, LocatedASTNode, LLVMOutput, LLVMOutput, Located & ExpressionLite, LLVMCodeGenerator>
     implements CodeGenerator<LLVMIRType, LLVMCodeGenContext, LLVMOutput, LLVMCodeGenerator>
 {
@@ -65,9 +68,31 @@ export class LLVMCodeGenerator extends PhaseHolder<LLVMIRType, 'emit', LLVMCodeG
 
     readonly supportedTargets = [CompilationTarget.LLVM_IR];
 
+    /** the top-level statements still to be emitted into their module's initialisation function */
+    private readonly moduleStatements = new Set<LocatedASTNode>();
+
     can_emit(node: LocatedASTNode): node is Located & Program
     {
         return 'statementKind' in node && node.statementKind === 'program';
+    }
+
+    /** a statement a module runs itself (`register(x);`) has no function around it: it goes to the module's initialisation */
+    walk(node: LocatedASTNode, context: PipelineContext<any>, composer: any, previous?: any): any
+    {
+        if (!this.moduleStatements.has(node))
+            return super.walk(node, context, composer, previous);
+        this.moduleStatements.delete(node);
+        const generation = context as LLVMCodeGenContext;
+        const outer = generation.currentBlock;
+        generation.currentBlock = moduleInitBlock(generation);
+        try
+        {
+            return super.walk(node, context, composer, previous);
+        }
+        finally
+        {
+            generation.currentBlock = outer;
+        }
     }
 
     // emit(program: Program, context: LLVMCodeGenContext): CompilerResult<LLVMIRModule>
@@ -124,6 +149,11 @@ export class LLVMCodeGenerator extends PhaseHolder<LLVMIRType, 'emit', LLVMCodeG
             // const mainFn = module.createFunction(entryPoint, 'i32');
             context.currentBlock = mainFn.blocks[0]!;
         }
+
+        else
+            for (const statement of program.statements)
+                if (runsAtModuleLevel.has((statement as { statementKind: string }).statementKind))
+                    this.moduleStatements.add(statement as unknown as LocatedASTNode);
 
         const result = super.walk(program, context, this) as unknown as CompilerResult<LLVMIRModule>;
         context.moduleInitBlock?.instructions.push({ kind: 'ret' });

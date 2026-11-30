@@ -104,7 +104,10 @@ function visit(node: Node, enter: (node: Node) => void, seen: Set<object> = new 
         visit(child, enter, seen);
 }
 
-const isFunction = (node: Node) => !!node['parameters'] && !!node['body'];
+function isFunction(node: Node): boolean
+{
+    return !!node['parameters'] && !!node['body'];
+}
 
 export function analyseOwnership(program: unknown, report: Report): void
 {
@@ -158,7 +161,7 @@ export function analyseOwnership(program: unknown, report: Report): void
     visit(program as Node, node =>
     {
         if (node['statementKind'] === 'import-declaration' && node['from'] === 'std:libc')
-            for (const imported of node['imports'] ?? [])
+            for (const imported of (node['imports'] ?? []) as { name: string; as?: string }[])
                 external.add(imported.as ?? imported.name);
     });
 
@@ -363,7 +366,15 @@ type Move = { how: string, at?: SourcePosition | undefined };
 /** what a borrowed argument (or receiver) points into */
 type Borrowed = { owners: Set<string>, parents: Set<string> };
 
-const union = (values: Iterable<Set<string> | undefined>) => new Set([...values].flatMap(value => [...value ?? []]));
+function union(values: (Set<string> | undefined)[]): Set<string>
+{
+    const all = new Set<string>();
+    for (const value of values)
+        if (value)
+            for (const item of value as Set<string>)
+                all.add(item);
+    return all;
+}
 
 type State = {
     /** per local: a move on some path, absent while the value is surely there */
@@ -380,9 +391,18 @@ type Jumps = { breaks: State[], continues: State[], depth: number };
 /** how an owner is used, as far as references to it care: only an exclusive one minds a `read` */
 type Access = 'read' | 'changed' | 'moved' | 'dropped' | 'borrowed again' | 'released at the end of its scope';
 
-const positionOf = (node: Node | undefined): SourcePosition | undefined => node?.['loc']?.start;
-const onLine = (at: SourcePosition | undefined) => at?.line === undefined ? '' : ` at line ${at.line}`;
-const unmarked = (owner: string) => owner.replace(/^@/, '');
+function positionOf(node: Node | undefined): SourcePosition | undefined
+{
+    return node?.['loc']?.start;
+}
+function onLine(at: SourcePosition | undefined): string
+{
+    return at?.line === undefined ? '' : ` at line ${at.line}`;
+}
+function unmarked(owner: string): string
+{
+    return owner.replace(/^@/, '');
+}
 
 /** a point of the program, for the lines that follow the first one of a message */
 function note(at: SourcePosition | undefined, text: string, use?: SourcePosition): string
@@ -394,7 +414,10 @@ function note(at: SourcePosition | undefined, text: string, use?: SourcePosition
     return `\n  line ${at.line}:${at.column}: ${text}${looped}`;
 }
 
-const isBorrow = (node: Node | undefined) => node?.['type'] === 'unary' && (node['operator'] === 'borrow' || node['operator'] === 'borrow readonly');
+function isBorrow(node: Node | undefined): boolean
+{
+    return node?.['type'] === 'unary' && (node['operator'] === 'borrow' || node['operator'] === 'borrow readonly');
+}
 
 /** `a.b.c` -> `a` */
 function rootOf(node: Node): Node
@@ -424,7 +447,7 @@ function checkBorrowFields(node: Node, classes: Map<string, ClassInfo>, report: 
         return report(`A borrow field requires a native class: '${node['name']}' is not native`, node['loc']);
 
     const unset = new Set(info.borrowFields.keys());
-    for (const statement of info.constructorNode?.['body']?.statements ?? [])
+    for (const statement of (info.constructorNode?.['body']?.statements ?? []) as Node[])
     {
         const expression = statement.expression;
         const field = thisField(expression?.left);
@@ -504,7 +527,14 @@ class FunctionAnalysis
 
     /** `method`: set when `fn` is one whose calls are followed. `constructedClass`: the class whose constructor `fn` is */
     constructor(private readonly fn: Node, private readonly classes: Map<string, ClassInfo>, private readonly functions: Map<string, Node | null>,
-        private readonly external: Set<string>, private readonly checked: Set<Node>, private readonly method: Method | undefined, private readonly constructedClass: ClassInfo | undefined, private readonly report: Report) { }
+        private readonly external: Set<string>, private readonly checked: Set<Node>, private readonly method: Method | undefined, private readonly constructedClass: ClassInfo | undefined, private readonly reportTo: Report) { }
+
+    /** (through a local: a field holding a function is not called as a method by the self-compiled compiler) */
+    private report(message: string, loc: unknown): void
+    {
+        const report: Report = this.reportTo;
+        report(message, loc);
+    }
 
     /** a dry run: nothing is written on the AST */
     changesThis(): boolean
@@ -709,7 +739,15 @@ class FunctionAnalysis
     /** a reference and those it was borrowed through */
     private lineage(name: string): Set<string>
     {
-        return new Set([name, ...this.state?.loans.get(name)?.parents ?? []]);
+        const names = new Set<string>([name]);
+        const loan = this.state?.loans.get(name);
+        if (loan && loan.parents)
+        {
+            const parents: Set<string> = loan.parents;
+            for (const parent of parents)
+                names.add(parent);
+        }
+        return names;
     }
 
     /** something wants to change what `owners` point to, and only has a readonly borrow of it */
@@ -1181,7 +1219,13 @@ class FunctionAnalysis
                 const temporary = hold(node, { owners: reference.owners, exclusive: false, parents, at: positionOf(node) }, true);
                 borrowed.set('this', { owners: reference.owners, parents });
                 const local = this.localOf(node);
-                const direct = local && !local.ref ? [node['name'] as string] : reference.owners;
+                // (an array either way: arrays and Sets share no iteration in the self-compiled compiler)
+                const direct: string[] = [];
+                if (local && !local.ref)
+                    direct.push(node['name'] as string);
+                else
+                    for (const owner of reference.owners)
+                        direct.push(owner);
                 if (method.exclusive)
                     activate = () =>
                     {
@@ -1265,14 +1309,14 @@ class FunctionAnalysis
     private returnReference(statement: Node): void
     {
         const returned = statement['value'];
-        const loan = returned && this.borrowOf(returned);
+        const loan = returned ? this.borrowOf(returned) : undefined;
         if (!loan)
         {
             this.value(returned);
             this.error(statement, `'${this.fn['name']}' returns a borrow: this does not return one`);
             return;
         }
-        if (this.fn['returnBorrow'].exclusive && !loan.exclusive)
+        if ((this.fn['returnBorrow'] as Node)['exclusive'] && !loan.exclusive)
         {
             this.needsExclusive(loan.owners);
             this.error(returned, `'${this.fn['name']}' returns an exclusive borrow, not a readonly one`);
@@ -1727,7 +1771,7 @@ class FunctionAnalysis
         // joins only add moves, owners and invalidations
         const summary = (state: State | undefined) => state && [
             ...[...state.moved].filter(([, moved]) => moved).map(([name]) => name).sort(),
-            ...[...state.loans].map(([name, loan]) => `${name}:${[...loan.owners].sort()}:${[...loan.parents ?? []].sort()}:${!!loan.dead}`).sort(),
+            ...[...state.loans].map(([name, loan]) => `${name}:${[...loan.owners].sort()}:${sortedNames(loan.parents)}:${!!loan.dead}`).sort(),
         ].join();
         return summary(left) === summary(right);
     }
@@ -1966,9 +2010,14 @@ class FunctionAnalysis
         {
             changed = false;
             for (const name of result)
-                for (const origin of this.locals.get(name)!.info.sole ? [] : this.locals.get(name)!.origins)
+            {
+                const local = this.locals.get(name)!;
+                if (local.info.sole)
+                    continue;
+                for (const origin of local.origins)
                     if (!this.locals.get(origin)!.info.copy && !result.has(origin))
                         changed = result.delete(name) || changed;
+            }
         }
         return result;
     }
@@ -1982,7 +2031,15 @@ class FunctionAnalysis
             return info.sole || info.plain ? className : undefined;
         };
         for (const name of releasable)
-            this.locals.get(name)!.declaration!['ownershipDrop'] = glue(name) ?? true;
+            {
+                // (stored apart: a string and `true` share no slot in the self-compiled compiler)
+                const declaration: any = this.locals.get(name)!.declaration;
+                const dropper = glue(name);
+                if (dropper)
+                    declaration['ownershipDrop'] = dropper;
+                else
+                    declaration['ownershipDrop'] = true;
+            }
         for (const { node, name, use } of this.uses)
             // a copy is part of the meaning; the others only matter for a local that gets released
             if (use === 'copy' || releasable.has(name))
@@ -2003,4 +2060,14 @@ class FunctionAnalysis
         for (const { node, className } of this.fieldAssignments)
             node['ownershipReleaseField'] = className;
     }
+}
+
+function sortedNames(names: Set<string> | undefined): string[]
+{
+    const sorted: string[] = [];
+    if (names)
+        for (const name of names)
+            sorted.push(name);
+    sorted.sort();
+    return sorted;
 }

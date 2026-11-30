@@ -9,6 +9,7 @@
  *
  * What cannot be rewritten with the meaning JavaScript gives it is an error.
  */
+import type { CompilationOptions } from '../../../types.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
 import { ConstantExpression } from '../../../../parser/expressions/index.js';
@@ -127,8 +128,9 @@ export function rewriteCallAndBind(expression: any, context: TypeInferenceContex
     const left = fn.parameters.slice(rest.length).map((_, index) => `__rest${index}`);
     const outerNames = [...(staticMethod ? [] : ['__self']), ...bound];
     const callee = staticMethod ? `${ownerPath}.${name}` : onObject ? `__self.${name}` : '__self';
-    const options = (context.executedPhases['resolveImport'] as unknown as { options: never }).options;
-    const [holder] = parseTemplate(options, `const __b = ((${outerNames.join(', ')}) => (${left.join(', ')}) => ${callee}(${[...bound, ...left].join(', ')}));`);
+    const options = (context.executedPhases['resolveImport'] as unknown as { options: CompilationOptions<any> }).options;
+    const parsed: unknown[] = parseTemplate(options, `const __b = ((${outerNames.join(', ')}) => (${left.join(', ')}) => ${callee}(${[...bound, ...left].join(', ')}));`);
+    const holder = parsed[0];
     const outer = (holder as Node)['declarations']?.[0]?.initializer ?? (holder as Node)['initializer'] ?? (holder as Node)['value'];
 
     // the lambdas are typed from the function they wrap

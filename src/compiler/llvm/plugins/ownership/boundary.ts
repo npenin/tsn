@@ -114,6 +114,33 @@ export function checkBoundary(program: Node, report: Report): void
         }
     };
 
+    const check = (node: Node, scope: Scope) =>
+    {
+        if (isIdentifier(node))
+        {
+            if (functions.has(node['name']) && !scope.has(node['name']) && !lent.has(node))
+                report(`'${node['name']}' is owned: only owned code can use it`, node['loc']);
+            return;
+        }
+        const created = classCreated(node);
+        if (created !== undefined && classes.get(created)?.owned)
+            return report(`'${created}' is an owned class: only owned code can create one`, node['loc']);
+        if (node['type'] !== 'call')
+            return;
+
+        const method = node['method'];
+        const receiver: Node | undefined = node['source'] ?? (method?.type === 'member' ? method['source'] : undefined);
+        if (!receiver)
+            return;
+        const name = memberName(node['source'] ? method : method['member']);
+        const variable = isIdentifier(receiver) && scope.has(receiver['name']);
+        // `C.m()` names the class itself
+        const className = classCreated(receiver) ?? (variable || receiver['name'] === 'this' ? scope.get(receiver['name']) : receiver['name']);
+        const target = className === undefined ? undefined : classes.get(className)?.methods.get(name);
+        if (target)
+            report(`'${className}.${name}' is owned: only owned code can call it`, node['loc']);
+    };
+
     const visited = new Set<Node>();
     const walk = (node: Node, owned: boolean, scope: Scope) =>
     {
@@ -153,33 +180,6 @@ export function checkBoundary(program: Node, report: Report): void
             const declared = typeName(node['declaredType']);
             scope.set(node['name'], declared && declared !== 'Lend' ? declared : classOf(node['initializer'], scope));
         }
-    };
-
-    const check = (node: Node, scope: Scope) =>
-    {
-        if (isIdentifier(node))
-        {
-            if (functions.has(node['name']) && !scope.has(node['name']) && !lent.has(node))
-                report(`'${node['name']}' is owned: only owned code can use it`, node['loc']);
-            return;
-        }
-        const created = classCreated(node);
-        if (created !== undefined && classes.get(created)?.owned)
-            return report(`'${created}' is an owned class: only owned code can create one`, node['loc']);
-        if (node['type'] !== 'call')
-            return;
-
-        const method = node['method'];
-        const receiver: Node | undefined = node['source'] ?? (method?.type === 'member' ? method['source'] : undefined);
-        if (!receiver)
-            return;
-        const name = memberName(node['source'] ? method : method['member']);
-        const variable = isIdentifier(receiver) && scope.has(receiver['name']);
-        // `C.m()` names the class itself
-        const className = classCreated(receiver) ?? (variable || receiver['name'] === 'this' ? scope.get(receiver['name']) : receiver['name']);
-        const target = className === undefined ? undefined : classes.get(className)?.methods.get(name);
-        if (target)
-            report(`'${className}.${name}' is owned: only owned code can call it`, node['loc']);
     };
 
     walk(program, false, new Map());

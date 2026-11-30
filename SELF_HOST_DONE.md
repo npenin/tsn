@@ -763,3 +763,45 @@ NEXT: the same driver on a whole small file (`parse` of a statement list: `Parse
 NEXT: print `statements:` for the three-statement program; then `parseProgram` on a real file (`examples/hello-world.tsn`).
 
 **MILESTONE 7 (2026-11-27): the natively compiled parser parses a program.** `parseProgram` on `const x = 1 + 2;` + `function f(a: number): number { return a * 2; }` + `export function main(): i32 { return 0 as i32; }` returns 3 statements (driver kept in `tmp-selfhost-drv2/main.prog3`). Fixed on the way: no call spread (`declarations.push(...f())` pushed the array itself: loop), uninitialised `let` is `undefined` (was stack garbage: `modifiers` in `parseParams`), `BuiltInTypes[typeId]` through a string-keyed view, `'^'.padStart` in the no-plugin message, rest-position arguments of a call whose rest type is the `Array` class contextualize literals (operators declared inline in `operatorPlugin({..})` were stored raw while `tokenType` is read as a union box). NEXT: `parseProgram` on `examples/hello-world.tsn` read from a file, then run the semantic phase natively.
+
+## 2026-11-30: the native parser reads `hello-world.tsn` from a file (2 statements)
+
+The compiler's sources had grown (ownership, generators, boxing) since milestone 7 and no longer compiled. Fixed in the compiler (each with a test in `src/test/selfhost/`):
+a method signature in an inline object type had no type (`inline-method-type`); members of a generic type named without arguments; a cast from an unresolved `T | undefined`;
+`x instanceof Map` / `Set` on a value, from the kind its `JSNative` wrapper records (`instanceof-collections`); `return voidCall();` (`return-void-call`);
+`for..of` over `Set | undefined` (`for-of-optional-set`); bare `return;` in a function with a result (`bare-return-value`); a ternary of `void` branches ran both (`void-ternary`).
+Worked around by source edits: `findLast`, `findLastIndex`, `at`, `splice(0)`, `Number(x)`, `BigUint64Array` (now `doubleBits`), `every(Boolean)`, array destructuring of a call,
+writing a static field of an imported class, calling a field that holds a function, module-level arrow constants used before their declaration or without a return type,
+`a && f(a)` / `cond ? [..] : set` / `string ?? true` where the two sides have no common slot, spreads of a `Set | undefined`, `as never` option casts.
+Not tried: the same build with the collector (`vendor/bdwgc` is empty in this checkout).
+
+Same day, step 2 started: the driver `tmp-selfhost-drv2/full.tsn` (the whole compiler, `importModule` on `hello-world.tsn`) compiles, links and runs natively through `parse` into `resolveImport`.
+Fixed on the way (compiler, with tests): `Set` / `Map` keys typed by an alias or a literal union compared by pointer (`collection-alias-keys`); a `boolean` parameter with a default
+read an explicit `true` as omitted (`boolean-default-parameter`); `process.argv` / `cwd()` handed out C strings as `string`.
+Source edits: the phase sort of `Compiler` (plain loops, names read into `string` locals), `registerPlugins` given arrays (a `Set` cast `as any` is not adapted to `Iterable`),
+a plugin's `phaseRoot` read through `any`, executed phases copied key by key (computed key in a spread literal), call spread in the `owned` modifier registration,
+`!phases ||` before `Array.isArray` (static answer, true for a missing value), `parseProgram` narrowing `context` through its own binding.
+
+Later the same day, further into `resolveImport`. Fixed in the compiler (each with a test): `a ?? b` always evaluated `b` (`nullish-lazy`); a module's top-level statements
+(`register(x);`, `if`, loops) never ran, only variable initializers did (`module-level-statement`); `instanceof` bound looser than `&&` and `||`, so
+`a instanceof Map || a instanceof Set` was `(a instanceof Map || a) instanceof Set` (`instanceof-precedence`).
+Source edits: the import tree walk of `global-imports.ts` reads arrays through `any`, skips `Map` / `Set`, and reads `type` / `kind` as `unknown`.
+`resolveImport` now passes the import walk and starts parsing the runtime modules. Also fixed (with tests): `any === 'text'` was compiled as a string comparison (`any-string-equality`);
+`instanceof RegExp` on a value (box tag 13).
+Type inference of `hello-world.tsn` and the array runtime now runs to completion natively. Fixed (each with a test): `key in object` did not see accessors (`in-accessor`);
+a value narrowed to an object but holding an array / string / native object is read as having no properties, `Object.keys/values/entries` list an array's elements (`object-read-on-array`);
+`super.method()` with an omitted optional argument passed a garbage register (`super-omitted-argument`); `f(...xs)` into a rest parameter passed the array as one element,
+the walker dropping the spread node (`call-spread-rest`). Full suite: 1023 pass, 0 fail, 6 todo.
+The native compiler then passed lowering, stdlib usage and string usage. Fixed: a function value called with fewer arguments than it declares read garbage registers (`closure-omitted-argument`);
+`===` on a field declared `string` that holds an object read it as text (`string-typed-object`).
+Also: `x === null` was true for a missing value, so every class without a base skipped inference (`class-without-base-inference`, now an explicit `failed` flag);
+a `Set` / `Map` built from data without type arguments compared string keys by pointer (`collection-from-data-keys`).
+
+Type inference of the array runtime then completes natively. Fixed (each with a test): a `case` without `break` jumped to the end of the `switch` instead of falling through (`switch-fallthrough`;
+the `case x => ..` form still runs its own body only); `new Map()` / `new Set()` typed by a return type, parameter, later assignment, `??=` or ternary compared string keys by pointer
+(`collection-contextual-keys`); a `...rest` method called through an interface got no rest array (`interface-rest-call`); `typeof` of a missing `string` / function said `'string'` / `'function'`
+(`typeof-optional-string`).
+
+The native compiler then compiled the whole array runtime. Fixed (with tests): `xs?.find(f)` crashed on a missing array (`optional-find`); an arrow returning a non-boolean to
+`every` / `some` / `filter` / `find` read as `false` (`callback-truthiness`). Source edits: member lookup by index uses the name as text; method parameter lists in
+`class-declaration-emit.ts` use typed loops; `callableParameters` has a named element type.

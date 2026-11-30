@@ -345,7 +345,7 @@ export const TypeScriptExtension: Extension<any> = {
             type: 'infix',
             associativity: 'left',
             parsingModes: ['expressions'],
-            precedence: 5,
+            precedence: 50,
             kind: 'function',
             associative: false,
             commutative: false,

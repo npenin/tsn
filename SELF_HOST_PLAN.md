@@ -29,12 +29,18 @@ Before each commit: `pnpm build` (zero `error TS`), `pnpm test`; end commit mess
 - The runtime (`Proxy`, dynamic calls, async core) is pulled in ONLY by the `typescript` extension (`compiler/typescript`), never by the core.
 
 ## NEXT (in order)
-1. `parseProgram` on `examples/hello-world.tsn` read from a file (driver `tmp-selfhost-drv2/main.tsn`, program variant in `main.prog3`).
-2. Run the semantic phases natively (inference, then llvm). Expect new walls in indexed access on boxed `any` (a general `Value.indexAt`: tag 8 array -> element box, tag 3 string -> charAt, object -> property by key; `member-emit.ts` ~371).
+1. DONE 2026-11-30 (`parseProgram` on `hello-world.tsn` read from a file, driver `tmp-selfhost-drv2/hello.tsn`).
+2. NOW: driver `tmp-selfhost-drv2/full.tsn` (`N=full sh tmp-selfhost-drv2/err.sh`; `sh tmp-selfhost-drv2/dbg.sh` also runs it in lldb) is going through `resolveImport` (see `SELF_HOST_DONE.md`
+   for the walls passed). Node twin of the driver: `full.mjs`.
+   2026-11-30 state: the native compiler compiles `ecmascript-array.tsn` completely and is on `uint8array.tsn` (loaded from `llvmInferType` of `hello-world.tsn`). It stops in its `inferType`:
+   no overload for `<` at line 36, because `const requestedEnd = end ?? this.length` is typed as an unbound `TIn` (the branches are `u32 | undefined` and `u32`; logging in `ternary.ts`
+   showed nothing, so check whether `??` is typed there natively at all). The Node twin compiles `hello-world`. A small driver (`tmp-selfhost-drv2/tm.tsn`, 90 s) isolates `_type-match.ts`.
+   An uninitialised read is suspected too (once, the same binary behaved differently under lldb).
+   Run the semantic phases natively (inference, then llvm). Expect new walls in indexed access on boxed `any` (a general `Value.indexAt`: tag 8 array -> element box, tag 3 string -> charAt, object -> property by key; `member-emit.ts` ~371).
 3. Extern-library mechanism (PCRE2, Ryu), generics audit.
 
 ## Driver and debugging recipes
-- Host compile of a driver graph: `node dist/cli.js tmp-selfhost-drv2/main.tsn -c compiler.config.json -t x64 -o drv` (~90 s). Run in the background (wait on its pid). Drivers sit inside the repo so relative imports resolve; they are untracked.
+- Host compile of a driver graph: `sh tmp-selfhost-drv2/err.sh` (builds, compiles `hello.tsn` with `--no-gc`, prints the first errors and the bad IR). GC builds need `vendor/bdwgc`. Run in the background (wait on its pid). Drivers sit inside the repo so relative imports resolve; they are untracked.
 - Run with `lldb -b -o run ./drv` (stdout is buffered). Fresh per-module IR is `tmp-selfhost-drv2/.._src_*.ll` after a `-t x64` run (the `src_*.ll` beside them are stale).
 - Native crashes are mostly box-versus-raw slot mismatches: look at what the WRITER knew (object literal contextual type, `pass<T>` through an interface) before the reader. lldb batch scripts + `image lookup -a` on the frame-pointer chain.
 - Read `PipelineRunResult.output` through `const holder: any = result; holder.output as X` (a typed read is a raw slot, the field holds a tagged box).
@@ -42,9 +48,22 @@ Before each commit: `pnpm build` (zero `error TS`), `pnpm test`; end commit mess
 - Value-import cycles: use an SCC script over non-`import type` imports (`--import-tree` over-reports).
 
 ## Pending: known gaps found by the probes (worked around in the compiler's source, not fixed)
+- Found 2026-11-30, silent miscompiles: reading a method through an interface-typed value does not find a class field (`plugin-registry` `phaseRoot`); a narrowing by `instanceof` stays on the
+  variable afterwards (`parseProgram`); `Array.isArray` is static (true for a missing array); a computed key in a spread literal; `Number(x)`, `findLast`, `at` on some arrays.
+- Silent miscompiles found with `resolveImport`: a computed read `o[key]` on an `any` compiles to pointer arithmetic (llc rejects it); `for..of` over an `unknown` cast to `unknown[]`
+  does not look at how the array stores its elements (index an `any` instead); a field typed `string` reads whatever object is stored (only `===` / `!==` check it).
+- Indexed-access types (`ParseContext['tokens']` written before the class, `FunctionType<any>['parameters']`) are not resolved natively: array methods are then looked up as on an `any` (worked around with named types).
 - `new Set([x])` / `new Map([[k, v]])` (no iterable constructor argument); iterator helpers (`.values().map(...)` on Map/Set, `Object.entries(...).map`).
 - `typeof x === 'function'` on an `any` value (`typeof` is static: no run-time tags).
-- Call spread `f(...xs)` and destructuring defaults (`{x = 1}`); worked around by loops / explicit arities.
+- A TypeScript `this:` parameter on a function expression is compiled as a real parameter, shifting every argument (silent). Removed from the walker functions of the compiler.
+- The native `RegExp` has no backreferences: `\\1` silently matches the digit (`NATIVE_DIRECTIVE` rewritten without one).
+- A string held as `any` has no `replace` / `replaceAll` (runtime `AnyMembers.onString` throws).
+- In typed storage `null` and `undefined` are the same empty pointer, so `x === null` is true for a missing value (it made every class without a base skip inference).
+- `puts(c ? 'literal' : text)` (and a nested ternary with `??`) passes the string object itself to `puts`.
+- `new Map(pairs)` without type arguments, with the pairs written `as const`, still compares string keys by pointer.
+- A string-keyed `Map` / `Set` asked for a number (`string | number` key) reads it as a string and crashes, where JavaScript just does not find it.
+- Callbacks returning a non-boolean where a boolean is wanted are coerced only for arrows typed by their callee (`p => p.name`); a named function or an arrow with every parameter annotated is not.
+- Destructuring defaults (`{x = 1}`) and a call spread into non-rest parameters (rest parameters are handled since 2026-11-30).
 - `X ?? []` on arrays of a generic reads `never` (cast workaround in `_type-match.ts`; other `?? []` sites may hit it).
 - Indexed access on a boxed `any` / `class.Value` ("Indexed access is not supported on class.Value"): needs `Value.indexAt`.
 - Exported module-level names share ONE symbol namespace (link errors on duplicates; per-module mangling to do). A list export `export { f }` of an unexported function becomes internal. `export const f = (..) => ..` is not callable from another module.

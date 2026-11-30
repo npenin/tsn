@@ -20,7 +20,7 @@ import { ECMAScriptArray } from './ecmascript-array.js';
 // header (`llvm/object-header.ts`): 3 string, 4 plain object, 5 function, 8 array, 6 `JSNative`.
 // A native object (`Map`, a `'use native'` class) has no header: it is wrapped in a `JSNative` where it becomes a value.
 // `tagOf` reports 0 undefined, 1 boolean, 2 number, 3 string, 4 object, 5 function, 6 other, 8 array, 9 `null`,
-// 10 Map, 11 Set (classes given a tag with `registerBoxTag`).
+// 10 Map, 11 Set, 13 RegExp (classes given a tag with `registerBoxTag`).
 // Typed storage (a `string | null` variable) holds a bare null pointer for both, which boxes as `undefined`.
 // Only 32 bit halves change, so everything is `u32` arithmetic (little-endian) on a scratch cell seen three ways.
 
@@ -352,6 +352,22 @@ export class Value
         return Value.toPointer(left) === Value.toPointer(right);
     }
 
+    /** `x instanceof Map` on a value: what the wrapper of a native object recorded */
+    static isMap(value: Value): boolean
+    {
+        return Value.tagOf(value) === 10;
+    }
+
+    static isSet(value: Value): boolean
+    {
+        return Value.tagOf(value) === 11;
+    }
+
+    static isRegExp(value: Value): boolean
+    {
+        return Value.tagOf(value) === 13;
+    }
+
     static truthy(value: Value): boolean
     {
         const tag = Value.tagOf(value);
@@ -379,7 +395,7 @@ export class Value
             return Value.toPointer(value) as string;
         if (tag === 5)
             return "function";
-        if (tag === 4 || tag === 6 || tag === 8)
+        if (tag === 4 || tag === 6 || tag === 8 || tag === 13)
             return "[object Object]";
         if (tag === 10)
             return "[object Map]";

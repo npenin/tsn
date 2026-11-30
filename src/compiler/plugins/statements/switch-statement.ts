@@ -119,7 +119,8 @@ export class SwitchStatementPlugin implements ParserWalkerPlugin<Located & Switc
 
                 source.skipWhitespaceAndComments(context.tokens);
                 // Support both '=>' and ':'
-                if (!source.read('=>') && !source.read(':'))
+                const arrow = !!source.read('=>');
+                if (!arrow && !source.read(':'))
                 {
                     return context.reportRecoverableError(`Expected '=>' or ':' after case pattern`, source.getPosition());
                 }
@@ -140,6 +141,7 @@ export class SwitchStatementPlugin implements ParserWalkerPlugin<Located & Switc
                 cases.push({
                     pattern: pattern.output,
                     body,
+                    arrow,
                     loc: { start: caseStart, end: source.getPosition() },
                 });
             } else

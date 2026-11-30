@@ -37,7 +37,8 @@ export function findClassDeclaration(context: TypeInferenceContext<any>, name: s
         }
     }
     // a class monomorphized during this inference run is not in the program yet
-    return monomorphizerOf((context as { moduleProgram?: object }).moduleProgram)?.classes.get(name)?.node as (Located & ClassDeclaration<any>) | undefined;
+    const specialized: Map<string, { node: unknown }> | undefined = monomorphizerOf((context as { moduleProgram?: object }).moduleProgram)?.classes;
+    return specialized?.get(name)?.node as (Located & ClassDeclaration<any>) | undefined;
 }
 
 /** Resolves a (possibly imported, `typeRef`) type to the class it names. */

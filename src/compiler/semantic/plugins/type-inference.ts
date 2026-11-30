@@ -687,10 +687,13 @@ export class TypeInferenceAnalyzer<TNative>
             statements.splice(0, statements.length, ...statements.filter(isInterface), ...statements.filter(statement => !isInterface(statement)));
         const options = (context.executedPhases.resolveImport as ImportResolverContext<any> | undefined)?.options;
         const monomorphizer = monomorphizeNativeGenerics(program as { statements?: unknown[] }, options?.source ?? '', options && templateHost(options, context));
-        for (const error of monomorphizer.errors.splice(0))
+        const pending: string[] = monomorphizer.errors;
+        for (const error of pending)
             context.reportRecoverableError(error, program.loc!);
+        pending.length = 0;
         // the generic functions to specialize are called through their hoisted binding
-        for (const name of monomorphizer.functionTemplates.keys())
+        const templates: Map<string, unknown> = monomorphizer.functionTemplates;
+        for (const name of templates.keys())
         {
             const hoisted = context.lookupVariable(name);
             if (hoisted)

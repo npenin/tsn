@@ -120,7 +120,8 @@ export class SwitchStatementEmitPlugin extends LLVMEmitPlugin<Located & SwitchSt
                     block.instructions.push(...scopeBlock.instructions);
             }
             if (!['ret', 'br', 'condbr'].includes(block.instructions.at(-1)?.kind ?? ''))
-                block.instructions.push({ kind: 'br', label: endLabel });
+                // no `break`: on to the next case, as in JavaScript (the `=>` form ends here)
+                block.instructions.push({ kind: 'br', label: statement.cases[i]!.arrow ? endLabel : caseLabels[i + 1] ?? defaultLabel });
         }
 
         if (statement.defaultCase)

@@ -19,7 +19,6 @@ export class LLVMTypeInferenceBinaryExpressionWalkerPlugin
                 return 'type' in expression && expression.type === ExpressionType.BinaryExpression;
             },
             function (
-                this: LLVMTypeInferenceBinaryExpressionWalkerPlugin,
                 expression: Located & (BinaryExpression<Located & ExpressionLite>) & { overloads?: Operator<any, ExpressionLite>[] },
                 context: LLVMTypeInferenceContext,
                 walker: LLVMTypeInferenceAnalyzer

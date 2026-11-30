@@ -70,7 +70,7 @@ export class TypeInferenceClassDeclarationPlugin
                 registerTypeParams(method.generic);
             const typeParamNames = new Set(((classDecl.types ?? []) as { name?: string }[]).map(param => param.name));
             const base = inheritFromBase(classDecl, context, composer, isNative);
-            if (base === null)
+            if (base?.failed)
                 return context;
             if (!classDecl.constructor)
                 (classDecl as { constructor: unknown }).constructor = {
@@ -453,7 +453,7 @@ function inheritFromConstructorValue(classDecl: Located & ClassDeclaration<Type<
  * (so a `D*` is also a valid `B*`), and D gets a constructor forwarding to `super(...)` when it has none.
  * Returns `undefined` without a base class, `null` when the base cannot be resolved (error reported).
  */
-function inheritFromBase(classDecl: Located & ClassDeclaration<Type<any>>, context: TypeInferenceContext<any>, composer: TypeInferenceAnalyzer<any>, isNative: boolean): { type: ClassType<any> } | undefined | null
+function inheritFromBase(classDecl: Located & ClassDeclaration<Type<any>>, context: TypeInferenceContext<any>, composer: TypeInferenceAnalyzer<any>, isNative: boolean): { type: ClassType<any>, failed?: boolean } | undefined
 {
     const baseName = baseClassName(classDecl);
     if (!baseName)
@@ -477,7 +477,8 @@ function inheritFromBase(classDecl: Located & ClassDeclaration<Type<any>>, conte
     if (!baseType)
     {
         context.reportRecoverableError(`Cannot resolve base class '${baseName}'`, classDecl.loc);
-        return null;
+        // (not `null`: the natively compiled dialect cannot tell it from the `undefined` of "no base class")
+        return { type: undefined as unknown as ClassType<any>, failed: true };
     }
 
     if (baseDecl && isNative)

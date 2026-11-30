@@ -31,7 +31,10 @@ function emitDestroyCall(context: LLVMCodeGenContext, name: string, value: LLVMI
 export function emitFree(context: LLVMCodeGenContext, value: LLVMIRValue, glue?: string): void
 {
     if (glue)
-        return emitDestroyCall(context, `${glue}.__drop`, value);
+    {
+        emitDestroyCall(context, `${glue}.__drop`, value);
+        return;
+    }
     const raw = castArrayValue(context, value, bytePointer);
     ensureRuntimeFunction(context, 'free', llvmVoidType, [bytePointer]);
     context.currentBlock!.instructions.push({
@@ -55,8 +58,11 @@ export function releaseLocal(context: LLVMCodeGenContext, walker: LLVMEmitPlugin
 export function emitDrops(context: LLVMCodeGenContext, walker: LLVMEmitPlugin, depth: number, loc: unknown): void
 {
     for (let scope = context.dropScopes.length - 1; scope >= depth; scope--)
-        for (const local of [...context.dropScopes[scope]!].reverse())
-            releaseLocal(context, walker, local.name, loc, local.glue);
+    {
+        const locals = context.dropScopes[scope]!;
+        for (let i = locals.length - 1; i >= 0; i--)
+            releaseLocal(context, walker, locals[i]!.name, loc, locals[i]!.glue);
+    }
 }
 
 /** the entry of a scope's drop list for a declaration or parameter the analysis marked */

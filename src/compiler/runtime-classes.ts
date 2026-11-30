@@ -65,7 +65,7 @@ export function implicitImportList(): readonly ImplicitImport[]
  * (`new Map<string, V>()` tells the class its keys compare by content). `slotCode` says how a slot holding a type is to be read at run time,
  * -1 when that is not known. The backend does not know which classes or what the numbers mean.
  */
-export type HiddenConstructorArguments = (typeArguments: readonly unknown[], slotCode: (type: unknown) => number) => number[];
+export type HiddenConstructorArguments = (typeArguments: readonly unknown[], slotCode: (type: unknown) => number, dataElement?: unknown) => number[];
 
 const hiddenConstructorArguments = new Map<string, HiddenConstructorArguments>();
 

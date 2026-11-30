@@ -520,7 +520,8 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                 return anyType;
             }
             case 'generic':
-                throw new Error('Not implemented ' + sourceType.kind);
+                // a generic type named without arguments (`PipelineRunResult` for `PipelineRunResult<T = ..>`): its parameters stay unbound
+                return TypeInferenceMemberExpressionWalkerPlugin.getMember(sourceType.base as Type<any>, member, context, loc, isStaticAccess);
             case 'enum': {
                 const value = sourceType.members.get(String(member));
                 if (value !== undefined)

@@ -1,13 +1,13 @@
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 import { ConstantExpression } from '../../../../parser/expressions/constant-expression.js';
-import type { LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { i1Type, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import { boxingEnabled, callValueFunction, isValuePointer } from '../value-emit.js';
 import { closureStruct } from '../statements/closure-types.js';
 import { emitECMAScriptStringLiteral } from './string-emit.js';
 
 /**
  * `typeof x`: values are statically typed (no run-time tags), so the answer comes from the LLVM type of the
- * operand: numbers, booleans, strings, functions (closures) and objects (everything else that is a pointer).
+ * operand (a missing string or function reads as `undefined`): numbers, booleans, strings, functions (closures) and objects (everything else that is a pointer).
  */
 export function emitTypeofName(context: LLVMCodeGenContext, value: LLVMIRValue, _operand: unknown): LLVMIRValue
 {
@@ -27,5 +27,14 @@ export function emitTypeofName(context: LLVMCodeGenContext, value: LLVMIRValue, 
         name = type.to.name === 'class.ECMAScriptString' ? 'string' : type.to.name === closureStruct.name ? 'function' : 'object';
     else if (type.kind === 'void')
         name = 'undefined';
-    return emitECMAScriptStringLiteral(new ConstantExpression(name), context);
+    const text = emitECMAScriptStringLiteral(new ConstantExpression(name), context);
+    // a `string | undefined` / optional function is a pointer that may be missing: only that is decided at run time
+    if (type.kind !== 'ptr' || name !== 'string' && name !== 'function')
+        return text;
+    const absent = emitECMAScriptStringLiteral(new ConstantExpression('undefined'), context);
+    const missing = context.nextSSA();
+    context.currentBlock!.instructions.push({ kind: 'icmp', result: missing, type, cond: 'eq', left: value, right: { kind: 'const-null', type } });
+    const chosen = context.nextSSA();
+    context.currentBlock!.instructions.push({ kind: 'select', result: chosen, condition: { kind: 'ssa', name: missing, type: i1Type }, trueValue: absent, falseValue: text, type: text.type });
+    return { kind: 'ssa', name: chosen, type: text.type };
 }

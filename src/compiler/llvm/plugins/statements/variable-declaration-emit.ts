@@ -106,18 +106,11 @@ export class VariableDeclarationEmitPlugin
             if (needsInitialiser && initial)
             {
                 // run it (and store the result) in this module's initialisation function
-                if (!context.moduleInitBlock)
-                {
-                    const name = `__module_init.${context.module.functions.length}.${context.module.globals.length}`;
-                    const block: LLVMIRBasicBlock = { kind: 'block', label: `${name}_entry`, instructions: [] };
-                    context.module.functions.push({ kind: 'function', name, returnType: llvmVoidType, parameters: [], blocks: [block], linkage: 'internal' });
-                    context.moduleInitBlock = block;
-                    (context.module.constructors ??= []).push({ priority: nextConstructorPriority++, name });
-                }
+                const init = moduleInitBlock(context);
                 if (scratch)
                     for (const scratchInstruction of scratch.instructions)
-                        context.moduleInitBlock.instructions.push(scratchInstruction);
-                context.moduleInitBlock.instructions.push({ kind: 'store', value: initial, ptr: { kind: 'var', name: decl.name, type: { kind: 'ptr', to: type } } });
+                        init.instructions.push(scratchInstruction);
+                init.instructions.push({ kind: 'store', value: initial, ptr: { kind: 'var', name: decl.name, type: { kind: 'ptr', to: type } } });
             }
             return context;
         }
@@ -134,6 +127,20 @@ export class VariableDeclarationEmitPlugin
     }
 }
 
+
+/** the block of this module's initialisation function (run before `main`), created on first use */
+export function moduleInitBlock(context: LLVMCodeGenContext): LLVMIRBasicBlock
+{
+    if (!context.moduleInitBlock)
+    {
+        const name = `__module_init.${context.module.functions.length}.${context.module.globals.length}`;
+        const block: LLVMIRBasicBlock = { kind: 'block', label: `${name}_entry`, instructions: [] };
+        context.module.functions.push({ kind: 'function', name, returnType: llvmVoidType, parameters: [], blocks: [block], linkage: 'internal' });
+        context.moduleInitBlock = block;
+        (context.module.constructors ??= []).push({ priority: nextConstructorPriority++, name });
+    }
+    return context.moduleInitBlock;
+}
 
 /** The LLVM type a variable declaration gets: its annotation, else what its initializer has (after lowering). */
 export function variableLLVMType(decl: VariableDeclaration<LLVMIRType>, context: LLVMCodeGenContext, existing?: LLVMIRType): LLVMIRType

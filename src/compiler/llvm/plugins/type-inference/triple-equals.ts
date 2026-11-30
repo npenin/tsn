@@ -17,7 +17,6 @@ export class LLVMTypeInferenceTripleEquals
                 return 'type' in expression && expression.type === ExpressionType.BinaryExpression;
             },
             function (
-                this: LLVMTypeInferenceTripleEquals,
                 expression: Located & (BinaryExpression<Located & ExpressionLite>),
                 context: LLVMTypeInferenceContext,
                 walker: LLVMTypeInferenceAnalyzer

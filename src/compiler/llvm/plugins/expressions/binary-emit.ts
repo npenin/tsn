@@ -1,3 +1,4 @@
+import { declareRuntimeFunction } from '../runtime-declare.js';
 import { toSlot } from '../slots.js';
 import { boxingEnabled, boxValue, callValueFunction, isValuePointer, valuePointer } from '../value-emit.js';
 import { getSemanticType } from '../type-inference/inferred-type.js';
@@ -18,6 +19,7 @@ import { functionProps, isFunctionValue, emitInstanceOf, asPlainObject, emitHasP
 import { concreteForSlot, convertArgument, isTypeParameter, isBoxedTypeParameter } from '../erasure.js';
 import { erasedSlotType } from '../type-inference/inferred-type.js';
 import { emitMethodCallOn } from '../statements/vtable.js';
+import { definingRegisteredClass } from '../../../semantic/plugins/type-inference/_inheritance.js';
 import { lookupRegisteredClass } from '../../../semantic/plugins/type-inference/_inheritance.js';
 import { MemberExpression } from '../../../../parser/expressions/member-expression.js';
 import { ParameterExpression } from '../../../../parser/expressions/parameter-expression.js';
@@ -69,6 +71,15 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
             // `x instanceof Foo`: is `Foo.prototype` on x's prototype chain (plain classes)
             const className = (expression.right as unknown as { name?: unknown }).name;
             const cls = typeof className === 'string' ? lookupRegisteredClass(className) : undefined;
+            // a native class has no prototype: a value (`any`) may still tell, when the runtime has a test for it (`Value.isMap`)
+            if (cls?.native !== false && typeof className === 'string' && declareRuntimeFunction(context, `Value.is${className}`))
+            {
+                const value = walker.emit(expression.left, context, walker);
+                if (!value.success || !isValue(value.output))
+                    return value.success ? context.reportRecoverableError("Left operand of 'instanceof' did not produce a value", expression.loc) : value;
+                if (isValuePointer(value.output.type))
+                    return context.pass(callValueFunction(context, `is${className}`, [value.output], i1Type));
+            }
             if (cls?.native !== false)
                 return context.reportRecoverableError(`'instanceof' is only supported for plain classes (not '${String(className)}')`, expression.loc);
             const operand = walker.emit(expression.left, context, walker);
@@ -295,7 +306,9 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
         if (cls?.native !== false || typeof field !== 'string' || cls.staticType.kind !== 'object')
             return undefined;
         const descriptor = cls.staticType.properties.get(field);
-        return descriptor && (descriptor.type.kind !== 'function' || cls.staticFields?.has(field)) ? cls : undefined;
+        if (descriptor && (descriptor.type.kind !== 'function' || cls.staticFields?.has(field)))
+            return cls;
+        return undefined;
     }
 
     /** `Class.field = ...` on a static property: the name of the global holding it. */
@@ -642,9 +655,10 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
                 const accessorClass = lookupRegisteredClass(sourceType.to.name.replace(/^%?class\./, ''));
                 if (accessorClass?.accessors?.get(fieldName)?.set && !accessorClass.accessors.get(fieldName)!.static)
                 {
-                    const stored = emitMethodCallOn(context, sourceResult.output, accessorClass, `__set_${fieldName}`, [concreteForSlot(context, rightResult.output, this.semanticTypeOf(expression.right, context))]);
-                    if (stored === null)
+                    // (asked first: a `void` setter's `undefined` result and the `null` of a missing method are one value natively)
+                    if (!definingRegisteredClass(accessorClass, `__set_${fieldName}`))
                         return context.reportRecoverableError(`Unable to call setter '${fieldName}'`, expression.left.loc);
+                    emitMethodCallOn(context, sourceResult.output, accessorClass, `__set_${fieldName}`, [concreteForSlot(context, rightResult.output, this.semanticTypeOf(expression.right, context))]);
                     return context.pass(rightResult.output);
                 }
 

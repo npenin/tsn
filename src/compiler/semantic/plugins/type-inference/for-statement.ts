@@ -20,7 +20,6 @@ export class TypeInferenceForStatementWalkerPlugin
             return 'statementKind' in expression && expression.statementKind === 'for';
         },
             function (
-                this: TypeInferenceForStatementWalkerPlugin,
                 statement: Located & (ForStatement),
                 context: TypeInferenceContext<any>,
                 walker: TypeInferenceAnalyzer<any>
@@ -79,8 +78,11 @@ export class TypeInferenceForStatementWalkerPlugin
                                 (statement as { iterable: unknown }).iterable = iterableResult.output;
                             let rawIterableType = context.getType(statement.iterable);
                             // `for (const [k, v] of map)` / `for (const x of set)`: iterating a collection is iterating `entries()` / `values()`
-                            const collectionName = rawIterableType?.kind === 'class' ? rawIterableType.name
-                                : rawIterableType?.kind === 'typeRef' ? (rawIterableType.base?.kind === 'class' ? rawIterableType.base.name : rawIterableType.name)
+                            // (a collection that may be absent is a collection: `names: Set<string> | undefined`, narrowed or not)
+                            const members = rawIterableType?.kind === 'union' ? rawIterableType.members.filter(member => !(member.kind === 'primitive' && (member.name === 'undefined' || member.name === 'null'))) : [];
+                            const held = members.length === 1 ? members[0] : rawIterableType;
+                            const collectionName = held?.kind === 'class' ? held.name
+                                : held?.kind === 'typeRef' ? (held.base?.kind === 'class' ? held.base.name : held.name)
                                     : undefined;
                             if (collectionName === 'Map' || collectionName === 'Set')
                             {

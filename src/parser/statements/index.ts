@@ -160,6 +160,8 @@ export interface SwitchCase
 {
     readonly pattern: ExpressionLite;
     readonly body: Statement[];
+    /** written `case p => ..`: runs its own body only. Written `case p:` it falls through to the next case, as in JavaScript. */
+    readonly arrow?: boolean | undefined;
 }
 
 export interface ReturnStatement extends Statement

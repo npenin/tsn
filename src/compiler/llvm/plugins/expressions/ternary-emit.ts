@@ -97,6 +97,13 @@ export class TernaryEmitPlugin extends LLVMEmitPlugin<Located & TernaryExpressio
                 context.currentBlock!.instructions.push(presentCheck);
             }
             conditionValue = { kind: 'ssa', name: present, type: i1Type };
+            // `a ?? b()`: the right side runs only when the left one is absent
+            if (!isSimple(expression.third))
+            {
+                const lazy = this.emitLazy(expression, conditionValue, context, walker, condition.output);
+                if (lazy)
+                    return lazy;
+            }
         } else
         {
             // any value is a condition (JS truthiness)
@@ -158,13 +165,31 @@ export class TernaryEmitPlugin extends LLVMEmitPlugin<Located & TernaryExpressio
         return context.pass({ kind: 'ssa', name: ssa, type: resultType });
     }
 
-    /** `c ? a : b` with real branches: only the chosen one is evaluated; the result goes through a stack slot */
-    private emitLazy(expression: TernaryExpression<any>, condition: LLVMIRValue, context: LLVMCodeGenContext, walker: LLVMEmitPlugin): CompilerResult | undefined
+    /**
+     * `c ? a : b` with real branches: only the chosen one is evaluated; the result goes through a stack slot.
+     * `present` is the left side of `a ?? b`, emitted already: it is the first branch and is not emitted again.
+     */
+    private emitLazy(expression: TernaryExpression<any>, condition: LLVMIRValue, context: LLVMCodeGenContext, walker: LLVMEmitPlugin, present?: LLVMIRValue): CompilerResult | undefined
     {
         const resultType = context.getType(expression);
-        if (!resultType || resultType.kind === 'void')
+        if (!resultType)
             return undefined;
         const instructions = () => context.currentBlock!.instructions;
+        // `done ? stop() : step()` with nothing to give: only the chosen branch runs, no value to keep
+        if (resultType.kind === 'void')
+        {
+            const then = context.nextLabel('tern_then'), other = context.nextLabel('tern_else'), end = context.nextLabel('tern_end');
+            instructions().push({ kind: 'condbr', condition, thenLabel: then, elseLabel: other }, { kind: 'label', text: then });
+            const first = present ? context.pass(present) : walker.emit(expression.second, context, walker);
+            if (!first.success)
+                return first;
+            instructions().push({ kind: 'br', label: end }, { kind: 'label', text: other });
+            const second = walker.emit(expression.third, context, walker);
+            if (!second.success)
+                return second;
+            instructions().push({ kind: 'br', label: end }, { kind: 'label', text: end });
+            return second;
+        }
         const slot = context.nextSSA();
         instructions().push({ kind: 'alloca', result: slot, type: resultType });
         const slotValue: LLVMIRValue = { kind: 'ssa', name: slot, type: { kind: 'ptr', to: resultType } };
@@ -176,7 +201,7 @@ export class TernaryEmitPlugin extends LLVMEmitPlugin<Located & TernaryExpressio
         {
             const branch = branches[branchIndex]!;
             const label = nextLabels[branchIndex]!;
-            const emitted = walker.emit(branch, context, walker);
+            const emitted = branchIndex === 0 && present ? context.pass(present) : walker.emit(branch, context, walker);
             if (!emitted.success)
                 return emitted;
             if (!isValue(emitted.output))

@@ -7,11 +7,12 @@
 // entries are 2-slot arrays. Property slots are boxed values: `values` / `entries` keep the boxes (for `any` elements),
 // `typedValues` / `typedEntries` unbox them into the slots a typed array holds.
 
-import { strlen } from 'std:libc';
+import { strlen, calloc } from 'std:libc';
 import { Uint8Array } from './uint8array.js';
 import { ECMAScriptString } from './string.js';
 import { JSObject } from './js-object.js';
 import { Value } from './value.js';
+import { ECMAScriptArray } from './ecmascript-array.js';
 
 export class ObjectRuntime
 {
@@ -24,9 +25,47 @@ export class ObjectRuntime
         return new ECMAScriptString(bytes, 0 as u32);
     }
 
+    // `Object.values(x)` where `x` was narrowed to an object may get an array (its elements, under their indices)
+    // or a native object such as a `Map` (nothing), as in JavaScript.
+    private static recordOf(object: JSObject): JSObject
+    {
+        if (!object || object.isPlain())
+            return object;
+        const record = JSObject.create(undefined as JSObject);
+        if (object.header === (8 as u32))
+        {
+            const items = object as ptr as ECMAScriptArray<ptr>;
+            const length = items.length as number;
+            for (let i = 0; i < length; i++)
+                record.set(ObjectRuntime.indexKey(i), Value.element(items, i) as ptr);
+        }
+        return record;
+    }
+
+    /** an array index as a property name (a C string) */
+    private static indexKey(index: number): ptr
+    {
+        const key = calloc(24, 1);
+        let digits = 1 as u32;
+        let rest = index as u32;
+        while (rest >= (10 as u32))
+        {
+            rest = rest / (10 as u32);
+            digits++;
+        }
+        rest = index as u32;
+        for (let at = digits; at > (0 as u32); at--)
+        {
+            key[at - (1 as u32)] = ((48 as u32) + rest % (10 as u32)) as u8;
+            rest = rest / (10 as u32);
+        }
+        return key;
+    }
+
     static keys(object: JSObject): ptr[]
     {
         const result: ptr[] = [];
+        object = ObjectRuntime.recordOf(object);
         if (!object)
             return result;
         const names = object.ownKeyList();
@@ -38,6 +77,7 @@ export class ObjectRuntime
     static values(object: JSObject): ptr[]
     {
         const result: ptr[] = [];
+        object = ObjectRuntime.recordOf(object);
         if (!object)
             return result;
         if (object.onKeys)
@@ -55,6 +95,7 @@ export class ObjectRuntime
     static entries(object: JSObject): ptr[]
     {
         const result: ptr[] = [];
+        object = ObjectRuntime.recordOf(object);
         if (!object)
             return result;
         const names = object.ownKeyList();

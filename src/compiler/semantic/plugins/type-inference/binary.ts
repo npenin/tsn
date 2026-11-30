@@ -37,7 +37,6 @@ export class TypeInferenceBinaryExpressionWalkerPlugin
                 return 'type' in expression && expression.type === ExpressionType.BinaryExpression;
             },
             function (
-                this: TypeInferenceBinaryExpressionWalkerPlugin,
                 expression: Located & (BinaryExpression<Located & ExpressionLite>) & { overloads?: Operator<any, ExpressionLite>[] },
                 context: TypeInferenceContext<any>,
                 walker: TypeInferenceAnalyzer<any>
@@ -86,6 +85,12 @@ export class TypeInferenceBinaryExpressionWalkerPlugin
                             expression.right = right.output as Located & ExpressionLite;
 
                         rightFacts = factsOf(context.getType(expression.right));
+                        // `cache = new Map()`, `seen ??= new Set()`: the variable's declared type arguments
+                        if ((expression.right as { type?: string }).type === ExpressionType.Instantiate)
+                        {
+                            const assigned = (expression.left as unknown as { name?: unknown }).name;
+                            contextualizeObjectLiteral(expression.right, typeof assigned === 'string' ? context.lookupVariable(assigned)?.type : context.getType(expression.left), context);
+                        }
                         if (expression.operator === '=')
                         {
                             adoptDeclaredTypeArguments(context, expression.right, context.getType(expression.left));

@@ -303,9 +303,10 @@ export class Monomorphizer
     }
 
     /** makes a template (declared here or elsewhere) known under `local` */
-    adopt(template: ClassTemplate, local = template.name): void
+    adopt(template: ClassTemplate, localName?: string): void
     {
         const name = template.name;
+        const local = localName ?? name;
         if (local !== name)
             this.aliases.set(local, name);
         if (this.adopted.has(name))
@@ -378,7 +379,15 @@ export class Monomorphizer
     hasInstanceTemplates(name: string): boolean
     {
         const template = this.templateName(name);
-        return !!this.adopted.get(template)?.shared || this.classTemplates.has(template) && [...this.methodTemplates.get(template)?.values() ?? []].some(method => !method.isStatic);
+        if (this.adopted.get(template)?.shared)
+            return true;
+        const methods = this.methodTemplates.get(template);
+        if (!this.classTemplates.has(template) || !methods)
+            return false;
+        for (const method of methods.values())
+            if (!method.isStatic)
+                return true;
+        return false;
     }
 
     /** a stable textual key for a type argument, also for the ones that cannot be written as a name (unions, ..) */
@@ -421,7 +430,7 @@ export class Monomorphizer
         if (!this.classes.has(mangled))
         {
             this.countClone(name);
-            const bindings = new Map(declared.map((param, index) => [param.name, typeArgs[index]] as const));
+            const bindings = new Map<string, unknown>(declared.map((param, index) => [param.name, typeArgs[index]] as const));
             const clone = cloneWith(template, bindings) as Node;
             clone.name = mangled;
             clone.types = undefined;

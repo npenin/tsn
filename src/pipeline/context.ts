@@ -9,6 +9,12 @@ export class DefaultPipelineContext<TPhaseName extends PhaseName> implements Pip
     /** capturing a stack for every diagnostic is expensive (many are speculative): only for debug runs */
     static captureStacks = false;
 
+    /** (a method: the self-compiled compiler cannot write a static field of an imported class) */
+    static enableStackCapture(): void
+    {
+        DefaultPipelineContext.captureStacks = true;
+    }
+
     constructor(public currentPhase: TPhaseName, public readonly executedPhases: { [key in PhaseName]?: PipelineContext<key> } = {}) { }
     clone(): DefaultPipelineContext<TPhaseName>
     {

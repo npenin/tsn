@@ -18,7 +18,6 @@ export class LLVMTypeInferenceForStatementWalkerPlugin
             return 'statementKind' in expression && expression.statementKind === 'for';
         },
             function (
-                this: LLVMTypeInferenceForStatementWalkerPlugin,
                 statement: Located & (ForStatement),
                 context: LLVMTypeInferenceContext,
                 walker: LLVMTypeInferenceAnalyzer

@@ -11,6 +11,7 @@ import { isValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
 import { emitDrops } from '../ownership/drops.js';
+import { zeroValue } from '../erasure.js';
 
 export class ReturnStatementEmitPlugin
     extends LLVMEmitPlugin<Located & ReturnStatement>
@@ -31,6 +32,9 @@ export class ReturnStatementEmitPlugin
             {
                 return augmentResults(context.reportRecoverableError('Failed to emit return value expression', statement.loc), value);
             }
+            // `return log();` in a `void` function: the call has been made, what is left is a plain return
+            if (!isValue(value.output) && context.currentReturnType?.kind === 'void')
+                return this.emit({ ...statement, value: undefined }, context, walker);
             if (!isValue(value.output))
                 return context.reportRecoverableError('Expected return value to be an SSA value', statement.loc);
 
@@ -63,7 +67,9 @@ export class ReturnStatementEmitPlugin
                 return left;
             // after the value is computed and `finally` has run: both may read an owned local
             emitDrops(context, walker, 0, statement.loc);
-            block.instructions.push({ kind: 'ret' });
+            // a bare `return;` in a function that has a result (`string | undefined`) gives what falling off its end gives
+            const returnType = context.currentReturnType;
+            block.instructions.push(returnType && returnType.kind !== 'void' ? { kind: 'ret', value: zeroValue(returnType) } : { kind: 'ret' });
         }
         return context;
     }

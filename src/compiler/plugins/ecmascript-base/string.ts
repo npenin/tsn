@@ -211,7 +211,18 @@ export class ECMAScriptString
             return right === undefined;
         if (right === undefined)
             return false;
+        // a field typed `string` may hold another object (a node's `type`): that equals only itself
+        if (left.header !== (3 as u32) || right.header !== (3 as u32))
+            return ECMAScriptString.sameObject(left, right);
         return left.matches(right);
+    }
+
+    /** are the two the very same object? (by address: `===` on them would compare text again) */
+    private static sameObject(left: ECMAScriptString, right: ECMAScriptString): boolean
+    {
+        const first: ptr = left as unknown as ptr;
+        const second: ptr = right as unknown as ptr;
+        return first === second;
     }
 
     /** `a !== b` */
@@ -221,6 +232,8 @@ export class ECMAScriptString
             return right !== undefined;
         if (right === undefined)
             return true;
+        if (left.header !== (3 as u32) || right.header !== (3 as u32))
+            return !ECMAScriptString.sameObject(left, right);
         return !left.matches(right);
     }
 

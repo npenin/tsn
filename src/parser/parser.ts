@@ -120,6 +120,12 @@ function stickyRegex(regex: RegExp): RegExp
     return sticky;
 }
 
+/**
+ * The tokens read so far, for highlighting. (Declared before its users: the natively compiled dialect does not resolve
+ * `ParseContext['tokens']` written ahead of the class, and then calls `push` on it without packing the rest arguments.)
+ */
+export type TokenList = ({ start: number, end: number } & { type: keyof typeof TokenType; modifiers?: string[] })[];
+
 export class StringCursor implements Cursor
 {
     getPosition(): SourcePosition
@@ -348,7 +354,7 @@ export class StringCursor implements Cursor
      * @param s - The string to read.
      * @returns true if the string was found and consumed, false otherwise.
      */
-    public trimRead(s: string, tokens?: ParseContext['tokens'])
+    public trimRead(s: string, tokens?: TokenList)
     {
         if (tokens)
             this.skipWhitespaceAndComments(tokens);
@@ -373,7 +379,7 @@ export class StringCursor implements Cursor
      * @param s - The string to read.
      * @returns true if the string was found and consumed, false otherwise.
      */
-    public trimStartRead(s: string, tokens?: ParseContext['tokens'])
+    public trimStartRead(s: string, tokens?: TokenList)
     {
         if (tokens)
             this.skipWhitespaceAndComments(tokens);
@@ -388,7 +394,7 @@ export class StringCursor implements Cursor
      * @param s - The string to read.
      * @returns true if the string was found and consumed, false otherwise.
      */
-    public trimEndRead(s: string, tokens?: ParseContext['tokens'])
+    public trimEndRead(s: string, tokens?: TokenList)
     {
         if (this.read(s))
         {
@@ -416,7 +422,7 @@ export class StringCursor implements Cursor
     public singleLineComment = /\/\/([^\n]*)/;
     public multiLineComment = /\/\*([\s\S]*?)\*\//;
 
-    public skipWhitespaceAndComments(tokens: ParseContext['tokens']): string[]
+    public skipWhitespaceAndComments(tokens: TokenList): string[]
     {
         this.skipWhitespace();
         const comments: string[] = [];
@@ -465,7 +471,8 @@ export class StringCursor implements Cursor
     }
 }
 
-export const NATIVE_DIRECTIVE = /^(\s*(?:(?:\/\/[^\n]*\n|\/\*[\s\S]*?\*\/)\s*)*)(['"])use native\2;?/;
+// (both quotes spelled out: the regular expressions of the natively compiled dialect have no backreferences)
+export const NATIVE_DIRECTIVE = /^(\s*(?:(?:\/\/[^\n]*\n|\/\*[\s\S]*?\*\/)\s*)*)(?:'use native'|"use native");?/;
 
 export class ParseContext extends DefaultPipelineContext<'parse'> implements PipelineContext<'parse'>
 {
@@ -475,7 +482,7 @@ export class ParseContext extends DefaultPipelineContext<'parse'> implements Pip
     }
 
     originalMode?: string | undefined;
-    public tokens: ({ start: number, end: number } & { type: keyof typeof TokenType; modifiers?: string[] })[] = [];
+    public tokens: TokenList = [];
     private modes: string[] = ['program'];
     public enterMode(mode: string): void
     {
@@ -519,7 +526,7 @@ export class ParseContext extends DefaultPipelineContext<'parse'> implements Pip
     }
 }
 
-export function readWhitespaceDelimitedToken(source: StringCursor, value: string, tokenTypes: ParseContext['tokens']): boolean
+export function readWhitespaceDelimitedToken(source: StringCursor, value: string, tokenTypes: TokenList): boolean
 {
     const startOffset = source.offset;
     const tokens = value.trim().split(/\s+/);
@@ -628,7 +635,7 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
         return false;
     }
 
-    canParseNonKeyword(source: StringCursor, tokens: ParseContext['tokens'], options?: { allowTrailingWhiteSpace?: boolean, onlyReserved?: boolean })
+    canParseNonKeyword(source: StringCursor, tokens: TokenList, options?: { allowTrailingWhiteSpace?: boolean, onlyReserved?: boolean })
     {
         if (!this.identifier)
             return false;
@@ -637,7 +644,7 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
         return !!this.parseNonKeyword(view, tokens, options);
     }
 
-    parseNonKeyword(source: StringCursor, tokens: ParseContext['tokens'], options?: { allowTrailingWhiteSpace?: boolean, onlyReserved?: boolean }): undefined | string
+    parseNonKeyword(source: StringCursor, tokens: TokenList, options?: { allowTrailingWhiteSpace?: boolean, onlyReserved?: boolean }): undefined | string
     {
         if (!this.identifier)
             return undefined;
@@ -939,8 +946,10 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
         source.singleLineComment = new RegExp(`(?:${this.commentTokens.line.map(escapeRegex).join('|')})([^\\n]*)`);
         source.multiLineComment = new RegExp(this.commentTokens.block.map(([o, c]) => `${escapeRegex(o)}([\\s\\S]*?)${escapeRegex(c)}`).join('|'));
 
-        if (context instanceof DefaultPipelineContext && !context.defaultSpan)
-            context.defaultSpan = () => ({ start: source.getPosition(), end: source.getPosition() });
+        // (through its own binding: the self-compiled compiler keeps a narrowed `context` for what follows, and then calls its methods as properties)
+        const pipeline: unknown = context;
+        if (pipeline instanceof DefaultPipelineContext && !pipeline.defaultSpan)
+            pipeline.defaultSpan = () => ({ start: source.getPosition(), end: source.getPosition() });
 
         while (!source.eof)
         {
@@ -957,7 +966,8 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
                 // (diagnostics are reported, not thrown: what is thrown here is a bug of the compiler)
                 const at = source.getPosition();
                 const failure = new Error(`Internal compiler error while parsing ${context.sourceFileName}:${at.line}:${at.column} (a bug in the compiler, not in your code): ${(error as Error).message}`);
-                (failure as any).cause = error;
+                const dynamic: any = failure;
+                dynamic.cause = error;
                 throw failure;
             }
             augmentResults(context, statement);

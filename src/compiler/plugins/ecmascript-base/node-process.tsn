@@ -4,7 +4,17 @@
 // (`llvm/process-entry.ts`), so it is read lazily through a getter, never at module initialisation.
 import { Uint8Array } from './uint8array.js';
 import { ECMAScriptString } from './string.js';
-import { __process_argc, __process_argv_at, exit as libcExit, malloc, getcwd } from 'std:libc';
+import { __process_argc, __process_argv_at, exit as libcExit, malloc, getcwd, strlen } from 'std:libc';
+
+/** a C string as a `string`: `std:libc` types its results so, but hands back the raw bytes */
+function fromCString(raw: ptr): string
+{
+    const size = strlen(raw) as u32;
+    const bytes = new Uint8Array(size);
+    for (let i = 0 as u32; i < size; i++)
+        bytes[i] = raw[i] as u8;
+    return new ECMAScriptString(bytes, 0 as u32);
+}
 
 class Process
 {
@@ -14,8 +24,7 @@ class Process
         const count = __process_argc() as u32;
         for (let i = 0 as u32; i < count; i++)
         {
-            const item: string = __process_argv_at(i as i32);
-            result.push(item);
+            result.push(fromCString(__process_argv_at(i as i32) as ptr));
         }
         return result;
     }
@@ -23,8 +32,7 @@ class Process
     cwd(): string
     {
         const buffer = malloc(4096 as i32);
-        const result: string = getcwd(buffer, 4096 as i32);
-        return result;
+        return fromCString(getcwd(buffer, 4096 as i32) as ptr);
     }
 
     exit(code: number = 0): void

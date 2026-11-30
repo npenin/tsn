@@ -27,6 +27,7 @@ export class TypeInferenceSpreadPlugin
 
             context.setType(expression, context.getType(expression.source)!);
 
-            return context;
+            // the spread node stays the argument: a caller that writes this result back would otherwise drop the `...`
+            return context.pass(expression as unknown as LocatedASTNode);
         })
 { }

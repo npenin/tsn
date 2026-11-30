@@ -19,7 +19,6 @@ export class LLVMTypeInferenceImportStatementPlugin
         return 'statementKind' in expression && expression.statementKind === 'import-declaration';
     },
         function (
-            this: LLVMTypeInferenceImportStatementPlugin,
             expression: Located & ImportDeclaration,
             context: LLVMTypeInferenceContext,
             walker: LLVMTypeInferenceAnalyzer
@@ -57,7 +56,7 @@ export class LLVMTypeInferenceImportStatementPlugin
             }
 
             const resolveImportContext = context.executedPhases.resolveImport as ImportResolverContext<LLVMIRType> | undefined;
-            const moduleInfo = this.ensureModuleInfo(expression, context, resolveImportContext);
+            const moduleInfo = ensureModuleInfo(expression, context, resolveImportContext);
 
             if (!moduleInfo.success)
             {
@@ -101,25 +100,25 @@ export class LLVMTypeInferenceImportStatementPlugin
 
             return context;
         })
+{ }
+
+function ensureModuleInfo(
+    expression: Located & ImportDeclaration,
+    context: LLVMTypeInferenceContext,
+    resolveImportContext?: ImportResolverContext<LLVMIRType>
+): PipelineRunResult<CompiledModuleInfo<LLVMIRType>> 
 {
-    private ensureModuleInfo(
-        expression: Located & ImportDeclaration,
-        context: LLVMTypeInferenceContext,
-        resolveImportContext?: ImportResolverContext<LLVMIRType>
-    ): PipelineRunResult<CompiledModuleInfo<LLVMIRType>> 
-    {
 
-        const resolvedPath = resolveImportPath(expression.from, resolveImportContext?.baseDir ?? process.cwd());
+    const resolvedPath = resolveImportPath(expression.from, resolveImportContext?.baseDir ?? process.cwd());
 
-        const cachedResolved = context.modules.get(resolvedPath);
-        if (cachedResolved)
-            return cachedResolved;
-        const cached = context.modules.get(expression.from);
-        if (cached)
-            return cached;
+    const cachedResolved = context.modules.get(resolvedPath);
+    if (cachedResolved)
+        return cachedResolved;
+    const cached = context.modules.get(expression.from);
+    if (cached)
+        return cached;
 
-        return ImportResolverAnalyzer.importModule(resolvedPath, (context.executedPhases.resolveImport as ImportResolverContext<LLVMIRType>).options);
-    }
+    return ImportResolverAnalyzer.importModule(resolvedPath, (context.executedPhases.resolveImport as ImportResolverContext<LLVMIRType>).options);
 }
 
 /** whether `name` is exported by `program` as a variable (`export const name = ..`), not as a function or class */

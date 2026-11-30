@@ -74,7 +74,7 @@ export class LLVMNodeRenderEngine extends PhaseHolder<LLVMIRType, 'llvm-serializ
                     return value.value > 0 ? '0x7FF0000000000000' : '0xFFF0000000000000';
                 // LLVM does not read `1e+21`: write the bits
                 if (String(value.value).includes('e'))
-                    return '0x' + new BigUint64Array(new Float64Array([value.value]).buffer)[0]!.toString(16).toUpperCase().padStart(16, '0');
+                    return doubleBits(value.value);
                 // (`String(-0)` is "0")
                 if (value.value === 0 && 1 / value.value < 0)
                     return '-0.0';
@@ -273,4 +273,45 @@ export class LLVMNodeRenderEngine extends PhaseHolder<LLVMIRType, 'llvm-serializ
         // }
         // }
     }
+}
+
+/**
+ * The IEEE 754 bits of a finite, non zero double as LLVM writes them (`0x` and 16 hex digits), found by arithmetic: typed array
+ * views and `bigint` are not available to the self-compiled compiler.
+ */
+export function doubleBits(value: number): string
+{
+    let magnitude: number = value < 0 ? -value : value;
+    // magnitude = fraction * 2^exponent with 1 <= fraction < 2; the smallest exponent also holds the subnormal numbers
+    let exponent: number = 0;
+    while (magnitude >= 2)
+    {
+        magnitude = magnitude / 2;
+        exponent++;
+    }
+    while (magnitude < 1 && exponent > -1022)
+    {
+        magnitude = magnitude * 2;
+        exponent--;
+    }
+    const normal = magnitude >= 1;
+    const biased: number = normal ? exponent + 1023 : 0;
+    let mantissa: number = (normal ? magnitude - 1 : magnitude) * 4503599627370496;
+    const digits = '0123456789ABCDEF';
+    let low = '';
+    // the 52 bits of the mantissa are the last 13 digits
+    for (let i = 0; i < 13; i++)
+    {
+        const digit: number = mantissa % 16;
+        low = digits.charAt(digit) + low;
+        mantissa = (mantissa - digit) / 16;
+    }
+    let high: number = (value < 0 ? 2048 : 0) + biased;
+    for (let i = 0; i < 3; i++)
+    {
+        const digit: number = high % 16;
+        low = digits.charAt(digit) + low;
+        high = (high - digit) / 16;
+    }
+    return '0x' + low;
 }

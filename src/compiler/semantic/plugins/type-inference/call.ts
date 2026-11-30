@@ -1,3 +1,4 @@
+import type { ParamDescriptor } from './_types.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
 import type { TypeInferenceContext } from '../type-inference.js';
@@ -11,7 +12,7 @@ import { memberTypeOf, namespaceMember } from './member.js';
 import { UnaryExpression, ParameterExpression, ConstantExpression, BinaryExpression, TernaryExpression, MemberExpression, CallExpression } from '../../../../parser/expressions/index.js';
 import { TernaryOperator } from '../../../../parser/expressions/ternary-operator.js';
 import { formatType, typesEqual, returnTypeOf, specializeFunction, substituteTypeParams } from './_type-match.js';
-import { convertToIterable, insertImplicitCast } from './_implicit-casts.js';
+import { coerceBooleanResult, convertToIterable, insertImplicitCast } from './_implicit-casts.js';
 import { ECMAScriptStringMarker, ecmascriptStringType } from '../../../plugins/ecmascript-base/string.operators.js';
 import { NumberRuntimeMarker, numberRuntimeType } from '../../../plugins/ecmascript-base/number-runtime.js';
 import { widen, wrapNarrow } from './_narrowing.js';
@@ -176,7 +177,8 @@ export class TypeInferenceCallExpressionWalkerPlugin
                 && ((expression.method as { value?: unknown }).value === 'parseInt' || (expression.method as { value?: unknown }).value === 'parseFloat'))
             {
                 expression.source = undefined as any;
-                expression.method = Object.assign(new ParameterExpression((expression.method as unknown as { value: string }).value), { loc: expression.loc }) as any;
+                const written: any = expression.method;
+                expression.method = Object.assign(new ParameterExpression(written.value), { loc: expression.loc }) as any;
             }
             // `Array.isArray(x)`: a boolean (answered from the static type, or from the tag of a boxed value, at emit time)
             if (arraySourceName(expression) && (expression.method as { value?: unknown }).value === 'isArray' && expression.arguments.length === 1)
@@ -433,7 +435,12 @@ export class TypeInferenceCallExpressionWalkerPlugin
                     const loc = expression.loc;
                     const at = <T extends object>(node: T): T => Object.assign(node, { loc });
                     const identifier = (id: string) => at(new ParameterExpression(id)) as ExpressionLite;
-                    const index = at(new CallExpression(identifier('$a') as any, at(new ConstantExpression('findIndex')) as any, [expression.arguments[0]! as never], false));
+                    // `xs?.find(f)`: no array, no index (`$a?.findIndex(f) ?? -1`), so the miss branch is taken
+                    const isOptional = !!(expression as { optional?: boolean }).optional;
+                    const search = at(new CallExpression(identifier('$a') as any, at(new ConstantExpression('findIndex')) as any, [expression.arguments[0]! as never], isOptional));
+                    const index = isOptional
+                        ? at(new TernaryExpression(search as ExpressionLite, TernaryOperator.Question, search as ExpressionLite, at(new ConstantExpression(-1)) as ExpressionLite))
+                        : search;
                     const lambda = {
                         type: 'function-declaration', name: 'anonymous<' + crypto.randomUUID() + '>', isAsync: false, returnType: undefined,
                         parameters: [{ name: '$a', type: 'parameter-declaration', declaredType: arrayish, mutable: true, optional: false, exported: false, rest: false, initializer: undefined, loc }],
@@ -544,6 +551,8 @@ export class TypeInferenceCallExpressionWalkerPlugin
                     }
                     const lambda = expression.arguments[i] as unknown as { parameters: { declaredType?: Type<any> }[] };
                     if (callback?.kind === 'function')
+                        coerceBooleanResult(expression.arguments[i] as never, callback.returnType);
+                    if (callback?.kind === 'function')
                         lambda.parameters.forEach((parameter, j) =>
                         {
                             const expected = callback.parameters[j]?.type;
@@ -558,7 +567,8 @@ export class TypeInferenceCallExpressionWalkerPlugin
             }
 
             let returnType: Type<any> | undefined;
-            let callableParameters: FunctionType<any>['parameters'] | undefined;
+            // (named element type: natively `FunctionType<any>['parameters']` is not seen as an array)
+            let callableParameters: ParamDescriptor<any>[] | undefined;
 
             if (!expression.source)
             {

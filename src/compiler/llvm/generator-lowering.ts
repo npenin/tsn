@@ -25,8 +25,10 @@ export class GeneratorLoweringError extends Error
 /** parses the statements of a template with the compilation's own parser (registered with the loader) */
 export function parseTemplate(options: CompilationOptions<any>, text: string): Node[]
 {
-    const registered: unknown[] = options.loader.phasedRegistries.parse?.pluginList() ?? [];
-    const parser = registered.find(plugin => plugin instanceof Parser) as Parser<any> | undefined;
+    // (by key: `.parse` on the typed table reads as a member of its mapped type)
+    const registries: any = options.loader.phasedRegistries;
+    const registered: unknown[] = registries['parse']?.pluginList() ?? [];
+    const parser: Parser<any> | undefined = registered.find(plugin => plugin instanceof Parser) as Parser<any> | undefined;
     if (!parser)
         throw new Error('No parser to read the templates with');
     const context = new ParseContext('<template>');
@@ -78,9 +80,15 @@ function statement(options: CompilationOptions<any>, text: string, expression?: 
     return holder.statements[0]!;
 }
 
-const errorType = (): unknown => ({ kind: 'typeRef', name: 'Error', typeArgs: [] });
+function errorType(): unknown
+{
+    return ({ kind: 'typeRef', name: 'Error', typeArgs: [] });
+}
 
-const isAwait = (node: Node): boolean => node['type'] === 'unary' && node['operator'] === 'await';
+function isAwait(node: Node): boolean
+{
+    return node['type'] === 'unary' && node['operator'] === 'await';
+}
 
 /** does `node` contain a `yield` or an `await` of this function (not of a function nested in it)? */
 function yields(node: unknown): boolean
@@ -272,7 +280,11 @@ class StateMachine
             const label = node['label'] as string | undefined;
             if (label !== undefined ? nested.labels.includes(label) : kind === 'break' ? nested.breakable : nested.loop)
                 return node;
-            const target = label === undefined ? this.loops.at(-1) : this.loops.findLast(loop => loop.label === label);
+            let at = this.loops.length - 1;
+            // (a loop: the dialect's arrays have no `findLast`)
+            while (label !== undefined && at >= 0 && this.loops[at]!.label !== label)
+                at--;
+            const target = at < 0 ? undefined : this.loops[at];
             return target ? this.leave(kind, target) : node;
         }
         const isLoop = kind === 'for' || kind === 'while' || kind === 'do-while';
@@ -310,7 +322,7 @@ class StateMachine
             return this.declare(node);
         if (kind === 'block')
         {
-            for (const child of node['statements'])
+            for (const child of node['statements'] as Node[])
                 this.write(child);
             return;
         }
@@ -547,7 +559,10 @@ function fill(root: unknown, marker: string, statements: Node[], seen = new Set<
         fill(value, marker, statements, seen);
 }
 
-const named = (name: string, type: unknown) => (node: Node): unknown => node['kind'] === 'typeRef' && node['name'] === name ? type : undefined;
+function named(name: string, type: unknown): (node: Node) => unknown
+{
+    return (node: Node): unknown => node['kind'] === 'typeRef' && node['name'] === name ? type : undefined;
+}
 
 /**
  * The class of the generator `functionName`. It is built (and inferred, so that it is a registered class like any
@@ -575,7 +590,7 @@ export function lowerGenerator(fn: Node, options: CompilationOptions<any>, types
     const className = isAsync ? 'AsyncTask' : generatorClassName(fn['name']);
 
     const machine = new StateMachine(options, types, isAsync);
-    for (const child of fn['body'].statements)
+    for (const child of fn['body'].statements as Node[])
         machine.write(child);
     const states = machine.dispatch();
 

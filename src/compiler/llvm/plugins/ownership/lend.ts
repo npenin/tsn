@@ -21,13 +21,22 @@ export function findLendClasses(classNodes: Node[]): void
 }
 
 /** a built-in `Lend<T>` class */
-export const isLend = (name: unknown): name is string => typeof name === 'string' && builtin.has(name);
+export function isLend(name: unknown): name is string
+{
+    return typeof name === 'string' && builtin.has(name);
+}
 
 /** the trusted code itself: its classes and the functions made from their methods */
-export const isLendCode = (name: unknown): boolean => builtin.size > 0 && String(name).startsWith('Lend$');
+export function isLendCode(name: unknown): boolean
+{
+    return builtin.size > 0 && String(name).startsWith('Lend$');
+}
 
 /** the `T` of the class `Lend$T` */
-export const lentType = (className: string): string => className.slice('Lend$'.length);
+export function lentType(className: string): string
+{
+    return className.slice('Lend$'.length);
+}
 
 export type LendCall = {
     op: 'run' | 'of' | 'with' | 'withMut' | 'take',

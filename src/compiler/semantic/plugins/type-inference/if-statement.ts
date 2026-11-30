@@ -15,7 +15,6 @@ export class TypeInferenceIfStatementWalkerPlugin
             return 'statementKind' in expression && expression.statementKind === 'if';
         },
             function (
-                this: TypeInferenceIfStatementWalkerPlugin,
                 statement: Located & (IfStatement),
                 context: TypeInferenceContext<any>,
                 walker: TypeInferenceAnalyzer<any>

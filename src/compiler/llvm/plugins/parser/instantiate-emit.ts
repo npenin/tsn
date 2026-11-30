@@ -1,3 +1,4 @@
+import { arrayElementOf } from '../../../semantic/plugins/type-inference/_types.js';
 import { hiddenConstructorArgumentsOf } from '../../../runtime-classes.js';
 import { classStructName } from '../../../semantic/plugins/type-inference/_inheritance.js';
 import type { CompilerResult, ILLVMEmitPlugin, ILLVMTypeInference, LLVMTypeInferenceContext } from '../../emit-plugin.js';
@@ -229,7 +230,15 @@ export class InstantiateEmitPlugin implements ILLVMEmitPlugin<Located & Instanti
             let semanticTypeArguments: Type<any>[] = [];
             if (semantic && semantic.kind === 'typeRef' && semantic.typeArgs)
                 semanticTypeArguments = semantic.typeArgs as Type<any>[];
-            const hidden = hiddenArguments(semanticTypeArguments, type => (type && typeContext ? slotCodeOf(type as Type<any>, typeContext) : undefined) ?? -1);
+            // `new C()` stored into a declared `C<..>`: what the inference noted on the node
+            const contextual = (expression as unknown as { contextualTypeArgs?: Type<any>[] }).contextualTypeArgs;
+            if (!semanticTypeArguments.length && contextual)
+                semanticTypeArguments = contextual;
+            // `new C(items)` without type arguments: what the elements of the data handed over are
+            const data = expression.callExpression.arguments[0] as unknown as LocatedASTNode | undefined;
+            const dataType = data && typeContext ? getSemanticType(typeContext, data) : undefined;
+            const dataElement = dataType ? arrayElementOf(dataType as Type<any>) : undefined;
+            const hidden = hiddenArguments(semanticTypeArguments, type => (type && typeContext ? slotCodeOf(type as Type<any>, typeContext) : undefined) ?? -1, dataElement);
             // the hidden arguments come after the ones written (`new Map(entries)` passes `entries`, the compiler adds `kind`): pad the omitted ones
             if (declaredConstructor)
                 argValues.push(...padArguments([], declaredConstructor.parameters.slice(argValues.length, declaredConstructor.parameters.length - hidden.length)));

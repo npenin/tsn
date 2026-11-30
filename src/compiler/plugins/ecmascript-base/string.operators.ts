@@ -2,6 +2,7 @@ import type { LLVMIRType } from "../../../llvm-adapter/llvm-ir-ast.js";
 import { discriminantNarrow } from '../../semantic/plugins/type-inference/_narrowing.js';
 import type { ExpressionLite } from "../../../parser/expressions/expression.js";
 import { CallExpression, ConstantExpression, ExpressionType } from "../../../parser/expressions/index.js";
+import { BinaryExpression } from "../../../parser/expressions/binary-expression.js";
 import { TernaryExpression } from "../../../parser/expressions/ternary-expression.js";
 import { TernaryOperator } from "../../../parser/expressions/ternary-operator.js";
 import { ArrayClassType, StringClassType, type Type, type ClassType, type FunctionType, type Operator } from "../../semantic/plugins/type-inference/_types.js";
@@ -85,6 +86,12 @@ const binaryStringFunction = {
     returnType: { kind: 'primitive', name: 'string' }
 } satisfies FunctionType<LLVMIRType>;
 
+/** typed `any` / `unknown` */
+function isDynamicOperand(type: Type<any> | undefined): boolean
+{
+    return type?.kind === 'primitive' && (type.name === 'any' || type.name === 'unknown');
+}
+
 const stringEquality = (operator: string, runtimeMethod: 'equals' | 'notEquals', leftType: Type<any>, rightType: Type<any>): Operator<any, ExpressionLite> => ({
     kind: 'function',
     operator,
@@ -103,8 +110,12 @@ const stringEquality = (operator: string, runtimeMethod: 'equals' | 'notEquals',
     returnType: { kind: 'primitive', name: 'boolean' },
     // `x.kind === 'lit'` narrows a discriminated union `x`
     narrow: (l, r, lk, rk, lookup, resolve) => discriminantNarrow(operator.startsWith('!'), l, r, lk, rk, lookup, resolve),
-    replace(_context, left: ExpressionLite, right: ExpressionLite)
+    replace(context, left: ExpressionLite, right: ExpressionLite)
     {
+        // an `any` / `unknown` operand may hold anything: kept as a comparison of values, never read as a string
+        const typeOf = (context as { getType?: (node: ExpressionLite) => Type<any> | undefined }).getType;
+        if (isDynamicOperand(typeOf?.call(context, left)) || isDynamicOperand(typeOf?.call(context, right)))
+            return Object.assign(new BinaryExpression(left, operator, right), { loc: (left as { loc?: unknown }).loc }) as unknown as ExpressionLite;
         return {
             type: ExpressionType.CallExpression,
             arguments: [left, right],

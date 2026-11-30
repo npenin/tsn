@@ -30,8 +30,39 @@ import type { TypeInferenceContext } from '../../../semantic/plugins/type-infere
 import { expandFunctionAlias } from '../../../semantic/plugins/type-inference/call.js';
 import { typesEqual } from '../../../semantic/plugins/type-inference/_type-match.js';
 import { getActiveSemanticVariableType, getSemanticType, lowerSemanticType, resolveLLVMTypeReference } from '../type-inference/inferred-type.js';
-import { arrayElementType, emitArrayValues } from './array-emit.js';
+import { arrayElementType, emitAppendAll, emitArrayPush, emitArrayValues } from './array-emit.js';
 import { isComputedCallee } from '../../../semantic/plugins/type-inference/call.js';
+
+/** the node an argument evaluates: `xs` for `...xs` */
+function argumentNode(argument: unknown): LocatedASTNode
+{
+    const node = argument as { type?: string; source?: unknown };
+    return (node.type === 'spread' ? node.source : argument) as LocatedASTNode;
+}
+
+/** is the argument written `...xs`? */
+const isSpreadArgument = (argument: unknown): boolean => (argument as { type?: string }).type === 'spread';
+
+/** the array a rest parameter receives: the trailing arguments, with every `...xs` among them (`spread`) appended element by element */
+function emitRestArray(context: LLVMCodeGenContext, values: LLVMIRValue[], spread: Set<LLVMIRValue>, elementType: LLVMIRType | undefined): LLVMIRValue
+{
+    let anySpread = false;
+    for (const value of values)
+        if (spread.has(value))
+            anySpread = true;
+    if (!anySpread)
+        return emitArrayValues(context, values, elementType);
+    const slot = elementType ?? bytePointer;
+    const result = emitArrayValues(context, [], slot);
+    for (const value of values)
+    {
+        if (spread.has(value))
+            emitAppendAll(context, result, value, slot);
+        else
+            emitArrayPush(context, result, [value], slot);
+    }
+    return result;
+}
 
 /** the name of the method a call expression calls by name (`a.m()`: a constant, `m()`: a parameter expression) */
 function calleeName(expression: CallExpression<any, any>): string | undefined
@@ -682,6 +713,7 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
                 : -1
             : -1;
         const restValues: LLVMIRValue[] = [];
+        const spreadValues = new Set<LLVMIRValue>();
         // `xs.push(v)` on an `any[]` / `unknown[]`: the elements are tagged boxes, so a rest value is boxed
         const receiverElement = receiverTypeArguments?.[0];
         // (the same holds for elements that may be absent numbers or booleans, `(number | undefined)[]`: they are boxes too)
@@ -691,7 +723,7 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         for (let i = 0; i < expression.arguments.length; i++)
         {
             const arg = expression.arguments[i];
-            const argResult = walker.emit(arg as ASTNode as LocatedASTNode, context, walker);
+            const argResult = walker.emit(argumentNode(arg), context, walker);
             if (!argResult || !argResult.success || !argResult.output)
             {
                 return argResult || { success: false, errors: [{ message: 'Failed to emit call argument' }], warnings: [] };
@@ -702,6 +734,12 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
 
             if (restParameter && i >= restParameterIndex)
             {
+                if (isSpreadArgument(arg))
+                {
+                    spreadValues.add(actualValue);
+                    restValues.push(actualValue);
+                    continue;
+                }
                 // `"x" + anyValue`: a box is printed with its own `toString`, not unboxed to a pointer
                 if (emittedMethodName === 'ECMAScriptString.concat' && boxingEnabled(context) && isValuePointer(actualValue.type))
                     actualValue = callValueFunction(context, 'toString', [actualValue], { kind: 'ptr', to: { kind: 'struct', name: 'class.ECMAScriptString', fields: new Map() } });
@@ -712,7 +750,7 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
 
             const parameterType = funcType.parameters[i + firstExplicitParameter]?.type;
             // a C `...` parameter takes the remaining arguments as they are
-            const variadic = funcType.parameters.at(-1)?.type;
+            const variadic = funcType.parameters.length ? funcType.parameters[funcType.parameters.length - 1]!.type : undefined;
             if (variadic?.kind === 'vararg' && i + firstExplicitParameter >= funcType.parameters.length - 1)
             {
                 argValues.push(actualValue);
@@ -785,7 +823,7 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             const elementType = loweredElementType?.kind === 'native'
                 ? loweredElementType.native
                 : restValues[0]?.type;
-            argValues.push(emitArrayValues(context, restValues, elementType));
+            argValues.push(emitRestArray(context, restValues, spreadValues, elementType));
         }
 
         const expectedType = (context.getType(expression) ?? i32Type) as LLVMIRType;
@@ -853,14 +891,21 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         // `m(...rest: T[])`: the trailing arguments are collected into one array
         const restIndex = declaredType.parameters.findIndex(parameter => parameter.rest);
         const restValues: LLVMIRValue[] = [];
+        const spreadValues = new Set<LLVMIRValue>();
         for (let i = 0; i < expression.arguments.length; i++)
         {
-            const argument = expression.arguments[i] as ASTNode as LocatedASTNode;
+            const argument = argumentNode(expression.arguments[i]);
             const emitted = walker.emit(argument, context, walker);
             if (!emitted?.success || !emitted.output || !isValue(emitted.output))
                 return emitted ?? context.reportRecoverableError(`Failed to emit argument ${i} of '${methodName}'`, expression.loc);
             if (restIndex >= 0 && i >= restIndex)
             {
+                if (isSpreadArgument(expression.arguments[i]))
+                {
+                    spreadValues.add(emitted.output);
+                    restValues.push(emitted.output);
+                    continue;
+                }
                 const elementSemantic = restElementSemantic(declaredType.parameters[restIndex]!.type);
                 const loweredElement = elementSemantic ? lowerSemanticType(elementSemantic, typeContext) : undefined;
                 let element = concreteForSlot(context, emitted.output, typeContext ? getSemanticType(typeContext, argument) : undefined);
@@ -884,7 +929,7 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         {
             const elementSemantic = restElementSemantic(declaredType.parameters[restIndex]!.type);
             const loweredElement = elementSemantic ? lowerSemanticType(elementSemantic, typeContext) : undefined;
-            args.push(emitArrayValues(context, restValues, loweredElement?.kind === 'native' ? loweredElement.native : restValues[0]?.type));
+            args.push(emitRestArray(context, restValues, spreadValues, loweredElement?.kind === 'native' ? loweredElement.native : restValues[0]?.type));
         }
         const result = callMethod(context, receiver, methodName, signature.returnType, signature.parameters, padArguments(args, signature.parameters));
         if (!result)
@@ -933,23 +978,44 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         let closure = box ? undefined : readProperty(context, object, name, closurePointer);
         const args: LLVMIRValue[] = [];
         const boxes: LLVMIRValue[] = [];
+        // `m(...rest: T[])`: the trailing arguments are collected into one array
+        const restIndex = callee.parameters.findIndex(parameter => parameter.rest);
+        const restValues: LLVMIRValue[] = [];
+        const spreadValues = new Set<LLVMIRValue>();
         for (let i = 0; i < expression.arguments.length; i++)
         {
-            const argument = expression.arguments[i] as ASTNode as LocatedASTNode;
+            const argument = argumentNode(expression.arguments[i]);
             const emitted = walker.emit(argument, context, walker);
             if (!emitted?.success || !emitted.output || !isValue(emitted.output))
                 return emitted ?? context.reportRecoverableError(`Failed to emit argument ${i}`, expression.loc);
-            const parameterType = parameters[i]?.type;
-            if (!parameterType)
-                return context.reportRecoverableError(`Too many arguments for '${name}'`, expression.loc);
             let value = emitted.output;
             if (box)
                 boxes.push(isValuePointer(value.type) ? value : convertArgument(context, concreteForSlot(context, value, getSemanticType(typeContext, argument)), valuePointer));
+            if (restIndex >= 0 && i >= restIndex)
+            {
+                if (isSpreadArgument(expression.arguments[i]))
+                    spreadValues.add(value);
+                else
+                    value = concreteForSlot(context, value, getSemanticType(typeContext, argument));
+                restValues.push(value);
+                continue;
+            }
+            const parameterType = parameters[i]?.type;
+            if (!parameterType)
+                return context.reportRecoverableError(`Too many arguments for '${name}'`, expression.loc);
             if ((isSlotType(parameterType) && !isSlotType(value.type)) || (isValuePointer(parameterType) && !isValuePointer(value.type)))
                 value = convertArgument(context, concreteForSlot(context, value, getSemanticType(typeContext, argument)), parameterType);
             else if (value.type.kind !== parameterType.kind)
                 value = this.coerceIntegerArgument(value, parameterType, context) ?? value;
             args.push(value);
+        }
+        if (restIndex >= 0)
+        {
+            while (args.length < restIndex)
+                args.push(undefinedFor(parameters[args.length]!.type!));
+            const elementSemantic = restElementSemantic(callee.parameters[restIndex]!.type);
+            const loweredElement = elementSemantic ? lowerSemanticType(elementSemantic, typeContext) : undefined;
+            args.push(emitRestArray(context, restValues, spreadValues, loweredElement?.kind === 'native' ? loweredElement.native : restValues[0]?.type));
         }
         const callHeld = () => callClosure(context, closure!, returnType, parameters as { name: string; type: LLVMIRType }[], padArguments(args, parameters as { type: LLVMIRType }[]), asPointer(context, object, jsObjectPointer));
         // (on an object seen as `any`, nothing says what the function takes: called as a value of unknown type)
@@ -1070,14 +1136,17 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         // `...rest` parameter: the trailing arguments are collected into one array
         const restIndex = calleeSemantic.parameters.findIndex(parameter => parameter.rest);
         const restValues: LLVMIRValue[] = [];
+        const spreadValues = new Set<LLVMIRValue>();
         for (let i = 0; i < expression.arguments.length; i++)
         {
-            const argument = expression.arguments[i] as ASTNode as LocatedASTNode;
+            const argument = argumentNode(expression.arguments[i]);
             const emitted = walker.emit(argument, context, walker);
             if (!emitted?.success || !emitted.output || !isValue(emitted.output))
                 return emitted ?? context.reportRecoverableError(`Failed to emit argument ${i}`, expression.loc);
             if (restIndex >= 0 && i >= restIndex)
             {
+                if (isSpreadArgument(expression.arguments[i]))
+                    spreadValues.add(emitted.output);
                 restValues.push(emitted.output);
                 continue;
             }
@@ -1096,7 +1165,7 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             const restType = calleeSemantic.parameters[restIndex]!.type;
             const elementSemantic = restElementSemantic(restType);
             const loweredElement = elementSemantic ? lowerSemanticType(elementSemantic, typeContext) : undefined;
-            args.push(emitArrayValues(context, restValues, loweredElement?.kind === 'native' ? loweredElement.native : restValues[0]?.type));
+            args.push(emitRestArray(context, restValues, spreadValues, loweredElement?.kind === 'native' ? loweredElement.native : restValues[0]?.type));
         }
         const result = callClosure(context, closure.output, returnType, parameters as { name: string; type: LLVMIRType }[], padArguments(args, parameters as { type: LLVMIRType }[]));
         if (!result)
@@ -1198,7 +1267,8 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         context.currentBlock!.instructions.push({
             kind: 'call', ...(result ? { result } : {}),
             func: { kind: 'var', name: implementation.name, type: { kind: 'function', returnType, parameters: implementation.parameters } },
-            args, type: returnType,
+            // an omitted optional parameter is passed as `undefined`, not left to whatever the register holds
+            args: padArguments(args, implementation.parameters), type: returnType,
         });
         if (!result)
             return context.pass({ kind: 'const-int', value: 0, type: i32Type });

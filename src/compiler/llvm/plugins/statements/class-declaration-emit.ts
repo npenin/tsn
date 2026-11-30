@@ -254,8 +254,16 @@ export class ClassDeclarationEmitPlugin
 
         for (const method of classDecl.methods)
         {
-            const methodParameterTypes = method.parameters.map(param =>
-                getParameterNativeType(context, method, String(param.name)));
+            // (typed loops: natively the elements of these inherited lists are `any`, and an `any` index reads a property by name)
+            const declaredParameters: { name?: unknown }[] = method.parameters as never;
+            const methodParameterTypes: any[] = [];
+            const methodParameterNames: string[] = [];
+            for (let at = 0; at < declaredParameters.length; at++)
+            {
+                const parameterName: string = String(declaredParameters[at]!.name);
+                methodParameterNames.push(parameterName);
+                methodParameterTypes.push(getParameterNativeType(context, method, parameterName));
+            }
             if (methodParameterTypes.some(type => !type))
                 return context.reportRecoverableError(`Unable to determine LLVM types for method '${method.name}' parameters`, method.loc);
             const returnType = lowerSemanticType(
@@ -277,10 +285,7 @@ export class ClassDeclarationEmitPlugin
                     ...(!method.static
                         ? [{ name: 'this', type: { kind: 'ptr' as const, to: thisStruct } }]
                         : []),
-                    ...method.parameters.map((param, index) => ({
-                        name: String(param.name),
-                        type: methodParameterTypes[index]!.native,
-                    })),
+                    ...methodParameterNames.map((name, index) => ({ name, type: methodParameterTypes[index]!.native })),
                 ],
                 blocks: [],
             });
@@ -376,8 +381,16 @@ export class ClassDeclarationEmitPlugin
             if (!method.body)
                 continue;
             const methodName = `${classDecl.name}.${method.name}${clashSuffix(classDecl, method)}`;
-            const methodParameterTypes = method.parameters.map(param =>
-                getParameterNativeType(context, method, String(param.name)));
+            // (typed loops: natively the elements of these inherited lists are `any`, and an `any` index reads a property by name)
+            const declaredParameters: { name?: unknown }[] = method.parameters as never;
+            const methodParameterTypes: any[] = [];
+            const methodParameterNames: string[] = [];
+            for (let at = 0; at < declaredParameters.length; at++)
+            {
+                const parameterName: string = String(declaredParameters[at]!.name);
+                methodParameterNames.push(parameterName);
+                methodParameterTypes.push(getParameterNativeType(context, method, parameterName));
+            }
             if (methodParameterTypes.some(type => !type))
                 return context.reportRecoverableError(`Unable to determine LLVM types for method '${method.name}' parameters`, method.loc);
 
@@ -398,7 +411,7 @@ export class ClassDeclarationEmitPlugin
                 returnType: returnType.native,
                 parameters: [
                     ...(!method.static ? [{ name: 'this', type: thisType }] : []),
-                    ...method.parameters.map((p, index) => ({ name: p.name as string, type: methodParameterTypes[index]!.native }))
+                    ...methodParameterNames.map((name, index) => ({ name, type: methodParameterTypes[index]!.native }))
                 ],
                 blocks: [context.currentBlock!]
             };

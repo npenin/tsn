@@ -14,7 +14,10 @@ export const mapInternals = new Set(['keys', 'values', 'find', 'removeAt', 'disc
 /** the classes of the module being checked that are the built-in `OwnedMap` */
 let builtin = new Set<string>();
 
-export const isOwnedMap = (name: unknown): name is string => typeof name === 'string' && builtin.has(name);
+export function isOwnedMap(name: unknown): name is string
+{
+    return typeof name === 'string' && builtin.has(name);
+}
 
 /** the `V` of a map class */
 export function mapValue(node: Node): string | undefined

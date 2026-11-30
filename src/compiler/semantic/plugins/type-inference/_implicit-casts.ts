@@ -1,3 +1,4 @@
+import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
 import { anyType, ArrayClassType } from './_types.js';
 import { expandFunctionAlias } from './call.js';
 import { declareFromAnyModule } from './_declare.js';
@@ -154,6 +155,37 @@ function declaredElementOf<Kind>(type: Type<Kind> | undefined, context: TypeInfe
  * An object literal stored into a declared type (a `return`, a typed variable, an element of a typed array) keeps it: its properties are
  * stored the way that type declares them (a union is a tagged box). Literals nested in it get the declared types of their properties.
  */
+/**
+ * `new C()` with no type argument and nothing to infer one from, stored into a declared `C<A, B>`: those are its arguments.
+ * (What the class makes of them is up to its extension, see `registerHiddenConstructorArguments`.)
+ */
+function contextualizeInstantiation<Kind>(expression: ExpressionLite, targetType: Type<Kind>, context: TypeInferenceContext<Kind>): void
+{
+    const node = expression as unknown as { callExpression?: { method?: { name?: unknown; value?: unknown }; arguments?: unknown[]; typeArgs?: unknown[] }; contextualTypeArgs?: Type<Kind>[] };
+    const call = node.callExpression;
+    if (!call || call.arguments?.length || call.typeArgs?.length)
+        return;
+    const constructed = typeof call.method?.name === 'string' ? call.method.name : call.method?.value;
+    const resolved = resolveTypeReference(targetType, context);
+    const candidates: (Type<Kind> | undefined)[] = [targetType, resolved];
+    for (const candidate of [targetType, resolved])
+        if (candidate?.kind === 'union')
+            for (const member of candidate.members)
+                candidates.push(member, resolveTypeReference(member, context));
+    for (const candidate of candidates)
+    {
+        const found = candidate as { kind?: string; name?: string; base?: { name?: string }; typeArgs?: Type<Kind>[]; appliedTypeArgs?: Type<Kind>[] } | undefined;
+        const typeArgs = found?.kind === 'typeRef' ? found.typeArgs : found?.kind === 'class' ? found.appliedTypeArgs : undefined;
+        // (a reference to a built-in class carries it as `base`, without a name of its own)
+        const foundName: unknown = found?.name ?? found?.base?.name;
+        if (foundName === constructed && typeArgs?.length)
+        {
+            node.contextualTypeArgs = typeArgs;
+            return;
+        }
+    }
+}
+
 export function contextualizeObjectLiteral<Kind>(expression: ExpressionLite | undefined, targetType: Type<Kind> | undefined, context: TypeInferenceContext<Kind>, depth = 0): void
 {
     if (!expression || !targetType || depth > 4)
@@ -163,6 +195,19 @@ export function contextualizeObjectLiteral<Kind>(expression: ExpressionLite | un
     if (cast.type === 'binary' && (cast.operator === 'as' || cast.operator === 'satisfies') && cast.left)
     {
         contextualizeObjectLiteral(cast.left, targetType, context, depth + 1);
+        return;
+    }
+    // `x ?? new Map()` / `c ? new Set() : other`: each branch is stored into the target
+    const branches = expression as { type?: string; second?: ExpressionLite; third?: ExpressionLite };
+    if (branches.type === 'ternary')
+    {
+        contextualizeObjectLiteral(branches.second, targetType, context, depth + 1);
+        contextualizeObjectLiteral(branches.third, targetType, context, depth + 1);
+        return;
+    }
+    if (cast.type === ExpressionType.Instantiate)
+    {
+        contextualizeInstantiation(expression, targetType, context);
         return;
     }
     const literal = expression as { newType?: string; init?: { member?: { name?: unknown; value?: unknown }; source?: ExpressionLite }[]; contextualType?: Type<Kind> };
@@ -211,6 +256,47 @@ export function contextualizeObjectLiteral<Kind>(expression: ExpressionLite | un
  * `const f: (x: number) => number = x => x + 1`: parameters without annotation take the types of what the arrow is stored into
  * (also for arrows held by an object or array literal). To run before the value is inferred.
  */
+/**
+ * `xs.filter(x => x.name)`: where a `boolean` result is expected, what the arrow returns is tested for truth (`!!value`).
+ * The caller of a callback only sees a slot: natively an object or a string returned there would not read as `true`.
+ */
+export function coerceBooleanResult<Kind>(lambda: ExpressionLite, expected: Type<Kind> | undefined): void
+{
+    const isBoolean = expected?.kind === 'primitive' && expected.name === 'boolean'
+        || expected?.kind === 'native' && (expected.native as unknown as { kind: string }).kind === 'i1';
+    const node = lambda as unknown as { returnType?: unknown; body?: unknown; booleanResult?: boolean };
+    if (!isBoolean || node.returnType || node.booleanResult)
+        return;
+    node.booleanResult = true;
+    const visit = (statement: unknown): void =>
+    {
+        const found = statement as { statementKind?: string; value?: ExpressionLite & { loc?: unknown; operator?: string }; statements?: unknown[]; thenBranch?: unknown; elseBranch?: unknown; body?: unknown; cases?: { body?: unknown[] }[]; defaultCase?: unknown[]; catchBody?: unknown; finallyBody?: unknown } | undefined;
+        if (!found)
+            return;
+        if (found.statementKind === 'return' && found.value)
+        {
+            const value = found.value;
+            const loc = value.loc;
+            const negated = Object.assign(new UnaryExpression(value, '!' as never), { loc });
+            found.value = Object.assign(new UnaryExpression(negated as unknown as ExpressionLite, '!' as never), { loc }) as unknown as ExpressionLite & { loc?: unknown };
+            return;
+        }
+        for (const child of found.statements ?? [])
+            visit(child);
+        for (const clause of found.cases ?? [])
+            for (const child of clause.body ?? [])
+                visit(child);
+        for (const child of found.defaultCase ?? [])
+            visit(child);
+        visit(found.thenBranch);
+        visit(found.elseBranch);
+        visit(found.body);
+        visit(found.catchBody);
+        visit(found.finallyBody);
+    };
+    visit(node.body);
+}
+
 export function contextualizeLambdas<Kind>(expression: ExpressionLite | undefined, targetType: Type<Kind> | undefined, context: TypeInferenceContext<Kind>, depth = 0): void
 {
     if (!expression || !targetType || depth > 4)
@@ -218,7 +304,7 @@ export function contextualizeLambdas<Kind>(expression: ExpressionLite | undefine
     const node = expression as { type?: string; name?: unknown; operator?: string; left?: ExpressionLite; newType?: string; init?: { member?: { name?: unknown; value?: unknown }; source?: ExpressionLite }[]; parameters?: { declaredType?: Type<Kind> }[] };
     if (node.type === 'function-declaration')
     {
-        if (typeof node.name !== 'string' || !node.name.startsWith('anonymous<') || node.parameters?.every(parameter => parameter.declaredType))
+        if (typeof node.name !== 'string' || !node.name.startsWith('anonymous<'))
             return;
         // an optional callback (`hook?: (x) => y`): the function it holds
         const present = targetType.kind === 'union' ? targetType.members.filter(member => !(member.kind === 'primitive' && (member.name === 'undefined' || member.name === 'null'))) : [targetType];
@@ -230,6 +316,7 @@ export function contextualizeLambdas<Kind>(expression: ExpressionLite | undefine
         expected = resolveTypeReference(expected, context);
         if (expected?.kind !== 'function')
             return;
+        coerceBooleanResult(expression, expected.returnType);
         const wanted = expected.parameters;
         node.parameters?.forEach((parameter, index) =>
         {
@@ -268,13 +355,17 @@ export function insertImplicitCast<Kind>(
     context: TypeInferenceContext<Kind>,
 ): ExpressionLite
 {
+    // `...xs` is the array itself: never converted to the element type of the rest parameter it goes to
+    if ((expression as { type?: string }).type === 'spread')
+        return expression;
     const iterable = convertToIterable(expression, sourceType, targetType, context);
     if (iterable)
         return iterable;
     const source = resolveTypeReference(sourceType, context);
     const target = resolveTypeReference(targetType, context);
     // an object literal flowing into a declared type keeps it: its properties are stored the way that type declares them (a union is a tagged box)
-    if (target && ((expression as { newType?: string }).newType === '{' || (expression as { newType?: string }).newType === '['))
+    const shape = expression as { type?: string; newType?: string };
+    if (target && (shape.newType === '{' || shape.newType === '[' || shape.type === ExpressionType.Instantiate || shape.type === 'ternary'))
         contextualizeObjectLiteral(expression, targetType, context);
     if (!source || !target || isAssignableTo(source, target))
         return expression;
@@ -288,7 +379,8 @@ export function insertImplicitCast<Kind>(
 
     // a `string | undefined` (`puts(names.pop())`) is converted as the string it holds
     const present = source.kind === 'union' ? source.members.filter(member => !(member.kind === 'primitive' && (member.name === 'undefined' || member.name === 'null'))) : [];
-    const operator = findCastOperator(source, target) ?? (present.length === 1 ? findCastOperator(resolveTypeReference(present[0], context)!, target) : undefined);
+    const held = present.length === 1 ? resolveTypeReference(present[0], context) : undefined;
+    const operator = findCastOperator(source, target) ?? (held ? findCastOperator(held, target) : undefined);
     if (!operator)
         return expression;
 

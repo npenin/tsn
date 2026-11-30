@@ -14,7 +14,15 @@ export class SpreadWalkerPlugin
     }
     walk(expression: SpreadExpression<any>, context: PipelineContext<any>, walker: ASTNoPhaseSupport): PipelineRunResult<any>
     {
-        return walker.walk(expression.source, context, walker);
+        const walked = walker.walk(expression.source, context, walker);
+        // in `emit` the result is the value of the spread operand, for a call or literal that takes it as it is.
+        // A pass that rewrites nodes puts the result back where this one was: it must stay a spread
+        const phase: string = context.currentPhase;
+        if (!walked.success || phase === 'emit')
+            return walked;
+        if (walked.output && walked.output !== expression.source)
+            expression.source = walked.output as ExpressionLite;
+        return context.pass(expression);
     }
 
 }

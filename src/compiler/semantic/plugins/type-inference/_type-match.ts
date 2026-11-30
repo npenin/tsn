@@ -194,7 +194,7 @@ function isBareTypeParam<Kind>(t: Type<Kind>, typeParams: { name: string }[]): b
 function inferTypeParams<Kind>(fn: FunctionType<Kind>, args: Type<Kind>[]): Map<string, Type<Kind>>
 {
     const env = new Map<string, Type<Kind>>();
-    const typeParamNames = new Set(fn.typeParams!.map(tp => tp.name));
+    const typeParamNames = new Set<string>(fn.typeParams!.map(tp => tp.name));
 
     for (let i = 0; i < Math.min(args.length, fn.parameters.length); i++)
     {

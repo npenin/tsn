@@ -113,7 +113,10 @@ function bind(parameter: any, argument: any, names: Set<string>, bindings: Map<s
         const made = mono.classes.get((actual.kind === 'class' ? actual.name : actual.base?.name ?? actual.name) as string);
         if (made?.template === mono.templateName(templateName))
         {
-            parameter.typeArgs.forEach((typeArg: unknown, i: number) => bind(typeArg, made!.typeArgs[i], names, bindings, mono));
+            parameter.typeArgs.forEach((typeArg: unknown, i: number) =>
+            {
+                bind(typeArg, made!.typeArgs[i], names, bindings, mono);
+            });
             return;
         }
     }
@@ -346,15 +349,17 @@ export function needsClassSpecialization(expression: Call, context: Context, wal
 export function specializeInstantiatedClass(expression: Call, context: Context, walker: Walker): void
 {
     const mono = monomorphizer(context)!;
-    const name = mono.templateName(walker.getFunctionName(expression.method)!);
+    const name: string = mono.templateName(walker.getFunctionName(expression.method)!);
     const template = mono.classTemplates.get(name)!;
     const types = template.types as { name: string; default?: unknown }[];
     const names = new Set(types.map(param => param.name));
     const bindings = new Map<string, any>();
     const constructorParameters = ((template.constructor as { parameters?: { declaredType?: unknown }[] } | undefined)?.parameters ?? []);
     expression.arguments.forEach((argument, i) => bind(constructorParameters[i]?.declaredType, context.getType(argument as ExpressionLite), names, bindings, mono));
-    const typeArgs = types.map(param => concrete(bindings.get(param.name) ?? param.default, mono));
-    const specialized = typeArgs.every(Boolean) ? mono.specializeClass(name, typeArgs) : undefined;
+    const typeArgs: unknown[] = types.map(param => concrete(bindings.get(param.name) ?? param.default, mono));
+    let specialized: string | undefined = undefined;
+    if (typeArgs.every(arg => !!arg))
+        specialized = mono.specializeClass(name, typeArgs);
     if (!specialized)
     {
         context.reportRecoverableError(`Cannot infer the type arguments of '${name}': write them explicitly`, expression.loc as never);

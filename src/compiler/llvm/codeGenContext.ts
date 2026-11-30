@@ -191,7 +191,10 @@ export class LLVMCodeGenContext extends CodeGenContextImpl<LLVMIRBasicBlock, LLV
     /** the loop a `break` / `continue` leaves: the innermost one, or the one carrying `label`. `depth` counts the loops down to it. */
     findLoop(label?: string): { breakLabel: string; continueLabel: string; breakDepth: number; continueDepth: number; depth: number } | undefined
     {
-        const index = label === undefined ? this.loopLabels.length - 1 : this.loopLabels.findLastIndex(loop => loop.label === label);
+        let index = this.loopLabels.length - 1;
+        // (a loop: the dialect's arrays have no `findLastIndex`)
+        while (label !== undefined && index >= 0 && this.loopLabels[index]!.label !== label)
+            index--;
         return index < 0 ? undefined : { ...this.loopLabels[index]!, depth: index + 1 };
     }
 

@@ -73,8 +73,10 @@ export function convertResult(context: LLVMCodeGenContext, value: LLVMIRValue, e
     // a plain generic returns a tagged box (`Value*`): the caller sees the concrete type
     if (expected && isValuePointer(value.type) && !isValuePointer(expected) && !isSlotType(expected) && boxingEnabled(context))
         return coerceNumeric(value, expected, context) ?? value;
-    if (!expected || !isSlotType(value.type) || isSlotType(expected))
+    if (!expected || !isSlotType(value.type))
         return value;
+    if (isSlotType(expected))
+        return { ...value, type: expected };
     return fromSlot(context, value, expected) ?? value;
 }
 

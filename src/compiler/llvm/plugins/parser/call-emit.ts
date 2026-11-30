@@ -792,7 +792,8 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         const expectedType = (context.getType(expression) ?? i32Type) as LLVMIRType;
         // a generic callee returns a slot (`T`); the caller sees the concrete type
         const calleeReturn = (methodFunction ?? funcType).returnType;
-        const slotReturn = (isSlotType(calleeReturn) && !isSlotType(expectedType)) || (isValuePointer(calleeReturn) && !isValuePointer(expectedType) && !isSlotType(expectedType));
+        // (a `JSValue` result seen as a `ptr` is converted too: the call keeps the callee's type)
+        const slotReturn = (isSlotType(calleeReturn) && (!isSlotType(expectedType) || calleeReturn.kind !== expectedType.kind)) || (isValuePointer(calleeReturn) && !isValuePointer(expectedType) && !isSlotType(expectedType));
         // the callee's real numeric return type wins over the semantic one (`number` is a double, `indexOf` returns an i32)
         const numericKinds = ['i1', 'i8', 'i16', 'i32', 'i64', 'u8', 'u16', 'u32', 'u64', 'float', 'double'];
         const calleeNumeric = methodFunction !== undefined && numericKinds.includes(methodFunction.returnType.kind)

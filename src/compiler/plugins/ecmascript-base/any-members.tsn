@@ -199,7 +199,7 @@ export class AnyMembers
         if (tag === 0 || tag === 9)
             return undefined;
         if (kind === 6 && (tag === 6 || tag >= 10))
-            return Value.fromBits(Value.toPointer(value as Value));
+            return Value.fromBits(Value.toPointer(value as Value) as JSValue);
         if (kind === tag)
             return value;
         let wanted: string = "a native object";

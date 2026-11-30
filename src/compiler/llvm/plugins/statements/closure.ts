@@ -110,12 +110,13 @@ export function emitClosure(context: LLVMCodeGenContext, concrete: { name: strin
             { kind: 'const-int', value: slots.length, type: i32Type },
             { kind: 'const-int', value: 8, type: i32Type },
         ]);
-        const table = cast(context, 'bitcast', env, { kind: 'ptr', to: bytePointer });
+        const table = cast(context, 'bitcast', env, { kind: 'ptr', to: slotType });
         slots.forEach((slot, i) =>
         {
             const entry = context.nextSSA();
-            context.currentBlock!.instructions.push({ kind: 'gep', result: entry, type: bytePointer, ptr: table, indices: [{ kind: 'const-int', value: i, type: i32Type }] });
-            context.currentBlock!.instructions.push({ kind: 'store', value: slot, ptr: { kind: 'ssa', name: entry, type: { kind: 'ptr', to: bytePointer } } });
+            context.currentBlock!.instructions.push({ kind: 'gep', result: entry, type: slotType, ptr: table, indices: [{ kind: 'const-int', value: i, type: i32Type }] });
+            // the environment holds slots, whatever was captured
+            context.currentBlock!.instructions.push({ kind: 'store', value: { ...slot, type: slotType }, ptr: { kind: 'ssa', name: entry, type: { kind: 'ptr', to: slotType } } });
         });
     }
     const raw = emitCall(context, 'calloc', bytePointer, [
@@ -142,13 +143,13 @@ export function emitClosure(context: LLVMCodeGenContext, concrete: { name: strin
 /** Inside a lifted function: the value of captured slot `index` as `type` */
 export function loadCapture(context: LLVMCodeGenContext, env: LLVMIRValue, index: number, type: LLVMIRType): LLVMIRValue
 {
-    const table = cast(context, 'bitcast', env, { kind: 'ptr', to: bytePointer });
+    const table = cast(context, 'bitcast', env, { kind: 'ptr', to: slotType });
     const entry = context.nextSSA();
-    context.currentBlock!.instructions.push({ kind: 'gep', result: entry, type: bytePointer, ptr: table, indices: [{ kind: 'const-int', value: index, type: i32Type }] });
+    context.currentBlock!.instructions.push({ kind: 'gep', result: entry, type: slotType, ptr: table, indices: [{ kind: 'const-int', value: index, type: i32Type }] });
     const slot = context.nextSSA();
-    context.currentBlock!.instructions.push({ kind: 'load', result: slot, type: bytePointer, ptr: { kind: 'ssa', name: entry, type: { kind: 'ptr', to: bytePointer } } });
-    const slotValue: LLVMIRValue = { kind: 'ssa', name: slot, type: bytePointer };
-    return isSlotType(type) ? slotValue : fromSlot(context, slotValue, type) ?? slotValue;
+    context.currentBlock!.instructions.push({ kind: 'load', result: slot, type: slotType, ptr: { kind: 'ssa', name: entry, type: { kind: 'ptr', to: slotType } } });
+    const slotValue: LLVMIRValue = { kind: 'ssa', name: slot, type: slotType };
+    return isSlotType(type) ? { ...slotValue, type } : fromSlot(context, slotValue, type) ?? slotValue;
 }
 
 export function captureSlot(context: LLVMCodeGenContext, value: LLVMIRValue): LLVMIRValue

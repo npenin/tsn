@@ -865,3 +865,9 @@ and property-name compares. Changes: the heap grows by as much as it holds befor
 not to scan (`__tsn_calloc` with size 1), `resolveImportPath` remembers where a relative import ended up, and a long string result gets room to grow so `text += piece` extends it
 in place (`string-append-in-place`; `address()` / `view()` of `Uint8Array`). CPU of a 10-module compile fell by about a third.
 Not done: parallel marking (built, no gain at that heap size); the compare of property names is still `strcmp`.
+
+First complete native compile (`parser.ts` and its 237 modules, 91 minutes, 40 MB of IR written): three modules and everything importing them were missing from the output. Cause:
+`"x" + value` of a `string | undefined` (`strValue += source.char` in `enum-declaration.ts`) was rewritten into a `String(..)` call the native inference could not type,
+because the "is this text already" test of `string.operators.ts` called `.every` on an untyped list (dynamic members dispatch gave the wrong answer natively; the same code is right
+in a small program, so the dispatch itself still needs finding). That test is now two typed helper functions. The compare with Node's IR, once names of temporaries and module
+priorities are normalised (counters that depend on compile order), is in progress.

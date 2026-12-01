@@ -86,6 +86,50 @@ const binaryStringFunction = {
     returnType: { kind: 'primitive', name: 'string' }
 } satisfies FunctionType<LLVMIRType>;
 
+/** a union member that is text, or may be absent (typed so: natively, an untyped list would go through the runtime's dynamic members) */
+function isTextualMember(member: Type<any>): boolean
+{
+    if (member.kind === 'primitive')
+        return member.name === 'string' || member.name === 'undefined' || member.name === 'any' || member.name === 'unknown';
+    if (member.kind === 'class')
+        return member.name === 'String';
+    if (member.kind === 'typeRef')
+        return !member.base;
+    if (member.kind === 'literal')
+        return member.parent.kind === 'primitive' && member.parent.name === 'string';
+    return member.kind === 'typeParam';
+}
+
+/** is a value of this type text already (what `"x" + value` needs no conversion for)? */
+function isTextual(plain: Type<any>): boolean
+{
+    if (plain.kind === 'primitive')
+        return plain.name === 'any' || plain.name === 'unknown' || plain.name === 'string';
+    if (plain.kind === 'typeParam')
+        return true;
+    if (plain.kind === 'typeRef')
+        return !plain.base || plain.name === 'string' || plain.name === 'String';
+    if (plain.kind === 'class')
+        return plain.name === 'String';
+    if (plain.kind === 'union')
+    {
+        const members: Type<any>[] = plain.members;
+        for (let i = 0; i < members.length; i++)
+            if (!isTextualMember(members[i]!))
+                return false;
+        return true;
+    }
+    if (plain.kind === 'enum')
+    {
+        const values: (string | number)[] = [...plain.members.values()];
+        for (let i = 0; i < values.length; i++)
+            if (typeof values[i] !== 'string')
+                return false;
+        return true;
+    }
+    return false;
+}
+
 /** typed `any` / `unknown` */
 function isDynamicOperand(type: Type<any> | undefined): boolean
 {
@@ -161,10 +205,7 @@ export const stringOperators: Operator<any, ExpressionLite>[] = [
             // `any` / a type parameter is converted by the inference (`value.toString()`)
             // (`U[]` is a reference without a base too, and is not text yet)
             const isArray = plain?.kind === 'typeRef' && (plain.name === 'Array' || !!plain.name?.startsWith('Array<') || !!plain.name?.endsWith('[]'));
-            const isStringLike = !isArray && (!plain || plain.kind === 'primitive' && (plain.name === 'any' || plain.name === 'unknown') || plain.kind === 'typeParam' || plain.kind === 'typeRef' && !plain.base || plain.kind === 'primitive' && plain.name === 'string' || plain.kind === 'class' && plain.name === 'String'
-                || plain.kind === 'typeRef' && (plain.name === 'string' || plain.name === 'String') || plain.kind === 'union' && plain.members.every(member =>
-                    member.kind === 'primitive' && (member.name === 'string' || member.name === 'undefined') || member.kind === 'class' && member.name === 'String' || member.kind === 'typeRef' && !member.base || member.kind === 'typeParam' || member.kind === 'primitive' && (member.name === 'any' || member.name === 'unknown') || member.kind === 'literal' && member.parent.kind === 'primitive' && member.parent.name === 'string')
-                || plain.kind === 'enum' && [...plain.members.values()].every(value => typeof value === 'string'));
+            const isStringLike = !isArray && (!plain || isTextual(plain));
             const literal = right as { type?: string; value?: unknown; loc?: unknown };
             // a number / boolean literal is converted right here
             const text = (value: string) => Object.assign(new ConstantExpression(value), { loc: literal.loc }) as unknown as ExpressionLite;

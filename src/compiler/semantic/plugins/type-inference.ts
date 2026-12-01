@@ -82,6 +82,7 @@ import { parseModifiers, type Modifiers } from "../../plugins/statements/class-m
 import { TypeInferenceSpreadPlugin } from "./type-inference/spread.js";
 import { TypeInferenceEnumDeclarationPlugin } from "./type-inference/enum.js";
 import { TypeInferenceExpressionStatementWalkerPlugin } from "./type-inference/expression-statement.js";
+import { isRuntimeSource } from '../../../shared/source-root.js';
 
 /** the widened type of a parameter's literal default value, known before any body is inferred */
 function constantDefaultType(parameter: { initializer?: { type?: string; value?: unknown } }): PrimitiveType | undefined
@@ -593,7 +594,7 @@ export class TypeInferenceAnalyzer<TNative>
         // {
         // (the runtime's own modules are native code, where a missing number is NaN)
         const source = (context.executedPhases.parse as unknown as { sourceFileName?: string } | undefined)?.sourceFileName;
-        if (!source?.includes('/ecmascript-base/'))
+        if (!(source && isRuntimeSource(source)))
             boxOptionalDeclarations(program);
         context.enterScope(program);
         for (const type of Object.entries(BuiltInTypes))

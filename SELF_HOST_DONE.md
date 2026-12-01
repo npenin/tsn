@@ -821,3 +821,38 @@ are also annotated `: number`.
 
 Pulled `origin/self-host-llvm` (`JSValue` is its own IR type, `--check-values`). The runtime additions are typed `JSValue` where the check asked for it, and `irKind` is annotated
 `: string`: its `Exclude<..>` return type was not a string natively, so every kind comparison was false. The five IR files for `hello-world.tsn` match Node's byte for byte again.
+
+## 2026-12-01: self-compile walls with the collector
+
+Aimed at compiling `tmp-selfhost-drv2/full.tsn` (the whole compiler, 403 modules). Memory: the runtime recompiled regexp literals on every evaluation and `push` reallocated per call
+(`regexp-program-cache`); the collector crash was `[].at(-1)` reading outside the array (`array-at-bounds`), not the collector.
+Walls: operator `parse` hooks called through `parser/plugins/parse-hooks.ts`; `==`/`!=` on strings read `context.getType` into a variable and lost the receiver; `path.resolve`
+ignored the working directory; a `\0` in a string literal was not counted in its length (`string-embedded-nul`); `importClassLayout` looped over a Map iterator with `.length`,
+so Node skipped the nested struct layouts natively imported.
+Speed: positions in non-ASCII strings were rescanned from the start on every `codePointAt` (`string-non-ascii-positions`); `^` patterns were retried at every position
+(`regexp-anchor`). The small test inputs give IR identical to Node's and went from about 40 s to 5 s.
+
+The first full run with those fixes parsed all 404 modules (17 min, under 1 GB) and crashed in `inferType`: `plain.members.every(..)` in `string.operators.ts` was called as a property
+of a plain object. Any file under `ecmascript-base/` was treated as runtime (no dynamic member dispatch, native numbers, no box storage), including the compiler's own `.ts` sources
+there; `isRuntimeSource` (`shared/source-root.ts`) now means the `.tsn` files and `string.ts`. `cli.ts` still matches the folder for its object cache and module init order.
+
+Next wall (all 405 modules parsed): `xs.join(sep)` and `xs.reduce(f, init)` did not type natively. `new Set(params.map(p => p.name))` in `call.ts` has an element type the
+inference cannot name, so the set compared by address and never found `U`. A `Map` / `Set` whose key type is unknown (none, `any`, `unknown`, a type parameter) now compares
+text by content (`untyped-keyed-collection`). `join`, `reduce` and `node:path` programs then give IR identical to Node's.
+
+Next wall (56 modules emitted): `typeArgs.some(a => a === undefined)` in `subst` crashed. `typeParams` was unannotated, so natively `any`; typed like `specializeClass` does.
+The runtime gap behind it (a bad element in `map` / `some` on an `any` array) is not reproduced yet, see the plan.
+
+Cause of that gap and of the next crash in `bindTypeParams`: array reads were not bounds checked, so `actual.parameters[1]` of a one-parameter function read past the elements.
+Reads of reference elements are now `undefined` out of range in program modules (`array-index-bounds`); number and boolean elements still are not checked.
+
+Next crash (133 modules emitted): `Value.stampArray` wrote the element kind into a value only believed to be an array, overwriting half of a plain object's `keys` pointer.
+It now stamps only objects whose header says array (`array-stamp-non-array`).
+
+Next wall (142 modules emitted): `argument 2 must be an object`. A call through `any` refused an array, string or function where an object was declared; JavaScript passes
+it, so it now goes in as it is (`any-call-object-argument`). Numbers and booleans are still refused.
+Seen on the way, not fixed: assigning a top-level function directly to an `any` constant (`const f: any = label`) emits IR `llc` rejects.
+
+Next wall (144 modules emitted): `Number(v.value)` after `v.kind === ..` found no overload. `PropertyKey` was unknown to the compiler and lowered as a plain object, so
+`typeof key !== 'string'` was true for every key and `discriminantNarrow` gave up at once: no discriminated union narrowed natively. It is now `string | number`
+(`property-key-typeof`). Seen on the way, not fixed: a `string | number | symbol` narrowed to string reaches `puts` as the string object, not as a C string.

@@ -113,8 +113,9 @@ const stringEquality = (operator: string, runtimeMethod: 'equals' | 'notEquals',
     replace(context, left: ExpressionLite, right: ExpressionLite)
     {
         // an `any` / `unknown` operand may hold anything: kept as a comparison of values, never read as a string
-        const typeOf = (context as { getType?: (node: ExpressionLite) => Type<any> | undefined }).getType;
-        if (isDynamicOperand(typeOf?.call(context, left)) || isDynamicOperand(typeOf?.call(context, right)))
+        // called on the context: a method read into a variable loses its receiver natively
+        const typed = context as { getType?: (node: ExpressionLite) => Type<any> | undefined };
+        if (isDynamicOperand(typed.getType?.(left)) || isDynamicOperand(typed.getType?.(right)))
             return Object.assign(new BinaryExpression(left, operator, right), { loc: (left as { loc?: unknown }).loc }) as unknown as ExpressionLite;
         return {
             type: ExpressionType.CallExpression,

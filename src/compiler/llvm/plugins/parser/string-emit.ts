@@ -194,7 +194,8 @@ export function emitECMAScriptStringLiteral(expression: ConstantExpression<strin
         },
         {
             kind: 'store',
-            value: { kind: 'const-int', value: Array.from((expression.value as string).split('\0')[0]!).length, type: i32Type },
+            // an embedded or trailing `\0` is a character like any other, as in ECMAScript
+            value: { kind: 'const-int', value: Array.from(expression.value as string).length, type: i32Type },
             ptr: emitFieldPointer(context, allocatedString, ecmascriptStringStruct, 2, i32Type),
         },
         {

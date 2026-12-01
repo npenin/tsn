@@ -47,3 +47,26 @@ export function main(): i32
         assert.strictEqual(out.trim(), 'a/b\ny\n/x\n/');
     });
 });
+
+describe('resolve of a relative path', () =>
+{
+    it('starts from the working directory', () =>
+    {
+        const out = runProgram(`
+import { puts } from 'std:libc';
+import { resolve } from 'node:path';
+import { process } from 'node:process';
+export function main(): i32
+{
+    const resolved: string = resolve("x", "../y");
+    const expected: string = process.cwd() + "/y";
+    if (resolved === expected)
+        puts("from cwd");
+    else
+        puts(resolved + " instead of " + expected);
+    return 0 as i32;
+}
+`);
+        assert.strictEqual(out.trim(), 'from cwd');
+    });
+});

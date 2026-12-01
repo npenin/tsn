@@ -5,6 +5,7 @@ import { cast, slotType } from './slots.js';
 import { declareRuntimeFunction } from './runtime-declare.js';
 import { boxTagOfStruct } from '../../runtime-classes.js';
 import { isBytePointer, isPointer } from '../../../llvm-adapter/llvm-ir-ast.js';
+import { isRuntimeSource } from '../../../shared/source-root.js';
 
 /**
  * `any` / `unknown` at runtime: a `JSValue` (`value.tsn`, class `Value`): the bits of the pointer are the value, it is
@@ -25,7 +26,8 @@ export function isValuePointer(type: LLVMIRType | undefined): boolean
 export function dynamicMembersEnabled(context: LLVMCodeGenContext): boolean
 {
     // the runtime itself knows what its values are
-    return !context.options.source?.includes('/ecmascript-base/');
+    const source = context.options.source;
+    return !(source && isRuntimeSource(source));
 }
 
 export function boxingEnabled(context: LLVMCodeGenContext): boolean

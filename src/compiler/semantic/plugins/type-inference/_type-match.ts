@@ -1436,7 +1436,8 @@ function subst<Kind>(type: Type<Kind>, env: Map<string, Type<Kind>>): Type<Kind>
         // the assumption in case some other embedding pattern shows up.
         case "class": {
             const c = type as ClassType<Kind>;
-            const typeParams = c.typeParams ?? [];
+            // (typed: natively an unannotated list is `any`, and its `map` / `some` read bad elements)
+            const typeParams = (c.typeParams ?? []) as TypeParam<Kind>[];
 
             // a specialization made while an argument was still free (`Array<U>` inside `mapTo<U>`): bind it now
             if (c.genericOrigin && c.appliedTypeArgs)
@@ -1447,7 +1448,7 @@ function subst<Kind>(type: Type<Kind>, env: Map<string, Type<Kind>>): Type<Kind>
 
             if (typeParams.length === 0) return type;
 
-            const typeArgs = typeParams.map(tp => env.get(tp.name));
+            const typeArgs: (Type<Kind> | undefined)[] = typeParams.map(tp => env.get(tp.name));
             if (typeArgs.some(a => a === undefined)) return type; // can't fully resolve yet — leave as-is (deferred)
 
             return specializeClass(c, typeArgs as Type<Kind>[]);

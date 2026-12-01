@@ -23,7 +23,7 @@ import { closurePointer, emitFunctionValue } from '../statements/closure.js';
 import { coerceNumeric } from '../../numeric-coerce.js';
 import { cast, fromSlot, slotType } from '../slots.js';
 import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
-import { emitArrayFieldPointer, isLLVMArrayType, loadElement } from './array-emit.js';
+import { emitArrayFieldPointer, isLLVMArrayType, loadElement, loadElementInRange } from './array-emit.js';
 import { pointeeOf, isPointer } from '../../../../llvm-adapter/llvm-ir-ast.js';
 
 export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<any, any, any>>
@@ -447,7 +447,11 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
                     memberType = valuePointer;
                 }
                 // every element is one slot: read it and convert it to the element type
-                const element = loadElement(context, { kind: 'ssa', name: dataValue, type: { kind: 'ptr', to: { kind: 'i8' } } }, indexValue, memberType);
+                const data: LLVMIRValue = { kind: 'ssa', name: dataValue, type: { kind: 'ptr', to: { kind: 'i8' } } };
+                // (the runtime's own modules are native code: they index their slots as they are)
+                const element = memberType.kind === 'ptr' && !tupleTarget && indexValue.type.kind === 'i32' && dynamicMembersEnabled(context)
+                    ? loadElementInRange(context, sourceResult.output, data, indexValue, memberType)
+                    : loadElement(context, data, indexValue, memberType);
                 if (boxedElementTarget)
                     return context.pass(convertResult(context, element, boxedElementTarget));
                 if (tupleTarget)

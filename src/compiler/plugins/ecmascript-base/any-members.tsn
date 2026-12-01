@@ -202,6 +202,10 @@ export class AnyMembers
             return Value.fromBits(Value.toPointer(value as Value) as JSValue);
         if (kind === tag)
             return value;
+        // JavaScript checks no argument: a string, array or function where an object is declared goes in as it is (a property
+        // read finds nothing there, `JSObject.isPlain`). A number or boolean is no address, and is still refused.
+        if (kind === 4 && tag !== 1 && tag !== 2)
+            return Value.fromBits(Value.toPointer(value as Value) as JSValue);
         let wanted: string = "a native object";
         if (kind === 1)
             wanted = "a boolean";
@@ -215,7 +219,7 @@ export class AnyMembers
             wanted = "a function";
         else if (kind === 8)
             wanted = "an array";
-        throw new Error("argument " + NumberRuntime.toString(index + 1) + " must be " + wanted);
+        throw new Error("argument " + NumberRuntime.toString(index + 1) + " must be " + wanted + " (value tag " + NumberRuntime.toString(tag) + ")");
     }
 
     /** `value.name` */

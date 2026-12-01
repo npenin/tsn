@@ -12,6 +12,7 @@ import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
 import { substituteTypeParams } from '../../../semantic/plugins/type-inference/_type-match.js';
 import { llvmTypesEqual } from './_type-match.js';
 import { jsValueType } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { isRuntimeSource } from '../../../../shared/source-root.js';
 
 type InferenceNode = ExpressionLite | Statement;
 
@@ -256,7 +257,7 @@ export function lowerSemanticType(
         const source = (context?.executedPhases.parse as unknown as { sourceFileName?: string } | undefined)?.sourceFileName;
         // (a type argument, `Map<string, number | undefined>`, may still name them by reference)
         const named = present as { kind: string; name?: string; base?: unknown };
-        if ((named.kind === 'primitive' || named.kind === 'typeRef' && !named.base) && (named.name === 'number' || named.name === 'boolean') && !source?.includes('/ecmascript-base/'))
+        if ((named.kind === 'primitive' || named.kind === 'typeRef' && !named.base) && (named.name === 'number' || named.name === 'boolean') && !(source && isRuntimeSource(source)))
             return { kind: 'native', native: { kind: 'ptr', to: { kind: 'struct', name: 'class.Value', fields: new Map() } } };
         return lowerSemanticType(optionalMember, context);
     }

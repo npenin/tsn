@@ -76,3 +76,12 @@ export function fileUrlToPath(url: string): string
     }
     return out;
 }
+
+/**
+ * Is this module part of the runtime? The runtime is the dialect files of that directory and `string.ts`; the other `.ts` files there
+ * (`string.operators.ts`, ..) are the compiler's own code, compiled like any program when the compiler compiles itself.
+ */
+export function isRuntimeSource(file: string): boolean
+{
+    return file.includes('/ecmascript-base/') && (file.endsWith('.tsn') || file.endsWith('/ecmascript-base/string.ts'));
+}

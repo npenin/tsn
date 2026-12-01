@@ -846,6 +846,9 @@ export const BuiltInTypes = {
     cstring: cstring,
     ptr: ptr,
     JSValue: JSValue,
+    // TypeScript's `string | number | symbol` (symbol keys are not told apart here): unknown, it was lowered as a plain
+    // object and `typeof key === 'string'` was false for every key
+    PropertyKey: { kind: 'union', members: [StringClassType, numberType] },
     Exclude: {
         kind: 'generic',
         name: 'Exclude',

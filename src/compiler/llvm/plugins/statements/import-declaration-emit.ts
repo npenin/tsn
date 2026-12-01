@@ -10,6 +10,7 @@ import { ImportResolverAnalyzer, resolveImportPath } from '../../../semantic/plu
 import type { ImportDeclaration } from '../../../plugins/statements/import-declaration.js';
 
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
+import { isRuntimeSource } from '../../../../shared/source-root.js';
 
 export class ImportDeclarationEmitPlugin
     extends LLVMEmitPlugin<Located & ImportDeclaration>
@@ -130,7 +131,7 @@ export class ImportDeclarationEmitPlugin
                         if (candidate?.statementKind === 'variable-declaration' && candidate.name === name)
                         {
                             declared = true;
-                            ofRuntime = modulePath.includes('/ecmascript-base/');
+                            ofRuntime = isRuntimeSource(modulePath);
                         }
                     }
                 }
@@ -175,10 +176,8 @@ export class ImportDeclarationEmitPlugin
                 classFields.push({ name: fieldName, type: structFields.get(fieldName) });
             context.registerClassFields(name, classFields);
             // a struct is only usable with the structs its fields point to (`ptr[]` fields need the array struct)
-            const structFieldTypes = (struct.type as unknown as { fields: Map<string, any> }).fields.values() as unknown as any[];
-            for (let fieldTypeIndex = 0; fieldTypeIndex < structFieldTypes.length; fieldTypeIndex++)
+            for (const fieldType of (struct.type as unknown as { fields: Map<string, any> }).fields.values())
             {
-                const fieldType = structFieldTypes[fieldTypeIndex];
                 const target = fieldType.kind === 'ptr' ? fieldType.to : undefined;
                 if (target?.kind !== 'struct' || target.name === structName)
                     continue;

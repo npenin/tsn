@@ -17,6 +17,7 @@ import { typesEqual } from './_type-match.js';
 import { declareFromAnyModule } from './_declare.js';
 import { isObjectConstraint, markBoxedGenerics, OBJECT_SUFFIX, registerObjectConstraints, registerTypeParams } from './_inheritance.js';
 import { anyType, undefinedType, unknownType, voidType, type Type } from './_types.js';
+import { isRuntimeSource } from '../../../../shared/source-root.js';
 
 export class TypeInferenceFunctionDeclarationWalkerPlugin
     extends extendWalker<'inferType', TypeInferenceContext<any>, LocatedASTNode, Located & FunctionDeclaration<any>, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, TypeInferenceAnalyzer<any>>('inferType',
@@ -194,7 +195,7 @@ export class TypeInferenceFunctionDeclarationWalkerPlugin
                     // can only say in the union (the other types are pointers, which can be null)
                     const mayBeAbsent = distinct.some(type => type.kind === 'primitive' && (type.name === 'number' || type.name === 'boolean'))
                         && !distinct.some(type => type.kind === 'primitive' && type.name === 'undefined')
-                        && !(context.executedPhases.parse as unknown as { sourceFileName?: string } | undefined)?.sourceFileName?.includes('/ecmascript-base/')
+                        && !isRuntimeSource((context.executedPhases.parse as unknown as { sourceFileName?: string } | undefined)?.sourceFileName ?? '')
                         && (returned.length < (functionStack.at(-1)?.returnTypes ?? []).filter(type => !!type).length || canReachEnd(statement.body));
                     if (mayBeAbsent)
                         distinct.push(undefinedType);

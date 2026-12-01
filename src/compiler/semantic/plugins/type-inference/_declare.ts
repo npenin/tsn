@@ -1,6 +1,7 @@
 import type { ClassDeclaration, Program } from '../../../../parser/statements/index.js';
 import { StringClassType, booleanType, numberType, stringType, type ClassType, type ObjectType, type Type } from './_types.js';
 import { baseClassName, lookupRegisteredClass, registerClassModule, registerClassType, registerTypeAliasType, registerTypeAliasParams, markBoxedGenerics } from './_inheritance.js';
+import { isRuntimeSource } from '../../../../shared/source-root.js';
 
 /**
  * The DECLARATION view of a module: the type of an exported class / interface / enum / function built from its
@@ -527,7 +528,7 @@ export function declareFromAnyModule(context: { modules: Map<string, { output?: 
     {
         const program = module.output?.program;
         // the runtime modules (`Map`, `Set`, ...) are typed by the compiler itself
-        if (!program || /\/ecmascript-base\//.test(modulePath))
+        if (!program || isRuntimeSource(modulePath))
             continue;
         const declared = declareExport(program, name, 0, importedDeclarationResolver((context.options ?? { compiledModules: context.modules }) as never, modulePath, program.statements));
         if (declared)

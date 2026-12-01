@@ -35,6 +35,9 @@ export class ECMAScriptArray<T>
     {
         const slots = this as ptr as JSValue[];
         const i = index < 0 ? slots.length + index : index;
+        // out of bounds (`[].at(-1)`): reading the slot would give whatever sits next to the elements
+        if (i < 0 || i >= slots.length)
+            return undefined;
         return slots[i] as T;
     }
 
@@ -52,7 +55,11 @@ export class ECMAScriptArray<T>
         const added = items as ptr as JSValue[];
         const count = added.length;
         const length = this.length;
-        this.data = realloc(this.data, (length + count) * 8);
+        // sizes grow in powers of two, so most pushes keep the same block instead of moving the elements
+        let capacity = 4;
+        while (capacity < length + count)
+            capacity = capacity * 2;
+        this.data = realloc(this.data, capacity * 8);
         for (let i = 0; i < count; i++)
             slots[length + i] = added[i];
         this.length = length + count;

@@ -102,6 +102,33 @@ export function loadElement(context: LLVMCodeGenContext, data: LLVMIRValue, inde
     return fromSlot(context, slotValue, elementType) ?? slotValue;
 }
 
+/**
+ * `loadElement` of the array `source` for a reference element type: past either end it reads as `undefined` (a null slot),
+ * not as whatever sits next to the elements. (`undefined` of a number or boolean element has no representation here.)
+ */
+export function loadElementInRange(context: LLVMCodeGenContext, source: LLVMIRValue, data: LLVMIRValue, index: LLVMIRValue, elementType: LLVMIRType): LLVMIRValue
+{
+    const instructions = () => context.currentBlock!.instructions;
+    const ssa = (type: LLVMIRType): { name: string; value: LLVMIRValue } => { const name = context.nextSSA(); return { name, value: { kind: 'ssa', name, type } }; };
+    const slotPointer: LLVMIRType = { kind: 'ptr', to: slotType };
+    const absent = ssa(slotPointer);
+    instructions().push({ kind: 'alloca', result: absent.name, type: slotType });
+    instructions().push({ kind: 'store', value: { kind: 'const-null', type: slotType }, ptr: absent.value });
+    // (the pointer first: temporaries are numbered in the order they are written)
+    const lengthField = emitArrayFieldPointer(context, source, 1, i32Type);
+    const length = ssa(i32Type);
+    instructions().push({ kind: 'load', result: length.name, type: i32Type, ptr: lengthField });
+    // unsigned: a negative index is past the end too
+    const inRange = ssa(i1Type);
+    instructions().push({ kind: 'icmp', result: inRange.name, type: i32Type, cond: 'ult', left: index, right: length.value });
+    const element = slotAddress(context, data, index);
+    const address = ssa(slotPointer);
+    instructions().push({ kind: 'select', result: address.name, condition: inRange.value, trueValue: element, falseValue: absent.value, type: slotPointer });
+    const slot = ssa(slotType);
+    instructions().push({ kind: 'load', result: slot.name, type: slotType, ptr: address.value });
+    return fromSlot(context, slot.value, elementType) ?? slot.value;
+}
+
 /** Writes `value` (already of the element type) as element `index` of the array data `data` (an `i8*`). */
 export function storeElement(context: LLVMCodeGenContext, data: LLVMIRValue, index: LLVMIRValue, value: LLVMIRValue): void
 {

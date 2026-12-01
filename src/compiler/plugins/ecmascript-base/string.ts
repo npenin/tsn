@@ -3,6 +3,11 @@
 'use native';
 
 import { Math } from './number.js'
+// where the last position conversion in a long non-ASCII string stopped (`byteOffset`, `charIndex`)
+let cursorBuffer: Uint8Array | undefined;
+let cursorCharacter = 0 as u32;
+let cursorByte = 0 as u32;
+
 // ECMAScript-like String class - pure algorithmic implementation (compilable to LLVM)
 export class ECMAScriptString
 {
@@ -40,6 +45,7 @@ export class ECMAScriptString
     }
 
     // Positions in the API count characters (code points), the buffer holds UTF-8 bytes: these two convert.
+    // They walk from where the previous conversion in the same long string stopped, so that reading it in order is linear.
     /** the byte where character `index` starts; the end of the buffer past the last character */
     byteOffset(index: u32): u32
     {
@@ -49,31 +55,69 @@ export class ECMAScriptString
         // ASCII only: characters are bytes
         if (this.strLength === size)
             return index;
-        let characters = 0 as u32;
-        for (let i = 0 as u32; i < size; i++)
+        let character = 0 as u32;
+        let offset = 0 as u32;
+        if (cursorBuffer === this.buffer && (cursorCharacter <= index || cursorCharacter - index < index))
         {
-            if (((this.buffer[i] ?? 0) & 0xC0) !== 0x80)
-            {
-                if (characters === index)
-                    return i;
-                characters++;
-            }
+            character = cursorCharacter;
+            offset = cursorByte;
         }
-        return size;
+        while (character < index && offset < size)
+        {
+            offset++;
+            while (offset < size && ((this.buffer[offset] ?? 0) & 0xC0) === 0x80)
+                offset++;
+            character++;
+        }
+        while (character > index)
+        {
+            offset--;
+            while (offset > 0 && ((this.buffer[offset] ?? 0) & 0xC0) === 0x80)
+                offset--;
+            character--;
+        }
+        this.remember(character, offset);
+        return offset;
     }
 
     /** the number of characters before byte `offset` */
     charIndex(offset: u32): u32
     {
-        if (this.strLength === (this.buffer.length as u32))
+        const size = this.buffer.length as u32;
+        if (this.strLength === size)
             return offset;
         let characters = 0 as u32;
-        for (let i = 0 as u32; i < offset; i++)
+        let at = 0 as u32;
+        if (cursorBuffer === this.buffer && (cursorByte <= offset || cursorByte - offset < offset))
         {
-            if (((this.buffer[i] ?? 0) & 0xC0) !== 0x80)
-                characters++;
+            characters = cursorCharacter;
+            at = cursorByte;
         }
+        while (at < offset)
+        {
+            if (((this.buffer[at] ?? 0) & 0xC0) !== 0x80)
+                characters++;
+            at++;
+        }
+        while (at > offset)
+        {
+            at--;
+            if (((this.buffer[at] ?? 0) & 0xC0) !== 0x80)
+                characters--;
+        }
+        if (at >= size || ((this.buffer[at] ?? 0) & 0xC0) !== 0x80)
+            this.remember(characters, at);
         return characters;
+    }
+
+    // short strings are cheap to walk, and would only evict the long one being read
+    private remember(character: u32, offset: u32): void
+    {
+        if ((this.buffer.length as u32) < 256)
+            return;
+        cursorBuffer = this.buffer;
+        cursorCharacter = character;
+        cursorByte = offset;
     }
 
     /** whether all the bytes of `needle` are found at byte `offset` */
@@ -140,29 +184,21 @@ export class ECMAScriptString
         if (index < 0 || index >= this.strLength)
             return 0 - 1;
 
-        let charCount = 0;
-        let i = 0 as u32;
-        while (i < this.buffer.length)
-        {
-            const lead = this.buffer[i] as u32;
-            let size = 1 as u32;
-            if (lead >= 240) size = 4 as u32;
-            else if (lead >= 224) size = 3 as u32;
-            else if (lead >= 192) size = 2 as u32;
-            if (charCount === index)
-            {
-                let value = lead as u32;
-                if (size === 2) value = (lead & 31) as u32;
-                else if (size === 3) value = (lead & 15) as u32;
-                else if (size === 4) value = (lead & 7) as u32;
-                for (let k = 1 as u32; k < size; k++)
-                    value = (value * 64 + ((this.buffer[i + k] as u32) & 63)) as u32;
-                return value as number;
-            }
-            charCount++;
-            i = (i + size) as u32;
-        }
-        return 0 - 1;
+        const i = this.byteOffset(index as u32);
+        if (i >= (this.buffer.length as u32))
+            return 0 - 1;
+        const lead = this.buffer[i] as u32;
+        let size = 1 as u32;
+        if (lead >= 240) size = 4 as u32;
+        else if (lead >= 224) size = 3 as u32;
+        else if (lead >= 192) size = 2 as u32;
+        let value = lead as u32;
+        if (size === 2) value = (lead & 31) as u32;
+        else if (size === 3) value = (lead & 15) as u32;
+        else if (size === 4) value = (lead & 7) as u32;
+        for (let k = 1 as u32; k < size; k++)
+            value = (value * 64 + ((this.buffer[i + k] as u32) & 63)) as u32;
+        return value as number;
     }
 
     // a position counted from the end when negative, kept within the string

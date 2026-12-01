@@ -1,5 +1,7 @@
 // `node:path` (posix) written in the language itself; `node:path` imports resolve to this file.
 
+import { process } from './node-process.js';
+
 export const sep: string = "/";
 
 export function isAbsolute(p: string): boolean
@@ -103,9 +105,8 @@ export function resolve(...parts: string[]): string
         if (part[0] === "/")
             break;
     }
-    // no cwd at runtime: a relative result stays relative to "/"
     if (resolved.length === 0 || resolved[0] !== "/")
-        resolved = "/" + resolved;
+        resolved = process.cwd() + "/" + resolved;
     const result = normalize(resolved);
     if (result.length > 1 && result[result.length - 1] === "/")
         return result.slice(0, result.length - 1);

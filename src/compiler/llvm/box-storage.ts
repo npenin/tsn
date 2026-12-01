@@ -9,6 +9,7 @@
 import type { LLVMIRFunction, LLVMIRInstruction, LLVMIRModule, LLVMIRType, LLVMIRValue } from '../../llvm-adapter/llvm-ir-ast.js';
 import type { LLVMCodeGenContext } from './codeGenContext.js';
 import { fromSlot, slotType, toSlot } from './plugins/slots.js';
+import { isRuntimeSource } from '../../shared/source-root.js';
 
 const slotPointer: LLVMIRType = { kind: 'ptr', to: slotType };
 
@@ -169,10 +170,6 @@ export interface CompiledModule
     ir: LLVMIRModule;
 }
 
-function isRuntime(source: string): boolean
-{
-    return source.includes('/ecmascript-base/');
-}
 
 function hasBoxedSignature(func: LLVMIRFunction): boolean
 {
@@ -193,7 +190,7 @@ export function boxSignatures(modules: CompiledModule[]): void
     for (const { source, ir } of modules)
         for (const func of ir.functions)
             if (func.blocks.length && func.linkage !== 'internal' && func.linkage !== 'private')
-                (isRuntime(source) ? native : hasBoxedSignature(func) ? exported : new Set<string>()).add(func.name);
+                (isRuntimeSource(source) ? native : hasBoxedSignature(func) ? exported : new Set<string>()).add(func.name);
     for (const name of native)
         exported.delete(name);
 
@@ -205,7 +202,7 @@ export function boxSignatures(modules: CompiledModule[]): void
         if (seen.has(ir))
             continue;
         seen.add(ir);
-        const program = !isRuntime(source);
+        const program = !isRuntimeSource(source);
         // the names that take slots, as this module sees them (a private function of the same name is another one)
         const boxed = new Set(exported);
         for (const func of ir.functions)

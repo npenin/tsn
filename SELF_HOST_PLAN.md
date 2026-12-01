@@ -78,6 +78,15 @@ Before each commit: `pnpm build` (zero `error TS`), `pnpm test`; end commit mess
 - Not yet tested: real `extendWalker` plugin users natively; the base function's constructor body does not run on `new`.
 - Native generics PARTIAL: `_monomorphize.ts` clones a same-module, non-exported `native class Box<T>` per explicit type-argument list. Not done: `new Box(5)` without explicit args, exported/imported templates (stay erased), generic methods/functions, plain (non-native) generic classes.
 
+- A regexp cache inside `regexp.tsn`: a class there named `RegExp` in a type position resolves to the built-in one; a module-level array of a class declared in the same file reads
+  its elements as `Value` until cast.
+- `puts` of a nested conditional's result prints garbage.
+- Speed: after the 2026-12-01 fixes the native parse of the whole compiler is still far slower than Node's; the remaining time is the collector and `RegExp.run`
+  (whitespace and comments are skipped again on every parser backtrack).
+
+- Out of range, an array of numbers or booleans still reads whatever sits past the elements (reference elements read `undefined` since 2026-12-01).
+  The runtime's own modules are not checked.
+
 ## Pending: ECMAScript runtime
 - Dynamic calls are handled by the runtime (`emitDynamicCall`), `Proxy` / `Reflect` exist (see done log). Not done: `Proxy` `apply` / `construct` (needs callable exotic objects), `for..in` on plain objects, `getOwnPropertyDescriptor` / `defineProperty` / `getPrototypeOf` / `setPrototypeOf` / `isExtensible` / `preventExtensions` traps, `Proxy.revocable`, symbol keys, typed (non-`unknown`) records behind a proxy. Values cross proxy hooks as tagged boxes: a typed record `{[k: string]: string}` reads a box as a raw slot; `Record<string, unknown>` loses its type arguments before emit (spell it `{ [key: string]: unknown }`).
 - Async core (needed later for file parsing and performance: async `node:fs/promises`, parallel parse): design before the loader wall (`extension-loader.ts` `fs.readFile`).
@@ -88,6 +97,8 @@ Before each commit: `pnpm build` (zero `error TS`), `pnpm test`; end commit mess
 
 ## Pending: language / backend gaps
 
+- A function value declared `(context, ...args)` but implemented with fixed parameters receives the operands packed into one array, whether the caller spreads or not (worked
+  around by calling the `parse` hooks through `parser/plugins/parse-hooks.ts`). Other rest-declared phase hooks may have the same problem.
 - `Exclude<..>` / `Extract<..>` as a return type is not a string natively: lowering drops the alias's arguments (a function returning `Exclude<'a' | 'b', 'b'>` comes out `void`, an
   arrow returns a `JSObject` signature), and the checker's own `Exclude` over string literals gives `never`. The fix belongs in the type checker. Worked around in `irKind`.
 - An instance method of a class imported into a runtime module is declared without `this`, so its arguments are checked against shifted parameters (worked around with the static

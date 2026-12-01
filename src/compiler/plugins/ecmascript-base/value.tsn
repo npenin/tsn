@@ -168,7 +168,8 @@ export class Value
     static stampArray(items: ptr, kinds: number): void
     {
         // (0 or less: nothing more is known here than what the array already says; the slots are read as values)
-        if (items !== undefined && kinds > 0)
+        // (a value only believed to be an array is left alone: the kind sits where a plain object keeps its keys)
+        if (items !== undefined && kinds > 0 && (items as ECMAScriptArray<JSValue>).header === (8 as u32))
             (items as ECMAScriptArray<JSValue>).describe(kinds);
     }
 

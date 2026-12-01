@@ -176,6 +176,10 @@ const pairTypes = (pair: unknown): unknown[] =>
 const mayBeStringKey = (key: unknown): boolean =>
 {
     let type = key as { kind?: string; name?: string; base?: unknown; members?: unknown[] } | undefined;
+    // a key type nothing says anything about (an element the inference could not type, `any`, `T`) may well be text
+    // (`T$box` is how a generic body names a type argument held as a value)
+    if (!type || type.kind === 'typeParam' || type.kind === 'primitive' && (type.name === 'any' || type.name === 'unknown') || type.kind === 'typeRef' && type.name?.endsWith('$box'))
+        return true;
     if (type?.kind === 'typeRef' && type.name === 'PropertyKey')
         return true;
     while (type?.kind === 'typeRef' && type.base)

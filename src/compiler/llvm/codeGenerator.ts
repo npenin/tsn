@@ -27,6 +27,7 @@ import type { LLVMTypeInferenceContext } from './emit-plugin.js';
 import { installEventLoop, installProcessEntry } from './process-entry.js';
 import { declareClosureTypeIfReferenced } from './plugins/statements/closure-types.js';
 import { AsOperatorEmitPlugin } from './plugins/parser/as-operator-emit.js';
+import { isRuntimeSource } from '../../shared/source-root.js';
 
 export interface LLVMVariable extends VariableInfo<LLVMIRType>
 {
@@ -175,7 +176,7 @@ export class LLVMCodeGenerator extends PhaseHolder<LLVMIRType, 'emit', LLVMCodeG
             installEventLoop(module, entryPoint);
         installProcessEntry(module, entryPoint);
         // (the runtime's own modules are native code)
-        if (!context.options.source?.includes('/ecmascript-base/'))
+        if (!(context.options.source && isRuntimeSource(context.options.source)))
             boxStorage(module);
         hoistAllocas(module);
         declareClosureTypeIfReferenced(module);

@@ -1,3 +1,4 @@
+import { parseUnary, type UnaryParseHook } from './parse-hooks.js';
 import type { InfixOperator, Operator, ParamDescriptor, PrefixOperator, Type } from "../../compiler/semantic/plugins/type-inference/_types.js";
 import type { LLVMIRType } from "../../llvm-adapter/llvm-ir-ast.js";
 import type { NoPhaseSupport, PipelineContext, PipelineRunResult } from "../../pipeline/types.js";
@@ -164,7 +165,7 @@ export class PrefixPlugin<TExpression extends Located & ExpressionLite = Located
             //     source.skipWhitespaceAndComments(context.tokens);
             // }
 
-            return context.pass(operator.parse(context, ...operands as any));
+            return context.pass(parseUnary(operator as unknown as UnaryParseHook, context, operands[0]) as any);
         }
 
         const result = Object.assign(

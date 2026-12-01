@@ -1,3 +1,4 @@
+import { parseTernary, type TernaryParseHook } from './parse-hooks.js';
 /**
  * Ternary Conditional Operator Plugin
  * Handles: condition ? trueValue : falseValue
@@ -173,7 +174,7 @@ export class TernaryPlugin<TType = string> implements PostfixPlugin<TernaryExpre
                 source.skipWhitespaceAndComments(context.tokens);
             }
 
-            return context.pass(operator.parse(context, ...operands as any));
+            return context.pass(parseTernary(operator as unknown as TernaryParseHook, context, operands[0], operands[1], operands[2]) as any);
         }
 
         // Create the ternary expression

@@ -1,3 +1,4 @@
+import { parseBinary, type BinaryParseHook } from './parse-hooks.js';
 import { stringType, type ParamDescriptor, type InfixOperator, type Operator, type Type, type TypeReference } from "../../compiler/semantic/plugins/type-inference/_types.js";
 import { formatType } from "../../compiler/semantic/plugins/type-inference/_type-match.js";
 import type { LLVMIRType } from "../../llvm-adapter/llvm-ir-ast.js";
@@ -203,7 +204,7 @@ export class InfixPlugin<TExpression extends ExpressionLite = BinaryExpression, 
 
         // `a?.b` builds an optional member expression
         if (operator?.parse && operator.operator === '?.')
-            return context.pass(Object.assign(operator.parse(context, ...operands as any) as object, { loc: { start, end: source.getPosition() } }) as unknown as TExpression);
+            return context.pass(Object.assign(parseBinary(operator as unknown as BinaryParseHook, context, operands[0], operands[1]) as object, { loc: { start, end: source.getPosition() } }) as unknown as TExpression);
 
         // Infix operators with a `parse` hook and plain operands: type operators (`A | B`, `A & B`) build a type
         const typeOperator = matchingOperator!.operators.find(candidate => candidate.type === 'infix' && candidate.parse
@@ -211,7 +212,7 @@ export class InfixPlugin<TExpression extends ExpressionLite = BinaryExpression, 
         if (typeOperator?.parse && right.output && context.currentMode.startsWith('type'))
             try
             {
-                return context.pass(Object.assign(typeOperator.parse(context, ...operands as any) as object, { loc: { start, end: source.getPosition() } }) as unknown as TExpression);
+                return context.pass(Object.assign(parseBinary(typeOperator as unknown as BinaryParseHook, context, operands[0], operands[1]) as object, { loc: { start, end: source.getPosition() } }) as unknown as TExpression);
             }
             catch (error)
             {

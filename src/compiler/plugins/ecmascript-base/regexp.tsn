@@ -37,6 +37,64 @@ export class RegExpExecArray extends ECMAScriptArray<ECMAScriptString>
     index: number;
 }
 
+// a compiled program, by pattern and flags
+class CompiledPattern
+{
+    source: ECMAScriptString;
+    flags: ECMAScriptString;
+    ops: number[];
+    argA: number[];
+    argB: number[];
+    classes: number[];
+    classCount: number;
+    rangeClass: number[];
+    rangeLow: number[];
+    rangeHigh: number[];
+    groupCount: number;
+
+    constructor(source: ECMAScriptString, flags: ECMAScriptString, ops: number[], argA: number[], argB: number[], classes: number[], classCount: number, rangeClass: number[], rangeLow: number[], rangeHigh: number[], groupCount: number)
+    {
+        this.source = source;
+        this.flags = flags;
+        this.ops = ops;
+        this.argA = argA;
+        this.argB = argB;
+        this.classes = classes;
+        this.classCount = classCount;
+        this.rangeClass = rangeClass;
+        this.rangeLow = rangeLow;
+        this.rangeHigh = rangeHigh;
+        this.groupCount = groupCount;
+    }
+}
+
+// the compiled programs (never changed once built, so objects share them); the functions follow the variable,
+// whose element type would not resolve in code written ahead of it
+let compiledPatterns: CompiledPattern[] | undefined;
+
+function findPattern(source: ECMAScriptString, flags: ECMAScriptString): CompiledPattern | undefined
+{
+    if (!compiledPatterns)
+        return undefined;
+    for (let i = 0; i < compiledPatterns.length; i++)
+    {
+        const candidate = compiledPatterns[i] as CompiledPattern;
+        if (ECMAScriptString.equals(candidate.source, source) && ECMAScriptString.equals(candidate.flags, flags))
+            return candidate;
+    }
+    return undefined;
+}
+
+function rememberPattern(pattern: CompiledPattern): void
+{
+    // (created on first use: a regex may be built before this module's statements ran)
+    if (!compiledPatterns)
+        compiledPatterns = [];
+    // bounded: patterns built from data must not accumulate
+    if (compiledPatterns.length < 256)
+        compiledPatterns.push(pattern);
+}
+
 export class RegExp
 {
     source: ECMAScriptString;
@@ -76,6 +134,28 @@ export class RegExp
         this.multiline = flags.includes("m");
         this.lastIndex = 0;
         this.matchIndex = 0;
+        this.caps = [];
+        this.subject = source.buffer;
+        this.subjectLength = 0;
+        this.cursor = 0;
+        // a literal builds a new object each time it is evaluated: the program of a pattern already seen is shared
+        const earlier = findPattern(source, flags);
+        if (earlier)
+        {
+            this.ops = earlier.ops;
+            this.argA = earlier.argA;
+            this.argB = earlier.argB;
+            this.classes = earlier.classes;
+            this.classCount = earlier.classCount;
+            this.rangeClass = earlier.rangeClass;
+            this.rangeLow = earlier.rangeLow;
+            this.rangeHigh = earlier.rangeHigh;
+            this.groupCount = earlier.groupCount;
+            this.pattern = source.buffer;
+            this.patternLength = source.buffer.length as number;
+            this.newCaptures();
+            return;
+        }
         this.ops = [];
         this.argA = [];
         this.argB = [];
@@ -85,20 +165,25 @@ export class RegExp
         this.rangeLow = [];
         this.rangeHigh = [];
         this.groupCount = 0;
-        this.caps = [];
-        this.subject = source.buffer;
-        this.subjectLength = 0;
         this.pattern = source.buffer;
         this.patternLength = source.buffer.length as number;
-        this.cursor = 0;
         this.emit(OP_SAVE, 0, 0);
         this.parseAlternation();
         this.emit(OP_SAVE, 1, 0);
         this.emit(OP_MATCH, 0, 0);
+        this.newCaptures();
+        rememberPattern(new CompiledPattern(source, flags, this.ops, this.argA, this.argB, this.classes, this.classCount, this.rangeClass, this.rangeLow, this.rangeHigh, this.groupCount));
+    }
+
+    // ---- compiled programs, by pattern and flags ----
+
+    private newCaptures(): void
+    {
         const slots = (this.groupCount + 1) * 2;
         for (let i = 0; i < slots; i++)
             this.caps.push(0 - 1);
     }
+
 
     // ---- program building ----
 
@@ -793,6 +878,8 @@ export class RegExp
         let from = this.subjectLength + 1;
         if (start <= characters)
             from = input.byteOffset((start < 0 ? 0 : start) as u32) as number;
+        // a pattern starting with `^` (without the `m` flag) cannot match further on: no other start is worth trying
+        const startOnly = this.sticky || (!this.multiline && this.ops[1] === OP_BOL);
         for (let s = from; s <= this.subjectLength; s++)
         {
             // no match starts inside a character
@@ -821,7 +908,7 @@ export class RegExp
                     this.lastIndex = input.charIndex(end as u32) as number;
                 return result;
             }
-            if (this.sticky)
+            if (startOnly)
                 break;
         }
         if (this.global || this.sticky)

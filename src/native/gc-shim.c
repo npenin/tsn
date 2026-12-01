@@ -8,7 +8,13 @@
 
 // The heap grows by as much as it holds before the next collection (the default is a third of it): a program that keeps a lot alive,
 // as the compiler does, otherwise spends a third of its time marking. `GC_FREE_SPACE_DIVISOR` in the environment still decides.
-__attribute__((constructor)) static void tsn_gc_start(void) { GC_set_free_space_divisor(1); GC_INIT(); }
+__attribute__((constructor)) static void tsn_gc_start(void)
+{
+    GC_set_free_space_divisor(1);
+    GC_INIT();
+    // a program that allocates a lot starts with room for it: each collection marks everything alive, and the first ones come every few MB
+    GC_expand_hp(256u * 1024 * 1024);
+}
 
 // GC_MALLOC returns cleared memory: it serves `malloc` and `calloc` alike
 void *__tsn_malloc(uint32_t size) { return GC_MALLOC(size); }

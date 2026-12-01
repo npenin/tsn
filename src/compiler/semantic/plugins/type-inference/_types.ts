@@ -423,6 +423,17 @@ export const Uint8ArrayClassType = {
                 },
                 optional: false,
                 readonly: false
+            }],
+            // (the bytes themselves, and another array over them: a string grows in place, see string.ts)
+            ['address', { type: { kind: 'function', parameters: [], returnType: { kind: 'native', native: { kind: 'ptr', to: { kind: 'i8' } } } }, optional: false, readonly: false }],
+            ['view', {
+                type: {
+                    kind: 'function',
+                    parameters: [{ name: 'length', optional: false, rest: false, type: { kind: 'native', native: u32Type } }],
+                    returnType: { kind: 'typeRef', name: 'Uint8Array' }
+                },
+                optional: false,
+                readonly: false
             }]
         ]),
         callSignatures: [],

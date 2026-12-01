@@ -856,3 +856,12 @@ Seen on the way, not fixed: assigning a top-level function directly to an `any` 
 Next wall (144 modules emitted): `Number(v.value)` after `v.kind === ..` found no overload. `PropertyKey` was unknown to the compiler and lowered as a plain object, so
 `typeof key !== 'string'` was true for every key and `discriminantNarrow` gave up at once: no discriminated union narrowed natively. It is now `string | number`
 (`property-key-typeof`). Seen on the way, not fixed: a `string | number | symbol` narrowed to string reaches `puts` as the string object, not as a C string.
+
+## 2026-12-01 (night): the compile of the whole compiler took hours; speed
+
+The first full run to get past the type inference (408 modules) took 100 minutes to compile and then did not finish writing the first IR file. Profile of the native compiler:
+the collector (35%: the heap holds the whole program, marked again and again), file probes (14%: `existsSync` is an `fopen`, and every import resolution probed up to four extensions),
+and property-name compares. Changes: the heap grows by as much as it holds before a collection (`GC_set_free_space_divisor(1)`), byte buffers are allocated for the collector
+not to scan (`__tsn_calloc` with size 1), `resolveImportPath` remembers where a relative import ended up, and a long string result gets room to grow so `text += piece` extends it
+in place (`string-append-in-place`; `address()` / `view()` of `Uint8Array`). CPU of a 10-module compile fell by about a third.
+Not done: parallel marking (built, no gain at that heap size); the compare of property names is still `strcmp`.

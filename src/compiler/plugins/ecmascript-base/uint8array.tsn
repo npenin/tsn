@@ -15,6 +15,21 @@ export native class Uint8Array
         this.data = calloc(length, 1 as u32);
     }
 
+    /** where the bytes are (to tell whether two arrays are over the same bytes) */
+    address(): ptr
+    {
+        return this.data;
+    }
+
+    /** another array over the same bytes, `length` of them */
+    view(length: u32): Uint8Array
+    {
+        const shared = new Uint8Array(0 as u32);
+        shared.length = length;
+        shared.data = this.data;
+        return shared;
+    }
+
     get(index: u32): u8
     {
         if (index >= this.length)

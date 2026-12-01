@@ -6,11 +6,21 @@
 #include <stdlib.h>
 #include <string.h>
 
-__attribute__((constructor)) static void tsn_gc_start(void) { GC_INIT(); }
+// The heap grows by as much as it holds before the next collection (the default is a third of it): a program that keeps a lot alive,
+// as the compiler does, otherwise spends a third of its time marking. `GC_FREE_SPACE_DIVISOR` in the environment still decides.
+__attribute__((constructor)) static void tsn_gc_start(void) { GC_set_free_space_divisor(1); GC_INIT(); }
 
 // GC_MALLOC returns cleared memory: it serves `malloc` and `calloc` alike
 void *__tsn_malloc(uint32_t size) { return GC_MALLOC(size); }
-void *__tsn_calloc(uint32_t count, uint32_t size) { return GC_MALLOC((size_t)count * size); }
+// (byte buffers, the text of strings, hold no pointer: the collector is told not to look into them)
+void *__tsn_calloc(uint32_t count, uint32_t size)
+{
+    if (size != 1)
+        return GC_MALLOC((size_t)count * size);
+    void *bytes = GC_MALLOC_ATOMIC(count ? count : 1);
+    memset(bytes, 0, count ? count : 1);
+    return bytes;
+}
 void *__tsn_realloc(void *pointer, uint32_t size) { return GC_REALLOC(pointer, size); }
 
 void __tsn_free(void *pointer)

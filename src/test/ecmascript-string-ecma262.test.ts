@@ -1,3 +1,4 @@
+import './support/native-uint8array.js';
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
 import { ECMAScriptString } from '../compiler/plugins/ecmascript-base/string.js';

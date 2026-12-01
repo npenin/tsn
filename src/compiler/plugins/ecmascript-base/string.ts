@@ -8,6 +8,12 @@ let cursorBuffer: Uint8Array | undefined;
 let cursorCharacter = 0 as u32;
 let cursorByte = 0 as u32;
 
+// The block the latest long concatenation wrote into, and how much of it is used. A string over its start that ends where the use ends
+// is extended in place by the next concatenation (`text += piece` in a loop then copies each piece once, not the whole text each time).
+let appendBlock: Uint8Array | undefined;
+let appendCapacity = 0 as u32;
+let appendUsed = 0 as u32;
+
 // ECMAScript-like String class - pure algorithmic implementation (compilable to LLVM)
 export class ECMAScriptString
 {
@@ -319,6 +325,39 @@ export class ECMAScriptString
         {
             totalBytes = totalBytes + other.buffer.length as u32;
             totalLength = totalLength + other.strLength as u32;
+        }
+
+        const first = parts[0]!;
+        if (appendBlock !== undefined && first.buffer.length >= (256 as u32) && first.buffer.length === appendUsed
+            && first.buffer.address() === appendBlock.address() && totalBytes <= appendCapacity)
+        {
+            // the bytes of `first` are already in place, and nothing else was written after them
+            let position: u32 = first.buffer.length as u32;
+            for (let i = 1; i < parts.length; i++)
+            {
+                const part = parts[i]!;
+                ECMAScriptString.copyInto(appendBlock, position, part.buffer);
+                position = position + part.buffer.length as u32;
+            }
+            appendUsed = totalBytes;
+            return new ECMAScriptString(appendBlock.view(totalBytes), totalLength);
+        }
+
+        // a long result gets room to grow
+        if (totalBytes >= (256 as u32))
+        {
+            const capacity = (totalBytes + totalBytes / (2 as u32)) as u32;
+            const block = new Uint8Array(capacity);
+            let position = 0 as u32;
+            for (const value of parts)
+            {
+                ECMAScriptString.copyInto(block, position, value.buffer);
+                position = position + value.buffer.length as u32;
+            }
+            appendBlock = block;
+            appendCapacity = capacity;
+            appendUsed = totalBytes;
+            return new ECMAScriptString(block.view(totalBytes), totalLength);
         }
 
         const result = new Uint8Array(totalBytes);

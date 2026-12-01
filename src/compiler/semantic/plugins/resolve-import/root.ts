@@ -190,6 +190,9 @@ const shimModules: Record<string, string> = {
     'fs': 'node-fs.tsn',
 };
 
+/** where a relative import ended up (probing the extensions opens up to four files): a source file does not move during a compilation */
+const resolvedImports = new Map<string, string>();
+
 export function resolveImportPath(importPath: string, baseDir: string): string
 {
     const shim = shimModules[importPath];
@@ -225,12 +228,18 @@ export function resolveImportPath(importPath: string, baseDir: string): string
         if (resolvedPath.endsWith('.js'))
             resolvedPath = resolvedPath.slice(0, -3);
 
+        const known = resolvedImports.get(resolvedPath);
+        if (known !== undefined)
+            return known;
         const tryExtensions = ['.tsn', '.ts', '.js', '.lang'];
         for (const ext of tryExtensions)
         {
             const pathWithExt = resolvedPath + ext;
             if (fs.existsSync(pathWithExt))
+            {
+                resolvedImports.set(resolvedPath, pathWithExt);
                 return pathWithExt;
+            }
         }
 
         return resolvedPath + '.ts';

@@ -12,8 +12,10 @@ Full self-host = a JS-ish runtime in LLVM. Done as a ladder; each rung = one sma
 - 0 baseline, 1 `number`, 2 core values, 3 arrays/Map/Set, 4 native classes, 5 closures, 6 objects/interfaces/destructuring,
   7 exceptions, 8 host IO shims (`node:path`, `node:fs`, `node:process`): DONE.
 - 9 compile compiler modules: the parser graph and the extension graph compile, link and run natively (milestones 1-7 in the done log).
-- 10 stage-2 bootstrap: IN PROGRESS. The native `Parser` parses `2 + 3 * 4` and a 3-statement program (milestone 7, HEAD e51a2b6, 500 tests).
-  Still to do: parse a real file, run the semantic phases natively, compile hello-world with the compiled compiler, then compile itself and compare the IR of stage 2 vs stage 3.
+- 10 stage-2 bootstrap: IN PROGRESS. As of 2026-12-02 the natively compiled compiler compiles the whole compiler (406 modules, `tmp-selfhost-drv2/full.tsn`) in about an hour
+  with the collector, and 381 of the 406 IR files equal Node's once the counters that depend on compile order are normalised (`python3 tmp-selfhost-drv2/compare.py <node-dir> <native-dir>`).
+  Left: the remaining differing files (typing a call's result more loosely or tightly than Node: `Map.get`, `readIdentifier`), then link the IR the native compiler wrote
+  for the driver into a stage 2 (`TSN_IR_OVERRIDE=<dir> node dist/cli-stage2.js ...`, a local patch of the built CLI that is not in the repository), run it, and compare stage 2 and stage 3.
 
 ## Per-rung rule
 Add a failing probe in `src/test/selfhost/`, fix the compiler, keep all tests green, `pnpm build` with zero `error TS`.

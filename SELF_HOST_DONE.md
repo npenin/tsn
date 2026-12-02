@@ -914,3 +914,19 @@ Measured with a parse benchmark (`tmp-selfhost-drv2/parsebench.tsn`, 95 KB file 
 - A native class reached only through the field type of another class stays an opaque struct in a module that never imports it (`suffix-plugin.ts` imports `Token` for that reason); a duck-typing read of a method (`typeof x?.getPosition`) cannot work on a native instance.
 - `-O` is now `clang -O2` per module. Whole-program LTO (`TSN_LTO=1`) gets the module initialisers in the right order now (priorities renumbered by link rank in `cli.ts`; before, it crashed at start-up), but the LTO build used to miscompile the compiler (type inference of `gt.tsn` failed, 3 modules written instead of 12). Found with `-Wl,-mllvm,-opt-bisect-limit=N` on the kept objects (`TSN_KEEP=1` keeps the build directory): the inliner, into `lookupObjectConstraint`, whose result was typed `never` (`never | undefined`, returned `as never`): after a call of type `never` the optimizer takes the rest as dead. It returns `unknown` now, and the LTO build (`TSN_LTO=1`) gives IR identical to the unoptimised build. It is no faster than `clang -O2` per module (2.5 s for `gt.tsn` either way), so `-O` stays per module (an LTO link takes 50 s).
 - `gt.tsn`: Node 0.67 s, native unoptimised 4.1 s, native `clang -O2` per module 2.6 s. The profile is now the collector and zeroing fresh memory (a larger initial heap cuts collections from 25 to 2 and does not make it faster), then `findOwn`. Next: what the run allocates.
+
+## 2026-12-02 (night, branch `shapes`): shapes, inline caches, and where the allocations were
+
+- A plain object is a `PropertyShape` (names in insertion order, shared; a transition tree rooted per prototype) plus its slots. Own
+  and inherited reads and writes by a fixed name go through a per-site cache (`JSObject.getCached` / `setCached`, 32 bytes per site,
+  invalidated by a prototype epoch). Meant as the base for traits.
+- Shapes and caches alone did not move the total. The allocation profile (`mkprof.py`, `allocreport.py`) showed the rest: a string
+  literal built a new object at every evaluation (3 allocations and a copy: `kind === 'primitive'` was one of the heaviest lines), and
+  `push` reallocated at every call. Literals are now cached per module and text; arrays have a `capacity` (the compiler's inline
+  `push` must reset it: forgetting that corrupted the scope stack of the native compiler only).
+- `gt.tsn`: 2.8 s -> about 1.8 s native (Node about 0.9 s wall on the same loaded machine). Allocations: 79 M / 6.4 GB -> 27 M / 0.7 GB.
+- Pitfalls met: a runtime class named `Shape` clashes with a user's `type Shape` (class names are global); a closure operand in `||`
+  boxes, which made `js-object.tsn` compile `value.tsn` in the middle of itself; new `JSObject` methods needed there must be instance
+  methods (a static one with class-typed parameters cannot be declared from the class declaration).
+- Next: `ECMAScriptString.concat` (19% of the remaining allocations), `push`, the plugin loop of `PluginRegistry.can_walk`,
+  `Map.entries`, `StringCursor.freeze`.

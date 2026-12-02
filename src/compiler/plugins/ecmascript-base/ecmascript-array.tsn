@@ -20,6 +20,8 @@ export class ECMAScriptArray<T>
     length: u32;
     /** what the slots hold, for a reader that only has `any` (0: tagged boxes) */
     kind: u32;
+    /** how many slots `data` has room for, when `push` made it (0: not known: the compiler builds arrays with room for what they hold, and some code swaps `data`) */
+    capacity: u32;
 
     describe(kinds: number): void
     {
@@ -56,10 +58,14 @@ export class ECMAScriptArray<T>
         const count = added.length;
         const length = this.length;
         // sizes grow in powers of two, so most pushes keep the same block instead of moving the elements
-        let capacity = 4;
-        while (capacity < length + count)
-            capacity = capacity * 2;
-        this.data = realloc(this.data, capacity * 8);
+        if (this.capacity < length + count)
+        {
+            let capacity = 4;
+            while (capacity < length + count)
+                capacity = capacity * 2;
+            this.data = realloc(this.data, capacity * 8);
+            this.capacity = capacity;
+        }
         for (let i = 0; i < count; i++)
             slots[length + i] = added[i];
         this.length = length + count;
@@ -71,10 +77,14 @@ export class ECMAScriptArray<T>
     {
         const slots = this as ptr as JSValue[];
         const length = this.length;
-        let capacity = 4;
-        while (capacity < length + 1)
-            capacity = capacity * 2;
-        this.data = realloc(this.data, capacity * 8);
+        if (this.capacity < length + 1)
+        {
+            let capacity = 4;
+            while (capacity < length + 1)
+                capacity = capacity * 2;
+            this.data = realloc(this.data, capacity * 8);
+            this.capacity = capacity;
+        }
         slots[length] = item as JSValue;
         this.length = length + 1;
         return length + 1;

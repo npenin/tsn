@@ -27,10 +27,12 @@ const arrayLayout = {
         ['length', i32Type],
         // what the slots hold, set where the array becomes `any` (array-kinds.ts)
         ['kind', i32Type],
+        // how many slots `data` has room for (0: not known; `push` then asks the allocator once)
+        ['capacity', i32Type],
     ]),
 } as const;
 /** bytes of an array object */
-const arraySize = 24;
+const arraySize = 32;
 const arrayStructType = () => ({ ...arrayLayout, name: arrayStructName() });
 const arrayPointerType = (): LLVMIRType => ({ kind: 'ptr', to: arrayStructType() });
 const bytePointer: LLVMIRType = { kind: 'ptr', to: i8Type };
@@ -475,6 +477,8 @@ export function emitArrayPush(
         storeElement(context, resizedData, length, value);
         context.currentBlock!.instructions.push({ kind: 'store', value: resizedData, ptr: dataField });
         context.currentBlock!.instructions.push({ kind: 'store', value: nextLength, ptr: lengthField });
+        // the block now holds exactly what the array holds: the room `push` of the runtime remembered is gone
+        context.currentBlock!.instructions.push({ kind: 'store', value: { kind: 'const-int', value: 0, type: i32Type }, ptr: emitFieldPointer(context, instance, 3, i32Type) });
         data = resizedData;
         length = nextLength;
     }

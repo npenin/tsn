@@ -178,6 +178,16 @@ function addressOf(pointer: ptr): u32
     return (addressCell as PropertyAddressWords).low;
 }
 
+/** an array of `count` zeroed numbers, ready to be indexed */
+function zeroedNumbers(count: u32): u32[]
+{
+    const array: u32[] = [];
+    const table = array as ptr as SlotTable;
+    table.data = calloc(count, 8 as u32);
+    table.length = count;
+    return array;
+}
+
 /** an array of `count` zeroed slots, ready to be indexed (the slots of an array are 8 bytes whatever they hold) */
 function zeroedSlots(count: u32): ptr[]
 {
@@ -194,7 +204,7 @@ const lookupCacheSize = 32768;
 // name read at one place of the program comes back as the same pointer, so that most reads cost a hash of two addresses and two compares.
 let cachedShapes: ptr[];
 let cachedNames: ptr[];
-let cachedAnswers: ptr[];
+let cachedAnswers: u32[];
 let cachedNextShapes: ptr[];
 let cachedNextNames: ptr[];
 let cachedNextAnswers: ptr[];
@@ -203,7 +213,7 @@ function startCaches(): void
 {
     cachedShapes = zeroedSlots(lookupCacheSize as u32);
     cachedNames = zeroedSlots(lookupCacheSize as u32);
-    cachedAnswers = zeroedSlots(lookupCacheSize as u32);
+    cachedAnswers = zeroedNumbers(lookupCacheSize as u32);
     cachedNextShapes = zeroedSlots(lookupCacheSize as u32);
     cachedNextNames = zeroedSlots(lookupCacheSize as u32);
     cachedNextAnswers = zeroedSlots(lookupCacheSize as u32);
@@ -213,19 +223,6 @@ function cacheEntry(shape: ptr, name: ptr): u32
 {
     // (allocations are 16 bytes apart: the low bits say little; the two halves are mixed so that pairs of nearby addresses do not collide)
     return ((addressOf(shape) / (16 as u32)) * (40503 as u32) + (addressOf(name) / (8 as u32)) * (2654435761 as u32)) % (lookupCacheSize as u32);
-}
-
-// the slot of a name, kept in a cache entry as a pointer-sized box (-1: not there)
-class PropertyShapeAnswer
-{
-    slot: number;
-
-    static of(slot: number): PropertyShapeAnswer
-    {
-        const answer = new PropertyShapeAnswer();
-        answer.slot = slot;
-        return answer;
-    }
 }
 
 /**
@@ -257,7 +254,8 @@ class PropertyShape
         this.nextIndex = undefined as PropertyIndex;
     }
 
-    static root(): PropertyShape
+    /** the shape of an object with no property, whose prototype is `proto`: objects of one shape share a prototype, so a shape tells where the inherited properties are */
+    static plainRoot(): PropertyShape
     {
         if (!rootPropertyShape)
             rootPropertyShape = new PropertyShape();
@@ -295,11 +293,11 @@ class PropertyShape
             startCaches();
         const entry = cacheEntry(shape as ptr, key);
         if (cachedShapes[entry] === (shape as ptr) && cachedNames[entry] === key)
-            return (cachedAnswers[entry] as PropertyShapeAnswer).slot;
+            return (cachedAnswers[entry] as number) - 1;
         const found = shape.indexOf(key);
         cachedShapes[entry] = shape as ptr;
         cachedNames[entry] = key;
-        cachedAnswers[entry] = PropertyShapeAnswer.of(found) as ptr;
+        cachedAnswers[entry] = (found + 1) as u32;
         return found;
     }
 
@@ -400,6 +398,23 @@ class PropertyShape
 
 let rootPropertyShape: PropertyShape;
 
+// Bumped when an object that is somebody's prototype gets or loses a name: a cached read that went through a chain is good only for the epoch it saw.
+let prototypeEpoch: u32 = 0 as u32;
+
+/**
+ * What a place of the program that reads or writes a property by a fixed name remembers (a zeroed block of 32 bytes the compiler gives each place):
+ * the shape it saw, and what it found. `kind`: 1 an own property of that shape (`index` is its slot), 2 inherited from `holder` (slot `index`,
+ * good while the epoch is the same), 3 not there at all (same), 4 a write that adds the name (`holder` is the shape reached).
+ */
+class PropertyCache
+{
+    shape: ptr;
+    holder: ptr;
+    kind: u32;
+    index: u32;
+    epoch: u32;
+}
+
 export class JSObject
 {
     // what the object is (llvm/object-header.ts)
@@ -407,6 +422,10 @@ export class JSObject
     proto: JSObject;
     shape: PropertyShape;
     slots: JSValue[];
+    // the shape of the objects whose prototype this is, once there is one
+    childShape: PropertyShape;
+    // some object has this one as its prototype (a change of its names must invalidate the caches of inherited reads)
+    isPrototype: boolean;
     count: number;
     // exotic objects (`Proxy`): when set, reads / writes / `in` / `delete` of ordinary names go to these closures instead of the property table.
     // Keys are C strings, values are tagged `Value` boxes (what an `unknown` property holds). Names starting with `__` are internal and never trapped.
@@ -423,10 +442,21 @@ export class JSObject
     {
         this.header = 4 as u32;
         this.proto = proto;
-        this.shape = PropertyShape.root();
+        this.shape = proto ? proto.rootOfChildren() : PropertyShape.plainRoot();
         this.slots = [];
+        this.childShape = undefined as PropertyShape;
+        this.isPrototype = false;
         this.count = 0;
         this.className = undefined as ptr;
+    }
+
+    /** this object is somebody's prototype: the shape that object starts with (made once, and what that object's inherited reads are cached against) */
+    rootOfChildren(): PropertyShape
+    {
+        this.isPrototype = true;
+        if (!this.childShape)
+            this.childShape = new PropertyShape();
+        return this.childShape;
     }
 
     // A value narrowed to an object type may still be an array, a string or a native object (`Map`): as in
@@ -614,6 +644,121 @@ export class JSObject
         return this.findOwn(key) >= 0;
     }
 
+    /** `get` for a place of the program that reads one fixed name: `cache` is that place's `PropertyCache` */
+    getCached(key: ptr, cache: ptr): JSValue
+    {
+        if (!this.isPlain())
+            return undefined as ptr;
+        const hook = this.onGet;
+        if (hook)
+            return this.get(key);
+        const remembered = cache as PropertyCache;
+        const shape = this.shape;
+        if (remembered.shape === (shape as ptr))
+        {
+            if (remembered.kind === (1 as u32))
+                return this.slots[remembered.index];
+            if (remembered.epoch === prototypeEpoch)
+            {
+                if (remembered.kind === (2 as u32))
+                    return (remembered.holder as JSObject).slots[remembered.index];
+                if (remembered.kind === (3 as u32))
+                    return undefined;
+            }
+        }
+        return this.getAndRemember(key, remembered);
+    }
+
+    private getAndRemember(key: ptr, remembered: PropertyCache): JSValue
+    {
+        const shape = this.shape;
+        // (a shape of its own is changed in place: it says nothing about the next read)
+        const cacheable = shape.shared;
+        const own = this.findOwn(key);
+        if (own >= 0)
+        {
+            if (cacheable)
+            {
+                remembered.shape = shape as ptr;
+                remembered.kind = 1 as u32;
+                remembered.index = own as u32;
+            }
+            return this.slots[own];
+        }
+        let current = this.proto;
+        while (current)
+        {
+            const index = current.findOwn(key);
+            if (index >= 0)
+            {
+                if (cacheable)
+                {
+                    remembered.shape = shape as ptr;
+                    remembered.holder = current as ptr;
+                    remembered.kind = 2 as u32;
+                    remembered.index = index as u32;
+                    remembered.epoch = prototypeEpoch;
+                }
+                return current.slots[index];
+            }
+            current = current.proto;
+        }
+        if (cacheable)
+        {
+            remembered.shape = shape as ptr;
+            remembered.kind = 3 as u32;
+            remembered.epoch = prototypeEpoch;
+        }
+        return undefined;
+    }
+
+    /** `set` for a place of the program that writes one fixed name */
+    setCached(key: ptr, value: JSValue, cache: ptr): void
+    {
+        const hook = this.onSet;
+        if (hook)
+        {
+            this.set(key, value);
+            return;
+        }
+        const remembered = cache as PropertyCache;
+        const shape = this.shape;
+        if (remembered.shape === (shape as ptr))
+        {
+            if (remembered.kind === (1 as u32))
+            {
+                this.slots[remembered.index] = value;
+                return;
+            }
+            if (remembered.kind === (4 as u32))
+            {
+                this.shape = remembered.holder as PropertyShape;
+                this.slots.push(value);
+                this.count = this.count + 1;
+                if (this.isPrototype)
+                    prototypeEpoch = prototypeEpoch + (1 as u32);
+                return;
+            }
+        }
+        if (shape.shared)
+        {
+            const own = this.findOwn(key);
+            remembered.shape = shape as ptr;
+            if (own >= 0)
+            {
+                remembered.kind = 1 as u32;
+                remembered.index = own as u32;
+            }
+            else
+            {
+                const reached = PropertyShape.next(shape, key);
+                remembered.kind = reached.shared ? (4 as u32) : (0 as u32);
+                remembered.holder = reached as ptr;
+            }
+        }
+        this.set(key, value);
+    }
+
     /** reads through the prototype chain; a missing property reads as the null slot */
     get(key: ptr): JSValue
     {
@@ -654,6 +799,8 @@ export class JSObject
             this.shape = PropertyShape.next(this.shape, key);
             this.slots.push(value);
             this.count = this.count + 1;
+            if (this.isPrototype)
+                prototypeEpoch = prototypeEpoch + (1 as u32);
         }
         else
             this.slots[index] = value;
@@ -673,6 +820,8 @@ export class JSObject
         this.shape = PropertyShape.without(this.shape, index);
         this.slots.pop();
         this.count = this.count - 1;
+        if (this.isPrototype)
+            prototypeEpoch = prototypeEpoch + (1 as u32);
         return true;
     }
 

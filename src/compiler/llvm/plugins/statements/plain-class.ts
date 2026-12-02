@@ -3,7 +3,7 @@ import { utf8Bytes } from '../../../../shared/utf8.js';
 import { llvmTypesEqual } from '../type-inference/_type-match.js';
 import { boxingEnabled, boxValue, declareValueTypeIfUsed, ensureValueType, isValuePointer, valuePointer } from '../value-emit.js';
 import { slotType, cast } from '../slots.js';
-import { i32Type, i8Type, llvmVoidType, type LLVMIRBasicBlock, type LLVMIRFunction, type LLVMIRModule, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { i32Type, i64Type, i8Type, llvmVoidType, type LLVMIRBasicBlock, type LLVMIRFunction, type LLVMIRModule, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { ClassType } from '../../../semantic/plugins/type-inference/_types.js';
 import { lookupRegisteredAlias, lookupRegisteredClass } from '../../../semantic/plugins/type-inference/_inheritance.js';
 import { concreteForSlot, convertArgument, convertResult, isSlotType } from '../erasure.js';
@@ -57,7 +57,7 @@ export function ensureJSObjectRuntime(context: LLVMCodeGenContext): void
     }
     ensureArrayType(context);
     context.registerClassFields('JSObject', ['header', 'proto', 'keys', 'slots', 'count', 'className'].map(name => ({ name, type: i32Type })));
-    for (const name of ['create', 'get', 'set', 'instanceOf', 'functionProps', 'nameClass'])
+    for (const name of ['create', 'get', 'set', 'getCached', 'setCached', 'instanceOf', 'functionProps', 'nameClass'])
         ensureFunctionDeclared(context, `JSObject.${name}`);
 }
 
@@ -85,6 +85,28 @@ export function emitKey(context: LLVMCodeGenContext, name: string): LLVMIRValue
         indices: [{ kind: 'const-int', value: 0, type: i32Type }, { kind: 'const-int', value: 0, type: i32Type }],
     });
     return { kind: 'ssa', name: result, type: bytePointer };
+}
+
+const cacheGlobals = new WeakMap<LLVMIRModule, number>();
+
+/**
+ * A block of 32 zeroed bytes private to one place of the program that reads or writes a property by a fixed name: what the runtime
+ * (`JSObject.getCached` / `setCached`) remembers there about the shapes it saw. A pointer to it, as a `ptr`.
+ */
+export function emitSiteCache(context: LLVMCodeGenContext): LLVMIRValue
+{
+    const count = cacheGlobals.get(context.module) ?? 0;
+    cacheGlobals.set(context.module, count + 1);
+    const globalName = `jscache_${count}`;
+    const arrayType = { kind: 'array' as const, elementType: i64Type, count: 4 };
+    context.module.globals.push({ kind: 'global', name: globalName, type: arrayType, linkage: 'internal' });
+    const result = context.nextSSA();
+    context.currentBlock!.instructions.push({
+        kind: 'gep', result, type: arrayType,
+        ptr: { kind: 'var', name: `@${globalName}`, type: { kind: 'ptr', to: arrayType } },
+        indices: [{ kind: 'const-int', value: 0, type: i32Type }, { kind: 'const-int', value: 0, type: i32Type }],
+    });
+    return { kind: 'ssa', name: result, type: { kind: 'ptr', to: i64Type } };
 }
 
 export function call(context: LLVMCodeGenContext, name: string, args: LLVMIRValue[], returnType?: LLVMIRType): LLVMIRValue | undefined
@@ -136,7 +158,12 @@ export function functionProps(context: LLVMCodeGenContext, closure: LLVMIRValue)
 /** `object.name` on a plain class instance: a chain lookup, converted to the static type */
 export function readProperty(context: LLVMCodeGenContext, object: LLVMIRValue, name: string, expected: LLVMIRType): LLVMIRValue
 {
-    const slot = call(context, 'JSObject.get', [asPointer(context, object, jsObjectPointer), emitKey(context, name)])!;
+    const receiver = asPointer(context, object, jsObjectPointer);
+    // (`JSObject` itself, and the modules it needs to compile first, cannot see its cached entry points yet: they read through the plain one)
+    ensureJSObjectRuntime(context);
+    const slot = ensureFunctionDeclared(context, 'JSObject.getCached')
+        ? call(context, 'JSObject.getCached', [receiver, emitKey(context, name), asPointer(context, emitSiteCache(context), bytePointer)])!
+        : call(context, 'JSObject.get', [receiver, emitKey(context, name)])!;
     return fromPropertySlot(context, slot, expected);
 }
 
@@ -218,7 +245,12 @@ export function emitDynamicKey(context: LLVMCodeGenContext, key: LLVMIRValue): L
 /** `object.name = value` on a plain class instance: defines / overwrites the own property */
 export function writeProperty(context: LLVMCodeGenContext, object: LLVMIRValue, name: string, value: LLVMIRValue, semantic: Type<any> | undefined): void
 {
-    call(context, 'JSObject.set', [asPointer(context, object, jsObjectPointer), emitKey(context, name), slotValueOf(context, value, semantic)]);
+    const receiver = asPointer(context, object, jsObjectPointer);
+    ensureJSObjectRuntime(context);
+    if (ensureFunctionDeclared(context, 'JSObject.setCached'))
+        call(context, 'JSObject.setCached', [receiver, emitKey(context, name), slotValueOf(context, value, semantic), asPointer(context, emitSiteCache(context), bytePointer)]);
+    else
+        call(context, 'JSObject.set', [receiver, emitKey(context, name), slotValueOf(context, value, semantic)]);
 }
 
 /**

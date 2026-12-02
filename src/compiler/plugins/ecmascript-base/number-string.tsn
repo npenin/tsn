@@ -21,6 +21,30 @@ export class NumberRuntime
             return NumberRuntime.fromAscii("0");
         const magnitude = value < 0 ? 0 - value : value;
 
+        // a whole number that fits 32 bits (counters, line numbers: most of what is printed) needs no `snprintf`
+        if (magnitude < 4294967296)
+        {
+            let rest = magnitude as u32;
+            if ((rest as number) === magnitude)
+            {
+                const reversed: ptr = calloc(16 as u32, 1 as u32);
+                let found = 0 as u32;
+                while (rest > (0 as u32))
+                {
+                    reversed[found] = ((48 as u32) + rest % (10 as u32)) as u8;
+                    rest = rest / (10 as u32);
+                    found++;
+                }
+                const negative = value < 0 ? (1 as u32) : (0 as u32);
+                const whole = new Uint8Array(found + negative);
+                if (negative > (0 as u32))
+                    whole.set(0 as u32, 45 as u8);
+                for (let i = 0 as u32; i < found; i++)
+                    whole.set(negative + i, reversed[found - (1 as u32) - i] as u8);
+                return new ECMAScriptString(whole, found + negative);
+            }
+        }
+
         // `d.ddde+XX` with as few digits as still round-trip (17 always do)
         const scratch: ptr = calloc(40 as u32, 1 as u32);
         let precision = 0 as u32;

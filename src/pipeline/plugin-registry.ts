@@ -14,15 +14,18 @@ export class PluginRegistry<TPhase extends PhaseName,
     // (a `string`, not `TPhase`: a field typed by a class type parameter that is constrained to a string union has two representations in the native dialect)
     constructor(private readonly phase: string)
     {
-
+        this.canKey = `can_${phase}`;
     }
+
+    // (the name of the method a plugin answers `can_walk` with: built once, not at every parse step)
+    private readonly canKey: string;
 
 
     can_walk<T extends TAnyInput>(expression: T, parser: TContext, composer: TRoot, previous?: TPrevious, minPrecedence?: number | undefined): PhaseSupport<TPhase, TContext, TAnyInput, TAnyInput, TAnyOutput, TOutput, TPrevious, TRoot>[]
     {
         // (a loop over the registered plugins: dynamic calls by name, no iterator helpers: the natively compiled dialect has neither)
         const matches: PhaseSupport<TPhase, TContext, TAnyInput, TAnyInput, TAnyOutput, TOutput, TPrevious, TRoot>[] = [];
-        const key = `can_${this.phase}`;
+        const key = this.canKey;
         const walkKey = 'can_walk';
         const phaseName: string = this.phase;
         const isParsePhase = phaseName === 'parse';

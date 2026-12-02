@@ -13,6 +13,8 @@ export class Token
     peek(source: StringCursor, follow?: RegExp): StringCursor | null
     {
         const view = source.freeze();
+        if (this.aliases.length === 0)
+            return consumeOne(view, this.value, follow) !== undefined ? view : null;
         if (consume(view, [this.value, ...this.aliases], follow))
         {
             return view;
@@ -94,6 +96,26 @@ export class Token
 }
 
 const defaultFollow = /[^\w]/;
+
+/** `consume` of one token (no list is built for it) */
+function consumeOne(source: StringCursor, token: string, follow?: RegExp): string | undefined
+{
+    const startOffset = source.offset;
+    if (!source.read(token))
+        return undefined;
+    if (!follow && !defaultFollow.test(token.at(-1)!))
+        follow = defaultFollow;
+    if (follow)
+    {
+        if (!source.exec(follow))
+        {
+            source.offset = startOffset;
+            return undefined;
+        }
+        source.offset = startOffset + token.length;
+    }
+    return token;
+}
 
 function consume(source: StringCursor, tokens: string[], follow?: RegExp): string | undefined
 {

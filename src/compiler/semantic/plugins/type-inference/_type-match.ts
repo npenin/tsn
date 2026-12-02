@@ -277,7 +277,12 @@ function collectTypeParamBindings<Kind>(
 
 function isPrim<Kind>(t: Type<Kind>, name: PrimitiveKind): boolean
 {
-    return t.kind === "primitive" && t.name === name || t.kind === 'native' && t.native === name;
+    // (written with `if`s: a `&&` / `||` chain over loosely typed operands builds a boxed value at each call)
+    if (t.kind === "primitive")
+        return t.name === name;
+    if (t.kind === 'native')
+        return t.native === name;
+    return false;
 }
 
 /** Unwrap a rest-param type: Array<T> / T[] generic → T, else identity. */

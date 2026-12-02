@@ -224,8 +224,10 @@ export class OperatorRegistry<Kind>
     getAllForSymbol(symbol: string): Operator<Kind>[]
     {
         const result: Operator<Kind>[] = [];
+        // (built once: a template inside the loop would build one text per entry of the map)
+        const suffix = `:${symbol}`;
         for (const [k, list] of this.bySymbolAndType)
-            if (k.endsWith(`:${symbol}`))
+            if (k.endsWith(suffix))
                 for (let i = 0; i < list.length; i++)
                     result.push(list[i]!);
         return result;

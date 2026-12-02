@@ -878,3 +878,14 @@ priorities are normalised (counters that depend on compile order), is in progres
 with a peak of 13 GB, and wrote the IR of all of them. Against Node's output, with the counters that depend on compile order normalised (`tmp-selfhost-drv2/compare.py`):
 381 files identical, 25 differ (lines of difference: 2 to 460). What got it there tonight: a `\0` in a literal, `PropertyKey`, bounds checked reads, `stampArray`, the typed
 text test of `string.operators.ts`, a collector that collects less often (larger heap), in-place string appends.
+
+## 2026-12-02: where the time of the native compiler went (`tmp-selfhost-drv2/phases.py`, `mkprof.py`, `allocreport.py`)
+
+Measured on the 237 modules of the `parser.ts` graph, alone on the machine; the phase trace now carries a time in milliseconds. Node: 116 s. Native, first measurement: 2181 s (37 min wall).
+Parse was 45% of it (81 times Node), and one module (`ownership/analysis.ts`) took 528 s of that: the search for the `'use native'` directive, the costliest regular expression
+of the compiler (176,000 matcher steps), ran 7365 times on a 20 KB file, because every token peek copies the cursor and the copy lost the cache, and a cached `null` read back as `undefined`.
+After the fixes (directive cached across copies, cursors share their regular expressions, a `RegExp` of a known pattern allocates nothing, a getter read through `any` costs no allocation,
+`push(x)` builds no rest array): 1262 s wall (21 min), 10 times Node. Phases then: emit 580 s (48%, 9x), llvmInferType 306 s, inferType 205 s, parse 96 s (8x), resolveImport 21 s.
+The collector marks for 242 s (20%) over 482 collections; the run allocates 772 GB (1103 GB before), about 3 GB per module, which is where the rest goes.
+To look at next: what `emit` allocates (`ECMAScriptString.concat` makes 4 allocations per call, `JSObject.set` and `push` still `realloc` on every append; a capacity field in the array and object
+layouts would remove that), and the collector (the heap is 9 GB at the end; marking is proportional to what is alive).

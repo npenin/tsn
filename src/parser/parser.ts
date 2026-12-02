@@ -282,6 +282,9 @@ export class StringCursor implements Cursor
     {
         const c = new StringCursor(this.string, this.source);
         c._offset = this._offset;
+        // (the same text: a frozen view does not look for the directive again)
+        c._nativeDirective = this._nativeDirective;
+        c._nativeDirectiveRead = this._nativeDirectiveRead;
         c.lines = this.lines;
         return c;
     }
@@ -459,15 +462,18 @@ export class StringCursor implements Cursor
     }
 
     private _nativeDirective: { start: number, end: number } | null | undefined;
+    // (a flag: natively a stored `null` reads back as `undefined`, and the search below is the costliest regular expression of the compiler)
+    private _nativeDirectiveRead: boolean = false;
     /** where the file's `'use native';` directive is (it only marks classes; it is not code), if any */
     public get nativeDirective(): { start: number, end: number } | null
     {
-        if (this._nativeDirective === undefined)
+        if (!this._nativeDirectiveRead)
         {
             const match = NATIVE_DIRECTIVE.exec(this.string);
             this._nativeDirective = match ? { start: match[1]!.length, end: match[0].length } : null;
+            this._nativeDirectiveRead = true;
         }
-        return this._nativeDirective;
+        return this._nativeDirective ?? null;
     }
 }
 

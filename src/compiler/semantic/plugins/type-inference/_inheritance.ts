@@ -158,9 +158,10 @@ export function registerObjectConstraints(params: { name?: unknown; constraint?:
         if (typeof param.name === 'string' && param.name.endsWith(OBJECT_SUFFIX) && param.constraint)
             objectConstraints.set(param.name, param.constraint);
 }
-export function lookupObjectConstraint(name: string | undefined): never | undefined
+// (typed `unknown`, read back through a cast: a result typed `never` lets the optimizer take everything after the call for dead code)
+export function lookupObjectConstraint(name: string | undefined): unknown
 {
-    return (name ? objectConstraints.get(name) : undefined) as never;
+    return name ? objectConstraints.get(name) : undefined;
 }
 
 export function isObjectTypeParamName(name: string | undefined): boolean

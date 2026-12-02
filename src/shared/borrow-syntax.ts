@@ -4,7 +4,8 @@
  *     p: borrow readonly T            p: borrow T
  *     ): borrow(x, y) readonly T      ): borrow(x) T      ): borrow readonly T
  */
-import type { ParseContext, Parser, StringCursor } from '../parser/parser.js';
+import type { ParseContext, Parser } from '../parser/parser.js';
+import { StringCursor } from '../parser/string-cursor.js';
 import { isInModifierScope } from './modifier-scope.js';
 
 export type BorrowSyntax = {

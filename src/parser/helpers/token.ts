@@ -1,6 +1,6 @@
-import type { ExpressionLite } from '../expressions/expression.js';
-import type { StringCursor, Parser } from '../parser.js';
-import type { Statement } from '../statements/index.js';
+'use native';
+
+import { StringCursor } from '../string-cursor.js';
 
 
 export class Token
@@ -20,7 +20,8 @@ export class Token
         return null;
     }
 
-    public registerKeyword<TType>(parser: Parser<TType>, nonReserved?: boolean): void
+    // (`parser` is a plain `Parser`, read by name: this class holds no import of it)
+    public registerKeyword(parser: any, nonReserved?: boolean): void
     {
         // Register this token and its aliases as reserved keywords
         if (nonReserved)

@@ -58,7 +58,8 @@ export class PluginRegistry<TPhase extends PhaseName,
             if (matches.length > 2 ||
                 (`can_${this.phase}` in matches[0]! && `can_${this.phase}` in matches[1]!))
             {
-                if (typeof (expression as unknown as (StringCursor | undefined))?.getPosition === 'function')
+                // (a cursor, in the parse phase. A natively compiled cursor is a struct that holds no member by name: it takes the short message)
+                if (context.currentPhase === 'parse' && typeof expression === 'object' && expression !== null && 'getPosition' in expression)
                     return context.reportUnrecoverableError(describeMultipleMatches(
                         matches,
                         expression as unknown as StringCursor,
@@ -98,6 +99,7 @@ No plugin handled the input (${source.char}) at phase ${this.phase}`, position);
     public registerPlugin<TInput extends TAnyInput>(plugin: PhaseSupport<TPhase, TContext, TAnyInput, TInput, TAnyOutput, TOutput, TPrevious, TRoot>): void
     {
         this.plugins.add(plugin as any);
+        this.listed = undefined;
         // (read through `any`: natively a read typed by the interface does not find the field of the class)
         const declared: any = plugin;
         if ('phaseRoot' in declared && declared.phaseRoot === this.phase)
@@ -107,11 +109,19 @@ No plugin handled the input (${source.char}) at phase ${this.phase}`, position);
     /** the registered plugins as an array (a `Set` read through a loosely typed registry has no shape the native dialect can iterate) */
     public pluginList(): object[]
     {
+        // (kept until a plugin is added or removed: every parse step asks for it)
+        if (this.listed && this.listedSize === this.plugins.size)
+            return this.listed;
         const list: object[] = [];
         for (const plugin of this.plugins)
             list.push(plugin);
+        this.listed = list;
+        this.listedSize = this.plugins.size;
         return list;
     }
+
+    private listed: object[] | undefined;
+    private listedSize: number = 0;
 
     public registerPlugins(plugins: Iterable<PhaseSupport<TPhase, TContext, TAnyInput, TAnyInput, TAnyOutput, TOutput, TPrevious, TRoot>> | undefined): void
     {
@@ -123,6 +133,7 @@ No plugin handled the input (${source.char}) at phase ${this.phase}`, position);
     public resetPlugins(): void
     {
         this.plugins.clear();
+        this.listed = undefined;
     }
 }
 

@@ -6,6 +6,7 @@ import type { MatchingOperator, OperatorRegistry } from "../../shared/operator-r
 import { describeParsedNode, type PostfixPlugin } from "../../shared/parser-plugin.js";
 import type { ExpressionLite } from "../expressions/expression.js";
 import { UnaryExpression } from "../expressions/index.js";
+import { Token } from "../helpers/token.js";
 import { ParseContext, type Parser, type StringCursor } from "../parser.js";
 
 /**
@@ -67,6 +68,7 @@ export class SuffixPlugin<TExpression extends ExpressionLite = UnaryExpression, 
         source.skipWhitespaceAndComments(context.tokens);
         const start = source.getPosition();
         let matchingOperator: MatchingOperator<TType, SuffixOperator<TType, ExpressionLite>>;
+        let firstToken: Token | undefined;
         for (const operator of this.cachedOperators.result!)
         {
             if (operator.token.parse(source, operator.follow))

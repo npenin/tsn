@@ -447,13 +447,57 @@ async function handleNativeOutput(ir: LLVMIRModule, options: CLIOptions, modules
         for (const moduleLl of moduleLlFiles)
             await fs.writeFile(moduleLl, allocating(await fs.readFile(moduleLl, 'utf8')));
 
+    // Mach-O runs the module initialisers in link order (priorities only count inside one object): dependencies first, root module last
+    const rootPath = options.source ? path.resolve(options.source) : undefined;
+    const moduleOrder: string[] = [];
+    const visitedModules = new Set<string>();
+    const visitModule = (modulePath: string): void =>
+    {
+        if (visitedModules.has(modulePath))
+            return;
+        visitedModules.add(modulePath);
+        const imports = (modules.get(modulePath)?.output as { imports?: unknown } | undefined)?.imports as Record<string, { resolvedPath: string; imports: { typeOnly?: boolean }[] }> | undefined;
+        for (const info of Object.values(imports ?? {}))
+            if (info.imports.length === 0 || info.imports.some(specifier => !specifier.typeOnly))
+                visitModule(info.resolvedPath);
+        moduleOrder.push(modulePath);
+    };
+    // runtime modules the program never imports by name (the string runtime, ...) go first
+    for (const modulePath of modulePathOfFile.values())
+        if (path.resolve(modulePath) !== rootPath && /\/ecmascript-base\//.test(modulePath))
+            visitModule(modulePath);
+    for (const modulePath of modulePathOfFile.values())
+        visitModule(modulePath);
+
     // `-O`: every module becomes bitcode and the link optimizes the whole program, so calls into the runtime (boxing, ...)
     // are inlined across modules. `musl-gcc` cannot link bitcode, so there each module is only optimized on its own.
-    const lto = !!options.optimize && runtime !== 'musl';
-    const compileTool = lto ? 'clang' : 'llc';
-    const compileOptions = lto
-        ? `-c -O2 -flto -Wno-override-module --target=${triple}`
+    // (whole-program LTO miscompiles the self-hosted compiler today, see SELF_HOST_DONE.md: it is opt-in with TSN_LTO=1)
+    const lto = !!options.optimize && runtime !== 'musl' && process.env.TSN_LTO === '1';
+    const clangApart = !!options.optimize && !lto && runtime !== 'musl';
+    const compileTool = lto || clangApart ? 'clang' : 'llc';
+    const compileOptions = lto || clangApart
+        ? `-c -O2 ${lto ? '-flto ' : ''}-Wno-override-module --target=${triple}`
         : `${options.optimize ? '-O2 ' : ''}-filetype=obj -mtriple=${triple}`;
+    // The link merges the modules into one: their initialisers then run by priority, which counts in compile order, not in dependency order.
+    // Renumber them by rank in the link order (the root module, compiled apart, comes last).
+    if (lto)
+    {
+        const rankOfFile = new Map<string, number>();
+        for (const moduleLl of moduleLlFiles)
+            rankOfFile.set(moduleLl, Math.max(0, moduleOrder.indexOf(modulePathOfFile.get(moduleLl)!)));
+        const renumber = async (file: string, rank: number): Promise<void> =>
+        {
+            const text = await fs.readFile(file, 'utf8');
+            const priorities = [...text.matchAll(/\{ i32 (\d+), void \(\)\* @/g)].map(match => Number(match[1]));
+            if (priorities.length === 0)
+                return;
+            const first = Math.min(...priorities);
+            await fs.writeFile(file, text.replace(/\{ i32 (\d+), void \(\)\* @/g, (_, priority) => `{ i32 ${rank * 1000 + Number(priority) - first}, void ()* @`));
+        };
+        for (const [moduleLl, rank] of rankOfFile)
+            await renumber(moduleLl, rank + 1);
+        await renumber(llFile, moduleOrder.length + 2);
+    }
     const compileObject = (source: string, object: string): Promise<number> =>
         runCommand(`${compileTool} ${compileOptions} "${source}" -o "${object}"`);
 
@@ -474,32 +518,10 @@ async function handleNativeOutput(ir: LLVMIRModule, options: CLIOptions, modules
 
     // Link with clang
     console.log('Linking...');
-    // Mach-O runs the module initialisers in link order (priorities only count inside one object): dependencies first, root module last
     const objectOfModule = new Map<string, string>();
     for (let i = 0; i < moduleObjFiles.length; i++)
         objectOfModule.set(modulePathOfFile.get(moduleLlFiles[i]!)!, moduleObjFiles[i]!);
-    const orderedObjects: string[] = [];
-    const visitedModules = new Set<string>();
-    const rootPath = options.source ? path.resolve(options.source) : undefined;
-    const visitModule = (modulePath: string): void =>
-    {
-        if (visitedModules.has(modulePath))
-            return;
-        visitedModules.add(modulePath);
-        const imports = (modules.get(modulePath)?.output as { imports?: unknown } | undefined)?.imports as Record<string, { resolvedPath: string; imports: { typeOnly?: boolean }[] }> | undefined;
-        for (const info of Object.values(imports ?? {}))
-            if (info.imports.length === 0 || info.imports.some(specifier => !specifier.typeOnly))
-                visitModule(info.resolvedPath);
-        const object = objectOfModule.get(modulePath);
-        if (object)
-            orderedObjects.push(object);
-    };
-    // runtime modules the program never imports by name (the string runtime, ...) go first
-    for (const modulePath of objectOfModule.keys())
-        if (path.resolve(modulePath) !== rootPath && /\/ecmascript-base\//.test(modulePath))
-            visitModule(modulePath);
-    for (const modulePath of objectOfModule.keys())
-        visitModule(modulePath);
+    const orderedObjects = moduleOrder.map(modulePath => objectOfModule.get(modulePath)).filter((object): object is string => object !== undefined);
     const allObjects = [...orderedObjects, objFile].map(object => `"${object}"`).join(' ');
     const linker = runtime === 'musl' ? 'musl-gcc' : 'clang';
     let collecting = '';
@@ -521,7 +543,8 @@ async function handleNativeOutput(ir: LLVMIRModule, options: CLIOptions, modules
     await runCommand(`${linker} ${lto ? '-O2 -flto ' : ''}${allObjects}${collecting}${libraries} -o ${exeFile}`);
 
     // Reached only on success: a failed build leaves its intermediates for inspection
-    await fs.rm(buildDir, { recursive: true, force: true });
+    if (process.env.TSN_KEEP !== '1')
+        await fs.rm(buildDir, { recursive: true, force: true });
 
     console.log(`Generated executable: ${exeFile}`);
 

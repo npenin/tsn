@@ -9,8 +9,8 @@ import { strcmp, free, calloc } from 'std:libc';
 // Property names are C strings (`ptr`): the compiler emits one constant per distinct name, so most lookups
 // hit the pointer-equality fast path and the rest fall back to `strcmp`.
 //
-// An object has an own property table (parallel `keys` / `slots` arrays in insertion order, plus a `PropertyIndex` once
-// there are many, all freed only by `release`) and a `proto` link. Reads walk the prototype chain, writes always go to the object itself.
+// An object has a `PropertyShape` (the property names in insertion order, shared by every object built the same way: see `PropertyShape`), the values
+// of its properties in `slots` (same order), and a `proto` link. Reads walk the prototype chain, writes always go to the object itself.
 // Values are stored as pointer-sized slots; the compiler converts to and from the static type at each
 // access (the same slot representation the collections and generics use).
 //
@@ -123,7 +123,7 @@ class PropertyIndex
         {
             const position = this.buckets[bucket] - (1 as u32);
             const candidate = keys[position];
-            if (candidate === name || strcmp(candidate, name) === 0)
+            if (candidate === name || (candidate[0 as u32] === name[0 as u32] && strcmp(candidate, name) === 0))
                 return position as number;
             bucket = (bucket + (1 as u32)) % this.capacity;
         }
@@ -155,12 +155,257 @@ class PropertyIndex
     }
 }
 
+
+// Where an object lives, as a number: the low half of the address, to hash pointers (the cell holds the pointer, its view reads it as two halves).
+class PropertyAddressCell
+{
+    value: ptr;
+}
+
+class PropertyAddressWords
+{
+    low: u32;
+    high: u32;
+}
+
+let addressCell: PropertyAddressCell;
+
+function addressOf(pointer: ptr): u32
+{
+    if (!addressCell)
+        addressCell = new PropertyAddressCell();
+    addressCell.value = pointer;
+    return (addressCell as PropertyAddressWords).low;
+}
+
+/** an array of `count` zeroed slots, ready to be indexed (the slots of an array are 8 bytes whatever they hold) */
+function zeroedSlots(count: u32): ptr[]
+{
+    const array: ptr[] = [];
+    const table = array as ptr as SlotTable;
+    table.data = calloc(count, 8 as u32);
+    table.length = count;
+    return array;
+}
+
+const lookupCacheSize = 32768;
+
+// What `PropertyShape.slotOf` and `PropertyShape.next` answered lately, by (shape, name) pair: a shape never changes (a new name makes another shape), and a
+// name read at one place of the program comes back as the same pointer, so that most reads cost a hash of two addresses and two compares.
+let cachedShapes: ptr[];
+let cachedNames: ptr[];
+let cachedAnswers: ptr[];
+let cachedNextShapes: ptr[];
+let cachedNextNames: ptr[];
+let cachedNextAnswers: ptr[];
+
+function startCaches(): void
+{
+    cachedShapes = zeroedSlots(lookupCacheSize as u32);
+    cachedNames = zeroedSlots(lookupCacheSize as u32);
+    cachedAnswers = zeroedSlots(lookupCacheSize as u32);
+    cachedNextShapes = zeroedSlots(lookupCacheSize as u32);
+    cachedNextNames = zeroedSlots(lookupCacheSize as u32);
+    cachedNextAnswers = zeroedSlots(lookupCacheSize as u32);
+}
+
+function cacheEntry(shape: ptr, name: ptr): u32
+{
+    // (allocations are 16 bytes apart: the low bits say little; the two halves are mixed so that pairs of nearby addresses do not collide)
+    return ((addressOf(shape) / (16 as u32)) * (40503 as u32) + (addressOf(name) / (8 as u32)) * (2654435761 as u32)) % (lookupCacheSize as u32);
+}
+
+// the slot of a name, kept in a cache entry as a pointer-sized box (-1: not there)
+class PropertyShapeAnswer
+{
+    slot: number;
+
+    static of(slot: number): PropertyShapeAnswer
+    {
+        const answer = new PropertyShapeAnswer();
+        answer.slot = slot;
+        return answer;
+    }
+}
+
+/**
+ * The property names of an object, in insertion order, and the slot each one has. Objects that got the same names in the same order share one
+ * shape (a tree of transitions: `next(shape, name)` is the shape of an object that gets `name` after the ones of `shape`), so the names exist
+ * once and an object is only its values. A shape that is shared is never changed. An object that deletes a property, or has many, gets a
+ * shape of its own (`shared` false), which is changed in place and is not remembered by the caches.
+ */
+class PropertyShape
+{
+    keys: ptr[];
+    count: u32;
+    shared: boolean;
+    // only once there are more than a few names
+    index: PropertyIndex;
+    // the shapes reached from this one: the name added, the shape it leads to (a `PropertyShape` seen as a pointer)
+    nextKeys: ptr[];
+    nextShapes: ptr[];
+    nextIndex: PropertyIndex;
+
+    constructor()
+    {
+        this.keys = [];
+        this.count = 0 as u32;
+        this.shared = true;
+        this.index = undefined as PropertyIndex;
+        this.nextKeys = [];
+        this.nextShapes = [];
+        this.nextIndex = undefined as PropertyIndex;
+    }
+
+    static root(): PropertyShape
+    {
+        if (!rootPropertyShape)
+            rootPropertyShape = new PropertyShape();
+        return rootPropertyShape;
+    }
+
+    /** the position of `key` among the names, or -1 */
+    indexOf(key: ptr): number
+    {
+        // a few names are quicker to scan, mostly settled by pointer equality
+        if (this.count > (8 as u32))
+        {
+            if (!this.index)
+                this.index = new PropertyIndex();
+            if (this.index.ready(this.keys, this.count))
+                return this.index.find(this.keys, key);
+        }
+        for (let i = 0 as u32; i < this.count; i++)
+        {
+            const candidate = this.keys[i];
+            if (candidate === key)
+                return i as number;
+            if (candidate[0 as u32] === key[0 as u32] && strcmp(candidate, key) === 0)
+                return i as number;
+        }
+        return 0 - 1;
+    }
+
+    /** the slot of `key` in the objects of `shape`, or -1 */
+    static slotOf(shape: PropertyShape, key: ptr): number
+    {
+        if (!shape.shared)
+            return shape.indexOf(key);
+        if (!cachedShapes)
+            startCaches();
+        const entry = cacheEntry(shape as ptr, key);
+        if (cachedShapes[entry] === (shape as ptr) && cachedNames[entry] === key)
+            return (cachedAnswers[entry] as PropertyShapeAnswer).slot;
+        const found = shape.indexOf(key);
+        cachedShapes[entry] = shape as ptr;
+        cachedNames[entry] = key;
+        cachedAnswers[entry] = PropertyShapeAnswer.of(found) as ptr;
+        return found;
+    }
+
+    /** `shape` with `key` added at the end */
+    static next(shape: PropertyShape, key: ptr): PropertyShape
+    {
+        if (!shape.shared)
+        {
+            shape.append(key);
+            return shape;
+        }
+        if (!cachedNextShapes)
+            startCaches();
+        const entry = cacheEntry(shape as ptr, key);
+        if (cachedNextShapes[entry] === (shape as ptr) && cachedNextNames[entry] === key)
+            return cachedNextAnswers[entry] as PropertyShape;
+        const reached = shape.transition(key);
+        cachedNextShapes[entry] = shape as ptr;
+        cachedNextNames[entry] = key;
+        cachedNextAnswers[entry] = reached as ptr;
+        return reached;
+    }
+
+    private transition(key: ptr): PropertyShape
+    {
+        const known = this.nextKeys.length as number;
+        let found = 0 - 1;
+        if (known > 8)
+        {
+            if (!this.nextIndex)
+                this.nextIndex = new PropertyIndex();
+            if (this.nextIndex.ready(this.nextKeys, known as u32))
+                found = this.nextIndex.find(this.nextKeys, key);
+            else
+                found = this.scanNext(key);
+        }
+        else
+            found = this.scanNext(key);
+        if (found >= 0)
+            return this.nextShapes[found] as PropertyShape;
+        // many names: one shape of its own instead of a long chain of shapes shared by nobody
+        const reached = this.copy(this.count < (32 as u32));
+        reached.append(key);
+        if (reached.shared)
+        {
+            this.nextKeys.push(key);
+            this.nextShapes.push(reached as ptr);
+            if (this.nextIndex)
+                this.nextIndex.add(key, known as u32);
+        }
+        return reached;
+    }
+
+    private scanNext(key: ptr): number
+    {
+        for (let i = 0; i < this.nextKeys.length; i++)
+        {
+            const candidate = this.nextKeys[i];
+            if (candidate === key)
+                return i;
+            if (candidate[0 as u32] === key[0 as u32] && strcmp(candidate, key) === 0)
+                return i;
+        }
+        return 0 - 1;
+    }
+
+    /** a new shape with the same names (`shared`: whether it may be reached from this one by a transition) */
+    copy(shared: boolean): PropertyShape
+    {
+        const result = new PropertyShape();
+        for (let i = 0 as u32; i < this.count; i++)
+            result.keys.push(this.keys[i]);
+        result.count = this.count;
+        result.shared = shared;
+        return result;
+    }
+
+    /** adds a name in place (only for a shape of its own, or one just made) */
+    append(key: ptr): void
+    {
+        this.keys.push(key);
+        if (this.index)
+            this.index.add(key, this.count);
+        this.count = this.count + (1 as u32);
+    }
+
+    /** a shape of its own, with the names of `shape` but the one at `position` */
+    static without(shape: PropertyShape, position: number): PropertyShape
+    {
+        const result = new PropertyShape();
+        result.shared = false;
+        for (let i = 0 as u32; i < shape.count; i++)
+            if ((i as number) !== position)
+                result.append(shape.keys[i]);
+        return result;
+    }
+}
+
+let rootPropertyShape: PropertyShape;
+
 export class JSObject
 {
     // what the object is (llvm/object-header.ts)
     header: u32;
     proto: JSObject;
-    keys: ptr[];
+    shape: PropertyShape;
     slots: JSValue[];
     count: number;
     // exotic objects (`Proxy`): when set, reads / writes / `in` / `delete` of ordinary names go to these closures instead of the property table.
@@ -173,18 +418,15 @@ export class JSObject
     onKeys: () => ptr;
     /** the name (a C string) of the class whose prototype this is, for `console.log` */
     className: ptr;
-    // only once there are more than a few properties
-    private index: PropertyIndex;
 
     constructor(proto: JSObject)
     {
         this.header = 4 as u32;
         this.proto = proto;
-        this.keys = [];
+        this.shape = PropertyShape.root();
         this.slots = [];
         this.count = 0;
         this.className = undefined as ptr;
-        this.index = undefined as PropertyIndex;
     }
 
     // A value narrowed to an object type may still be an array, a string or a native object (`Map`): as in
@@ -233,14 +475,9 @@ export class JSObject
     /** frees an instance `owned` code is done with: its property tables and itself, never its prototype nor what the slots point to */
     static release(target: JSObject): void
     {
-        const keys = target.keys as ptr as SlotTable;
         const slots = target.slots as ptr as SlotTable;
-        free(keys.data);
-        free(keys as ptr);
         free(slots.data);
         free(slots as ptr);
-        if (target.index)
-            PropertyIndex.release(target.index);
         free(target as ptr);
     }
 
@@ -279,7 +516,7 @@ export class JSObject
             return hook() as ptr[];
         const names: ptr[] = [];
         for (let i = 0; i < this.count; i++)
-            names.push(this.keys[i]);
+            names.push(this.shape.keys[i]);
         return names;
     }
 
@@ -296,28 +533,12 @@ export class JSObject
             return;
         }
         for (let i = 0; i < source.count; i++)
-            target.set(source.keys[i], source.slots[i]);
+            target.set(source.shape.keys[i], source.slots[i]);
     }
 
     private findOwn(key: ptr): number
     {
-        // a few names are quicker to scan, mostly settled by pointer equality
-        if (this.count > 8)
-        {
-            if (!this.index)
-                this.index = new PropertyIndex();
-            if (this.index.ready(this.keys, this.count as u32))
-                return this.index.find(this.keys, key);
-        }
-        for (let i = 0; i < this.count; i++)
-        {
-            const candidate = this.keys[i];
-            if (candidate === key)
-                return i;
-            if (strcmp(candidate, key) === 0)
-                return i;
-        }
-        return 0 - 1;
+        return PropertyShape.slotOf(this.shape, key);
     }
 
     /** the object of the prototype chain (starting at this one) that owns `key`, or null */
@@ -347,7 +568,7 @@ export class JSObject
         while (current)
         {
             for (let i = 0; i < current.count; i++)
-                if (JSObject.isAccessorOf(current.keys[i], key))
+                if (JSObject.isAccessorOf(current.shape.keys[i], key))
                     return true;
             current = current.proto;
         }
@@ -379,7 +600,7 @@ export class JSObject
         while (current)
         {
             for (let i = 0; i < current.count; i++)
-                if (JSObject.isAccessorOf(current.keys[i], key))
+                if (JSObject.isAccessorOf(current.shape.keys[i], key))
                     return true;
             current = current.proto;
         }
@@ -430,10 +651,8 @@ export class JSObject
         const index = this.findOwn(key);
         if (index < 0)
         {
-            this.keys.push(key);
+            this.shape = PropertyShape.next(this.shape, key);
             this.slots.push(value);
-            if (this.index)
-                this.index.add(key, this.count as u32);
             this.count = this.count + 1;
         }
         else
@@ -450,15 +669,10 @@ export class JSObject
         if (index < 0)
             return true;
         for (let i = index; i < this.count - 1; i++)
-        {
-            this.keys[i] = this.keys[i + 1];
             this.slots[i] = this.slots[i + 1];
-        }
-        this.keys.pop();
+        this.shape = PropertyShape.without(this.shape, index);
         this.slots.pop();
         this.count = this.count - 1;
-        if (this.index)
-            this.index.invalidate();
         return true;
     }
 

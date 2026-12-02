@@ -233,7 +233,19 @@ export class AnyMembers
             throw new Error("Cannot read properties of " + what + " (reading '" + property + "')");
         }
         if (tag === 4)
-            return Value.fromBits((Value.toPointer(value as Value) as JSObject).get(name));
+        {
+            const found = Value.fromBits((Value.toPointer(value as Value) as JSObject).get(name));
+            const foundTag = Value.tagOf(found);
+            // nothing under that name: an accessor (`get type()`) is kept on the prototype as `__get_type`
+            if (foundTag === 0 && property !== undefined)
+            {
+                const holder: any = value;
+                const accessor: string = "__get_" + property;
+                if (holder[accessor] !== undefined)
+                    return holder[accessor]();
+            }
+            return found;
+        }
         if (tag === 5)
             return Value.fromBits(JSObject.functionProps(Value.toPointer(value as Value)).get(name));
         if (property === "length")

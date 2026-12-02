@@ -5,7 +5,7 @@ import type { Expression, ExpressionLite } from '../../../../parser/expressions/
 import { ConstantExpression } from '../../../../parser/expressions/constant-expression.js';
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 import type { Statement } from '../../../../parser/statements/index.js';
-import { i8Type, i32Type, type LLVMIRType, type LLVMIRValue, i64Type } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { i1Type, i8Type, i32Type, type LLVMIRModule, type LLVMIRType, type LLVMIRValue, i64Type } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import { stringHeader } from '../../object-header.js';
 import { JsValues } from '../../../plugins/ecmascript/llvm.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
@@ -115,7 +115,50 @@ function emitFieldPointer(
     return { kind: 'ssa', name: result, type: { kind: 'ptr', to: fieldType } };
 }
 
+const literalCaches = new WeakMap<LLVMIRModule, Map<string, string>>();
+
+/**
+ * A string literal is one object per text and module, built the first time the code that holds it runs (strings are never changed in
+ * place: a text is extended only into room that no other string covers). Building it again at each evaluation, as it once was, took
+ * three allocations and a copy every time `kind === 'primitive'` ran.
+ */
 export function emitECMAScriptStringLiteral(expression: ConstantExpression<string>, context: LLVMCodeGenContext): LLVMIRValue
+{
+    let names = literalCaches.get(context.module);
+    if (!names)
+        literalCaches.set(context.module, names = new Map());
+    const text = String(expression.value);
+    let globalName = names.get(text);
+    const stringPointer = (): LLVMIRType => ({ kind: 'ptr', to: ecmascriptStringStruct });
+    if (!globalName)
+    {
+        globalName = `strlit_${names.size}`;
+        names.set(text, globalName);
+        context.module.globals.push({ kind: 'global', name: globalName, type: stringPointer(), linkage: 'internal' });
+    }
+    const instructions = () => context.currentBlock!.instructions;
+    const pointerType = stringPointer();
+    const cachedValue = context.nextSSA();
+    instructions().push({ kind: 'load', result: cachedValue, type: pointerType, ptr: { kind: 'var', name: `@${globalName}`, type: { kind: 'ptr', to: pointerType } } });
+    const slot = context.nextSSA();
+    instructions().push({ kind: 'alloca', result: slot, type: pointerType });
+    const slotValue: LLVMIRValue = { kind: 'ssa', name: slot, type: { kind: 'ptr', to: pointerType } };
+    instructions().push({ kind: 'store', value: { kind: 'ssa', name: cachedValue, type: pointerType }, ptr: slotValue });
+    const missing = context.nextSSA();
+    instructions().push({ kind: 'icmp', result: missing, type: pointerType, cond: 'eq', left: { kind: 'ssa', name: cachedValue, type: pointerType }, right: { kind: 'const-null', type: pointerType } });
+    const makeLabel = context.nextLabel('str_make');
+    const haveLabel = context.nextLabel('str_have');
+    instructions().push({ kind: 'condbr', condition: { kind: 'ssa', name: missing, type: i1Type }, thenLabel: makeLabel, elseLabel: haveLabel }, { kind: 'label', text: makeLabel });
+    const built = buildECMAScriptStringLiteral(expression, context);
+    instructions().push({ kind: 'store', value: built, ptr: { kind: 'var', name: `@${globalName}`, type: { kind: 'ptr', to: pointerType } } });
+    instructions().push({ kind: 'store', value: built, ptr: slotValue });
+    instructions().push({ kind: 'br', label: haveLabel }, { kind: 'label', text: haveLabel });
+    const result = context.nextSSA();
+    instructions().push({ kind: 'load', result, type: pointerType, ptr: slotValue });
+    return { kind: 'ssa', name: result, type: pointerType };
+}
+
+function buildECMAScriptStringLiteral(expression: ConstantExpression<string>, context: LLVMCodeGenContext): LLVMIRValue
 {
     for (const { name, type } of [
         { name: 'class.Uint8Array', type: uint8ArrayStruct },

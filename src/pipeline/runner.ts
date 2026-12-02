@@ -112,7 +112,7 @@ export class PipelineRunner<TContextMap extends { [key in PhaseName]: PipelineCo
         for (const phase of phasePlan)
         {
             const phaseName = phase.name as PhaseName;
-            console.log('starting phase ' + phaseName + ' on ' + this.options.source)
+            console.log('starting phase ' + phaseName + ' on ' + this.options.source + ' @' + Date.now())
             context.currentPhase = phaseName as any;
 
             // the phase declares what the modules this one imports must have reached before it runs

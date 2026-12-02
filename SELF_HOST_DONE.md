@@ -871,3 +871,10 @@ First complete native compile (`parser.ts` and its 237 modules, 91 minutes, 40 M
 because the "is this text already" test of `string.operators.ts` called `.every` on an untyped list (dynamic members dispatch gave the wrong answer natively; the same code is right
 in a small program, so the dispatch itself still needs finding). That test is now two typed helper functions. The compare with Node's IR, once names of temporaries and module
 priorities are normalised (counters that depend on compile order), is in progress.
+
+## 2026-12-02: the native compiler compiles the whole compiler (406 modules)
+
+`self-gc-drv` (the compiler compiled by itself, native, with the collector) compiled `tmp-selfhost-drv2/full.tsn`, the compiler's 406 modules, in 64 minutes (Node: 2.5 minutes),
+with a peak of 13 GB, and wrote the IR of all of them. Against Node's output, with the counters that depend on compile order normalised (`tmp-selfhost-drv2/compare.py`):
+381 files identical, 25 differ (lines of difference: 2 to 460). What got it there tonight: a `\0` in a literal, `PropertyKey`, bounds checked reads, `stampArray`, the typed
+text test of `string.operators.ts`, a collector that collects less often (larger heap), in-place string appends.

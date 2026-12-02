@@ -143,7 +143,18 @@ export class ECMAScriptString
     /** the bytes from `from` up to `to`, which must be character boundaries */
     byteRange(from: u32, to: u32): ECMAScriptString
     {
-        return new ECMAScriptString(this.buffer.subarray(from, to));
+        // (counted here: a `\0` inside is a character, which the length read from a bare buffer would stop at)
+        let characters = 0 as u32;
+        const end = to < (this.buffer.length as u32) ? to : this.buffer.length as u32;
+        for (let i = from; i < end; i++)
+        {
+            if (((this.buffer[i] ?? 0) & 0xC0) !== 0x80)
+                characters++;
+        }
+        // an empty range is the empty string, which the constructor reads from its bytes
+        if (characters === 0)
+            return new ECMAScriptString(this.buffer.subarray(from, to));
+        return new ECMAScriptString(this.buffer.subarray(from, to), characters);
     }
 
     // the characters from `start` up to `end`; empty when `end` is not after `start`

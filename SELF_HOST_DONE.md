@@ -889,3 +889,12 @@ After the fixes (directive cached across copies, cursors share their regular exp
 The collector marks for 242 s (20%) over 482 collections; the run allocates 772 GB (1103 GB before), about 3 GB per module, which is where the rest goes.
 To look at next: what `emit` allocates (`ECMAScriptString.concat` makes 4 allocations per call, `JSObject.set` and `push` still `realloc` on every append; a capacity field in the array and object
 layouts would remove that), and the collector (the heap is 9 GB at the end; marking is proportional to what is alive).
+
+## 2026-12-02: the compiler built by itself works (stage 2)
+
+The native compiler (stage 1, Node-built) compiled the driver `tmp-selfhost-drv2/self.tsn` (407 modules, 52 minutes, 14 GB peak). Its IR was linked into an executable, the same
+way the CLI links (`TSN_IR_OVERRIDE=<dir> node dist/cli-stage2.js <driver> -c compiler.config.json -t x64 -o stage2`, a local copy of the built CLI that substitutes the IR of each
+module before `llc`; not in the repository). That stage-2 compiler compiles `gt`, `sc`, `p1`, `pu`, `mini`, `u1` and `mm` (getters through `any`, text appended to optional
+strings, `node:path`, `push` with one and several arguments, generics, maps) to IR equal to Node's after normalising the counters that depend on compile order
+(`tmp-selfhost-drv2/compare.py`), in 5 to 8 seconds each. Left: stage 3 (stage 2 compiling the driver) to compare with stage 2, the 16 modules of the `parser.ts` graph and the
+modules of the whole compiler whose IR still differs from Node's (see the earlier entry), and the speed of the native compiler (10 times Node).

@@ -9,7 +9,7 @@ import { augmentResults } from '../../../../pipeline/runner.js';
 import { type Located, type LocatedASTNode } from '../../../../index.js';
 import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
 import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
-import { getInferredLLVMType, getSemanticVariableType } from './inferred-type.js';
+import { getInferredLLVMType, getSemanticVariableType, lowerSemanticType } from './inferred-type.js';
 
 export class LLVMTypeInferenceForStatementWalkerPlugin
     extends extendWalker<'llvmInferType', LLVMTypeInferenceContext, LocatedASTNode, Located & ForStatement, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, LLVMTypeInferenceAnalyzer>
@@ -57,9 +57,11 @@ export class LLVMTypeInferenceForStatementWalkerPlugin
                             augmentResults(context, walker.llvmInferType(statement.iterable, context, walker));
                             const iterableType = getInferredLLVMType(context, statement.iterable);
                             const variableName = typeof statement.variable === 'string' ? statement.variable : undefined;
-                            const inferredVariableType = variableName
-                                ? getSemanticVariableType(context, statement, variableName)
-                                : undefined;
+                            // (the type the semantic phase gave the elements: the variable's own type at the end of the body may be narrowed by a `typeof` test in it)
+                            const declaredElement = (statement as { elementType?: Type<LLVMIRType> }).elementType;
+                            const loweredDeclared = declaredElement ? lowerSemanticType(declaredElement, context) : undefined;
+                            const inferredVariableType = loweredDeclared
+                                ?? (variableName ? getSemanticVariableType(context, statement, variableName) : undefined);
                             const elementType = inferredVariableType?.kind === 'native'
                                 ? inferredVariableType.native
                                 : resolveIterationType(iterableType);

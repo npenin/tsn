@@ -49,7 +49,8 @@ function main(): i32 {
             assert.equal((llvm.match(/call i8\* @calloc\(i32 %\w+, i32 1\)/g) ?? []).length, 3);
             assert.equal((llvm.match(/call i8\* @memcpy\(i8\* %\w+, i8\* %\w+, i32 %\w+\)/g) ?? []).length, 3);
             assert.equal((llvm.match(/call i32 @puts/g) ?? []).length, 3);
-            assert.match(llvm, /call %class\.ECMAScriptString\* @ECMAScriptString\.concat\(%class\.ECMAScriptArray\* %\w+\)/);
+            // (two values: the twin of `concat` that takes both, without an array)
+            assert.match(llvm, /call %class\.ECMAScriptString\* @ECMAScriptString\.concat2\(%class\.ECMAScriptString\* %\w+, %class\.ECMAScriptString\* %\w+\)/);
         }
         finally
         {

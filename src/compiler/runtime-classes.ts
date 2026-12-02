@@ -95,6 +95,19 @@ export function boxTagOfStruct(structName: string): number | undefined
     return boxTags.get(structName);
 }
 
+const pairArgumentAliases = new Map<string, string>();
+
+/** Like `registerSingleArgumentAlias`, for a static method whose only parameter is `...rest`: a call with exactly two values calls the twin taking both. */
+export function registerPairArgumentAlias(method: string, alias: string): void
+{
+    pairArgumentAliases.set(method, alias);
+}
+
+export function pairArgumentAliasOf(method: string): string | undefined
+{
+    return pairArgumentAliases.get(method);
+}
+
 const singleArgumentAliases = new Map<string, string>();
 
 /**

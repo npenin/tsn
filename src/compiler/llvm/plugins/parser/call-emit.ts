@@ -31,7 +31,7 @@ import { expandFunctionAlias } from '../../../semantic/plugins/type-inference/ca
 import { typesEqual } from '../../../semantic/plugins/type-inference/_type-match.js';
 import { foreignFunctions } from '../../../../shared/foreign-functions.js';
 import { getActiveSemanticVariableType, getSemanticType, lowerSemanticType, resolveLLVMTypeReference } from '../type-inference/inferred-type.js';
-import { singleArgumentAliasOf } from '../../../runtime-classes.js';
+import { pairArgumentAliasOf, singleArgumentAliasOf } from '../../../runtime-classes.js';
 import { arrayElementType, emitAppendAll, emitArrayPush, emitArrayValues } from './array-emit.js';
 import { isComputedCallee } from '../../../semantic/plugins/type-inference/call.js';
 import { irKind, isPointer } from '../../../../llvm-adapter/llvm-ir-ast.js';
@@ -854,7 +854,19 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             emittedMethodName = aliasName;
             methodFunction = aliasFunction;
         }
-        if (restParameter && aliasFunction)
+        // `a + b`: two values of the twin's own types, no array for them
+        const pairName = restParameter && restValues.length === 2 && spreadValues.size === 0 && argValues.length === 0 ? pairArgumentAliasOf(emittedMethodName) : undefined;
+        const pairFunction = pairName ? (context.module.functions.find(func => func.name === pairName) ?? ensureFunctionDeclared(context, pairName)) : undefined;
+        const pairFits = !!pairFunction && pairFunction.parameters.length === 2
+            // (by the name of the class pointed to: the same struct may be spelled out in more or less detail from one module to another)
+            && restValues.every((value, index) => pointedStructName(value.type) !== undefined && pointedStructName(value.type) === pointedStructName(pairFunction.parameters[index]!.type));
+        if (pairName && pairFunction && pairFits)
+        {
+            emittedMethodName = pairName;
+            methodFunction = pairFunction;
+            argValues.push(restValues[0]!, restValues[1]!);
+        }
+        else if (restParameter && aliasFunction)
         {
             // (as an element of the rest array would be stored: a slot)
             const item = restValues[0]!;
@@ -1440,4 +1452,9 @@ const anyFunctionType: FunctionType<any> = {
 function isRuntimeObjectMethod(methodName: string): boolean
 {
     return methodName === 'get' || methodName === 'set' || methodName === 'has' || methodName === 'remove' || methodName === 'assign' || methodName === 'create' || methodName === 'keys' || methodName === 'values' || methodName === 'entries';
+}
+
+function pointedStructName(type: { kind: string, to?: { kind: string, name?: string } }): string | undefined
+{
+    return type.kind === 'ptr' && type.to?.kind === 'struct' ? type.to.name : undefined;
 }

@@ -222,9 +222,10 @@ export class ECMAScriptString
     private relativePosition(position: number): u32
     {
         const length = this.strLength as number;
+        // (`if`s, not `Math.min` / `Math.max`: those take a list, built at each call)
         if (position < 0)
-            return Math.max(0, length + position) as u32;
-        return Math.min(position, length) as u32;
+            return (length + position > 0 ? length + position : 0) as u32;
+        return (position < length ? position : length) as u32;
     }
 
     slice(start: number = 0, end?: number): ECMAScriptString
@@ -235,8 +236,9 @@ export class ECMAScriptString
     substring(start: number, end?: number): ECMAScriptString
     {
         const length = this.strLength as number;
-        const s = Math.min(Math.max(start, 0), length) as u32;
-        const e = Math.min(Math.max(end ?? length, 0), length) as u32;
+        const last = end ?? length;
+        const s = (start < 0 ? 0 : start > length ? length : start) as u32;
+        const e = (last < 0 ? 0 : last > length ? length : last) as u32;
 
         // substring swaps if start > end
         return this.createSubstring(s < e ? s : e, s < e ? e : s);
@@ -309,6 +311,46 @@ export class ECMAScriptString
                 return x < y ? -1 : 1;
         }
         return a.length === b.length ? 0 : a.length < b.length ? -1 : 1;
+    }
+
+    /** `concat(left, right)`: what `a + b` calls, without the array of a rest parameter and without a second list of the parts */
+    static concat2(left: ECMAScriptString, right: ECMAScriptString): ECMAScriptString
+    {
+        // an absent operand (`"x" + undefined`) reads as the text `undefined`, like in JavaScript
+        if (left === undefined)
+            left = "undefined" as unknown as ECMAScriptString;
+        if (right === undefined)
+            right = "undefined" as unknown as ECMAScriptString;
+        const leftBytes = left.buffer.length as u32;
+        const totalBytes = (leftBytes + (right.buffer.length as u32)) as u32;
+        const totalLength = ((left.strLength as u32) + (right.strLength as u32)) as u32;
+
+        if (appendBlock !== undefined && leftBytes >= (256 as u32) && leftBytes === appendUsed
+            && left.buffer.address() === appendBlock.address() && totalBytes <= appendCapacity)
+        {
+            // the bytes of `left` are already in place, and nothing else was written after them
+            ECMAScriptString.copyInto(appendBlock, leftBytes, right.buffer);
+            appendUsed = totalBytes;
+            return new ECMAScriptString(appendBlock.view(totalBytes), totalLength);
+        }
+
+        // a long result gets room to grow
+        if (totalBytes >= (256 as u32))
+        {
+            const capacity = (totalBytes + totalBytes / (2 as u32)) as u32;
+            const block = new Uint8Array(capacity);
+            ECMAScriptString.copyInto(block, 0 as u32, left.buffer);
+            ECMAScriptString.copyInto(block, leftBytes, right.buffer);
+            appendBlock = block;
+            appendCapacity = capacity;
+            appendUsed = totalBytes;
+            return new ECMAScriptString(block.view(totalBytes), totalLength);
+        }
+
+        const result = new Uint8Array(totalBytes);
+        ECMAScriptString.copyInto(result, 0 as u32, left.buffer);
+        ECMAScriptString.copyInto(result, leftBytes, right.buffer);
+        return new ECMAScriptString(result, totalLength);
     }
 
     static concat(...others: ECMAScriptString[]): ECMAScriptString
@@ -407,10 +449,11 @@ export class ECMAScriptString
     {
         const size = this.buffer.length as u32;
         const needleSize = searchString.buffer.length as u32;
-        if (needleSize === 0) return Math.min(fromIndex, this.strLength) as u32;
+        if (needleSize === 0) return (fromIndex < this.strLength ? fromIndex : this.strLength) as u32;
 
         if (needleSize > size) return -1 as u32;
-        const startPos = Math.min(this.byteOffset(fromIndex), size - needleSize) as u32;
+        const from = this.byteOffset(fromIndex);
+        const startPos = (from < size - needleSize ? from : size - needleSize) as u32;
         // `i` is unsigned: count `k = i + 1` down to 1 instead of testing `i >= 0`
         for (let k = (startPos + 1) as u32; k > 0; k--)
         {
@@ -439,7 +482,7 @@ export class ECMAScriptString
     // Pure algorithmic endsWith - compilable to LLVM
     endsWith(searchString: ECMAScriptString, endPosition: u32 = this.strLength): boolean
     {
-        const end = this.byteOffset(Math.min(endPosition, this.strLength) as u32);
+        const end = this.byteOffset((endPosition < this.strLength ? endPosition : this.strLength) as u32);
         const size = searchString.buffer.length as u32;
 
         if (end < size) return false;

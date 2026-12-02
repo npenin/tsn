@@ -24,7 +24,8 @@ export class PluginRegistry<TPhase extends PhaseName,
     can_walk<T extends TAnyInput>(expression: T, parser: TContext, composer: TRoot, previous?: TPrevious, minPrecedence?: number | undefined): PhaseSupport<TPhase, TContext, TAnyInput, TAnyInput, TAnyOutput, TOutput, TPrevious, TRoot>[]
     {
         // (a loop over the registered plugins: dynamic calls by name, no iterator helpers: the natively compiled dialect has neither)
-        const matches: PhaseSupport<TPhase, TContext, TAnyInput, TAnyInput, TAnyOutput, TOutput, TPrevious, TRoot>[] = [];
+        // (the list is made at the first match: at most steps of the parser nothing matches)
+        let matches: PhaseSupport<TPhase, TContext, TAnyInput, TAnyInput, TAnyOutput, TOutput, TPrevious, TRoot>[] | undefined;
         const key = this.canKey;
         const walkKey = 'can_walk';
         const phaseName: string = this.phase;
@@ -35,14 +36,21 @@ export class PluginRegistry<TPhase extends PhaseName,
             const plugin = registered[pluginIndex] as Record<string, any>;
             if (plugin === (composer as unknown as Record<string, any>))
                 continue;
+            let matched = false;
             if (plugin[key]?.(expression, parser, composer, previous, minPrecedence))
-                matches.push(plugin as never);
+                matched = true;
             // (a generic walker is asked about a source cursor in the parse phase only through `can_parse`: its `can_walk` takes AST nodes, and
             // an `in` test of a node by the natively compiled dialect needs a plain object)
             else if (!isParsePhase && plugin[walkKey]?.(expression, parser, composer, previous, minPrecedence))
+                matched = true;
+            if (matched)
+            {
+                if (!matches)
+                    matches = [];
                 matches.push(plugin as never);
+            }
         }
-        return matches;
+        return matches ?? this.noMatches;
     }
 
     walker<T extends TAnyInput>(expression: T, context: TContext, composer: TRoot, previous?: TPrevious, minPrecedence?: number | undefined): PipelineRunResult<PhaseSupport<TPhase, TContext, TAnyInput, TAnyInput, TAnyOutput, TOutput, TPrevious, TRoot>> 
@@ -122,6 +130,9 @@ No plugin handled the input (${source.char}) at phase ${this.phase}`, position);
         this.listedSize = this.plugins.size;
         return list;
     }
+
+    // (what `can_walk` answers when nothing matches: shared, its callers only read it)
+    private readonly noMatches: any[] = [];
 
     private listed: object[] | undefined;
     private listedSize: number = 0;

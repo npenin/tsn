@@ -12,6 +12,9 @@ export class Token
     /** Peek token using a frozen cursor; returns advanced view or null without mutating source. */
     peek(source: StringCursor, follow?: RegExp): StringCursor | null
     {
+        // (most tokens tried at a position do not even start there: no copy of the cursor for those)
+        if (this.aliases.length === 0 && this.value.length > 0 && !startsWithFirstOf(source, this.value))
+            return null;
         const view = source.freeze();
         if (this.aliases.length === 0)
             return consumeOne(view, this.value, follow) !== undefined ? view : null;
@@ -44,7 +47,7 @@ export class Token
     can_parse(source: StringCursor, follow?: RegExp): boolean
     {
         if (this.aliases.length === 0 && this.value.length === 1 && !follow)
-            return source.char === this.value;
+            return startsWithFirstOf(source, this.value);
         return this.peek(source, follow) !== null;
     }
 
@@ -96,6 +99,12 @@ export class Token
 }
 
 const defaultFollow = /[^\w]/;
+
+/** is the character at the cursor the first one of `token`? (compared as numbers: `source.char` would build a text of one character) */
+function startsWithFirstOf(source: StringCursor, token: string): boolean
+{
+    return source.offset < source.string.length && source.string.codePointAt(source.offset) === token.codePointAt(0);
+}
 
 /** `consume` of one token (no list is built for it) */
 function consumeOne(source: StringCursor, token: string, follow?: RegExp): string | undefined

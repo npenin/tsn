@@ -27,20 +27,19 @@ export class NumberRuntime
             let rest = magnitude as u32;
             if ((rest as number) === magnitude)
             {
-                const reversed: ptr = calloc(16 as u32, 1 as u32);
-                let found = 0 as u32;
-                while (rest > (0 as u32))
-                {
-                    reversed[found] = ((48 as u32) + rest % (10 as u32)) as u8;
-                    rest = rest / (10 as u32);
+                // count the digits, then write them from the last: no scratch buffer
+                let found = 1 as u32;
+                for (let left = rest / (10 as u32); left > (0 as u32); left = left / (10 as u32))
                     found++;
-                }
                 const negative = value < 0 ? (1 as u32) : (0 as u32);
                 const whole = new Uint8Array(found + negative);
                 if (negative > (0 as u32))
                     whole.set(0 as u32, 45 as u8);
-                for (let i = 0 as u32; i < found; i++)
-                    whole.set(negative + i, reversed[found - (1 as u32) - i] as u8);
+                for (let at = found + negative; at > negative; at--)
+                {
+                    whole.set(at - (1 as u32), ((48 as u32) + rest % (10 as u32)) as u8);
+                    rest = rest / (10 as u32);
+                }
                 return new ECMAScriptString(whole, found + negative);
             }
         }

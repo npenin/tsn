@@ -930,3 +930,7 @@ Measured with a parse benchmark (`tmp-selfhost-drv2/parsebench.tsn`, 95 KB file 
   methods (a static one with class-typed parameters cannot be declared from the class declaration).
 - Next: `ECMAScriptString.concat` (19% of the remaining allocations), `push`, the plugin loop of `PluginRegistry.can_walk`,
   `Map.entries`, `StringCursor.freeze`.
+- Strings, same night: `a + b` calls `ECMAScriptString.concat2` (no rest array, no second list of parts), `Math.min` / `Math.max` left the
+  string runtime (they take a list), a token that does not start at the cursor copies no cursor, whole numbers print without a scratch
+  buffer, `can_walk` makes its list at the first match. `gt.tsn`: 1.85 s -> 1.57 s native, Node 0.76 s (about 2x slower); 19 M
+  allocations. What is left of the strings is the three blocks of a string (string, `Uint8Array`, bytes): one block would need a layout change.

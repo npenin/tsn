@@ -126,6 +126,10 @@ function stickyRegex(regex: RegExp): RegExp
  */
 export type TokenList = ({ start: number, end: number } & { type: keyof typeof TokenType; modifiers?: string[] })[];
 
+const defaultWhitespace = /\s+/;
+const defaultSingleLineComment = /\/\/([^\n]*)/;
+const defaultMultiLineComment = /\/\*([\s\S]*?)\*\//;
+
 export class StringCursor implements Cursor
 {
     getPosition(): SourcePosition
@@ -282,6 +286,10 @@ export class StringCursor implements Cursor
     {
         const c = new StringCursor(this.string, this.source);
         c._offset = this._offset;
+        // (the same syntax of comments and whitespace as the cursor it views)
+        c.whitespace = this.whitespace;
+        c.singleLineComment = this.singleLineComment;
+        c.multiLineComment = this.multiLineComment;
         // (the same text: a frozen view does not look for the directive again)
         c._nativeDirective = this._nativeDirective;
         c._nativeDirectiveRead = this._nativeDirectiveRead;
@@ -421,9 +429,10 @@ export class StringCursor implements Cursor
         return this.exec(this.whitespace)?.[0];
     }
 
-    public whitespace = /\s+/;
-    public singleLineComment = /\/\/([^\n]*)/;
-    public multiLineComment = /\/\*([\s\S]*?)\*\//;
+    // (shared: a cursor is copied for every token looked at, and a regular expression is not cheap to build)
+    public whitespace = defaultWhitespace;
+    public singleLineComment = defaultSingleLineComment;
+    public multiLineComment = defaultMultiLineComment;
 
     public skipWhitespaceAndComments(tokens: TokenList): string[]
     {

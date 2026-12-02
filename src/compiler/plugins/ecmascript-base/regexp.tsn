@@ -51,9 +51,22 @@ class CompiledPattern
     rangeLow: number[];
     rangeHigh: number[];
     groupCount: number;
+    hash: number;
+    global: boolean;
+    sticky: boolean;
+    ignoreCase: boolean;
+    multiline: boolean;
+    // scratch of `exec`, shared by the objects of the pattern: nothing runs between the writes of `exec` and the reading of what it found
+    caps: number[];
 
-    constructor(source: ECMAScriptString, flags: ECMAScriptString, ops: number[], argA: number[], argB: number[], classes: number[], classCount: number, rangeClass: number[], rangeLow: number[], rangeHigh: number[], groupCount: number)
+    constructor(source: ECMAScriptString, flags: ECMAScriptString, ops: number[], argA: number[], argB: number[], classes: number[], classCount: number, rangeClass: number[], rangeLow: number[], rangeHigh: number[], groupCount: number, hash: number, global: boolean, sticky: boolean, ignoreCase: boolean, multiline: boolean, caps: number[])
     {
+        this.hash = hash;
+        this.global = global;
+        this.sticky = sticky;
+        this.ignoreCase = ignoreCase;
+        this.multiline = multiline;
+        this.caps = caps;
         this.source = source;
         this.flags = flags;
         this.ops = ops;
@@ -70,16 +83,34 @@ class CompiledPattern
 
 // the compiled programs (never changed once built, so objects share them); the functions follow the variable,
 // whose element type would not resolve in code written ahead of it
-let compiledPatterns: CompiledPattern[] | undefined;
+const bucketCount = 128;
+let compiledBuckets: CompiledPattern[][] | undefined;
+let rememberedCount = 0;
 
-function findPattern(source: ECMAScriptString, flags: ECMAScriptString): CompiledPattern | undefined
+/** the same text gives the same number (the bytes of the pattern, then of the flags) */
+function hashOf(source: ECMAScriptString, flags: ECMAScriptString): number
 {
-    if (!compiledPatterns)
+    let hash = 5381;
+    const bytes = source.buffer;
+    for (let i = 0 as u32; i < bytes.length; i++)
+        hash = (hash * 33 + (bytes[i] ?? 0)) % 1000000007;
+    const flagBytes = flags.buffer;
+    for (let i = 0 as u32; i < flagBytes.length; i++)
+        hash = (hash * 33 + (flagBytes[i] ?? 0)) % 1000000007;
+    return hash;
+}
+
+function findPattern(source: ECMAScriptString, flags: ECMAScriptString, hash: number): CompiledPattern | undefined
+{
+    if (!compiledBuckets)
         return undefined;
-    for (let i = 0; i < compiledPatterns.length; i++)
+    const bucket = compiledBuckets[hash % bucketCount] as CompiledPattern[];
+    if (!bucket)
+        return undefined;
+    for (let i = 0; i < bucket.length; i++)
     {
-        const candidate = compiledPatterns[i] as CompiledPattern;
-        if (ECMAScriptString.equals(candidate.source, source) && ECMAScriptString.equals(candidate.flags, flags))
+        const candidate = bucket[i] as CompiledPattern;
+        if (candidate.hash === hash && ECMAScriptString.equals(candidate.source, source) && ECMAScriptString.equals(candidate.flags, flags))
             return candidate;
     }
     return undefined;
@@ -88,11 +119,18 @@ function findPattern(source: ECMAScriptString, flags: ECMAScriptString): Compile
 function rememberPattern(pattern: CompiledPattern): void
 {
     // (created on first use: a regex may be built before this module's statements ran)
-    if (!compiledPatterns)
-        compiledPatterns = [];
+    if (!compiledBuckets)
+    {
+        compiledBuckets = [];
+        for (let i = 0; i < bucketCount; i++)
+            compiledBuckets.push([] as CompiledPattern[]);
+    }
     // bounded: patterns built from data must not accumulate
-    if (compiledPatterns.length < 256)
-        compiledPatterns.push(pattern);
+    if (rememberedCount < 1024)
+    {
+        (compiledBuckets[pattern.hash % bucketCount] as CompiledPattern[]).push(pattern);
+        rememberedCount++;
+    }
 }
 
 export class RegExp
@@ -128,18 +166,16 @@ export class RegExp
     {
         this.source = source;
         this.flags = flags;
-        this.global = flags.includes("g");
-        this.sticky = flags.includes("y");
-        this.ignoreCase = flags.includes("i");
-        this.multiline = flags.includes("m");
         this.lastIndex = 0;
         this.matchIndex = 0;
-        this.caps = [];
         this.subject = source.buffer;
         this.subjectLength = 0;
         this.cursor = 0;
-        // a literal builds a new object each time it is evaluated: the program of a pattern already seen is shared
-        const earlier = findPattern(source, flags);
+        this.pattern = source.buffer;
+        this.patternLength = source.buffer.length as number;
+        // a literal builds a new object each time it is evaluated: the program of a pattern already seen is shared (and nothing else is built)
+        const hash = hashOf(source, flags);
+        const earlier = findPattern(source, flags, hash);
         if (earlier)
         {
             this.ops = earlier.ops;
@@ -151,11 +187,18 @@ export class RegExp
             this.rangeLow = earlier.rangeLow;
             this.rangeHigh = earlier.rangeHigh;
             this.groupCount = earlier.groupCount;
-            this.pattern = source.buffer;
-            this.patternLength = source.buffer.length as number;
-            this.newCaptures();
+            this.global = earlier.global;
+            this.sticky = earlier.sticky;
+            this.ignoreCase = earlier.ignoreCase;
+            this.multiline = earlier.multiline;
+            this.caps = earlier.caps;
             return;
         }
+        this.global = flags.includes("g");
+        this.sticky = flags.includes("y");
+        this.ignoreCase = flags.includes("i");
+        this.multiline = flags.includes("m");
+        this.caps = [];
         this.ops = [];
         this.argA = [];
         this.argB = [];
@@ -165,14 +208,12 @@ export class RegExp
         this.rangeLow = [];
         this.rangeHigh = [];
         this.groupCount = 0;
-        this.pattern = source.buffer;
-        this.patternLength = source.buffer.length as number;
         this.emit(OP_SAVE, 0, 0);
         this.parseAlternation();
         this.emit(OP_SAVE, 1, 0);
         this.emit(OP_MATCH, 0, 0);
         this.newCaptures();
-        rememberPattern(new CompiledPattern(source, flags, this.ops, this.argA, this.argB, this.classes, this.classCount, this.rangeClass, this.rangeLow, this.rangeHigh, this.groupCount));
+        rememberPattern(new CompiledPattern(source, flags, this.ops, this.argA, this.argB, this.classes, this.classCount, this.rangeClass, this.rangeLow, this.rangeHigh, this.groupCount, hash, this.global, this.sticky, this.ignoreCase, this.multiline, this.caps));
     }
 
     // ---- compiled programs, by pattern and flags ----

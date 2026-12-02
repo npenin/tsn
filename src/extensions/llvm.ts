@@ -126,7 +126,7 @@ import { ptrOperators as ptrOperators, identityOperators } from "../compiler/plu
 import { operatorPlugin, operatorPluginOf } from '../shared/operator-registry.js';
 
 import { slotKind } from '../compiler/llvm/array-kinds.js';
-import { configureArrayClass, registerHiddenConstructorArguments, registerBoxTag, registerImplicitImport, registerRuntimeModule } from '../compiler/runtime-classes.js';
+import { arrayStructName, configureArrayClass, registerHiddenConstructorArguments, registerBoxTag, registerImplicitImport, registerRuntimeModule, registerSingleArgumentAlias } from '../compiler/runtime-classes.js';
 
 // The language runtime is written in the language itself (`src/`, next to `dist/`): which module defines which class.
 const runtimeSource = (file: string): string => runtimeFile(file);
@@ -206,6 +206,7 @@ registerHiddenConstructorArguments('Set', (written, slotCode, dataElement) =>
     return [keyKind(types, slotCode), slotCode(types[0])];
 });
 // (keep in sync with value.tsn and inspect.tsn)
+registerSingleArgumentAlias(`${arrayStructName().replace(/^class\./, '')}.push`, `${arrayStructName().replace(/^class\./, '')}.push1`);
 registerBoxTag('Map', 10);
 registerBoxTag('Set', 11);
 registerBoxTag('RegExp', 13);

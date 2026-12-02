@@ -66,6 +66,20 @@ export class ECMAScriptArray<T>
         return length + count;
     }
 
+    /** `push(item)` with one item: what a call with one argument is compiled to, so that no array is built for the rest parameter (see `registerSingleArgumentAlias`) */
+    push1(item: T): number
+    {
+        const slots = this as ptr as JSValue[];
+        const length = this.length;
+        let capacity = 4;
+        while (capacity < length + 1)
+            capacity = capacity * 2;
+        this.data = realloc(this.data, capacity * 8);
+        slots[length] = item as JSValue;
+        this.length = length + 1;
+        return length + 1;
+    }
+
     pop(): T
     {
         const slots = this as ptr as JSValue[];

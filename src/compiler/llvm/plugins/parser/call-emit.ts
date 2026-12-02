@@ -21,7 +21,7 @@ import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
 import type { Statement } from '../../../../parser/statements/index.js';
 import { f64Type, i1Type, i32Type, i64Type, isValue, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
-import { slotType } from '../slots.js';
+import { slotType, toSlot } from '../slots.js';
 import { valuePointer } from '../value-emit.js';
 import type { ASTNode, ASTNoPhaseSupport, Located, LocatedASTNode, PipelineContext, PipelineRunResult } from '../../../../index.js';
 import { anyType, type FunctionType, type Type } from '../../../semantic/plugins/type-inference/_types.js';
@@ -31,6 +31,7 @@ import { expandFunctionAlias } from '../../../semantic/plugins/type-inference/ca
 import { typesEqual } from '../../../semantic/plugins/type-inference/_type-match.js';
 import { foreignFunctions } from '../../../../shared/foreign-functions.js';
 import { getActiveSemanticVariableType, getSemanticType, lowerSemanticType, resolveLLVMTypeReference } from '../type-inference/inferred-type.js';
+import { singleArgumentAliasOf } from '../../../runtime-classes.js';
 import { arrayElementType, emitAppendAll, emitArrayPush, emitArrayValues } from './array-emit.js';
 import { isComputedCallee } from '../../../semantic/plugins/type-inference/call.js';
 import { irKind, isPointer } from '../../../../llvm-adapter/llvm-ir-ast.js';
@@ -581,7 +582,7 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         }
 
         // string methods are typed with `number` parameters but implemented with `u32`: use the compiled signature
-        const methodFunction = context.module.functions.find(func => func.name === emittedMethodName)
+        let methodFunction = context.module.functions.find(func => func.name === emittedMethodName)
             ?? (emittedMethodName.startsWith('ECMAScriptString.') ? ensureFunctionDeclared(context, emittedMethodName) : undefined);
         let inferredFuncType = context.getType(expression.method);
         // function values lower to closures; a call by name of a known function still needs its plain signature
@@ -845,7 +846,21 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             }
         }
 
-        if (restParameter)
+        // `xs.push(v)`: one value, no spread: the twin of the method that takes the value itself, not an array of one (see `registerSingleArgumentAlias`)
+        const aliasName = restParameter && restValues.length === 1 && spreadValues.size === 0 ? singleArgumentAliasOf(emittedMethodName) : undefined;
+        const aliasFunction = aliasName ? (context.module.functions.find(func => func.name === aliasName) ?? ensureFunctionDeclared(context, aliasName)) : undefined;
+        if (aliasName && aliasFunction)
+        {
+            emittedMethodName = aliasName;
+            methodFunction = aliasFunction;
+        }
+        if (restParameter && aliasFunction)
+        {
+            // (as an element of the rest array would be stored: a slot)
+            const item = restValues[0]!;
+            argValues.push(toSlot(context, item) ?? item);
+        }
+        else if (restParameter)
         {
             const arrayType = restElementSemantic(restParameter.type);
             const loweredElementType = arrayType && typeContext

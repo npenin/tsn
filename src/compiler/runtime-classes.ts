@@ -94,3 +94,19 @@ export function boxTagOfStruct(structName: string): number | undefined
 {
     return boxTags.get(structName);
 }
+
+const singleArgumentAliases = new Map<string, string>();
+
+/**
+ * A method taking `...rest` that has a twin taking one value (`Array.push(...items)` and `push1(item)`): a call with exactly one argument that is not a spread
+ * calls the twin, which saves the array the rest parameter would be. The names are the emitted ones (`Class.method`).
+ */
+export function registerSingleArgumentAlias(method: string, alias: string): void
+{
+    singleArgumentAliases.set(method, alias);
+}
+
+export function singleArgumentAliasOf(method: string): string | undefined
+{
+    return singleArgumentAliases.get(method);
+}

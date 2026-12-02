@@ -898,3 +898,10 @@ module before `llc`; not in the repository). That stage-2 compiler compiles `gt`
 strings, `node:path`, `push` with one and several arguments, generics, maps) to IR equal to Node's after normalising the counters that depend on compile order
 (`tmp-selfhost-drv2/compare.py`), in 5 to 8 seconds each. Left: stage 3 (stage 2 compiling the driver) to compare with stage 2, the 16 modules of the `parser.ts` graph and the
 modules of the whole compiler whose IR still differs from Node's (see the earlier entry), and the speed of the native compiler (10 times Node).
+
+## 2026-12-02: the bootstrap reaches its fixed point (stage 3 = stage 2)
+
+Stage 2 (the compiler built by the natively compiled compiler) compiled the driver (407 modules, 56 minutes wall, 12 GB peak). Its 407 IR files are byte for byte the ones stage 1 wrote
+(`diff -r stage2c-ir stage3-ir`: no difference, nothing normalised). Against Node's IR of the same input: 395 files equal after the normalisation of `compare.py`, 12 differ
+(the `Map.get` return type at a few call sites, a boolean conversion in a few modules); these are the same in stage 1, 2 and 3, so they are differences of the Node-built compiler
+from the natively built one, not instabilities.

@@ -71,8 +71,12 @@ export class OperatorRegistry<Kind>
         return `${type}:${symbol}`;
     }
 
+    // what `getAllForSymbol` answered, until the next registration (the type checker asks for the same few symbols again and again)
+    private readonly bySymbolCache = new Map<string, Operator<Kind>[]>();
+
     register(op: Operator<Kind>): void
     {
+        this.bySymbolCache.clear();
         const k = this.key(op.operator, op.type);
         const list = this.bySymbolAndType.get(k);
         if (list)
@@ -223,6 +227,9 @@ export class OperatorRegistry<Kind>
      *  binary is itself a parsing decision, not a registry one). */
     getAllForSymbol(symbol: string): Operator<Kind>[]
     {
+        const known = this.bySymbolCache.get(symbol);
+        if (known)
+            return known.slice();
         const result: Operator<Kind>[] = [];
         // (built once: a template inside the loop would build one text per entry of the map)
         const suffix = `:${symbol}`;
@@ -230,7 +237,8 @@ export class OperatorRegistry<Kind>
             if (k.endsWith(suffix))
                 for (let i = 0; i < list.length; i++)
                     result.push(list[i]!);
-        return result;
+        this.bySymbolCache.set(symbol, result);
+        return result.slice();
     }
 
     /** True if ANY overload of (symbol, type) applies in the given parsing

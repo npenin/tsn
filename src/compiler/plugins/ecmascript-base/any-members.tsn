@@ -234,10 +234,11 @@ export class AnyMembers
         }
         if (tag === 4)
         {
-            const found = Value.fromBits((Value.toPointer(value as Value) as JSObject).get(name));
+            const object = Value.toPointer(value as Value) as JSObject;
+            const found = Value.fromBits(object.get(name));
             const foundTag = Value.tagOf(found);
             // nothing under that name: an accessor (`get type()`) is kept on the prototype as `__get_type`
-            if (foundTag === 0 && property !== undefined)
+            if (foundTag === 0 && object.hasAccessor(name))
             {
                 const holder: any = value;
                 const accessor: string = "__get_" + property;

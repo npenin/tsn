@@ -372,6 +372,20 @@ export class JSObject
         return key[at] === (0 as u8) && candidate[at + (6 as u32)] === (0 as u8);
     }
 
+    /** does this object or a prototype define `get key()` / `set key()`? (names only, nothing allocated) */
+    hasAccessor(key: ptr): boolean
+    {
+        let current = this;
+        while (current)
+        {
+            for (let i = 0; i < current.count; i++)
+                if (JSObject.isAccessorOf(current.keys[i], key))
+                    return true;
+            current = current.proto;
+        }
+        return false;
+    }
+
     hasOwn(key: ptr): boolean
     {
         if (!this.isPlain())

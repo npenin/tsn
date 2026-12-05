@@ -14,6 +14,7 @@ import { ECMAScriptArray } from './ecmascript-array.js';
 //   the word                      meaning
 //   0                             `undefined` (also what an empty slot holds)
 //   2, 6, 7                       `null`, `false`, `true`
+//   top 16 bits zero, bit 0 set   a string: its pointer plus 1 (JSVALUE_REFACTOR_PLAN.md; a typed `string` is the bare pointer)
 //   top 16 bits zero, else        the bare pointer to an ECMAScript object; its header says what it is
 //   top 16 bits >= 2              a number: the bits of the double plus 0x0002000000000000 (NaN is canonicalized so this cannot overflow)
 //
@@ -127,18 +128,23 @@ export class Value
         return Value.strictEquals(left, right);
     }
 
-    /** a pointer as a value: an ECMAScript object is its own box, a native one is wrapped */
+    /** a pointer as a value: a string is tagged, any other ECMAScript object is its own box, a native one is wrapped */
     static fromPointer(tag: number, value: ptr): Value
     {
         if (value === undefined)
             return undefined as Value;
-        if (tag === 3 || tag === 4 || tag === 5 || tag === 8)
+        if (tag === 4 || tag === 5 || tag === 8)
             return value as Value;
         // a slot may hold a value already
         const words = wordsOf(value);
-        // (the top 16 bits of a pointer are zero)
-        if (words.high >= (65536 as u32) || words.high === (0 as u32) && words.low < (16 as u32))
+        // (the top 16 bits of a pointer are zero; an odd one is a string already tagged)
+        if (words.high >= (65536 as u32) || words.high === (0 as u32) && words.low < (16 as u32) || words.low % (2 as u32) === (1 as u32))
             return value as Value;
+        if (tag === 3)
+        {
+            words.low = words.low + (1 as u32);
+            return bitsOf(words) as Value;
+        }
         const wrapper = new JSNative();
         wrapper.header = 6 as u32;
         wrapper.kind = tag as u32;
@@ -256,6 +262,8 @@ export class Value
                 return 1;
             return low === (2 as u32) ? 9 : 0;
         }
+        if (low % (2 as u32) === (1 as u32))
+            return 3;
         const header = (value as ptr as ValueHeaderView).header as number;
         if (header === 3 || header === 4 || header === 5 || header === 8)
             return header;
@@ -334,6 +342,12 @@ export class Value
         const tag = Value.tagOf(value);
         if (tag === 0 || tag === 1 || tag === 2 || tag === 9)
             return undefined as ptr;
+        if (tag === 3)
+        {
+            const words = wordsOf(value as ptr);
+            words.low = words.low - words.low % (2 as u32);
+            return bitsOf(words);
+        }
         if ((value as ptr as ValueHeaderView).header === (6 as u32))
             return (value as ptr as JSNative).target;
         return value as ptr;

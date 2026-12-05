@@ -1,6 +1,6 @@
 # Refactoring plan: the JSValue says what a value is
 
-Status: **decided** (2026-12-02), not started. Branch: `shapes`. Builds on DYNAMIC_CALL_PLAN.md (two worlds, JSC-like words).
+Status: **decided** (2026-12-02), step 1 done. Branch: `shapes`. Builds on DYNAMIC_CALL_PLAN.md (two worlds, JSC-like words).
 
 ## Decisions
 
@@ -38,6 +38,18 @@ therefore be a tagged `JSValue`.
 5. **Strict ECMAScript slots**: arrays and functions get their tags; `stampArray` / element `kind` codes go away for ECMAScript arrays.
 6. **Native storage**: native generics and collections get typed slots of their own, apart from `JSValue`.
 7. **Traits**: replace the `if (tag === ..)` chains of `value.tsn` by one dispatch per kind.
+
+## Step 1: done (2026-12-05)
+
+- The listed helpers were not enough: `llvm-lower` removes `x as string`, and a ternary may yield a box where a string is
+  expected, with no instruction in either case. `llvm/string-tags.ts` converts wherever a slot or a `Value*` meets a typed
+  string.
+- Left for step 2: `Value.rawSlot` / `Value.toSlot` still hand out the bare pointer, and a string that goes through `ptr` into
+  a slot stays untagged. The header covers both.
+- Left for step 3: an object that is no string but sits in a slot typed `string` is tagged too.
+- Checked on 237fad0: 1073 tests pass, none fail; the natively built `self.tsn` writes IR equal to Node's for `gt`, `sc`, `p1`,
+  `pu`, `mini`, `u1` and `mm`. On 6c2c9e9 the same 150 tests fail with and without step 1 (`-t arm64` is no longer a target),
+  and the native build has not been redone there.
 
 ## Pitfalls already met on this branch
 

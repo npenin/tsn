@@ -6,8 +6,8 @@ import { f64Type, i64Type, isBytePointer, jsValueType, type LLVMIRType, type LLV
  *
  * A `number` in a slot is NaN-boxed as `value.tsn` encodes it (the bits of the double plus `numberOffset`), so a reader that
  * does not know the type can use the slot as it is. An empty slot reads as NaN. A `boolean` is boxed too (`false` 6, `true` 7); an empty
- * slot reads as false. Integers (native types) stay raw. A pointer to an ECMAScript
- * object is its own box.
+ * slot reads as false. Integers (native types) stay raw. A string is its pointer with bit 0 set (JSVALUE_REFACTOR_PLAN.md);
+ * the pointer to any other object is its own box. A typed `string` is always the bare pointer.
  */
 export const slotType: LLVMIRType = jsValueType;
 
@@ -16,6 +16,8 @@ export const slotSize: number = 8;
 
 /** the word of `false`; `true` is the next one */
 const booleanTag: LLVMIRValue = { kind: 'const-int', value: 6, type: i64Type };
+/** every bit but the string tag (allocations are aligned: bit 0 of an address is free) */
+const untagMask: LLVMIRValue = { kind: 'const-int', value: -2, type: i64Type };
 /** 0x0002000000000000, as JavaScriptCore */
 const numberOffset: LLVMIRValue = { kind: 'const-int', value: 562949953421312, type: i64Type };
 
@@ -39,7 +41,35 @@ const integerBits = (type: LLVMIRType): number | undefined =>
     }
 };
 
-function offsetBy(context: LLVMCodeGenContext, op: 'add' | 'sub', bits: LLVMIRValue, offset: LLVMIRValue): LLVMIRValue
+export function isStringPointer(type: LLVMIRType): boolean
+{
+    return type.kind === 'ptr' && type.to.kind === 'struct' && type.to.name === 'class.ECMAScriptString';
+}
+
+/** may a slot read as `target` hold a tagged string? Any object pointer but a `Value*`, which is the slot's word itself */
+function dropsTag(target: LLVMIRType): boolean
+{
+    return target.kind === 'ptr' && target.to.kind === 'struct' && target.to.name !== 'class.Value';
+}
+
+/** a string pointer as a slot: tagged, the null word (an absent string) as it is */
+function tagString(context: LLVMCodeGenContext, value: LLVMIRValue): LLVMIRValue
+{
+    const bits = cast(context, 'ptrtoint', value, i64Type);
+    const present = context.nextSSA();
+    context.currentBlock!.instructions.push({ kind: 'icmp', result: present, type: i64Type, cond: 'ne', left: bits, right: { kind: 'const-int', value: 0, type: i64Type } });
+    const tag = cast(context, 'zext', { kind: 'ssa', name: present, type: { kind: 'i1' } }, i64Type);
+    return cast(context, 'inttoptr', integerOp(context, 'or', bits, tag), slotType);
+}
+
+/** the object pointer in a slot, without its tag */
+export function untagSlot(context: LLVMCodeGenContext, slot: LLVMIRValue, target: LLVMIRType): LLVMIRValue
+{
+    const bits = cast(context, 'ptrtoint', slot, i64Type);
+    return cast(context, 'inttoptr', integerOp(context, 'and', bits, untagMask), target);
+}
+
+function integerOp(context: LLVMCodeGenContext, op: 'add' | 'sub' | 'and' | 'or', bits: LLVMIRValue, offset: LLVMIRValue): LLVMIRValue
 {
     const result = context.nextSSA();
     context.currentBlock!.instructions.push({ kind: 'binop', op, result, type: i64Type, left: bits, right: offset });
@@ -65,6 +95,8 @@ export function toSlot(context: LLVMCodeGenContext, value: LLVMIRValue): LLVMIRV
     if ((value as { undefinedLiteral?: boolean }).undefinedLiteral)
         return { kind: 'const-null', type: slotType };
     const type = value.type;
+    if (isStringPointer(type))
+        return tagString(context, value);
     // an `i8*` is already the word: only its type changes
     if (isBytePointer(type))
         return { ...value, type: slotType };
@@ -73,12 +105,12 @@ export function toSlot(context: LLVMCodeGenContext, value: LLVMIRValue): LLVMIRV
     if (type.kind === 'float')
         return toSlot(context, cast(context, 'fpext', value, f64Type));
     if (type.kind === 'double')
-        return cast(context, 'inttoptr', offsetBy(context, 'add', cast(context, 'bitcast', canonicalNaN(context, value), i64Type), numberOffset), slotType);
+        return cast(context, 'inttoptr', integerOp(context, 'add', cast(context, 'bitcast', canonicalNaN(context, value), i64Type), numberOffset), slotType);
     const bits = integerBits(type);
     if (bits === undefined)
         return undefined;
     if (bits === 1)
-        return cast(context, 'inttoptr', offsetBy(context, 'add', cast(context, 'zext', value, i64Type), booleanTag), slotType);
+        return cast(context, 'inttoptr', integerOp(context, 'add', cast(context, 'zext', value, i64Type), booleanTag), slotType);
     const wide = bits === 64 ? value : cast(context, type.kind.startsWith('u') ? 'zext' : 'sext', value, i64Type);
     return cast(context, 'inttoptr', wide, slotType);
 }
@@ -87,13 +119,15 @@ export function fromSlot(context: LLVMCodeGenContext, slot: LLVMIRValue, target:
 {
     if (isBytePointer(target))
         return { ...slot, type: target };
+    if (dropsTag(target))
+        return untagSlot(context, slot, target);
     if (target.kind === 'ptr' || target.kind === 'cstring')
         return cast(context, 'bitcast', slot, target);
     const bits = cast(context, 'ptrtoint', slot, i64Type);
     if (target.kind === 'double')
-        return cast(context, 'bitcast', offsetBy(context, 'sub', bits, numberOffset), f64Type);
+        return cast(context, 'bitcast', integerOp(context, 'sub', bits, numberOffset), f64Type);
     if (target.kind === 'float')
-        return cast(context, 'fptrunc', cast(context, 'bitcast', offsetBy(context, 'sub', bits, numberOffset), f64Type), target);
+        return cast(context, 'fptrunc', cast(context, 'bitcast', integerOp(context, 'sub', bits, numberOffset), f64Type), target);
     const width = integerBits(target);
     if (width === undefined)
         return undefined;

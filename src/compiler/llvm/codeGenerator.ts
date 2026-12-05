@@ -20,6 +20,7 @@ import { DefaultPipelineContextWithScope, PhaseHolder, type PipelineContext } fr
 import type { VariableInfo } from '../../parser/types.js';
 import type { ExtensionLoader } from '../../shared/extension-loader.js';
 import { boxStorage } from './box-storage.js';
+import { tagStrings } from './string-tags.js';
 import { hoistAllocas } from './hoist-allocas.js';
 import { describeArray } from './array-kinds.js';
 import { isValue } from '../../llvm-adapter/llvm-ir-ast.js';
@@ -178,6 +179,7 @@ export class LLVMCodeGenerator extends PhaseHolder<LLVMIRType, 'emit', LLVMCodeG
         // (the runtime's own modules are native code)
         if (!(context.options.source && isRuntimeSource(context.options.source)))
             boxStorage(module);
+        tagStrings(module);
         hoistAllocas(module);
         declareClosureTypeIfReferenced(module);
         // a signature that mentions `Value*` (a plain generic's `T`) needs the type declared

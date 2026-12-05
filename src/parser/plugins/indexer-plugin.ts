@@ -64,7 +64,7 @@ export class IndexerPlugin<TType> implements PostfixPlugin<ExpressionLite, TType
         }
 
         // Return a member expression with the index as the member
-        return context.pass(Object.assign(new MemberExpression(previous as any, right.output as any, false), { loc: { start, end: source.getPosition() } }));
+        return context.pass(Object.assign(new MemberExpression(previous as any, right.output as any, false, true), { loc: { start, end: source.getPosition() } }));
     }
 
     describeMatch(source: StringCursor, context: ParseContext, parser: Parser<TType>, previous?: Located & ExpressionLite): string

@@ -97,7 +97,7 @@ export class SuffixPlugin<TExpression extends ExpressionLite = UnaryExpression, 
             return context.reportUnrecoverableError("Left expression is required for suffix operator", source.getPosition());
 
         return context.pass(Object.assign(
-            new UnaryExpression(previous, matchingOperator!.token.value) as unknown as TExpression,
+            new UnaryExpression(previous, matchingOperator!.token.value, false) as unknown as TExpression,
             { loc: { start, end: source.getPosition() }, overloads: matchingOperator!.operators }));
     }
 

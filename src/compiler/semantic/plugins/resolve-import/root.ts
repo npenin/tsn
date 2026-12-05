@@ -20,6 +20,7 @@ import { augmentResults, DefaultPipelineContext, PhaseHolder, type PhaseName, ty
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import type { ExtensionLoader } from '../../../../shared/extension-loader.js';
 import type { CompilationOptions } from '../../../types.js';
+import { CompilationTarget } from '../../../types.js';
 import { llvmToType, type LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { FunctionType, Type } from '../type-inference/_types.js';
 import type { TypeInferenceContext } from '../../index.js';
@@ -92,7 +93,9 @@ function getImportReferences(node: Record<string, any>): ImportReference[]
 
 function recordImport(context: ImportResolverContext<any>, importPath: string, imports: ImportSpecifier[], position?: SourcePosition): void
 {
-    const resolvedPath = resolveImportPath(importPath, context.baseDir ?? process.cwd());
+    const resolvedPath = isExternalNodeModule(importPath, context.options)
+        ? importPath
+        : resolveImportPath(importPath, context.baseDir ?? process.cwd());
     const importInfo: ImportInfo = {
         importPath,
         resolvedPath,
@@ -102,6 +105,15 @@ function recordImport(context: ImportResolverContext<any>, importPath: string, i
     context.discoveredImports ??= [];
     context.discoveredImports.push(importInfo);
     context.options.compiledModules!.get(context.options.source!)!.output!.imports[importPath] = importInfo;
+}
+
+function isExternalNodeModule(importPath: string, options: unknown): boolean
+{
+    return importPath.startsWith('node:')
+        && !!options
+        && typeof options === 'object'
+        && 'target' in options
+        && options.target === CompilationTarget.JavaScript;
 }
 
 function mergeReExports(currentExports: Record<PropertyKey, Type<any>>, importedExports: Record<PropertyKey, Type<any>> | undefined, imports: ImportSpecifier[]): void
@@ -258,6 +270,8 @@ export interface CompiledModuleInfo<TNative>
     program: Program;
     exports: Record<PropertyKey, Type<TNative>>;
     imports: Record<string, ImportInfo>;
+    /** Output of the selected target backend. `ir` remains as the LLVM compatibility field. */
+    generated?: unknown;
     ir?: unknown;
     lastPhase?: PhaseName | undefined;
 }
@@ -340,9 +354,12 @@ export class ImportResolverAnalyzer
                             {
                                 const importedFrom = (declaration as ImportDeclaration).from;
                                 const currentModule = context.options.compiledModules!.get(context.options.source!)!;
-                                const importedModule = ModuleScheduler.of(context.options).advance(resolveImportPath(importedFrom, context.baseDir ?? path.dirname(context.options.source ?? process.cwd())), context.currentPhase, context.options);
-                                if (importedModule.success)
-                                    mergeReExports(currentModule.output!.exports, importedModule.output?.exports, (declaration as ImportDeclaration).imports);
+                                if (!isExternalNodeModule(importedFrom, context.options))
+                                {
+                                    const importedModule = ModuleScheduler.of(context.options).advance(resolveImportPath(importedFrom, context.baseDir ?? path.dirname(context.options.source ?? process.cwd())), context.currentPhase, context.options);
+                                    if (importedModule.success)
+                                        mergeReExports(currentModule.output!.exports, importedModule.output?.exports, (declaration as ImportDeclaration).imports);
+                                }
                             }
                             break;
                         case 'enum-declaration':
@@ -424,7 +441,13 @@ export class ImportResolverAnalyzer
             context.baseDir = context.options.source ? path.dirname(context.options.source) : process.cwd();
         }
 
-        injectHostGlobalImports(node, context.options.source, runtimeDirectory(), !!context.options.compiledModules?.get(context.options.source!)?.output);
+        injectHostGlobalImports(
+            node,
+            context.options.source,
+            runtimeDirectory(),
+            !!context.options.compiledModules?.get(context.options.source!)?.output,
+            context.options.target === CompilationTarget.JavaScript
+        );
         for (const statement of node.statements)
         {
             augmentResults(context, this.walk(statement, context, this));
@@ -435,6 +458,8 @@ export class ImportResolverAnalyzer
         const scheduler = ModuleScheduler.of(context.options);
         for (const discovered of context.discoveredImports)
         {
+            if (isExternalNodeModule(discovered.importPath, context.options))
+                continue;
             const mdule = scheduler.advance(discovered.resolvedPath, context.currentPhase, context.options);
             if (!mdule.success && mdule.diagnostics.length === 1 && mdule.diagnostics[0]!.code === discovered.resolvedPath)
                 context.reportRecoverableError(`No module found for import: ${discovered.importPath}`, discovered.position);
@@ -465,6 +490,8 @@ export class ImportResolverAnalyzer
 // been resolved (a module reached only through type-only imports is parsed, not resolved)
 setImportedDeclarationLoader((options, importerSource, from, exportedName) =>
 {
+    if (isExternalNodeModule(from, options))
+        return undefined;
     const target = resolveImportPath(from, path.dirname(importerSource));
     // a declaration needs the module parsed, never run: advancing its pipeline here would compile it in the middle of another module's inference
     const loaded = ModuleScheduler.of(options as CompilationOptions<any>).advance(target, 'parse', options as CompilationOptions<any>);

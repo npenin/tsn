@@ -363,17 +363,16 @@ export class StringCursor implements Cursor
 
     public skipWhitespaceAndComments(tokens: CursorTokens): string[]
     {
-        this.skipWhitespace();
         const comments: string[] = [];
-        let offset = this.offset;
         while (true)
         {
+            this.skipWhitespace();
+            const offset = this.offset;
             const singleLineComment = this.exec(this.singleLineComment);
             if (singleLineComment)
             {
                 comments.push(singleLineComment[1]!);
                 tokens.push({ start: offset, end: this.offset, type: 'comment' });
-                this.skipWhitespace();
                 continue;
             }
             const multiLineComment = this.exec(this.multiLineComment);
@@ -381,7 +380,6 @@ export class StringCursor implements Cursor
             {
                 comments.push(multiLineComment[1]!);
                 tokens.push({ start: offset, end: this.offset, type: 'comment' });
-                this.skipWhitespace();
                 continue;
             }
             const directive = this.nativeDirective;
@@ -389,7 +387,6 @@ export class StringCursor implements Cursor
             {
                 tokens.push({ start: directive.start, end: directive.end, type: 'comment' });
                 this.offset = directive.end;
-                this.skipWhitespace();
                 continue;
             }
             break;

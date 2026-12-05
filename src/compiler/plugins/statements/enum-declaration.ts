@@ -8,6 +8,7 @@ import { Token } from '../../../parser/helpers/token.js';
 import type { StatementParserPlugin } from '../../../shared/statement-plugin.js';
 import type { Statement } from '../../../parser/statements/index.js';
 import type { ExpressionLite } from '../../../parser/expressions/expression.js';
+import type { SourceSpan } from '../../../parser/types.js';
 import type { Located } from '../../../shared/extensions.js';
 
 export interface EnumDeclaration extends Statement
@@ -21,6 +22,7 @@ export interface EnumMember
 {
     readonly name: string;
     readonly value: number | string | undefined;
+    readonly loc: SourceSpan;
 }
 
 const enumToken = new Token('enum');
@@ -74,6 +76,7 @@ export class EnumDeclarationPlugin<TType> implements StatementParserPlugin<Locat
             if (source.char === '}') break;
 
             // Parse member name
+            const memberStart = source.getPosition();
             const memberName = parser.readIdentifier(source);
             if (!memberName)
             {
@@ -121,15 +124,15 @@ export class EnumDeclarationPlugin<TType> implements StatementParserPlugin<Locat
                     value = Number.parseInt(numMatch[0]!, 10);
                     nextValue = value + 1;
                 }
-
-                source.skipWhitespaceAndComments(context.tokens);
             }
             else
             {
                 value = nextValue++;
             }
 
-            members.push({ name: memberName, value });
+            const memberEnd = source.getPosition();
+            members.push({ name: memberName, value, loc: { start: memberStart, end: memberEnd } });
+            source.skipWhitespaceAndComments(context.tokens);
 
             // Expect comma or closing brace
             if (source.char === ',')

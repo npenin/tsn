@@ -34,6 +34,8 @@ export enum CompilationTarget
     ARM64 = 'arm64',
     /** LLVM IR (intermediate) */
     LLVM_IR = 'llvm-ir',
+    /** JavaScript modules with a companion TypeScript declaration file */
+    JavaScript = 'javascript',
 }
 
 export type NativeRuntime = 'libc' | 'musl';

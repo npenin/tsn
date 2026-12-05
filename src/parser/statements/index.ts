@@ -125,6 +125,8 @@ export interface ForInStatement extends Statement
     readonly statementKind: 'for';
     readonly loopType: 'for-in';
     readonly variable: VariableDeclarationTarget<any>;
+    readonly mutable: boolean;
+    readonly isConst?: boolean | undefined;
     object: (ExpressionLite);
     body: (Statement);
 }
@@ -137,6 +139,8 @@ export interface ForOfStatement extends Statement
     readonly statementKind: 'for';
     readonly loopType: 'for-of';
     readonly variable: VariableDeclarationTarget<any>;
+    readonly mutable: boolean;
+    readonly isConst?: boolean | undefined;
     iterable: (ExpressionLite);
     body: (Statement);
 }
@@ -199,6 +203,7 @@ export interface FunctionSignature<TNative> extends ExpressionLite
 {
     /** `function*` */
     readonly isGenerator?: boolean;
+    readonly isArrow?: boolean;
     readonly type: 'function-declaration';
     readonly name: string;
     readonly parameters: ParameterDeclaration<TNative>[];
@@ -283,6 +288,7 @@ export interface ParameterDeclaration<TType> extends VariableDeclarationNode<TTy
 {
     /** `p: borrow readonly T` (shared) / `p: borrow T` (exclusive), in `owned` functions */
     readonly borrow?: 'shared' | 'exclusive' | undefined;
+    readonly propertyModifiers?: Modifiers | undefined;
     type: 'parameter-declaration';
     readonly rest?: boolean | undefined;
 }

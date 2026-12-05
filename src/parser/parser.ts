@@ -118,6 +118,7 @@ export class ParseContext extends DefaultPipelineContext<'parse'> implements Pip
 
     originalMode?: string | undefined;
     public tokens: TokenList = [];
+    public sourceText?: string | undefined;
     private modes: string[] = ['program'];
     public enterMode(mode: string): void
     {
@@ -578,6 +579,7 @@ export class Parser<TNative = string> extends PluginRegistry<'parse', ParseConte
     parseProgram(source: StringCursor, context: ParseContext): PipelineRunResult<MaybeLocated & Program<Statement>>
     {
         const statements: Statement[] = [];
+        context.sourceText = source.string;
         source.singleLineComment = new RegExp(`(?:${this.commentTokens.line.map(escapeRegex).join('|')})([^\\n]*)`);
         source.multiLineComment = new RegExp(this.commentTokens.block.map(([o, c]) => `${escapeRegex(o)}([\\s\\S]*?)${escapeRegex(c)}`).join('|'));
 

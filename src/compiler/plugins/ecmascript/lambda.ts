@@ -210,6 +210,7 @@ export class LambdaPlugin<TNative> extends CachedParserPlugin<Located & { isAsyn
         const statement: Located & (FunctionDeclaration<TNative> | FunctionSignature<TNative>) = {
             type: 'function-declaration',
             name: 'anonymous<' + crypto.randomUUID() + '>',
+            isArrow: true,
             parameters,
             isAsync,
             returnType: returnType,

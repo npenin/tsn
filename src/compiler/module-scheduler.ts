@@ -11,7 +11,7 @@ import
     type PhaseName,
     type PipelineRunResult,
 } from '../pipeline/index.js';
-import type { CompilationOptions } from './types.js';
+import { CompilationTarget, type CompilationOptions } from './types.js';
 import type { CompiledModuleInfo, ImportInfo } from './semantic/plugins/resolve-import/root.js';
 
 /** what a module imports at runtime (as opposed to only for its types) */
@@ -100,6 +100,8 @@ export class ModuleScheduler<TNative = any> implements ModuleDependencies
         let failure: PipelineRunResult | undefined;
         for (const info of Object.values(imports))
         {
+            if (options.target === CompilationTarget.JavaScript && info.importPath.startsWith('node:'))
+                continue;
             if (info.resolvedPath === modulePath || !hasRuntimeImport(info) || this.running.has(info.resolvedPath))
                 continue;
             const dependency = this.advance(info.resolvedPath, phase, options);
@@ -146,7 +148,9 @@ export class ModuleScheduler<TNative = any> implements ModuleDependencies
         const generated = result.output;
         if (result.success && record.output)
         {
-            if (generated && typeof generated === 'object' && 'kind' in generated && generated.kind === 'module')
+            if (remaining.includes('emit') && generated !== undefined)
+                record.output.generated = generated;
+            if (remaining.includes('emit') && generated && typeof generated === 'object' && 'kind' in generated && generated.kind === 'module')
                 record.output.ir = generated;
             record.output.lastPhase = (record as unknown as DefaultPipelineContext<PhaseName>).currentPhase;
         }

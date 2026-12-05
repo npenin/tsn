@@ -17,6 +17,7 @@ import
     CoreStatementsExtension,
     TypeScriptExtension,
     createLLVMExtension,
+    JavaScriptExtension,
     type ExtensionPreset
 } from './extensions/index.js';
 
@@ -46,6 +47,8 @@ import { buildImportGraph, formatAnalysisError, llvmSerialize, Parser, renderImp
 import type { LLVMIRModule, LLVMIRType } from './llvm-adapter/llvm-ir-ast.js';
 import type { PipelineRunResult } from './pipeline/types.js';
 import { libraryLinkFlags } from './ffi/library-modules.js';
+import type { JavaScriptOutput } from './compiler/javascript/code-generator.js';
+import type { CompiledModuleInfo } from './compiler/semantic/plugins/resolve-import/root.js';
 // import { llvmSerialize, type LLVMIRModule, type LLVMIRType } from './llvm-adapter/llvm-ir-ast.js';
 // import type { LLVMOutput } from './compiler/llvm/index.js';
 
@@ -183,7 +186,7 @@ Usage: compiler [options] <input>
 
 Options:
   -o, --output <file>     Output file path
-  -t, --target <target>   Compilation target (web, x64, arm64, llvm-ir)
+  -t, --target <target>   Compilation target (web, x64, arm64, llvm-ir, javascript)
       --runtime <runtime> Native runtime for executable targets (libc, musl)
   -O, --optimize          Optimize native output (whole program, link time)
       --no-gc             Native output without the garbage collector (nothing is ever freed)
@@ -202,6 +205,7 @@ Targets:
   x64      - Native x86_64 executable
   arm64    - Native ARM64 executable
   llvm-ir  - LLVM IR (default)
+  javascript - JavaScript modules and .d.ts declarations
 
 Extension Presets:
   none     - No extensions (parser recognizes nothing)
@@ -259,6 +263,8 @@ function loadExtensionPreset(preset: ExtensionPreset, target: CompilationTarget,
     {
         loader.registerExtension(createLLVMExtension(preset));
     }
+    if (target === CompilationTarget.JavaScript)
+        loader.registerExtension(JavaScriptExtension);
 }
 
 // ============================================================================
@@ -348,7 +354,7 @@ async function runPipeline(source: string, options: CLIOptions): Promise<void>
     const compiledModules = compiler.options.compiledModules;
 
     // parameters and results of the program's functions are held boxed: one pass over all the modules, before any is written
-    if (options.target !== CompilationTarget.Web)
+    if (isLLVMTarget(options.target))
     {
         const root = path.resolve(options.source!);
         const program = [{ source: root, ir: result.output!.ir as LLVMIRModule }];
@@ -576,7 +582,8 @@ function writeModuleOutputs(
         if (!module.output?.ir)
             continue;
         const relative = path.relative(process.cwd(), modulePath);
-        const safeName = relative.replace(/[\\/]/g, '_').replace(/\.[^/.]+$/, '');
+        const parsedRelative = path.parse(relative);
+        const safeName = path.join(parsedRelative.dir, parsedRelative.name).split(path.sep).join('_');
         const moduleOutputPath = path.join(outputDir, `${safeName}.ll`);
         outputs.push(moduleOutputPath);
         modulePathOfFile?.set(moduleOutputPath, modulePath);

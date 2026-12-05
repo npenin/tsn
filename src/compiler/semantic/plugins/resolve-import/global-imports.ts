@@ -7,13 +7,15 @@ import type { Program } from '../../../../parser/statements/index.js';
  * `name` (or every program, for `always`) without declaring or importing it gets `import { name } from '<module>'` prepended. Runs in the resolveImport phase, so inference sees the import.
  */
 
-export function injectHostGlobalImports(program: Located & Program, sourcePath: string | undefined, runtimeDirectory: string, inModuleGraph = true): void
+export function injectHostGlobalImports(program: Located & Program, sourcePath: string | undefined, runtimeDirectory: string, inModuleGraph = true, skipDialectRuntimeImports = false): void
 {
     // runtime sources are compiled as part of the language; only user code and host shims use host globals
     if (sourcePath?.startsWith(runtimeDirectory) && !/\/node-[a-z]+\.tsn$/.test(sourcePath))
         return;
     for (const { name, exportName, from, when, triggeredBy } of implicitImportList())
     {
+        if (skipDialectRuntimeImports && (from.endsWith('.tsn') || from.startsWith('node:')))
+            continue;
         const declared = program.statements.some(statement => statement.statementKind === 'import-declaration'
             && (statement as { imports?: { name: string; alias?: string }[] }).imports?.some(item => (item.alias ?? item.name) === name));
         if (declared || sourcePath === from || sourcePath?.endsWith(`/${from.replace('node:', 'node-')}.tsn`))

@@ -20,7 +20,8 @@ export class UnaryExpression extends Expression
      */
     constructor(
         public readonly operand: ExpressionLite,
-        public readonly operator: UnaryOperator
+        public readonly operator: UnaryOperator,
+        public readonly prefix = true
     )
     {
         super();

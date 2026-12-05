@@ -225,6 +225,8 @@ export class ForStatementPlugin<TNative> implements ParserWalkerPlugin<Located &
                 statementKind: 'for',
                 loopType: 'for-of',
                 variable: loopVariable,
+                mutable: varDecl.mutable,
+                isConst: varDecl.isConst,
                 iterable,
                 body: loopBody,
                 loc: { start, end: source.getPosition() }

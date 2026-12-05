@@ -25,6 +25,7 @@ export interface ExportSpecifier
 {
     readonly name: string;
     readonly alias: string | undefined;
+    readonly typeOnly?: boolean | undefined;
 }
 
 const exportToken = new Token('export');
@@ -105,7 +106,7 @@ export class ExportDeclarationPlugin<TType> implements StatementParserPlugin<Exp
             }
             else
             {
-                exports.push(...imports.map(i => ({ name: i.name, alias: i.alias })));
+                exports.push(...imports.map(i => ({ name: i.name, alias: i.alias, typeOnly: i.typeOnly })));
             }
 
             // statement.exportAll = exportAll;

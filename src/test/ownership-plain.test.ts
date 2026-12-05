@@ -118,7 +118,7 @@ owned function f(): i32
     return a.get() + h.item.n + d.n + c.n + list[0 as i32].n;
 }
 owned function main(): i32 { let i: i32 = 0 as i32; while (i < (200 as i32)) { f(); i = i + (1 as i32); } return f(); }
-`, '-t', process.arch === 'arm64' ? 'arm64' : 'x64');
+`, '--arch', process.arch === 'arm64' ? 'arm64' : 'x64');
         assert.ok(result.ok, result.output);
         const run = spawnSync(result.out, { encoding: 'utf8' });
         assert.equal(run.status, 14, run.stderr);

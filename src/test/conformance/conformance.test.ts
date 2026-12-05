@@ -47,7 +47,7 @@ async function run(test: ConformanceCase): Promise<Result>
         const node = await execute(process.execPath, ['--experimental-transform-types', reference], dir, 60_000);
         assert.ok(node.ok, `invalid case, Node rejects it:\n${node.log}`);
 
-        const build = await execute(process.execPath, [path.join(repoRoot, 'dist/cli.js'), source, '-t', process.arch, '-o', executable,
+        const build = await execute(process.execPath, [path.join(repoRoot, 'dist/cli.js'), source, '--arch', process.arch, '-o', executable,
             '--check-values', '-c', path.join(repoRoot, 'compiler.config.json')], dir, 300_000);
         const mixes = build.stdout.split('\n').filter(line => line.startsWith('JSValue mix'));
         if (!build.ok || !fs.existsSync(executable))

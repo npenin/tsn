@@ -157,7 +157,7 @@ describe('reborrows and methods, native run', { skip: !hasToolchain }, () =>
     return a.self().sum + a.len();
 }
 owned function main(): i32 { let i: i32 = 0 as i32; while (i < (1000 as i32)) { f(i); i = i + (1 as i32); } return f(2 as i32); }
-`, '-t', process.arch === 'arm64' ? 'arm64' : 'x64');
+`, '--arch', process.arch === 'arm64' ? 'arm64' : 'x64');
         assert.ok(result.ok, result.output);
         // sum: 2 + 1 + 1 + 3 + 4 = 11, len: 5
         assert.equal(spawnSync(result.out).status, 16);

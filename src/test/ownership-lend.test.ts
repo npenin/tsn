@@ -46,7 +46,7 @@ function build(source: string, ...args: string[]): { ok: boolean, output: string
 
 const run = (source: string) =>
 {
-    const result = build(source, '-t', process.arch === 'arm64' ? 'arm64' : 'x64');
+    const result = build(source, '--arch', process.arch === 'arm64' ? 'arm64' : 'x64');
     assert.ok(result.ok, result.output);
     return spawnSync(result.out, { encoding: 'utf8' });
 };

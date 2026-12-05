@@ -86,7 +86,7 @@ describe('clone: native run', { skip: !hasToolchain }, () =>
 {
     function run(body: string): { status: number | null, lines: string }
     {
-        const result = build(`${prelude}owned function main(): i32\n{\n${body}\n}\n`, '-t', process.arch === 'arm64' ? 'arm64' : 'x64');
+        const result = build(`${prelude}owned function main(): i32\n{\n${body}\n}\n`, '--arch', process.arch === 'arm64' ? 'arm64' : 'x64');
         assert.ok(result.ok, result.output);
         const executed = spawnSync(result.out, { encoding: 'utf8' });
         return { status: executed.status, lines: executed.stdout.trim().replaceAll('\n', ' ') };

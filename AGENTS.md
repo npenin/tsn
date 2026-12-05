@@ -73,14 +73,16 @@ node --enable-source-maps --test dist/test/precedence.test.js   # one test file
 
 # CLI (after building)
 node dist/cli.js examples/hello-world.tsn -o out.ll         # LLVM IR
-node dist/cli.js file.tsn -t x64 -o myexe                   # native (needs llc + clang)
+node dist/cli.js file.tsn --arch arm64 -o myexe             # native, or x64 (needs llc + clang)
+node dist/cli.js file.tsn --arch any -o out.wasm            # WebAssembly (needs llc + wasm-ld)
 node dist/cli.js file.tsn -r                                # build + run
 node dist/cli.js file.tsn --import-tree                     # print import graph, exit 1 on cycles
 ```
 
 CLI flags (from `src/cli.ts`):
 - `-o, --output`
-- `-t, --target` with `llvm-ir` (default), `x64`, `arm64` or `web`
+- `-t, --target`: the backend extension, `compiler/llvm` (default) or `compiler/javascript`
+- `--arch` with `any`, `x64` or `arm64`. LLVM: none writes IR, `any` is WebAssembly, `x64` / `arm64` an executable. JavaScript only takes `any`
 - `--runtime` with `libc` or `musl`
 - `--no-gc`: native output without the collector. By default (libc) programs use bdwgc (`vendor/bdwgc` submodule, needs `cmake`; built once into `build/`)
 - `-O`, `-g`

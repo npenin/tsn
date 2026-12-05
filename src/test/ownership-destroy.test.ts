@@ -116,7 +116,7 @@ describe('destruction, native run', { skip: !hasToolchain }, () =>
 {
     function run(body: string): { status: number | null, lines: string }
     {
-        const result = build(`${prelude}owned function main(): i32\n{\n${body}\n}\n`, '-t', process.arch === 'arm64' ? 'arm64' : 'x64');
+        const result = build(`${prelude}owned function main(): i32\n{\n${body}\n}\n`, '--arch', process.arch === 'arm64' ? 'arm64' : 'x64');
         assert.ok(result.ok, result.output);
         const executed = spawnSync(result.out, { encoding: 'utf8' });
         return { status: executed.status, lines: executed.stdout.trim().replaceAll('\n', ' ') };
@@ -138,7 +138,7 @@ describe('destruction, native run', { skip: !hasToolchain }, () =>
     {
         const result = build(`${prelude}owned native class Holder { constructor(public file: File) { } public drop(): void { puts("holder"); } }
 owned function main(): i32 { let h = new Holder(make(1 as i32)); return 0 as i32; }
-`, '-t', process.arch === 'arm64' ? 'arm64' : 'x64');
+`, '--arch', process.arch === 'arm64' ? 'arm64' : 'x64');
         assert.ok(result.ok, result.output);
         assert.equal(spawnSync(result.out, { encoding: 'utf8' }).stdout.trim(), 'holder\n1');
     });

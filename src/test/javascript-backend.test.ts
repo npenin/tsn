@@ -474,7 +474,7 @@ export {} from './math.js';
                 cliPath,
                 join(repositoryRoot, 'examples/hello-world.tsn'),
                 '-t',
-                'llvm-ir',
+                'compiler/llvm',
                 '-p',
                 'full',
                 '-o',

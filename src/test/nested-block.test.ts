@@ -79,7 +79,7 @@ describe('statement blocks', () =>
 if (r == (7 as i32)) { { r = r + (1 as i32); } }
 let i: i32 = 0 as i32;
 while (i < (3 as i32)) { { r = r + (10 as i32); } { i = i + (1 as i32); } }
-return r;`, '-t', process.arch === 'arm64' ? 'arm64' : 'x64');
+return r;`, '--arch', process.arch === 'arm64' ? 'arm64' : 'x64');
         assert.equal(spawnSync(executable).status, 38);
     });
 });

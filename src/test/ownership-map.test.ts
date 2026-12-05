@@ -108,7 +108,7 @@ owned function f(): i32
     return x;
 }
 owned function main(): i32 { return f(); }
-`, '-t', process.arch === 'arm64' ? 'arm64' : 'x64');
+`, '--arch', process.arch === 'arm64' ? 'arm64' : 'x64');
         assert.ok(result.ok, result.output);
         const run = spawnSync(result.out, { encoding: 'utf8' });
         // 5 + 2 + 100, + 6 after the change, + 3

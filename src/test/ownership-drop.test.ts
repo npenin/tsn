@@ -107,7 +107,7 @@ return i;`);
         fs.writeFileSync(input, `${prelude}owned function f(n: i32): i32 { let a = new Vec(); a.x = n; return a.x; }
 owned function main(): i32 { let i: i32 = 0 as i32; while (i < (1000 as i32)) { f(i); i = i + (1 as i32); } return f(7 as i32); }\n`);
         const exe = path.join(dir, 'run.bin');
-        const built = spawnSync(process.execPath, [cli, input, '-t', process.arch === 'arm64' ? 'arm64' : 'x64', '-o', exe], { encoding: 'utf8', cwd: repoRoot });
+        const built = spawnSync(process.execPath, [cli, input, '--arch', process.arch === 'arm64' ? 'arm64' : 'x64', '-o', exe], { encoding: 'utf8', cwd: repoRoot });
         assert.equal(built.status, 0, built.stdout + built.stderr);
         assert.equal(spawnSync(exe).status, 7);
     });

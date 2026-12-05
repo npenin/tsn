@@ -130,7 +130,7 @@ describe('borrow fields, native run', { skip: !hasToolchain }, () =>
     return w.src.x + show(borrow readonly w) - source(borrow readonly w).x + v.y + w.src.y + (1 as i32);
 }
 owned function main(): i32 { let i: i32 = 0 as i32; while (i < (1000 as i32)) { f(i); i = i + (1 as i32); } return f(4 as i32); }
-`, '-t', process.arch === 'arm64' ? 'arm64' : 'x64');
+`, '--arch', process.arch === 'arm64' ? 'arm64' : 'x64');
         assert.ok(result.ok, result.output);
         assert.equal(spawnSync(result.out).status, 7);
     });

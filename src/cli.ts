@@ -62,9 +62,8 @@ interface CLIOptions
     source?: string;
     output?: string;
     target: CompilationTarget;
-    arch: 'any' | 'x64' | 'arm64';
-    /** link an executable (`-t x64` / `-t arm64`) instead of writing the LLVM IR */
-    native?: boolean;
+    /** what the output runs on (`--arch`); without it the LLVM backend writes IR (`-r` builds for this machine) */
+    arch?: TargetArch;
     runtime?: NativeRuntime;
     optimize?: boolean;
     /** native output: use the garbage collector (the default with the libc runtime) */
@@ -82,13 +81,10 @@ interface CLIOptions
     loader?: ExtensionLoader<any>
 }
 
-/** the short names of `-t` (see the help text) */
-const targetNames: Record<string, { target: CompilationTarget; arch?: 'x64' | 'arm64' }> = {
-    'llvm-ir': { target: CompilationTarget.LLVM_IR },
-    x64: { target: CompilationTarget.LLVM_IR, arch: 'x64' },
-    arm64: { target: CompilationTarget.LLVM_IR, arch: 'arm64' },
-    javascript: { target: CompilationTarget.JavaScript },
-};
+/** `any` runs anywhere: WebAssembly for the LLVM backend, JavaScript as it is */
+type TargetArch = 'any' | 'x64' | 'arm64';
+
+const architectures: TargetArch[] = ['any', 'x64', 'arm64'];
 
 function parseArgs(args: string[]): CLIOptions
 {
@@ -96,7 +92,6 @@ function parseArgs(args: string[]): CLIOptions
         target: CompilationTarget.LLVM_IR,
         extensions: [],
         preset: 'none',
-        arch: os.arch() as 'arm64' | 'x64'
     };
 
     for (let i = 0; i < args.length; i++)
@@ -113,23 +108,24 @@ function parseArgs(args: string[]): CLIOptions
         } else if (arg === '-t' || arg === '--target')
         {
             const target = args[++i] as CompilationTarget;
-            const named = targetNames[target];
-            if (named)
-            {
-                options.target = named.target;
-                if (named.arch)
-                {
-                    options.arch = named.arch;
-                    options.native = true;
-                }
-            }
-            else if (Object.values(CompilationTarget).includes(target))
+            if (Object.values(CompilationTarget).includes(target))
             {
                 options.target = target;
             } else
             {
                 console.error(`Unknown target: ${target}`);
-                console.error(`Available: ${[...Object.keys(targetNames), ...Object.values(CompilationTarget)].join(', ')}`);
+                console.error(`Available: ${Object.values(CompilationTarget).join(', ')}`);
+                process.exit(1);
+            }
+        } else if (arg === '--arch')
+        {
+            const arch = args[++i] as TargetArch;
+            if (architectures.includes(arch))
+                options.arch = arch;
+            else
+            {
+                console.error(`Unknown architecture: ${arch}`);
+                console.error(`Available: ${architectures.join(', ')}`);
                 process.exit(1);
             }
         } else if (arg === '--runtime')
@@ -196,7 +192,23 @@ function parseArgs(args: string[]): CLIOptions
         }
     }
 
+    const unsupported = unsupportedArch(options);
+    if (unsupported)
+    {
+        console.error(unsupported);
+        process.exit(1);
+    }
+
     return options;
+}
+
+function unsupportedArch(options: CLIOptions): string | undefined
+{
+    if (options.target === CompilationTarget.JavaScript && options.arch && options.arch !== 'any')
+        return `${options.target} only supports --arch any`;
+    if (options.target === CompilationTarget.LLVM_IR && options.arch === 'any' && options.run)
+        return '-r cannot run WebAssembly (--arch any): build it and load it from a host';
+    return undefined;
 }
 
 function printHelp(): void
@@ -208,7 +220,8 @@ Usage: compiler [options] <input>
 
 Options:
   -o, --output <file>     Output file path
-  -t, --target <target>   Compilation target (web, x64, arm64, llvm-ir, javascript)
+  -t, --target <target>   Backend extension (compiler/llvm, compiler/javascript)
+      --arch <arch>       What the output runs on (any, x64, arm64)
       --runtime <runtime> Native runtime for executable targets (libc, musl)
   -O, --optimize          Optimize native output (whole program, link time)
       --no-gc             Native output without the garbage collector (nothing is ever freed)
@@ -223,11 +236,15 @@ Options:
   -h, --help              Show this help message
 
 Targets:
-  web      - WebAssembly for browser
-  x64      - Native x86_64 executable
-  arm64    - Native ARM64 executable
-  llvm-ir  - LLVM IR (default)
-  javascript - JavaScript modules and .d.ts declarations
+  compiler/llvm        - LLVM backend (default)
+  compiler/javascript  - JavaScript modules and .d.ts declarations
+
+Architectures:
+  (none)   - compiler/llvm writes LLVM IR; -r builds and runs for this machine
+  any      - compiler/llvm: WebAssembly (wasm64; the C functions it uses are imports from "env")
+             compiler/javascript: the only value
+  x64      - compiler/llvm: native x86_64 executable
+  arm64    - compiler/llvm: native ARM64 executable
 
 Extension Presets:
   none     - No extensions (parser recognizes nothing)
@@ -237,7 +254,9 @@ Extension Presets:
 
 Examples:
   compiler input.src -o output
-  compiler input.src -t web -o output.wasm
+  compiler input.src --arch arm64 -o program
+  compiler input.src --arch any -o program.wasm
+  compiler input.src -t compiler/javascript -o output.js
   compiler input.src -p minimal -e ./my-extension.js
   compiler input.src -e ./my-extension.js -r
 `);
@@ -387,7 +406,7 @@ async function runPipeline(source: string, options: CLIOptions): Promise<void>
     switch (options.target)
     {
         case CompilationTarget.LLVM_IR:
-            if (options.run || options.native)
+            if (options.run || options.arch)
                 await handleNativeOutput(result.output!.ir! as LLVMIRModule, options, compiledModules as Map<string, PipelineRunResult<{ ir: LLVMIRModule }>>);
             else
                 await handleLLVMOutput(result.output!.ir as LLVMIRModule, options, compiledModules as Map<string, PipelineRunResult<{ ir: LLVMIRModule }>>);
@@ -479,7 +498,8 @@ async function handleLLVMOutput(ir: LLVMIRModule, options: CLIOptions, modules: 
 
 async function handleNativeOutput(ir: LLVMIRModule, options: CLIOptions, modules: Map<string, PipelineRunResult<{ ir: LLVMIRModule }>>): Promise<void>
 {
-    const exeFile = options.output ?? 'a.out';
+    const wasm = options.arch === 'any';
+    const exeFile = options.output ?? (wasm ? 'out.wasm' : 'a.out');
 
     // Write IR
     const serialized = llvmSerialize(ir, options.loader!);
@@ -489,12 +509,19 @@ async function handleNativeOutput(ir: LLVMIRModule, options: CLIOptions, modules
         return;
     }
 
-    // Detect architecture
-    const arch = os.arch() === 'arm64' ? 'arm64' : 'x86_64';
+    const targetArch = options.arch === 'x64' || options.arch === 'arm64' ? options.arch : os.arch();
+    const cross = !wasm && targetArch !== os.arch();
+    const arch = targetArch === 'arm64' ? 'arm64' : 'x86_64';
+    // (`-arch` on macOS: a bare `--target` finds no SDK for the other architecture)
+    const crossFlags = (triple: string): string => !cross ? '' : os.platform() === 'darwin' ? ` -arch ${arch}` : ` --target=${triple}`;
     const runtime = options.runtime ?? 'libc';
+    if (wasm && (options.runtime || libraryLinkFlags(modules.keys()).length > 0))
+        throw new Error('WebAssembly output links no C runtime or library: its C functions are imports from "env".');
     if (runtime === 'musl' && os.platform() !== 'linux')
         throw new Error('The musl runtime is supported only when linking on a Linux host.');
-    const triple = runtime === 'musl'
+    // (64 bit: a slot is a 64 bit word kept in a pointer, and the layouts count 8 byte pointers)
+    const triple = wasm ? 'wasm64-unknown-unknown'
+        : runtime === 'musl'
         ? `${arch}-unknown-linux-musl`
         : os.platform() === 'darwin'
             ? `${arch}-apple-macos`
@@ -505,7 +532,7 @@ async function handleNativeOutput(ir: LLVMIRModule, options: CLIOptions, modules
     const llFile = path.join(buildDir, 'out.ll');
     const objFile = path.join(buildDir, 'out.o');
     // bdwgc is not built for musl yet
-    const collector = options.gc !== false && runtime !== 'musl' ? collectorFiles() : undefined;
+    const collector = !wasm && options.gc !== false && runtime !== 'musl' ? collectorFiles(targetArch) : undefined;
     const allocating = (llvm: string): string => collector ? useCollectorAllocator(llvm) : llvm;
     await fs.writeFile(llFile, allocating(serialized.output!));
 
@@ -549,7 +576,7 @@ async function handleNativeOutput(ir: LLVMIRModule, options: CLIOptions, modules
         : `${options.optimize ? '-O2 ' : ''}-filetype=obj -mtriple=${triple}`;
     // The link merges the modules into one: their initialisers then run by priority, which counts in compile order, not in dependency order.
     // Renumber them by rank in the link order (the root module, compiled apart, comes last).
-    if (lto)
+    if (lto || wasm)
     {
         const rankOfFile = new Map<string, number>();
         for (const moduleLl of moduleLlFiles)
@@ -592,16 +619,17 @@ async function handleNativeOutput(ir: LLVMIRModule, options: CLIOptions, modules
         objectOfModule.set(modulePathOfFile.get(moduleLlFiles[i]!)!, moduleObjFiles[i]!);
     const orderedObjects = moduleOrder.map(modulePath => objectOfModule.get(modulePath)).filter((object): object is string => object !== undefined);
     const allObjects = [...orderedObjects, objFile].map(object => `"${object}"`).join(' ');
-    const linker = runtime === 'musl' ? 'musl-gcc' : 'clang';
+    const linker = runtime === 'musl' ? 'musl-gcc' : `clang${crossFlags(triple)}`;
     let collecting = '';
     if (collector)
     {
         const shim = path.join(buildDir, 'gc-shim.o');
-        const compileShim = (): Promise<number> => runCommand(`clang -c -O2 -I"${collector.include}" "${collector.shim}" -o "${shim}"`);
+        const shimOptions = `-c -O2${crossFlags(triple)}`;
+        const compileShim = (): Promise<number> => runCommand(`clang ${shimOptions} -I"${collector.include}" "${collector.shim}" -o "${shim}"`);
         if (options.cache !== false)
         {
             const headers = (await fs.readdir(collector.include, { recursive: true })).filter(name => name.endsWith('.h')).sort();
-            await compileCached({ tool: 'clang', options: '-c -O2', inputs: [collector.shim, ...headers.map(name => path.join(collector.include, name))], output: shim, compile: compileShim });
+            await compileCached({ tool: 'clang', options: shimOptions, inputs: [collector.shim, ...headers.map(name => path.join(collector.include, name))], output: shim, compile: compileShim });
         }
         else
             await compileShim();
@@ -609,13 +637,16 @@ async function handleNativeOutput(ir: LLVMIRModule, options: CLIOptions, modules
     }
     // the libraries the program imports (`lib:name`)
     const libraries = libraryLinkFlags(modules.keys()).map(flags => ` ${flags}`).join('');
-    await runCommand(`${linker} ${lto ? '-O2 -flto ' : ''}${allObjects}${collecting}${libraries} -o ${exeFile}`);
+    if (wasm)
+        await runCommand(`wasm-ld -mwasm64 --no-entry --export=main --export-memory --allow-undefined ${allObjects} -o ${exeFile}`);
+    else
+        await runCommand(`${linker} ${lto ? '-O2 -flto ' : ''}${allObjects}${collecting}${libraries} -o ${exeFile}`);
 
     // Reached only on success: a failed build leaves its intermediates for inspection
     if (process.env.TSN_KEEP !== '1')
         await fs.rm(buildDir, { recursive: true, force: true });
 
-    console.log(`Generated executable: ${exeFile}`);
+    console.log(`Generated ${wasm ? 'WebAssembly' : 'executable'}: ${exeFile}`);
 
     // Run if requested
     if (options.run)
@@ -659,33 +690,6 @@ function writeModuleOutputs(
         fsSync.writeFileSync(moduleOutputPath, serialized.output!);
     }
     return outputs;
-}
-
-async function handleWebOutput(wat: LLVMIRModule, options: CLIOptions): Promise<void>
-{
-    const watFile = options.output?.replace('.wasm', '.wat') ?? 'out.wat';
-    const wasmFile = options.output ?? 'out.wasm';
-
-    const watResult = llvmSerialize(wat, options.loader!);
-    if (!watResult.success)
-    {
-        console.error(`Serialization failed: ${watResult.diagnostics.map(x => formatAnalysisError(x)).join(', ')}`);
-        return;
-    }
-
-    // Write WAT
-    await fs.writeFile(watFile, watResult.output!);
-    console.log(`Generated WAT: ${watFile}`);
-
-    // Try to compile to WASM using wat2wasm if available
-    try
-    {
-        await runCommand(`wat2wasm ${watFile} -o ${wasmFile}`);
-        console.log(`Generated WASM: ${wasmFile}`);
-    } catch
-    {
-        console.log('Note: wat2wasm not found. Install wabt to generate binary WASM.');
-    }
 }
 
 function runCommand(cmd: string): Promise<number>

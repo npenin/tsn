@@ -16,6 +16,7 @@ export class IdentifierExpressionPlugin extends JavaScriptExpressionPlugin<Param
 
     emit(node: ParameterExpression<unknown>, context: JavaScriptContext, _root: JavaScriptCodeGenerator): PipelineRunResult<string>
     {
-        return context.pass(node.name);
+        // (the parser names `null` `undefined` and marks it, see identifier-plugin.ts)
+        return context.pass((node as { isNull?: boolean }).isNull ? 'null' : node.name);
     }
 }

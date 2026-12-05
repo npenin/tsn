@@ -1,5 +1,6 @@
 import type { Extension } from '../shared/extension-loader.js';
 import { JavaScriptCodeGenerator } from '../compiler/javascript/code-generator.js';
+import { createJavaScriptEmitPlugins } from '../compiler/javascript/plugins/index.js';
 
 export const JavaScriptExtension: Extension<unknown> = {
     metadata: {
@@ -12,5 +13,8 @@ export const JavaScriptExtension: Extension<unknown> = {
         { name: 'resolveImport', enabled: true },
         { name: 'emit', enabled: true, imports: 'last' },
     ],
-    plugins: [new JavaScriptCodeGenerator()],
+    plugins: [
+        new JavaScriptCodeGenerator(),
+        ...createJavaScriptEmitPlugins(),
+    ],
 };

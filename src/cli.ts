@@ -47,7 +47,7 @@ import { buildImportGraph, formatAnalysisError, llvmSerialize, Parser, renderImp
 import type { LLVMIRModule, LLVMIRType } from './llvm-adapter/llvm-ir-ast.js';
 import type { PipelineRunResult } from './pipeline/types.js';
 import { libraryLinkFlags } from './ffi/library-modules.js';
-import type { JavaScriptOutput } from './compiler/javascript/code-generator.js';
+import type { JavaScriptOutput } from './compiler/javascript/source-map.js';
 import type { CompiledModuleInfo } from './compiler/semantic/plugins/resolve-import/root.js';
 // import { llvmSerialize, type LLVMIRModule, type LLVMIRType } from './llvm-adapter/llvm-ir-ast.js';
 // import type { LLVMOutput } from './compiler/llvm/index.js';

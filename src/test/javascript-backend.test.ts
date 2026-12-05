@@ -424,7 +424,7 @@ export {} from './math.js';
                 join(repositoryRoot, 'dist/cli.js'),
                 join(repositoryRoot, 'src/cli.ts'),
                 '-t',
-                'javascript',
+                'compiler/javascript',
                 '-p',
                 'full',
                 '-o',

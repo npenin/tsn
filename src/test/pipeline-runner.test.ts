@@ -138,7 +138,7 @@ describe('PipelineRunner', () =>
         const runner = new PipelineRunner({
             phases: ['parse', 'emit'],
             loader: new ExtensionLoader(),
-            target: CompilationTarget.Web,
+            target: CompilationTarget.JavaScript,
             debug: true,
             source: 'pipeline-runner-test'
         });
@@ -158,7 +158,7 @@ describe('PipelineRunner', () =>
         const runner = new PipelineRunner({
             phases: ['parse', 'inferType', 'emit'],
             plugins: [new ParseCsvPlugin(), new NormalizePlugin(), new EmitJoinPlugin()] as any,
-            target: CompilationTarget.Web,
+            target: CompilationTarget.JavaScript,
             debug: true,
             loader: new ExtensionLoader(),
             source: 'pipeline-runner-test'
@@ -176,7 +176,7 @@ describe('PipelineRunner', () =>
         const runner = new PipelineRunner({
             phases: ['parse', 'emit'],
             plugins: [new ParseCsvPlugin()] as any,
-            target: CompilationTarget.Web,
+            target: CompilationTarget.JavaScript,
             debug: true,
             loader: new ExtensionLoader(),
             source: 'pipeline-runner-test'
@@ -194,7 +194,7 @@ describe('PipelineRunner', () =>
         const runner = new PipelineRunner({
             phases: ['parse', 'emit'],
             plugins: [new ParseCsvPlugin(), new ParseConflictPlugin(), new EmitJoinPlugin()] as any,
-            target: CompilationTarget.Web,
+            target: CompilationTarget.JavaScript,
             debug: true,
             loader: new ExtensionLoader(),
             source: 'pipeline-runner-test'

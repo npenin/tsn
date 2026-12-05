@@ -460,7 +460,7 @@ export class TypeInferenceCallExpressionWalkerPlugin
                         parameters: [{ name: '$a', type: 'parameter-declaration', declaredType: arrayish, mutable: true, optional: false, exported: false, rest: false, initializer: undefined, loc }],
                         body: {
                             statementKind: 'block', loc, statements: [
-                                { statementKind: 'variable-declaration', name: '$i', mutable: false, isConst: true, optional: false, exported: false, declaredType: undefined, initializer: index, loc },
+                                { statementKind: 'variable-declaration', name: '$i', mutable: false, optional: false, exported: false, declaredType: undefined, initializer: index, loc },
                                 {
                                     statementKind: 'return', loc, value: at(new TernaryExpression(
                                         at(new BinaryExpression(identifier('$i'), '<', at(new ConstantExpression(0)) as ExpressionLite)) as ExpressionLite,

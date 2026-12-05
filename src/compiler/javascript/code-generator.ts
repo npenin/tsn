@@ -660,7 +660,16 @@ function expression(node: unknown, sourceText?: string, sourceTokens: readonly S
         const constant = node as ConstantExpression<unknown> & { isNull?: boolean };
         if (constant.isNull)
             return 'null';
-        return typeof constant.value === 'string' ? sourceStringLiteral(constant.value, constant, sourceText, sourceTokens) : String(constant.value);
+
+        switch (typeof constant.value)
+        {
+            case 'string':
+                return sourceStringLiteral(constant.value, constant, sourceText, sourceTokens);
+            case 'number':
+                return constant.value.toString((constant as unknown as { radix: number }).radix)
+            default:
+                return String(constant.value);
+        }
     }
     if (node instanceof ParameterExpression || hasExpressionType(node, ExpressionType.ParameterExpression))
         return (node as ParameterExpression<unknown>).name;
@@ -876,73 +885,73 @@ function writeStatement(statement: Statement, depth = 0, sourceText?: string, co
         case 'block':
             return `${pad}${block(statement as BlockStatement, [], depth, sourceText, commentTokens)}`;
         case 'variable-declaration':
-        {
-            const declaration = statement as VariableDeclaration<unknown>;
-            const name = typeof declaration.name === 'string' ? declaration.name : expression(declaration.name, sourceText, commentTokens);
-            return `${pad}${declaration.isConst ? 'const' : 'let'} ${name}${declaration.initializer ? ` = ${expression(declaration.initializer, sourceText, commentTokens, true)}` : ''};`;
-        }
+            {
+                const declaration = statement as VariableDeclaration<unknown>;
+                const name = typeof declaration.name === 'string' ? declaration.name : expression(declaration.name, sourceText, commentTokens);
+                return `${pad}${!declaration.mutable ? 'const' : 'let'} ${name}${declaration.initializer ? ` = ${expression(declaration.initializer, sourceText, commentTokens, true)}` : ''};`;
+            }
         case 'expression':
             return `${pad}${expression((statement as ExpressionStatement).expression, sourceText, commentTokens, true)};`;
         case 'return':
-        {
-            const result = statement as ReturnStatement;
-            return `${pad}return${result.value ? ` ${expression(result.value, sourceText, commentTokens, true)}` : ''};`;
-        }
+            {
+                const result = statement as ReturnStatement;
+                return `${pad}return${result.value ? ` ${expression(result.value, sourceText, commentTokens, true)}` : ''};`;
+            }
         case 'if':
-        {
-            const conditional = statement as IfStatement;
-            const otherwise = conditional.elseBranch ? ` else ${writeStatement(conditional.elseBranch, depth, sourceText, commentTokens).trimStart()}` : '';
-            return `${pad}if (${expression(conditional.condition, sourceText, commentTokens)}) ${writeStatement(conditional.thenBranch, depth, sourceText, commentTokens).trimStart()}${otherwise}`;
-        }
+            {
+                const conditional = statement as IfStatement;
+                const otherwise = conditional.elseBranch ? ` else ${writeStatement(conditional.elseBranch, depth, sourceText, commentTokens).trimStart()}` : '';
+                return `${pad}if (${expression(conditional.condition, sourceText, commentTokens)}) ${writeStatement(conditional.thenBranch, depth, sourceText, commentTokens).trimStart()}${otherwise}`;
+            }
         case 'while':
-        {
-            const loop = statement as WhileStatement;
-            return `${pad}while (${expression(loop.condition, sourceText, commentTokens)}) ${writeStatement(loop.body, depth, sourceText, commentTokens).trimStart()}`;
-        }
+            {
+                const loop = statement as WhileStatement;
+                return `${pad}while (${expression(loop.condition, sourceText, commentTokens)}) ${writeStatement(loop.body, depth, sourceText, commentTokens).trimStart()}`;
+            }
         case 'do-while':
-        {
-            const loop = statement as DoWhileStatement;
-            return `${pad}do ${writeStatement(loop.body, depth, sourceText, commentTokens).trimStart()} while (${expression(loop.condition, sourceText, commentTokens)});`;
-        }
+            {
+                const loop = statement as DoWhileStatement;
+                return `${pad}do ${writeStatement(loop.body, depth, sourceText, commentTokens).trimStart()} while (${expression(loop.condition, sourceText, commentTokens)});`;
+            }
         case 'try':
-        {
-            const attempt = statement as TryStatement;
-            const catchClause = attempt.catchBody
-                ? ` catch${attempt.catchVariable ? ` (${attempt.catchVariable})` : ''} ${block(attempt.catchBody, [], depth, sourceText, commentTokens)}`
-                : '';
-            const finallyClause = attempt.finallyBody ? ` finally ${block(attempt.finallyBody, [], depth, sourceText, commentTokens)}` : '';
-            return `${pad}try ${block(attempt.body, [], depth, sourceText, commentTokens)}${catchClause}${finallyClause}`;
-        }
+            {
+                const attempt = statement as TryStatement;
+                const catchClause = attempt.catchBody
+                    ? ` catch${attempt.catchVariable ? ` (${attempt.catchVariable})` : ''} ${block(attempt.catchBody, [], depth, sourceText, commentTokens)}`
+                    : '';
+                const finallyClause = attempt.finallyBody ? ` finally ${block(attempt.finallyBody, [], depth, sourceText, commentTokens)}` : '';
+                return `${pad}try ${block(attempt.body, [], depth, sourceText, commentTokens)}${catchClause}${finallyClause}`;
+            }
         case 'for':
-        {
-            const loop = statement as ForStatement;
-            if (loop.loopType === 'traditional')
             {
-                const initializer = loop.initializer ? writeStatement(loop.initializer, 0, sourceText, commentTokens).trim().replace(/;$/, '') : '';
-                const condition = loop.condition ? expression(loop.condition, sourceText, commentTokens) : '';
-                const increment = loop.increment ? expression(loop.increment, sourceText, commentTokens) : '';
-                return `${pad}for (${initializer}; ${condition}; ${increment}) ${writeStatement(loop.body, depth, sourceText, commentTokens).trimStart()}`;
+                const loop = statement as ForStatement;
+                if (loop.loopType === 'traditional')
+                {
+                    const initializer = loop.initializer ? writeStatement(loop.initializer, 0, sourceText, commentTokens).trim().replace(/;$/, '') : '';
+                    const condition = loop.condition ? expression(loop.condition, sourceText, commentTokens) : '';
+                    const increment = loop.increment ? expression(loop.increment, sourceText, commentTokens) : '';
+                    return `${pad}for (${initializer}; ${condition}; ${increment}) ${writeStatement(loop.body, depth, sourceText, commentTokens).trimStart()}`;
+                }
+                const variable = typeof loop.variable === 'string' ? loop.variable : expression(loop.variable, sourceText, commentTokens);
+                if (loop.loopType === 'for-in')
+                    return `${pad}for (${!loop.mutable ? 'const' : 'let'} ${variable} in ${expression(loop.object, sourceText, commentTokens)}) ${writeStatement(loop.body, depth, sourceText, commentTokens).trimStart()}`;
+                return `${pad}for (${!loop.mutable ? 'const' : 'let'} ${variable} of ${expression(loop.iterable, sourceText, commentTokens)}) ${writeStatement(loop.body, depth, sourceText, commentTokens).trimStart()}`;
             }
-            const variable = typeof loop.variable === 'string' ? loop.variable : expression(loop.variable, sourceText, commentTokens);
-            if (loop.loopType === 'for-in')
-                return `${pad}for (${loop.isConst || !loop.mutable ? 'const' : 'let'} ${variable} in ${expression(loop.object, sourceText, commentTokens)}) ${writeStatement(loop.body, depth, sourceText, commentTokens).trimStart()}`;
-            return `${pad}for (${loop.isConst || !loop.mutable ? 'const' : 'let'} ${variable} of ${expression(loop.iterable, sourceText, commentTokens)}) ${writeStatement(loop.body, depth, sourceText, commentTokens).trimStart()}`;
-        }
         case 'switch':
-        {
-            const selection = statement as SwitchStatement;
-            const branches = selection.cases.map(item =>
             {
-                const body = item.body.map(child => writeStatement(child, depth + 2, sourceText, commentTokens)).filter(Boolean).join('\n');
-                return `${pad}    case ${expression(item.pattern, sourceText, commentTokens)}:\n${body}${item.arrow ? `${body ? '\n' : ''}${pad}        break;` : ''}`;
-            });
-            if (selection.defaultCase)
-            {
-                const body = selection.defaultCase.map(child => writeStatement(child, depth + 2, sourceText, commentTokens)).filter(Boolean).join('\n');
-                branches.push(`${pad}    default:\n${body}`);
+                const selection = statement as SwitchStatement;
+                const branches = selection.cases.map(item =>
+                {
+                    const body = item.body.map(child => writeStatement(child, depth + 2, sourceText, commentTokens)).filter(Boolean).join('\n');
+                    return `${pad}    case ${expression(item.pattern, sourceText, commentTokens)}:\n${body}${item.arrow ? `${body ? '\n' : ''}${pad}        break;` : ''}`;
+                });
+                if (selection.defaultCase)
+                {
+                    const body = selection.defaultCase.map(child => writeStatement(child, depth + 2, sourceText, commentTokens)).filter(Boolean).join('\n');
+                    branches.push(`${pad}    default:\n${body}`);
+                }
+                return `${pad}switch (${expression(selection.expression, sourceText, commentTokens)}) {\n${branches.join('\n')}\n${pad}}`;
             }
-            return `${pad}switch (${expression(selection.expression, sourceText, commentTokens)}) {\n${branches.join('\n')}\n${pad}}`;
-        }
         case 'break':
         case 'continue':
             return `${pad}${statement.statementKind};`;
@@ -1054,11 +1063,11 @@ function writeClass(statement: ClassDeclaration<unknown>, depth: number, sourceT
         const end = method.loc?.end.offset;
         if (start !== undefined && end !== undefined)
             classMembers.push({
-            offset: method.loc?.start.offset ?? Number.MAX_SAFE_INTEGER,
-            start,
-            end,
-            text: `${'    '.repeat(depth + 1)}${method.static ? 'static ' : ''}${method.isAsync ? 'async ' : ''}${classMemberName(method.name)}(${parameters(method.parameters, sourceText, commentTokens)}) ${method.body ? block(method.body, parameterProperties, depth + 1, sourceText, commentTokens) : '{}'}`,
-        });
+                offset: method.loc?.start.offset ?? Number.MAX_SAFE_INTEGER,
+                start,
+                end,
+                text: `${'    '.repeat(depth + 1)}${method.static ? 'static ' : ''}${method.isAsync ? 'async ' : ''}${classMemberName(method.name)}(${parameters(method.parameters, sourceText, commentTokens)}) ${method.body ? block(method.body, parameterProperties, depth + 1, sourceText, commentTokens) : '{}'}`,
+            });
     }
     for (const accessor of statement.accessors)
     {
@@ -1070,11 +1079,11 @@ function writeClass(statement: ClassDeclaration<unknown>, depth: number, sourceT
         const end = accessor.loc?.end.offset;
         if (start !== undefined && end !== undefined)
             classMembers.push({
-            offset: accessor.loc?.start.offset ?? Number.MAX_SAFE_INTEGER,
-            start,
-            end,
-            text: `${'    '.repeat(depth + 1)}${accessor.static ? 'static ' : ''}${accessor.kind} ${classMemberName(accessor.name)}(${accessorParameters}) ${accessor.body ? block(accessor.body, [], depth + 1, sourceText, commentTokens) : '{}'}`,
-        });
+                offset: accessor.loc?.start.offset ?? Number.MAX_SAFE_INTEGER,
+                start,
+                end,
+                text: `${'    '.repeat(depth + 1)}${accessor.static ? 'static ' : ''}${accessor.kind} ${classMemberName(accessor.name)}(${accessorParameters}) ${accessor.body ? block(accessor.body, [], depth + 1, sourceText, commentTokens) : '{}'}`,
+            });
     }
     let previousEnd = statement.loc?.start.offset ?? 0;
     for (const member of classMembers.sort((left, right) => left.offset - right.offset))
@@ -1162,12 +1171,12 @@ function typeName(type: unknown): string
         case 'literal':
             return typeof value.value === 'string' ? `'${value.value.replaceAll('\\', '\\\\').replaceAll("'", "\\'")}'` : String(value.value);
         case 'typeRef':
-        {
-            const name = value.name ? declarationTypeName(value.name) : value.base ? typeName(value.base) : 'unknown';
-            if (name.endsWith('[]') && value.typeArgs?.length === 1)
-                return `${typeName(value.typeArgs[0])}[]`;
-            return `${name}${value.typeArgs?.length ? `<${value.typeArgs.map(typeName).join(', ')}>` : ''}`;
-        }
+            {
+                const name = value.name ? declarationTypeName(value.name) : value.base ? typeName(value.base) : 'unknown';
+                if (name.endsWith('[]') && value.typeArgs?.length === 1)
+                    return `${typeName(value.typeArgs[0])}[]`;
+                return `${name}${value.typeArgs?.length ? `<${value.typeArgs.map(typeName).join(', ')}>` : ''}`;
+            }
         case 'union':
         case 'intersection':
             return value.members?.map(typeName).join(value.kind === 'union' ? ' | ' : ' & ') ?? 'unknown';
@@ -1180,11 +1189,11 @@ function typeName(type: unknown): string
         case 'native':
             return value.name ?? 'number';
         case 'object':
-        {
-            const properties = value.properties ? Array.from(value.properties, ([key, property]) =>
-                `${property.readonly ? 'readonly ' : ''}${String(key)}${property.optional ? '?' : ''}: ${typeName(property.type)};`) : [];
-            return `{ ${properties.join(' ')} }`;
-        }
+            {
+                const properties = value.properties ? Array.from(value.properties, ([key, property]) =>
+                    `${property.readonly ? 'readonly ' : ''}${String(key)}${property.optional ? '?' : ''}: ${typeName(property.type)};`) : [];
+                return `{ ${properties.join(' ')} }`;
+            }
         case 'class':
         case 'enum':
             return value.name === 'String' ? 'string' : value.name ? declarationTypeName(value.name) : 'unknown';
@@ -1220,104 +1229,104 @@ function writeDeclaration(statement: Statement, sourceText?: string, commentToke
     switch (statement.statementKind)
     {
         case 'interface-declaration':
-        {
-            const declaration = statement as InterfaceDeclaration<unknown>;
-            const members = [
-                ...declaration.properties.map(property => ({
-                    loc: property.loc,
-                    text: `${property.readonly ? 'readonly ' : ''}${declarationMemberName(property.name)}${property.optional ? '?' : ''}: ${typeName(property.type)};`,
-                })),
-                ...declaration.methods.map(method => ({
-                    loc: method.loc,
-                    text: `${declarationMemberName(method.name)}${typeParameters(method.generic)}(${declarationParameters(method.parameters)}): ${typeName(method.returnType)};`,
-                })),
-            ].sort((left, right) => (left.loc?.start.offset ?? 0) - (right.loc?.start.offset ?? 0));
-            const lines: string[] = [];
-            let previousEnd = declaration.loc?.start.offset ?? 0;
-            for (const member of members)
             {
-                const start = member.loc?.start.offset ?? previousEnd;
-                for (const comment of leadingComments(sourceText, commentTokens, previousEnd, start, undefined, false))
-                    lines.push(...indentComment(comment, '    '));
-                lines.push(`    ${member.text}`);
-                previousEnd = member.loc?.end.offset ?? start;
+                const declaration = statement as InterfaceDeclaration<unknown>;
+                const members = [
+                    ...declaration.properties.map(property => ({
+                        loc: property.loc,
+                        text: `${property.readonly ? 'readonly ' : ''}${declarationMemberName(property.name)}${property.optional ? '?' : ''}: ${typeName(property.type)};`,
+                    })),
+                    ...declaration.methods.map(method => ({
+                        loc: method.loc,
+                        text: `${declarationMemberName(method.name)}${typeParameters(method.generic)}(${declarationParameters(method.parameters)}): ${typeName(method.returnType)};`,
+                    })),
+                ].sort((left, right) => (left.loc?.start.offset ?? 0) - (right.loc?.start.offset ?? 0));
+                const lines: string[] = [];
+                let previousEnd = declaration.loc?.start.offset ?? 0;
+                for (const member of members)
+                {
+                    const start = member.loc?.start.offset ?? previousEnd;
+                    for (const comment of leadingComments(sourceText, commentTokens, previousEnd, start, undefined, false))
+                        lines.push(...indentComment(comment, '    '));
+                    lines.push(`    ${member.text}`);
+                    previousEnd = member.loc?.end.offset ?? start;
+                }
+                return `export interface ${declaration.name}${typeParameters(declaration.types)}${declaration.extends.length ? ` extends ${declaration.extends.map(typeName).join(', ')}` : ''} {\n${lines.join('\n')}\n}`;
             }
-            return `export interface ${declaration.name}${typeParameters(declaration.types)}${declaration.extends.length ? ` extends ${declaration.extends.map(typeName).join(', ')}` : ''} {\n${lines.join('\n')}\n}`;
-        }
         case 'type-alias-declaration':
-        {
-            const declaration = statement as unknown as TypeAliasDeclaration<unknown>;
-            const name = (declaration.source as { name?: string }).name ?? 'Unknown';
-            const generic = (declaration.source as { typeParams?: { name: string }[] }).typeParams;
-            return `export type ${name}${typeParameters(generic)} = ${typeName(declaration.type)};`;
-        }
+            {
+                const declaration = statement as unknown as TypeAliasDeclaration<unknown>;
+                const name = (declaration.source as { name?: string }).name ?? 'Unknown';
+                const generic = (declaration.source as { typeParams?: { name: string }[] }).typeParams;
+                return `export type ${name}${typeParameters(generic)} = ${typeName(declaration.type)};`;
+            }
         case 'enum-declaration':
-        {
-            const declaration = statement as unknown as EnumDeclaration;
-            const members: string[] = [];
-            let previousEnd = declaration.loc?.start.offset ?? 0;
-            for (const member of declaration.members)
             {
-                const comments = leadingComments(sourceText, commentTokens, previousEnd, member.loc.start.offset, undefined, false)
-                    .flatMap(comment => comment.split('\n').map(line => `    ${line}`));
-                members.push([...comments, `    ${member.name} = ${typeof member.value === 'string' ? JSON.stringify(member.value) : member.value}`].join('\n'));
-                previousEnd = member.loc.end.offset;
+                const declaration = statement as unknown as EnumDeclaration;
+                const members: string[] = [];
+                let previousEnd = declaration.loc?.start.offset ?? 0;
+                for (const member of declaration.members)
+                {
+                    const comments = leadingComments(sourceText, commentTokens, previousEnd, member.loc.start.offset, undefined, false)
+                        .flatMap(comment => comment.split('\n').map(line => `    ${line}`));
+                    members.push([...comments, `    ${member.name} = ${typeof member.value === 'string' ? JSON.stringify(member.value) : member.value}`].join('\n'));
+                    previousEnd = member.loc.end.offset;
+                }
+                return `export declare enum ${declaration.name} {\n${members.join(',\n')}\n}`;
             }
-            return `export declare enum ${declaration.name} {\n${members.join(',\n')}\n}`;
-        }
         case 'class-declaration':
-        {
-            const declaration = statement as ClassDeclaration<unknown>;
-            const parameterProperties = declaration.constructor?.parameters.flatMap(parameter =>
             {
-                if (!parameter.propertyModifiers || typeof parameter.name !== 'string'
-                    || declaration.properties.some(property => property.name === parameter.name))
-                    return [];
-                const modifiers = parameter.propertyModifiers;
-                const visibility = modifiers.visibility && modifiers.visibility !== 'public' ? `${modifiers.visibility} ` : '';
-                return [`${visibility}${modifiers.isReadonly ? 'readonly ' : ''}${declarationMemberName(parameter.name)}: ${typeName(parameter.declaredType)};`];
-            }) ?? [];
-            const members = [
-                ...declaration.properties.map(property => ({
-                    loc: property.loc,
-                    text: `${property.readonly ? 'readonly ' : ''}${declarationMemberName(property.name)}${property.optional ? '?' : ''}: ${typeName(property.type)};`,
-                })),
-                ...(declaration.constructor ? [{
-                    loc: declaration.constructor.loc,
-                    text: `constructor(${declarationParameters(declaration.constructor.parameters)});`,
-                }] : []),
-                ...declaration.accessors.map(accessor => ({
-                    loc: accessor.loc,
-                    text: accessor.kind === 'get'
-                        ? `${accessor.visibility !== 'public' ? `${accessor.visibility} ` : ''}${accessor.static ? 'static ' : ''}get ${declarationMemberName(accessor.name)}(): ${typeName(accessor.returnType ?? accessor.type)};`
-                        : `${accessor.visibility !== 'public' ? `${accessor.visibility} ` : ''}${accessor.static ? 'static ' : ''}set ${declarationMemberName(accessor.name)}(${declarationParameters(accessor.parameters ?? [])});`,
-                })),
-                ...declaration.methods.map(method => ({
-                    loc: method.loc,
-                    text: `${declarationMemberName(method.name)}${typeParameters(method.generic)}(${declarationParameters(method.parameters)}): ${typeName(method.returnType)};`,
-                })),
-            ].sort((left, right) => (left.loc?.start.offset ?? Number.MAX_SAFE_INTEGER) - (right.loc?.start.offset ?? Number.MAX_SAFE_INTEGER));
-            const lines = parameterProperties.map(member => `    ${member}`);
-            let previousEnd = declaration.loc?.start.offset ?? 0;
-            for (const member of members)
-            {
-                const start = member.loc?.start.offset ?? previousEnd;
-                for (const comment of leadingComments(sourceText, commentTokens, previousEnd, start, undefined, false))
-                    lines.push(...indentComment(comment, '    '));
-                lines.push(`    ${member.text}`);
-                previousEnd = member.loc?.end.offset ?? start;
+                const declaration = statement as ClassDeclaration<unknown>;
+                const parameterProperties = declaration.constructor?.parameters.flatMap(parameter =>
+                {
+                    if (!parameter.propertyModifiers || typeof parameter.name !== 'string'
+                        || declaration.properties.some(property => property.name === parameter.name))
+                        return [];
+                    const modifiers = parameter.propertyModifiers;
+                    const visibility = modifiers.visibility && modifiers.visibility !== 'public' ? `${modifiers.visibility} ` : '';
+                    return [`${visibility}${modifiers.isReadonly ? 'readonly ' : ''}${declarationMemberName(parameter.name)}: ${typeName(parameter.declaredType)};`];
+                }) ?? [];
+                const members = [
+                    ...declaration.properties.map(property => ({
+                        loc: property.loc,
+                        text: `${property.readonly ? 'readonly ' : ''}${declarationMemberName(property.name)}${property.optional ? '?' : ''}: ${typeName(property.type)};`,
+                    })),
+                    ...(declaration.constructor ? [{
+                        loc: declaration.constructor.loc,
+                        text: `constructor(${declarationParameters(declaration.constructor.parameters)});`,
+                    }] : []),
+                    ...declaration.accessors.map(accessor => ({
+                        loc: accessor.loc,
+                        text: accessor.kind === 'get'
+                            ? `${accessor.visibility !== 'public' ? `${accessor.visibility} ` : ''}${accessor.static ? 'static ' : ''}get ${declarationMemberName(accessor.name)}(): ${typeName(accessor.returnType ?? accessor.type)};`
+                            : `${accessor.visibility !== 'public' ? `${accessor.visibility} ` : ''}${accessor.static ? 'static ' : ''}set ${declarationMemberName(accessor.name)}(${declarationParameters(accessor.parameters ?? [])});`,
+                    })),
+                    ...declaration.methods.map(method => ({
+                        loc: method.loc,
+                        text: `${declarationMemberName(method.name)}${typeParameters(method.generic)}(${declarationParameters(method.parameters)}): ${typeName(method.returnType)};`,
+                    })),
+                ].sort((left, right) => (left.loc?.start.offset ?? Number.MAX_SAFE_INTEGER) - (right.loc?.start.offset ?? Number.MAX_SAFE_INTEGER));
+                const lines = parameterProperties.map(member => `    ${member}`);
+                let previousEnd = declaration.loc?.start.offset ?? 0;
+                for (const member of members)
+                {
+                    const start = member.loc?.start.offset ?? previousEnd;
+                    for (const comment of leadingComments(sourceText, commentTokens, previousEnd, start, undefined, false))
+                        lines.push(...indentComment(comment, '    '));
+                    lines.push(`    ${member.text}`);
+                    previousEnd = member.loc?.end.offset ?? start;
+                }
+                return `export declare class ${declaration.name}${typeParameters(declaration.types)}${declaration.extends ? ` extends ${expression(declaration.extends)}` : ''} {\n${lines.join('\n')}\n}`;
             }
-            return `export declare class ${declaration.name}${typeParameters(declaration.types)}${declaration.extends ? ` extends ${expression(declaration.extends)}` : ''} {\n${lines.join('\n')}\n}`;
-        }
         case 'function-declaration':
             return '';
         case 'variable-declaration':
-        {
-            const declaration = statement as VariableDeclaration<unknown>;
-            if (typeof declaration.name !== 'string')
-                return '';
-            return `export declare ${declaration.mutable ? 'let' : 'const'} ${declaration.name}: ${typeName(declaration.declaredType)};`;
-        }
+            {
+                const declaration = statement as VariableDeclaration<unknown>;
+                if (typeof declaration.name !== 'string')
+                    return '';
+                return `export declare ${declaration.mutable ? 'let' : 'const'} ${declaration.name}: ${typeName(declaration.declaredType)};`;
+            }
         default:
             return '';
     }

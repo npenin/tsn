@@ -47,7 +47,6 @@ export class IdentifierPlugin implements ParserWalkerPlugin<Located & ParameterE
         else
             context.tokens.push({ start: start.offset, end: source.offset, type: 'variable' });
 
-        // `null` is typed and stored like `undefined` (typed storage cannot tell them apart); `isNull` lets a tagged box keep them distinct
-        return context.pass(Object.assign(new ParameterExpression(id === 'null' ? 'undefined' : id), { loc: { start, end: source.getPosition() } }, id === 'null' ? { isNull: true } : {}));
+        return context.pass(Object.assign(new ParameterExpression(id), { loc: { start, end: source.getPosition() } }, id === 'null' ? { isNull: true } : {}));
     }
 }

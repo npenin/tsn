@@ -26,16 +26,16 @@ export interface LLVMStatementResult
 
 export enum CompilationTarget
 {
-    /** WebAssembly for browser/web runtime */
-    Web = 'web',
-    /** Native x86_64 executable */
-    X64 = 'x64',
-    /** Native ARM64 executable */
-    ARM64 = 'arm64',
+    // /** WebAssembly for browser/web runtime */
+    // Web = 'wasm',
+    // /** Native x86_64 executable */
+    // X64 = 'x64',
+    // /** Native ARM64 executable */
+    // ARM64 = 'arm64',
     /** LLVM IR (intermediate) */
-    LLVM_IR = 'llvm-ir',
+    LLVM_IR = 'compiler/llvm',
     /** JavaScript modules with a companion TypeScript declaration file */
-    JavaScript = 'javascript',
+    JavaScript = 'compiler/javascript',
 }
 
 export type NativeRuntime = 'libc' | 'musl';

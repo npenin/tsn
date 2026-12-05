@@ -24,13 +24,20 @@ export class Int32Plugin implements ParserPlugin<Located & ConstantExpression<nu
 
         context.tokens.push({ start: start.offset, end: source.offset, type: 'number' });
         const loc = { start, end: source.getPosition() };
+        let radix = 10;
         let value: number;
         if (numStr[1]?.startsWith('0b'))
+        {
+            radix = 2;
             value = Number.parseInt(numStr[2]!.replaceAll('_', ''), 2);
+        }
         else if (numStr[3]?.startsWith('0x'))
+        {
+            radix = 16;
             value = Number.parseInt(numStr[4]!.replaceAll('_', ''), 16);
+        }
         else
             value = Number(numStr[0].replaceAll('_', ''));
-        return context.pass(Object.assign(new ConstantExpression(value), { loc }));
+        return context.pass(Object.assign(new ConstantExpression(value), { loc, radix }));
     }
 }

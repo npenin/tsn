@@ -62,6 +62,7 @@ interface CLIOptions
     source?: string;
     output?: string;
     target: CompilationTarget;
+    arch: 'any' | 'x64' | 'arm64';
     runtime?: NativeRuntime;
     optimize?: boolean;
     /** native output: use the garbage collector (the default with the libc runtime) */
@@ -85,6 +86,7 @@ function parseArgs(args: string[]): CLIOptions
         target: CompilationTarget.LLVM_IR,
         extensions: [],
         preset: 'none',
+        arch: os.arch() as 'arm64' | 'x64'
     };
 
     for (let i = 0; i < args.length; i++)
@@ -225,14 +227,7 @@ Examples:
 // Extension Presets
 // ============================================================================
 
-function isLLVMTarget(target: CompilationTarget): boolean
-{
-    return target === CompilationTarget.LLVM_IR
-        || target === CompilationTarget.X64
-        || target === CompilationTarget.ARM64;
-}
-
-function loadExtensionPreset(preset: ExtensionPreset, target: CompilationTarget, loader: ExtensionLoader<any>): void
+function loadExtensionPreset(preset: ExtensionPreset, loader: ExtensionLoader<any>): void
 {
     switch (preset)
     {
@@ -258,13 +253,6 @@ function loadExtensionPreset(preset: ExtensionPreset, target: CompilationTarget,
             loader.registerExtension(TypeScriptExtension);
             break;
     }
-
-    if (preset !== 'none' && isLLVMTarget(target))
-    {
-        loader.registerExtension(createLLVMExtension(preset));
-    }
-    if (target === CompilationTarget.JavaScript)
-        loader.registerExtension(JavaScriptExtension);
 }
 
 // ============================================================================
@@ -279,7 +267,7 @@ async function runPipeline(source: string, options: CLIOptions): Promise<void>
     const loader = new DynamicExtensionLoader();
 
     // Load extension preset
-    loadExtensionPreset(options.preset, options.target, loader);
+    loadExtensionPreset(options.preset, loader);
 
     options.loader = loader;
 
@@ -315,6 +303,14 @@ async function runPipeline(source: string, options: CLIOptions): Promise<void>
         }
     }
 
+    const results = await loader.loadExtension(options.target);
+    if (results.success)
+    {
+        console.log(`Loaded extension: ${results.path}`);
+    } else
+    {
+        console.error(`Failed to load extension: ${results.error}`);
+    }
 
     // Create compiler instance
     const compiler = new Compiler({
@@ -354,7 +350,7 @@ async function runPipeline(source: string, options: CLIOptions): Promise<void>
     const compiledModules = compiler.options.compiledModules;
 
     // parameters and results of the program's functions are held boxed: one pass over all the modules, before any is written
-    if (isLLVMTarget(options.target))
+    if (options.target === CompilationTarget.LLVM_IR)
     {
         const root = path.resolve(options.source!);
         const program = [{ source: root, ir: result.output!.ir as LLVMIRModule }];
@@ -372,23 +368,70 @@ async function runPipeline(source: string, options: CLIOptions): Promise<void>
     {
         case CompilationTarget.LLVM_IR:
             if (options.run)
-            {
                 await handleNativeOutput(result.output!.ir! as LLVMIRModule, options, compiledModules as Map<string, PipelineRunResult<{ ir: LLVMIRModule }>>);
-            }
             else
-            {
                 await handleLLVMOutput(result.output!.ir as LLVMIRModule, options, compiledModules as Map<string, PipelineRunResult<{ ir: LLVMIRModule }>>);
-
-            }
             break;
-        case CompilationTarget.X64:
-        case CompilationTarget.ARM64:
-            await handleNativeOutput(result.output!.ir as LLVMIRModule, options, compiledModules as Map<string, PipelineRunResult<{ ir: LLVMIRModule }>>);
-            break;
-        case CompilationTarget.Web:
-            await handleWebOutput(result.output!.ir as LLVMIRModule, options);
+        case CompilationTarget.JavaScript:
+            await handleJavaScriptOutput(
+                result.output!.generated as JavaScriptOutput,
+                options,
+                compiledModules as Map<string, PipelineRunResult<CompiledModuleInfo<unknown>>> ?? new Map()
+            );
             break;
     }
+}
+
+async function handleJavaScriptOutput(output: JavaScriptOutput, options: CLIOptions, modules: Map<string, PipelineRunResult<CompiledModuleInfo<unknown>>>): Promise<void>
+{
+    const sourcePath = path.resolve(options.source!);
+    const rootOutput = options.output ?? path.join(path.dirname(sourcePath), `${path.parse(sourcePath).name}.js`);
+    await writeJavaScriptOutput(rootOutput, output);
+
+    const sourceDirectory = path.dirname(sourcePath);
+    for (const [modulePath, module] of modules)
+    {
+        if (path.resolve(modulePath) === sourcePath || !module.success || !module.output?.generated)
+            continue;
+        const relative = path.relative(sourceDirectory, modulePath);
+        const moduleOutput = path.join(path.dirname(rootOutput), path.parse(relative).dir, `${path.parse(relative).name}.js`);
+        await writeJavaScriptOutput(moduleOutput, module.output.generated as JavaScriptOutput);
+    }
+}
+
+async function writeJavaScriptOutput(outputPath: string, output: JavaScriptOutput): Promise<void>
+{
+    await fs.mkdir(path.dirname(outputPath), { recursive: true });
+    const sourceMapPath = `${outputPath}.map`;
+    const code = `${output.code}${output.code.endsWith('\n') ? '' : '\n'}//# sourceMappingURL=${path.basename(sourceMapPath)}`;
+    await fs.writeFile(outputPath, code);
+    await fs.writeFile(sourceMapPath, serializeJavaScriptSourceMap(output.sourceMap, outputPath));
+    const declarationPath = outputPath.replace(/\.(?:mjs|cjs|js)$/i, '') + '.d.ts';
+    const declarationMapPath = `${declarationPath}.map`;
+    const declaration = `${output.declaration}${output.declaration.endsWith('\n') ? '' : '\n'}//# sourceMappingURL=${path.basename(declarationMapPath)}`;
+    await fs.writeFile(declarationPath, declaration);
+    await fs.writeFile(declarationMapPath, serializeJavaScriptSourceMap(output.declarationMap, declarationPath));
+    console.log(`Generated: ${outputPath}`);
+    console.log(`Generated: ${sourceMapPath}`);
+    console.log(`Generated: ${declarationPath}`);
+    console.log(`Generated: ${declarationMapPath}`);
+}
+
+function serializeJavaScriptSourceMap(sourceMap: JavaScriptOutput['sourceMap'], outputPath: string): string
+{
+    const sources = sourceMap.sources.map(source =>
+    {
+        const sourcePath = path.isAbsolute(source) ? source : path.resolve(source);
+        return path.relative(path.dirname(outputPath), sourcePath).split(path.sep).join('/') || path.basename(sourcePath);
+    });
+    return JSON.stringify({
+        version: sourceMap.version,
+        file: path.basename(outputPath),
+        sourceRoot: '',
+        sources,
+        names: sourceMap.names,
+        mappings: sourceMap.mappings,
+    });
 }
 
 async function handleLLVMOutput(ir: LLVMIRModule, options: CLIOptions, modules: Map<string, PipelineRunResult<{ ir: LLVMIRModule }>>): Promise<void>
@@ -434,8 +477,8 @@ async function handleNativeOutput(ir: LLVMIRModule, options: CLIOptions, modules
     const triple = runtime === 'musl'
         ? `${arch}-unknown-linux-musl`
         : os.platform() === 'darwin'
-        ? `${arch}-apple-macos`
-        : `${arch}-unknown-linux-gnu`;
+            ? `${arch}-apple-macos`
+            : `${arch}-unknown-linux-gnu`;
 
     // Intermediates are private to this invocation: concurrent builds may share a working directory
     const buildDir = await fs.mkdtemp(path.join(os.tmpdir(), 'tsn-build-'));

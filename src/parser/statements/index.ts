@@ -66,7 +66,7 @@ export interface VariableDeclarationNode<TNative>
     readonly name: VariableDeclarationTarget<TNative>;
     readonly mutable: boolean;
     /** declared with `const` (its literal type is kept); otherwise `let`/`var` widen literals */
-    readonly isConst?: boolean;
+    // readonly isConst?: boolean;
     readonly declaredType: Type<TNative> | undefined;
     readonly optional: boolean
     initializer: (ExpressionLite) | undefined;
@@ -126,7 +126,6 @@ export interface ForInStatement extends Statement
     readonly loopType: 'for-in';
     readonly variable: VariableDeclarationTarget<any>;
     readonly mutable: boolean;
-    readonly isConst?: boolean | undefined;
     object: (ExpressionLite);
     body: (Statement);
 }
@@ -140,7 +139,6 @@ export interface ForOfStatement extends Statement
     readonly loopType: 'for-of';
     readonly variable: VariableDeclarationTarget<any>;
     readonly mutable: boolean;
-    readonly isConst?: boolean | undefined;
     iterable: (ExpressionLite);
     body: (Statement);
 }

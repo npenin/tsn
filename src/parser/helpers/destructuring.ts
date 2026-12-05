@@ -34,7 +34,7 @@ export function expandDestructuring<T>(declaration: Located & VariableDeclaratio
     const pattern = declaration.name as unknown as NewExpression<T>;
     const loc = declaration.loc;
     const temporary = `$d${counter++}`;
-    const result: (Located & VariableDeclaration<T>)[] = [{ ...declaration, name: temporary, mutable: false, isConst: false }];
+    const result: (Located & VariableDeclaration<T>)[] = [{ ...declaration, name: temporary, mutable: false }];
 
     // `declare` and `expandPattern` call each other: the dialect has no forward reference to a later local, so go through a holder
     let expandRef: ((node: NewExpression<T>, object: string) => void) | undefined = undefined;
@@ -51,7 +51,7 @@ export function expandDestructuring<T>(declaration: Located & VariableDeclaratio
         {
             // read once, then `read === undefined ? fallback : read`
             const read = `$d${counter++}`;
-            result.push({ statementKind: 'variable-declaration', name: read, mutable: false, isConst: false, optional: false, exported: false, declaredType: undefined, initializer: value, loc } as unknown as Located & VariableDeclaration<T>);
+            result.push({ statementKind: 'variable-declaration', name: read, mutable: false, optional: false, exported: false, declaredType: undefined, initializer: value, loc } as unknown as Located & VariableDeclaration<T>);
             const reference = (name: string) => Object.assign(new ParameterExpression(name), { loc });
             const absent = { type: 'binary', operator: '===', left: reference(read), right: reference('undefined'), loc };
             // (this branch only runs when `read` is not undefined, and is typed so, like `read!`)
@@ -59,12 +59,12 @@ export function expandDestructuring<T>(declaration: Located & VariableDeclaratio
             value = Object.assign(new TernaryExpression(absent as never, TernaryOperator.Question, fallback as never, present as never), { loc });
         }
         if (target.type === 'param' && typeof target.name === 'string')
-            result.push({ statementKind: 'variable-declaration', name: target.name, mutable: declaration.mutable, isConst: declaration.isConst, optional: false, exported: declaration.exported, declaredType: undefined, initializer: value, loc } as unknown as Located & VariableDeclaration<T>);
+            result.push({ statementKind: 'variable-declaration', name: target.name, mutable: declaration.mutable, optional: false, exported: declaration.exported, declaredType: undefined, initializer: value, loc } as unknown as Located & VariableDeclaration<T>);
         else if (target.type === 'new' && (target.newType === '{' || target.newType === '['))
         {
             // nested pattern: bind the value to a temporary first
             const inner = `$d${counter++}`;
-            result.push({ statementKind: 'variable-declaration', name: inner, mutable: false, isConst: false, optional: false, exported: false, declaredType: undefined, initializer: value, loc } as unknown as Located & VariableDeclaration<T>);
+            result.push({ statementKind: 'variable-declaration', name: inner, mutable: true, optional: false, exported: false, declaredType: undefined, initializer: value, loc } as unknown as Located & VariableDeclaration<T>);
             expandRef!(target as unknown as NewExpression<T>, inner);
         }
     };
@@ -85,7 +85,7 @@ export function expandDestructuring<T>(declaration: Located & VariableDeclaratio
                 const copy = new NewExpression(new MemberExpression(
                     new SpreadExpression(Object.assign(new ParameterExpression(object), { loc }) as never) as never,
                     Object.assign(new ConstantExpression('...'), { loc }) as never, false) as never);
-                result.push({ statementKind: 'variable-declaration', name, mutable: declaration.mutable, isConst: declaration.isConst, optional: false, exported: declaration.exported, declaredType: undefined, initializer: Object.assign(copy, { newType: '{', loc }), loc } as unknown as Located & VariableDeclaration<T>);
+                result.push({ statementKind: 'variable-declaration', name, mutable: declaration.mutable, optional: false, exported: declaration.exported, declaredType: undefined, initializer: Object.assign(copy, { newType: '{', loc }), loc } as unknown as Located & VariableDeclaration<T>);
                 for (const key of taken)
                 {
                     const removal = Object.assign(new UnaryExpression(memberOf(name, key) as never, 'delete' as never), { loc, overloads: deleteOverloads });

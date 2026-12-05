@@ -211,7 +211,6 @@ export class ForStatementPlugin<TNative> implements ParserWalkerPlugin<Located &
                     statementKind: 'variable-declaration',
                     name: varName,
                     mutable: varDecl.mutable,
-                    isConst: varDecl.isConst,
                     optional: false,
                     exported: false,
                     declaredType: undefined,
@@ -226,7 +225,6 @@ export class ForStatementPlugin<TNative> implements ParserWalkerPlugin<Located &
                 loopType: 'for-of',
                 variable: loopVariable,
                 mutable: varDecl.mutable,
-                isConst: varDecl.isConst,
                 iterable,
                 body: loopBody,
                 loc: { start, end: source.getPosition() }

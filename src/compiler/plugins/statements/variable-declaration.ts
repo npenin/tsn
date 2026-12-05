@@ -181,10 +181,6 @@ export class VariableDeclarationPlugin<TNative> implements ParserWalkerPlugin<Lo
 
         source.skipWhitespaceAndComments(context.tokens);
 
-        // Check for 'mut'
-        const mutable = !isConst && source.read('mut ');
-        if (mutable) source.skipWhitespaceAndComments(context.tokens);
-
         // Parse name
         // let name: VariableDeclarationTarget<TNative> = parser.readIdentifier(source) ?? '';
         // let initializer;
@@ -259,8 +255,7 @@ export class VariableDeclarationPlugin<TNative> implements ParserWalkerPlugin<Lo
             const expanded = expandDestructuring({
                 statementKind: 'variable-declaration',
                 name: decl.output.name,
-                mutable,
-                isConst: !!isConst,
+                mutable: !isConst,
                 optional: decl.output.optional,
                 exported: !!isExported,
                 declaredType: decl.output.declaredType,

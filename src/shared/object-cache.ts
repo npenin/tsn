@@ -45,27 +45,28 @@ export interface CachedCompilation
 }
 
 /** writes `output`, from the cache when the same compilation was already done; returns whether it was */
-export async function compileCached({ tool, options, inputs, output, compile, directory = defaultDirectory }: CachedCompilation): Promise<boolean>
+export async function compileCached(cache: CachedCompilation): Promise<boolean>
 {
-    const identity = toolIdentity(tool);
+    const identity = toolIdentity(cache.tool);
     if (!identity)
     {
-        await compile();
+        await cache.compile();
         return false;
     }
 
     const hash = createHash('sha256');
-    for (const part of [identity, options, process.env['MACOSX_DEPLOYMENT_TARGET'] ?? '', process.env['SDKROOT'] ?? '', ...inputs.map(input => fs.readFileSync(input))])
+    for (const part of [identity, cache.options, process.env['MACOSX_DEPLOYMENT_TARGET'] ?? '', process.env['SDKROOT'] ?? '', ...cache.inputs.map(input => fs.readFileSync(input))])
     {
         // the length keeps two parts from running into each other
         hash.update(`${part.length}:`);
         hash.update(part);
     }
+    const directory = cache.directory === undefined ? defaultDirectory : cache.directory;
     const entry = path.join(directory, `${hash.digest('hex')}.o`);
 
     try
     {
-        fs.copyFileSync(entry, output);
+        fs.copyFileSync(entry, cache.output);
         return true;
     }
     catch
@@ -73,13 +74,13 @@ export async function compileCached({ tool, options, inputs, output, compile, di
         // not cached yet
     }
 
-    await compile();
+    await cache.compile();
     try
     {
         // written aside and moved into place: several compilations may run at once
         fs.mkdirSync(directory, { recursive: true });
         const partial = `${entry}.${process.pid}`;
-        fs.copyFileSync(output, partial);
+        fs.copyFileSync(cache.output, partial);
         fs.renameSync(partial, entry);
     }
     catch

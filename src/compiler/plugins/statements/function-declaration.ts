@@ -376,7 +376,6 @@ export function prependParameterDestructuring(parameters: ParameterDeclaration<a
             statementKind: 'variable-declaration',
             name: pattern,
             mutable: true,
-            isConst: false,
             optional: false,
             exported: false,
             declaredType: undefined,

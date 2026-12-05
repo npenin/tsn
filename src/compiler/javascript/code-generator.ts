@@ -901,7 +901,7 @@ function writeStatement(statement: Statement, depth = 0, sourceText?: string, co
             {
                 const conditional = statement as IfStatement;
                 const otherwise = conditional.elseBranch ? ` else ${writeStatement(conditional.elseBranch, depth, sourceText, commentTokens).trimStart()}` : '';
-                return `${pad}if (${expression(conditional.condition, sourceText, commentTokens)}) ${writeStatement(conditional.thenBranch, depth, sourceText, commentTokens).trimStart()}${otherwise}`;
+                return `${pad}if (${expression(conditional.condition, sourceText, commentTokens)})\n${writeStatement(conditional.thenBranch, depth, sourceText, commentTokens).trimStart()}${otherwise}`;
             }
         case 'while':
             {

@@ -63,6 +63,8 @@ interface CLIOptions
     output?: string;
     target: CompilationTarget;
     arch: 'any' | 'x64' | 'arm64';
+    /** link an executable (`-t x64` / `-t arm64`) instead of writing the LLVM IR */
+    native?: boolean;
     runtime?: NativeRuntime;
     optimize?: boolean;
     /** native output: use the garbage collector (the default with the libc runtime) */
@@ -79,6 +81,14 @@ interface CLIOptions
     importTree?: boolean;
     loader?: ExtensionLoader<any>
 }
+
+/** the short names of `-t` (see the help text) */
+const targetNames: Record<string, { target: CompilationTarget; arch?: 'x64' | 'arm64' }> = {
+    'llvm-ir': { target: CompilationTarget.LLVM_IR },
+    x64: { target: CompilationTarget.LLVM_IR, arch: 'x64' },
+    arm64: { target: CompilationTarget.LLVM_IR, arch: 'arm64' },
+    javascript: { target: CompilationTarget.JavaScript },
+};
 
 function parseArgs(args: string[]): CLIOptions
 {
@@ -103,13 +113,23 @@ function parseArgs(args: string[]): CLIOptions
         } else if (arg === '-t' || arg === '--target')
         {
             const target = args[++i] as CompilationTarget;
-            if (Object.values(CompilationTarget).includes(target))
+            const named = targetNames[target];
+            if (named)
+            {
+                options.target = named.target;
+                if (named.arch)
+                {
+                    options.arch = named.arch;
+                    options.native = true;
+                }
+            }
+            else if (Object.values(CompilationTarget).includes(target))
             {
                 options.target = target;
             } else
             {
                 console.error(`Unknown target: ${target}`);
-                console.error(`Available: ${Object.values(CompilationTarget).join(', ')}`);
+                console.error(`Available: ${[...Object.keys(targetNames), ...Object.values(CompilationTarget)].join(', ')}`);
                 process.exit(1);
             }
         } else if (arg === '--runtime')
@@ -367,7 +387,7 @@ async function runPipeline(source: string, options: CLIOptions): Promise<void>
     switch (options.target)
     {
         case CompilationTarget.LLVM_IR:
-            if (options.run)
+            if (options.run || options.native)
                 await handleNativeOutput(result.output!.ir! as LLVMIRModule, options, compiledModules as Map<string, PipelineRunResult<{ ir: LLVMIRModule }>>);
             else
                 await handleLLVMOutput(result.output!.ir as LLVMIRModule, options, compiledModules as Map<string, PipelineRunResult<{ ir: LLVMIRModule }>>);

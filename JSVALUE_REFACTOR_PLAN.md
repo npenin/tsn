@@ -1,6 +1,6 @@
 # Refactoring plan: the JSValue says what a value is
 
-Status: **decided** (2026-12-02), step 1 done. Branch: `shapes`. Builds on DYNAMIC_CALL_PLAN.md (two worlds, JSC-like words).
+Status: **decided** (2026-12-02), steps 1 and 2 done. Branch: `shapes`. Builds on DYNAMIC_CALL_PLAN.md (two worlds, JSC-like words).
 
 ## Decisions
 
@@ -44,12 +44,24 @@ therefore be a tagged `JSValue`.
 - The listed helpers were not enough: `llvm-lower` removes `x as string`, and a ternary may yield a box where a string is
   expected, with no instruction in either case. `llvm/string-tags.ts` converts wherever a slot or a `Value*` meets a typed
   string.
-- Left for step 2: `Value.rawSlot` / `Value.toSlot` still hand out the bare pointer, and a string that goes through `ptr` into
-  a slot stays untagged. The header covers both.
 - Left for step 3: an object that is no string but sits in a slot typed `string` is tagged too.
 - Checked on 237fad0: 1073 tests pass, none fail; the natively built `self.tsn` writes IR equal to Node's for `gt`, `sc`, `p1`,
   `pu`, `mini`, `u1` and `mm`. On 6c2c9e9 the same 150 tests fail with and without step 1 (`-t arm64` is no longer a target),
   and the native build has not been redone there.
+
+## Step 2: done (2026-12-06)
+
+Found with a temporary report in `tagOf` (a `puts` where the header of an untagged pointer is 3), on the tests and on the
+natively built compiler. The report is gone again; the header test still covers what it did not reach (it did not compile
+the whole compiler natively).
+
+- `Value.rawSlot`, `Value.toSlot`, `AnyMembers.argument` and unboxing into a `JSValue` handed out bare strings.
+- A tag is cleared only where a `string` is wanted. Reading a slot as another object type keeps it (`Value.toObject`):
+  narrowing may infer the wrong object type (`[key, child]` of `Object.entries`, in `_monomorphize.ts`, comes out as an
+  array), and a value boxed again from there could not be given its tag back.
+- In an import cycle a module may declare a type parameter of an imported generic as `JSObject*` while the definition takes a
+  box (`PhaseHolder.constructor`, `walker`). A `string` cast to `JSObject*` is tagged, which covers strings; the mismatched
+  declarations themselves are not fixed.
 
 ## Pitfalls already met on this branch
 

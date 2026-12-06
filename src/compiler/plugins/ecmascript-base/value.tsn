@@ -293,14 +293,14 @@ export class Value
     }
 
     /**
-     * An argument of a call whose callee is only known at run time: a boxed string / object / function / array goes in as the thing itself
-     * (the callee's parameter is typed), numbers and booleans stay boxed.
+     * An argument of a call whose callee is only known at run time: a boxed object / function / array goes in as the thing itself
+     * (the callee's parameter is typed); strings stay tagged, numbers and booleans boxed.
      */
     static rawSlot(value: Value): JSValue
     {
         if (value === undefined)
             return undefined as JSValue;
-        if (Value.tagOf(value) >= 3)
+        if (Value.tagOf(value) > 3)
             return Value.toPointer(value) as JSValue;
         return value as JSValue;
     }
@@ -326,12 +326,12 @@ export class Value
         return bitsOf(words) as JSValue;
     }
 
-    /** the value as a typed slot holds it (arrays, collections): a boolean or a number stays boxed, else the pointer */
+    /** the value as a typed slot holds it (arrays, collections): a boolean, a number or a string stays as it is, else the pointer */
     static toSlot(value: Value): JSValue
     {
         const tag = Value.tagOf(value);
-        // a `boolean` or a `number` slot holds the box
-        if (tag === 1 || tag === 2)
+        // a `boolean`, a `number` or a `string` slot holds the word of the value
+        if (tag === 1 || tag === 2 || tag === 3)
             return value as JSValue;
         return Value.toPointer(value) as JSValue;
     }
@@ -351,6 +351,12 @@ export class Value
         if ((value as ptr as ValueHeaderView).header === (6 as u32))
             return (value as ptr as JSNative).target;
         return value as ptr;
+    }
+
+    /** like `toPointer`, for a value read as an object: a string keeps its tag, as nothing could give it back */
+    static toObject(value: Value): ptr
+    {
+        return Value.tagOf(value) === 3 ? value as ptr : Value.toPointer(value);
     }
 
     static strictEquals(left: Value, right: Value): boolean

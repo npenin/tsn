@@ -199,13 +199,13 @@ export class AnyMembers
         if (tag === 0 || tag === 9)
             return undefined;
         if (kind === 6 && (tag === 6 || tag >= 10))
-            return Value.fromBits(Value.toPointer(value as Value) as JSValue);
+            return Value.fromBits(Value.toSlot(value as Value));
         if (kind === tag)
             return value;
         // JavaScript checks no argument: a string, array or function where an object is declared goes in as it is (a property
         // read finds nothing there, `JSObject.isPlain`). A number or boolean is no address, and is still refused.
         if (kind === 4 && tag !== 1 && tag !== 2)
-            return Value.fromBits(Value.toPointer(value as Value) as JSValue);
+            return Value.fromBits(Value.toSlot(value as Value));
         let wanted: string = "a native object";
         if (kind === 1)
             wanted = "a boolean";

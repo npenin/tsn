@@ -46,12 +46,6 @@ export function isStringPointer(type: LLVMIRType): boolean
     return type.kind === 'ptr' && type.to.kind === 'struct' && type.to.name === 'class.ECMAScriptString';
 }
 
-/** may a slot read as `target` hold a tagged string? Any object pointer but a `Value*`, which is the slot's word itself */
-function dropsTag(target: LLVMIRType): boolean
-{
-    return target.kind === 'ptr' && target.to.kind === 'struct' && target.to.name !== 'class.Value';
-}
-
 /** a string pointer as a slot: tagged, the null word (an absent string) as it is */
 function tagString(context: LLVMCodeGenContext, value: LLVMIRValue): LLVMIRValue
 {
@@ -119,7 +113,9 @@ export function fromSlot(context: LLVMCodeGenContext, slot: LLVMIRValue, target:
 {
     if (isBytePointer(target))
         return { ...slot, type: target };
-    if (dropsTag(target))
+    // only where a string is wanted: a slot read as another object type (which may be inferred wrongly, or only mean "some
+    // object") can be boxed again, and nothing there could give a string its tag back
+    if (isStringPointer(target))
         return untagSlot(context, slot, target);
     if (target.kind === 'ptr' || target.kind === 'cstring')
         return cast(context, 'bitcast', slot, target);

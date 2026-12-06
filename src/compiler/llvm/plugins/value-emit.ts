@@ -140,9 +140,14 @@ export function unboxValue(context: LLVMCodeGenContext, value: LLVMIRValue, targ
         return value;
     if (target.kind === 'i1')
         return callValue(context, 'truthy', [value], i1Type);
+    // a slot holds the word of the value (a string stays tagged), only a wrapped native object is unwrapped
+    if (target.kind === 'jsvalue')
+        return callValue(context, 'toSlot', [value], slotType);
     if (isPointer(target) || target.kind === 'cstring')
     {
-        const raw = callValue(context, 'toPointer', [value], slotType);
+        // (an object type other than `string`: a string found there keeps its tag, see `fromSlot`)
+        const asObject = target.kind === 'ptr' && target.to.kind === 'struct' && target.to.name !== 'class.ECMAScriptString';
+        const raw = callValue(context, asObject ? 'toObject' : 'toPointer', [value], slotType);
         return isBytePointer(target) ? raw : cast(context, 'bitcast', raw, target);
     }
     const number = callValue(context, target.kind === 'double' || target.kind === 'float' ? 'toDouble' : 'toNumber', [value], f64Type);

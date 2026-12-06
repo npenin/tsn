@@ -29,6 +29,18 @@ describe('string tags', () =>
         assert.deepEqual(passing(jsValueType, stringType), ['ptrtoint', 'icmp', 'zext', 'or', 'inttoptr', 'call']);
     });
 
+    const object = (name: string): LLVMIRType => ({ kind: 'ptr', to: { kind: 'struct', name: `class.${name}`, fields: new Map() } });
+
+    it('tags a `string` passed as an object, which is how an import cycle can declare a type parameter', () =>
+    {
+        assert.deepEqual(passing(object('JSObject'), stringType), ['ptrtoint', 'icmp', 'zext', 'or', 'inttoptr', 'call']);
+    });
+
+    it('clears the tag where another object type, which may hold one, becomes a `string`', () =>
+    {
+        assert.deepEqual(passing(stringType, object('ECMAScriptArray')), ['ptrtoint', 'and', 'inttoptr', 'call']);
+    });
+
     it('leaves alone what stays on one side', () =>
     {
         assert.deepEqual(passing(stringType, stringType), ['call']);

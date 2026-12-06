@@ -102,7 +102,7 @@ export class TypeInferenceClassDeclarationPlugin
                 },
                 superClass: base?.type,
                 native: isNative,
-                ownMethods: new Set(classDecl.methods.filter(m => !m.static).map(m => m.name)),
+                ownMethods: new Set<string>(classDecl.methods.filter(m => !m.static).map(m => m.name)),
                 staticFields: new Set(classDecl.properties.filter(property => property.static).map(property => property.name)),
                 typeParams: (classDecl.types ?? []) as any
             }

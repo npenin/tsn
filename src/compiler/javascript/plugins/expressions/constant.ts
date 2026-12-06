@@ -7,6 +7,13 @@ import type { PipelineRunResult } from '../../../../pipeline/types.js';
 import type { JavaScriptContext } from '../../context.js';
 import type { JavaScriptCodeGenerator } from '../../code-generator.js';
 
+/** a number in the base it was written in */
+function numberLiteral(value: number, radix = 10): string
+{
+    const prefix = radix === 16 ? '0x' : radix === 2 ? '0b' : '';
+    return `${prefix}${value.toString(radix)}`;
+}
+
 export class ConstantExpressionPlugin extends JavaScriptExpressionPlugin<ConstantExpression<unknown>>
 {
     matches(node: LocatedASTNode): node is ConstantExpression<unknown>
@@ -26,7 +33,7 @@ export class ConstantExpressionPlugin extends JavaScriptExpressionPlugin<Constan
             case 'string':
                 return context.pass(sourceStringLiteral(constant.value, constant, sourceText, commentTokens));
             case 'number':
-                return context.pass(constant.value.toString((constant as unknown as { radix: number }).radix));
+                return context.pass(numberLiteral(constant.value, (constant as unknown as { radix?: number }).radix));
             default:
                 return context.pass(String(constant.value));
         }

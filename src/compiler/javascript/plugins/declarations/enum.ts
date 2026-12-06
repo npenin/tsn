@@ -1,6 +1,6 @@
 import { JavaScriptDeclarationPlugin } from '../../emit-plugin.js';
 import { sourceMapEntryAt, sourceMapCommentEntries, sourceMapEntriesForText } from '../../source-map.js';
-import { commentsBetween, leadingComments } from '../../comments.js';
+import { leadingComments } from '../../comments.js';
 import type { Statement } from '../../../../parser/statements/index.js';
 import type { EnumDeclaration } from '../../../plugins/statements/enum-declaration.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
@@ -36,7 +36,8 @@ function enumMapEntries(statement: Statement, declaration: EnumDeclaration, text
     let previousEnd = declaration.loc?.start.offset ?? sourceStart.offset;
     for (const member of declaration.members)
     {
-        const comments = commentsBetween(sourceText, commentTokens, previousEnd, member.loc.start.offset);
+        // the comments the declaration keeps: only these take lines of the output
+        const comments = leadingComments(sourceText, commentTokens, previousEnd, member.loc.start.offset, undefined, false);
         entries.push(...sourceMapCommentEntries(comments, sourceText, commentTokens, previousEnd, generatedLine + lineIndex, 4, source));
         lineIndex += comments.reduce((count, comment) => count + comment.split('\n').length, 0);
         while (lineIndex < lines.length - 1 && !lines[lineIndex]!.trimStart().startsWith(member.name))

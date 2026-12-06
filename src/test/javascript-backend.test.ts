@@ -261,6 +261,10 @@ export function choose(value: number): number {
 }
 
 export const answer: number = add(19, 23);
+
+export function nonDecimal(): number {
+    return 0x20 + 0b101;
+}
 `);
 
             const result = spawnSync(process.execPath, [
@@ -338,7 +342,7 @@ export const answer: number = add(19, 23);
             const runtime = spawnSync(process.execPath, [
                 '--input-type=module',
                 '-e',
-                `import(${JSON.stringify(outputPath)}).then(async module => { if (module.add(2, 3) !== 5 || await module.asyncResult() !== 42 || module.Status.Active !== 'active' || module.Status.active !== undefined || module.Count[1] !== 'One' || module.Count[2] !== 'Two' || module.templateValue(3) !== 'value:3' || module.quotedValue() !== 'single' || module.nullishValue(undefined) !== 5 || module.nullishValue(4) !== 4 || module.defaultParameter() !== 1 || module.defaultParameter(5) !== 5 || module.identityValue('ok') !== 'ok' || new module.ConstructorDefaults().current !== 1 || new module.ConstructorProperty('test').name !== 'test' || module.groupedCondition(true, false, false) !== false || module.groupedCondition(false, true, true) !== true || module.chooseTernary(true) !== 1 || module.chooseTernary(false) !== 2 || module.arrowIife() !== 14 || module.optionalFunctionCall(undefined) !== 0 || module.optionalFunctionCall(value => value + 1) !== 6 || module.genericClass() !== 5 || module.privateMembers() !== 10 || module.parameterProperty() !== 11 || module.accessors() !== 12 || module.arrowThis() !== 13 || module.sumPoint({ x: 2, y: 3 }) !== 5 || module.sumFirstThree() !== 3 || module.doWhileCount() !== 2 || module.indexedPostfix() !== 11 || module.tryFinally() !== 2 || module.catchesThrow() !== 1 || module.choose(1) !== 7 || module.choose(2) !== 0 || module.answer !== 42) process.exit(1); })`,
+                `import(${JSON.stringify(outputPath)}).then(async module => { if (module.add(2, 3) !== 5 || await module.asyncResult() !== 42 || module.Status.Active !== 'active' || module.Status.active !== undefined || module.Count[1] !== 'One' || module.Count[2] !== 'Two' || module.templateValue(3) !== 'value:3' || module.quotedValue() !== 'single' || module.nullishValue(undefined) !== 5 || module.nullishValue(4) !== 4 || module.defaultParameter() !== 1 || module.defaultParameter(5) !== 5 || module.identityValue('ok') !== 'ok' || new module.ConstructorDefaults().current !== 1 || new module.ConstructorProperty('test').name !== 'test' || module.groupedCondition(true, false, false) !== false || module.groupedCondition(false, true, true) !== true || module.chooseTernary(true) !== 1 || module.chooseTernary(false) !== 2 || module.arrowIife() !== 14 || module.optionalFunctionCall(undefined) !== 0 || module.optionalFunctionCall(value => value + 1) !== 6 || module.genericClass() !== 5 || module.privateMembers() !== 10 || module.parameterProperty() !== 11 || module.accessors() !== 12 || module.arrowThis() !== 13 || module.sumPoint({ x: 2, y: 3 }) !== 5 || module.sumFirstThree() !== 3 || module.doWhileCount() !== 2 || module.indexedPostfix() !== 11 || module.tryFinally() !== 2 || module.catchesThrow() !== 1 || module.choose(1) !== 7 || module.choose(2) !== 0 || module.answer !== 42 || module.nonDecimal() !== 37) process.exit(1); })`,
             ], { cwd: repositoryRoot, encoding: 'utf8' });
             assert.equal(runtime.status, 0, `${runtime.stdout}\n${runtime.stderr}`);
         }
@@ -469,6 +473,15 @@ export {} from './math.js';
                 readFileSync(join(repositoryRoot, 'dist/compiler/types.d.ts.map'), 'utf8'),
                 'self-transpiled compiler/types.d.ts.map should match the TypeScript output byte-for-byte',
             );
+
+            // the emitted compiler loads its extensions as `compiler/…`: without a package of its own,
+            // that name is the repository's, and half of the compiler would come from `dist/`
+            const manifest = JSON.parse(readFileSync(join(repositoryRoot, 'package.json'), 'utf8')) as { name: string; exports: { [name: string]: string } };
+            writeFileSync(join(outputDirectory, 'package.json'), JSON.stringify({
+                name: manifest.name,
+                type: 'module',
+                exports: Object.fromEntries(Object.entries(manifest.exports).map(([name, target]) => [name, target.replace('./dist/', './')])),
+            }));
 
             const compile = spawnSync(process.execPath, [
                 cliPath,

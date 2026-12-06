@@ -89,3 +89,12 @@ collection and an `any` collection are different things; or give kind 2 collecti
   the inline `push`). Always build `tmp-selfhost-drv2/self.tsn` and run it on `tmp-selfhost-drv2/gt.tsn`.
 - A closure operand in `||` boxes, which can make a runtime module compile another in the middle of itself.
 - Runtime class names are global: a runtime class must not use a name a program could (`Shape`).
+
+## Step 4: done (2026-12-06)
+
+- `ECMAScriptString` is `{ strLength, byteLength, data }` (16 bytes, no `Uint8Array` wrapper). The constructor still takes a
+  `Uint8Array` and keeps its `address()` and `length`; `string-emit.ts` and `ecmascript-string-cstring.ts` use the new fields.
+- `buffer` stays as a getter (a view made at each call, `Uint8Array.over`, declared in `_types.ts`, `llvm.d.ts`, `uint8array.tsn`);
+  code that walks a string should read `data` and `byteLength` (done in `string.ts`, `collections.tsn`, `proxy.tsn`; regexp, json,
+  inspect, number-string, node-fs still use the getter).
+- Checked: 1083 tests pass, IR of the native compiler equals Node's on 7 programs, native full compile 407 files, no diagnostics.

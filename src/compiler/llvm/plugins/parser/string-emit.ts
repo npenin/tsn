@@ -10,20 +10,13 @@ import { JsValues } from '../../../plugins/ecmascript/llvm.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 
 const bytePointerType: LLVMIRType = { kind: 'ptr', to: i8Type };
-const uint8ArrayStruct: LLVMIRType = {
-    kind: 'struct',
-    name: 'class.Uint8Array',
-    fields: new Map<string, LLVMIRType>([
-        ['length', i32Type],
-        ['data', bytePointerType],
-    ]),
-};
 const ecmascriptStringStruct: LLVMIRType = {
     kind: 'struct',
     name: 'class.ECMAScriptString',
     fields: new Map<string, LLVMIRType>([
         ['strLength', i32Type],
-        ['buffer', { kind: 'ptr', to: uint8ArrayStruct }],
+        ['byteLength', i32Type],
+        ['data', bytePointerType],
     ]),
 };
 
@@ -159,7 +152,6 @@ export function emitECMAScriptStringLiteral(expression: ConstantExpression<strin
 function buildECMAScriptStringLiteral(expression: ConstantExpression<string>, context: LLVMCodeGenContext): LLVMIRValue
 {
     for (const { name, type } of [
-        { name: 'class.Uint8Array', type: uint8ArrayStruct },
         { name: 'class.ECMAScriptString', type: ecmascriptStringStruct },
     ])
     {
@@ -197,13 +189,9 @@ function buildECMAScriptStringLiteral(expression: ConstantExpression<string>, co
         ],
     });
 
-    const allocatedArray = emitPointerCast(context, emitExternalCall(context, 'calloc', bytePointerType, [
-        { kind: 'const-int', value: 1, type: i32Type },
-        { kind: 'const-int', value: 16, type: i32Type },
-    ]), { kind: 'ptr', to: uint8ArrayStruct });
     const allocatedString = emitPointerCast(context, emitExternalCall(context, 'calloc', bytePointerType, [
         { kind: 'const-int', value: 1, type: i32Type },
-        { kind: 'const-int', value: 24, type: i32Type },
+        { kind: 'const-int', value: 16, type: i32Type },
     ]), { kind: 'ptr', to: ecmascriptStringStruct });
     const data = emitExternalCall(context, 'calloc', bytePointerType, [
         { kind: 'const-int', value: Math.max(bytes.length, 1), type: i32Type },
@@ -221,17 +209,12 @@ function buildECMAScriptStringLiteral(expression: ConstantExpression<string>, co
         {
             kind: 'store',
             value: { kind: 'const-int', value: bytes.length, type: i32Type },
-            ptr: emitFieldPointer(context, allocatedArray, uint8ArrayStruct, 0, i32Type),
+            ptr: emitFieldPointer(context, allocatedString, ecmascriptStringStruct, 1, i32Type),
         },
         {
             kind: 'store',
             value: data,
-            ptr: emitFieldPointer(context, allocatedArray, uint8ArrayStruct, 1, bytePointerType),
-        },
-        {
-            kind: 'store',
-            value: allocatedArray,
-            ptr: emitFieldPointer(context, allocatedString, ecmascriptStringStruct, 1, { kind: 'ptr', to: uint8ArrayStruct }),
+            ptr: emitFieldPointer(context, allocatedString, ecmascriptStringStruct, 2, bytePointerType),
         },
         {
             kind: 'store',

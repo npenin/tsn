@@ -3,15 +3,6 @@ import { i32Type, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-ada
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 
 const bytePointerType: LLVMIRType = { kind: 'ptr', to: { kind: 'i8' } };
-const uint8ArrayStruct = {
-    kind: 'struct',
-    name: 'class.Uint8Array',
-    fields: new Map<string, LLVMIRType>([
-        ['length', i32Type],
-        ['data', bytePointerType],
-    ]),
-} as const;
-
 function isLLVMIRValue(value: unknown): value is LLVMIRValue
 {
     if (typeof value !== 'object' || value === null || !('kind' in value))
@@ -97,12 +88,11 @@ export function emitECMAScriptStringToCString(
         return { error: 'The ECMAScriptString-to-cstring conversion received a value whose kind does not match isVariableReference' };
     }
 
-    const bufferIndex = context.getFieldIndex(stringStructType, 'buffer');
-    const dataIndex = context.getFieldIndex(uint8ArrayStruct, 'data');
-    const lengthIndex = context.getFieldIndex(uint8ArrayStruct, 'length');
-    if (bufferIndex < 0 || dataIndex < 0 || lengthIndex < 0)
+    const dataIndex = context.getFieldIndex(stringStructType, 'data');
+    const lengthIndex = context.getFieldIndex(stringStructType, 'byteLength');
+    if (dataIndex < 0 || lengthIndex < 0)
     {
-        return { error: 'Unable to locate the ECMAScriptString or Uint8Array buffer fields for cstring conversion' };
+        return { error: 'Unable to locate the ECMAScriptString data fields for cstring conversion' };
     }
 
     const instructions = context.currentBlock!.instructions;
@@ -120,53 +110,20 @@ export function emitECMAScriptStringToCString(
         instance = { kind: 'ssa', name: loadedString, type: stringPointerType };
     }
 
-    const uint8ArrayPointer: LLVMIRType = { kind: 'ptr', to: uint8ArrayStruct };
-
-    // TODO: null-check `instance` and `buffer` once the codegen can emit a trap/branch here
-    const bufferField = context.nextSSA();
-    instructions.push({
-        kind: 'gep',
-        result: bufferField,
-        type: stringStructType,
-        ptr: instance,
-        indices: [
-            { kind: 'const-int', value: 0, type: i32Type },
-            { kind: 'const-int', value: bufferIndex, type: i32Type },
-        ],
-    });
-
-    const bufferValue = context.nextSSA();
-    instructions.push({
-        kind: 'load',
-        result: bufferValue,
-        type: uint8ArrayPointer,
-        ptr: { kind: 'ssa', name: bufferField, type: { kind: 'ptr', to: uint8ArrayPointer } },
-    });
-
+    // TODO: null-check `instance` once the codegen can emit a trap/branch here
     const dataField = context.nextSSA();
     const lengthField = context.nextSSA();
-    instructions.push(
-        {
+    for (const [result, index] of [[dataField, dataIndex], [lengthField, lengthIndex]] as const)
+        instructions.push({
             kind: 'gep',
-            result: dataField,
-            type: uint8ArrayStruct,
-            ptr: { kind: 'ssa', name: bufferValue, type: uint8ArrayPointer },
+            result,
+            type: stringStructType,
+            ptr: instance,
             indices: [
                 { kind: 'const-int', value: 0, type: i32Type },
-                { kind: 'const-int', value: dataIndex, type: i32Type },
+                { kind: 'const-int', value: index, type: i32Type },
             ],
-        },
-        {
-            kind: 'gep',
-            result: lengthField,
-            type: uint8ArrayStruct,
-            ptr: { kind: 'ssa', name: bufferValue, type: uint8ArrayPointer },
-            indices: [
-                { kind: 'const-int', value: 0, type: i32Type },
-                { kind: 'const-int', value: lengthIndex, type: i32Type },
-            ],
-        },
-    );
+        });
 
     const sourceData = context.nextSSA();
     const byteLength = context.nextSSA();

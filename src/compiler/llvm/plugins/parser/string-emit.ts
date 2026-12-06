@@ -6,7 +6,6 @@ import { ConstantExpression } from '../../../../parser/expressions/constant-expr
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 import type { Statement } from '../../../../parser/statements/index.js';
 import { i1Type, i8Type, i32Type, type LLVMIRModule, type LLVMIRType, type LLVMIRValue, i64Type } from '../../../../llvm-adapter/llvm-ir-ast.js';
-import { stringHeader } from '../../object-header.js';
 import { JsValues } from '../../../plugins/ecmascript/llvm.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 
@@ -23,9 +22,8 @@ const ecmascriptStringStruct: LLVMIRType = {
     kind: 'struct',
     name: 'class.ECMAScriptString',
     fields: new Map<string, LLVMIRType>([
-        ['header', i32Type],
-        ['buffer', { kind: 'ptr', to: uint8ArrayStruct }],
         ['strLength', i32Type],
+        ['buffer', { kind: 'ptr', to: uint8ArrayStruct }],
     ]),
 };
 
@@ -239,11 +237,6 @@ function buildECMAScriptStringLiteral(expression: ConstantExpression<string>, co
             kind: 'store',
             // an embedded or trailing `\0` is a character like any other, as in ECMAScript
             value: { kind: 'const-int', value: Array.from(expression.value as string).length, type: i32Type },
-            ptr: emitFieldPointer(context, allocatedString, ecmascriptStringStruct, 2, i32Type),
-        },
-        {
-            kind: 'store',
-            value: { kind: 'const-int', value: stringHeader, type: i32Type },
             ptr: emitFieldPointer(context, allocatedString, ecmascriptStringStruct, 0, i32Type),
         },
     );

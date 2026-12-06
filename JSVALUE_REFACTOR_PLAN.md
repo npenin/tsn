@@ -1,6 +1,6 @@
 # Refactoring plan: the JSValue says what a value is
 
-Status: **decided** (2026-12-02), steps 1 and 2 done. Branch: `shapes`. Builds on DYNAMIC_CALL_PLAN.md (two worlds, JSC-like words).
+Status: **decided** (2026-12-02), steps 1 and 2 done, step 3 tried and not committed. Branch: `shapes`. Builds on DYNAMIC_CALL_PLAN.md (two worlds, JSC-like words).
 
 ## Decisions
 
@@ -62,6 +62,26 @@ the whole compiler natively).
 - In an import cycle a module may declare a type parameter of an imported generic as `JSObject*` while the definition takes a
   box (`PhaseHolder.constructor`, `walker`). A `string` cast to `JSObject*` is tagged, which covers strings; the mismatched
   declarations themselves are not fixed.
+
+## Step 3: tried, not committed (2026-12-06)
+
+Done in the working tree (1082 tests pass, the natively built `self.tsn` writes IR equal to Node's for `gt`, `sc`, `p1`, `pu`,
+`mini`, `u1` and `mm`): `ECMAScriptString { strLength, buffer }` without header (`string.ts`, `string-emit.ts`, `object-header.ts`),
+`equals` / `notEquals` / `isText` without the header test, `tagOf` without header 3, `KeyIndex.isText` (collections) asking the tag,
+`Value.toText` and a checked `untagSlot` so a `string` place that holds an object reads as `undefined`, and `string-tags.ts` taking
+a method's parameters from the call (a declaration has no `this`).
+
+**It breaks the natively built compiler on the whole compiler** (`self.tsn` as input): `'super.walk' is not defined on
+PhaseHolder`, the module fails, 224 files are written instead of 407. Cause: `Map` / `Set` built without a known key type get
+kind 2 ("may be text": 109 sites in the compiler, `new Set(list.map(m => m.name))` for `ClassType.ownMethods` among them). Kind 2
+told a string from another key by its header. Without it, only a tagged string is text. But a caller that sees `Set<string>`
+(the field is typed so) passes the bare pointer, since the declaration it calls is specialized (`Set.has(String*)`) while the
+body is generic over raw slots. The bare string is then compared as an object, by address. Node-built code does not show it (the
+types are known there, kind is 1); only the inference gaps of the natively compiled compiler do.
+
+Ways out, none done: tag a string argument and untag a string result of the `Map` / `Set` methods at the call (the iteration
+paths, `forEach` callbacks and the `keys()` arrays then need the same); or do step 6 (native storage) first, so that a typed
+collection and an `any` collection are different things; or give kind 2 collections a typed constructor argument at the 109 sites.
 
 ## Pitfalls already met on this branch
 

@@ -17,14 +17,12 @@ let appendUsed = 0 as u32;
 // ECMAScript-like String class - pure algorithmic implementation (compilable to LLVM)
 export class ECMAScriptString
 {
-    // what the object is (llvm/object-header.ts)
-    private header: u32;
-    public readonly buffer: Uint8Array;
+    // no header: a string is told from other objects by the tag of the slot it sits in (value.tsn)
     private readonly strLength: u32;
+    public readonly buffer: Uint8Array;
 
     constructor(input: Uint8Array, strLength: u32 = 0 as u32)
     {
-        this.header = 3 as u32;
         this.buffer = input;
         this.strLength = strLength === 0 as u32 ? this.computeUnicodeLength(this.buffer) as u32 : strLength;
     }
@@ -266,24 +264,7 @@ export class ECMAScriptString
             return right === undefined;
         if (right === undefined)
             return false;
-        // a field typed `string` may hold another object (a node's `type`): that equals only itself
-        if (left.header !== (3 as u32) || right.header !== (3 as u32))
-            return ECMAScriptString.sameObject(left, right);
         return left.matches(right);
-    }
-
-    /** a string, not another object a `string` slot may hold */
-    isText(): boolean
-    {
-        return this.header === (3 as u32);
-    }
-
-    /** are the two the very same object? (by address: `===` on them would compare text again) */
-    private static sameObject(left: ECMAScriptString, right: ECMAScriptString): boolean
-    {
-        const first: ptr = left as unknown as ptr;
-        const second: ptr = right as unknown as ptr;
-        return first === second;
     }
 
     /** `a !== b` */
@@ -293,8 +274,6 @@ export class ECMAScriptString
             return right !== undefined;
         if (right === undefined)
             return true;
-        if (left.header !== (3 as u32) || right.header !== (3 as u32))
-            return !ECMAScriptString.sameObject(left, right);
         return !left.matches(right);
     }
 

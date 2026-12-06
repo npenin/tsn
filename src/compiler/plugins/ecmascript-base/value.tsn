@@ -18,7 +18,7 @@ import { ECMAScriptArray } from './ecmascript-array.js';
 //   top 16 bits zero, else        the bare pointer to an ECMAScript object; its header says what it is
 //   top 16 bits >= 2              a number: the bits of the double plus 0x0002000000000000 (NaN is canonicalized so this cannot overflow)
 //
-// header (`llvm/object-header.ts`): 3 string, 4 plain object, 5 function, 8 array, 6 `JSNative`.
+// header (`llvm/object-header.ts`): 4 plain object, 5 function, 8 array, 6 `JSNative`.
 // A native object (`Map`, a `'use native'` class) has no header: it is wrapped in a `JSNative` where it becomes a value.
 // `tagOf` reports 0 undefined, 1 boolean, 2 number, 3 string, 4 object, 5 function, 6 other, 8 array, 9 `null`,
 // 10 Map, 11 Set, 13 RegExp (classes given a tag with `registerBoxTag`).
@@ -265,7 +265,7 @@ export class Value
         if (low % (2 as u32) === (1 as u32))
             return 3;
         const header = (value as ptr as ValueHeaderView).header as number;
-        if (header === 3 || header === 4 || header === 5 || header === 8)
+        if (header === 4 || header === 5 || header === 8)
             return header;
         if (header === 6)
             return (value as ptr as JSNative).kind as number;
@@ -334,6 +334,12 @@ export class Value
         if (tag === 1 || tag === 2 || tag === 3)
             return value as JSValue;
         return Value.toPointer(value) as JSValue;
+    }
+
+    /** the text behind a value read as a `string`: undefined for anything else (it equals no text) */
+    static toText(value: Value): ptr
+    {
+        return Value.tagOf(value) === 3 ? Value.toPointer(value) : undefined as ptr;
     }
 
     /** the object behind a value: itself, or what a `JSNative` wraps (null for anything that is no object) */

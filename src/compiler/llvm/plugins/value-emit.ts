@@ -147,7 +147,8 @@ export function unboxValue(context: LLVMCodeGenContext, value: LLVMIRValue, targ
     {
         // (an object type other than `string`: a string found there keeps its tag, see `fromSlot`)
         const asObject = target.kind === 'ptr' && target.to.kind === 'struct' && target.to.name !== 'class.ECMAScriptString';
-        const raw = callValue(context, asObject ? 'toObject' : 'toPointer', [value], slotType);
+        const asText = target.kind === 'ptr' && target.to.kind === 'struct' && target.to.name === 'class.ECMAScriptString';
+        const raw = callValue(context, asObject ? 'toObject' : asText ? 'toText' : 'toPointer', [value], slotType);
         return isBytePointer(target) ? raw : cast(context, 'bitcast', raw, target);
     }
     const number = callValue(context, target.kind === 'double' || target.kind === 'float' ? 'toDouble' : 'toNumber', [value], f64Type);

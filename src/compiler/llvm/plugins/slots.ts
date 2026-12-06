@@ -60,7 +60,21 @@ function tagString(context: LLVMCodeGenContext, value: LLVMIRValue): LLVMIRValue
 export function untagSlot(context: LLVMCodeGenContext, slot: LLVMIRValue, target: LLVMIRType): LLVMIRValue
 {
     const bits = cast(context, 'ptrtoint', slot, i64Type);
-    return cast(context, 'inttoptr', integerOp(context, 'and', bits, untagMask), target);
+    // a `ptr` may be bare already (what `Value.toPointer` returns): only the tag is cleared
+    if (slot.type.kind !== 'ptr' || slot.type.to.kind !== 'struct')
+        return cast(context, 'inttoptr', integerOp(context, 'and', bits, untagMask), target);
+    // an object typed place may hold something else than a string (a node's `type` holds an object): that reads as
+    // `undefined`, which equals no text
+    const tagged = integerOp(context, 'and', bits, { kind: 'const-int', value: 1, type: i64Type });
+    const masked = integerOp(context, 'and', bits, untagMask);
+    const isText = context.nextSSA();
+    context.currentBlock!.instructions.push({ kind: 'icmp', result: isText, type: i64Type, cond: 'ne', left: tagged, right: { kind: 'const-int', value: 0, type: i64Type } });
+    const kept = context.nextSSA();
+    context.currentBlock!.instructions.push({
+        kind: 'select', result: kept, condition: { kind: 'ssa', name: isText, type: { kind: 'i1' } },
+        trueValue: masked, falseValue: { kind: 'const-int', value: 0, type: i64Type }, type: i64Type,
+    });
+    return cast(context, 'inttoptr', { kind: 'ssa', name: kept, type: i64Type }, target);
 }
 
 function integerOp(context: LLVMCodeGenContext, op: 'add' | 'sub' | 'and' | 'or', bits: LLVMIRValue, offset: LLVMIRValue): LLVMIRValue

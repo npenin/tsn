@@ -1,6 +1,6 @@
 # Refactoring plan: the JSValue says what a value is
 
-Status: **decided** (2026-12-02), steps 1 and 2 done. Branch: `shapes`. Builds on DYNAMIC_CALL_PLAN.md (two worlds, JSC-like words).
+Status: **decided** (2026-12-02), steps 1 and 2 done, step 3 tried and not committed. Branch: `shapes`. Builds on DYNAMIC_CALL_PLAN.md (two worlds, JSC-like words).
 
 ## Decisions
 
@@ -63,9 +63,72 @@ the whole compiler natively).
   box (`PhaseHolder.constructor`, `walker`). A `string` cast to `JSObject*` is tagged, which covers strings; the mismatched
   declarations themselves are not fixed.
 
+## Step 3: tried, not committed (2026-12-06)
+
+Done in the working tree (1082 tests pass, the natively built `self.tsn` writes IR equal to Node's for `gt`, `sc`, `p1`, `pu`,
+`mini`, `u1` and `mm`): `ECMAScriptString { strLength, buffer }` without header (`string.ts`, `string-emit.ts`, `object-header.ts`),
+`equals` / `notEquals` / `isText` without the header test, `tagOf` without header 3, `KeyIndex.isText` (collections) asking the tag,
+`Value.toText` and a checked `untagSlot` so a `string` place that holds an object reads as `undefined`, and `string-tags.ts` taking
+a method's parameters from the call (a declaration has no `this`).
+
+**It breaks the natively built compiler on the whole compiler** (`self.tsn` as input): `'super.walk' is not defined on
+PhaseHolder`, the module fails, 224 files are written instead of 407. Cause: `Map` / `Set` built without a known key type get
+kind 2 ("may be text": 109 sites in the compiler, `new Set(list.map(m => m.name))` for `ClassType.ownMethods` among them). Kind 2
+told a string from another key by its header. Without it, only a tagged string is text. But a caller that sees `Set<string>`
+(the field is typed so) passes the bare pointer, since the declaration it calls is specialized (`Set.has(String*)`) while the
+body is generic over raw slots. The bare string is then compared as an object, by address. Node-built code does not show it (the
+types are known there, kind is 1); only the inference gaps of the natively compiled compiler do.
+
+Ways out, none done: tag a string argument and untag a string result of the `Map` / `Set` methods at the call (the iteration
+paths, `forEach` callbacks and the `keys()` arrays then need the same); or do step 6 (native storage) first, so that a typed
+collection and an `any` collection are different things; or give kind 2 collections a typed constructor argument at the 109 sites.
+
 ## Pitfalls already met on this branch
 
 - A layout change that misses one emitter can break only the natively compiled compiler while all tests pass (array `capacity` and
   the inline `push`). Always build `tmp-selfhost-drv2/self.tsn` and run it on `tmp-selfhost-drv2/gt.tsn`.
 - A closure operand in `||` boxes, which can make a runtime module compile another in the middle of itself.
 - Runtime class names are global: a runtime class must not use a name a program could (`Shape`).
+
+## Step 4: done (2026-12-06)
+
+- `ECMAScriptString` is `{ strLength, byteLength, data }` (16 bytes, no `Uint8Array` wrapper). The constructor still takes a
+  `Uint8Array` and keeps its `address()` and `length`; `string-emit.ts` and `ecmascript-string-cstring.ts` use the new fields.
+- `buffer` stays as a getter (a view made at each call, `Uint8Array.over`, declared in `_types.ts`, `llvm.d.ts`, `uint8array.tsn`);
+  code that walks a string should read `data` and `byteLength` (done in `string.ts`, `collections.tsn`, `proxy.tsn`; regexp, json,
+  inspect, number-string, node-fs still use the getter).
+- Checked: 1083 tests pass, IR of the native compiler equals Node's on 7 programs, native full compile 407 files, no diagnostics.
+
+## Step 5: partly done (2026-12-07)
+
+Done: an array only records what its slots hold (`array-kinds.ts`, `arrayKindsNeeded`) where a slot is not a value that says what it is
+itself. Arrays of numbers, plain objects, functions and arrays (of those) carry no code any more, and `stampArray` is not called for them.
+Test: `array-slots-self-describing.test.ts`.
+
+Still needed, with what blocks each (tried, reverted):
+- **Native integers (8 to 32 bits)** are raw in slots. Boxing them as numbers in `slots.ts` passes the tests, but the natively built compiler
+  then fails at its first import (`record.output` reads `undefined`). Native runtime code holds raw integers in slots (hash buckets
+  `u32[]` filled by `calloc`, `cachedAnswers`, `SlotTable` casts). An empty slot has to read as 0 too. This is the native / ECMAScript
+  split of step 6: do it there.
+- **Strings** in a typed `string[]` are stored as bare pointers (the array stores do not go through `toSlot`); only the array code says they
+  are strings. Tag them on store (`array-emit.ts` `storeElement`, the inline `push`, `ECMAScriptArray` methods).
+- **Booleans** (kind 4) are read from the low word; **`Map` / `Set` / `RegExp`** elements are bare and need `JSNative` on store.
+- Functions and arrays keep their header (4/5/8): moving their tag into the pointer is only worth it once headers are not read elsewhere.
+- Dropping the codes also drops a check: a typed array seen as `any` refuses a value of another type in `push`; with no code it accepts it.
+
+## Step 6: studied, not started (2026-12-07)
+
+Decision (user, 2026-12-07): clone the runtime `Map`, `Set` and array class per type argument list, as exported `native` generics already
+are (`_templates.ts`, `Lend$Vec`); `any` collections keep the `JSValue` version. Typed `Set<string>` then converts at the clone's own
+`as JSValue` / `as T` (a string is tagged there by `toSlot`), which also ends the kind 2 problem (no `kind`, no `keyShape`).
+
+First try: write `export native class Set<T>` in `collections.tsn` (a written `native` is not `nativeByDirective`, so the class is a
+template). It fails at once: `%class.Set` unsized in the module that uses it. A runtime class is not imported by the program: the
+runtime registry (`registerRuntimeModule`, `runtime-classes.ts`) injects it by global name, and `templatesOf` only clones what a module
+imports. Parts that name the class and that a clone (`Set$string`) would miss:
+- the template lookup for classes found through the registry, not through an import (`_templates.ts`, `type-inference.ts` `templateHost`);
+- `boxTagOfStruct` (`class.Set` is 11): strip the `$...` suffix, or register the clone;
+- `registerHiddenConstructorArguments('Set' | 'Map')` and `instantiate-emit.ts`: no hidden arguments for a clone;
+- `any-members.tsn` reads a `Set` / `Map` seen as `any` as `AnySet` / `AnyMap`: the clone must keep the same field order;
+- `linkonce_odr` clones in every module that uses them, and the runtime module that compiles `Set` itself.
+Do the lookup first (a runtime class found by name is a template), then `Set`, then `Map`, then the array class.

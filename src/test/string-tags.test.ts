@@ -36,9 +36,9 @@ describe('string tags', () =>
         assert.deepEqual(passing(object('JSObject'), stringType), ['ptrtoint', 'icmp', 'zext', 'or', 'inttoptr', 'call']);
     });
 
-    it('clears the tag where another object type, which may hold one, becomes a `string`', () =>
+    it('clears the tag where another object type, which may hold one, becomes a `string`, and reads an object there as absent', () =>
     {
-        assert.deepEqual(passing(stringType, object('ECMAScriptArray')), ['ptrtoint', 'and', 'inttoptr', 'call']);
+        assert.deepEqual(passing(stringType, object('ECMAScriptArray')), ['ptrtoint', 'and', 'and', 'icmp', 'select', 'inttoptr', 'call']);
     });
 
     it('leaves alone what stays on one side', () =>

@@ -156,14 +156,15 @@ function declaredElementOf<Kind>(type: Type<Kind> | undefined, context: TypeInfe
  * stored the way that type declares them (a union is a tagged box). Literals nested in it get the declared types of their properties.
  */
 /**
- * `new C()` with no type argument and nothing to infer one from, stored into a declared `C<A, B>`: those are its arguments.
+ * `new C()` / `new C(data)` with no type argument, stored into a declared `C<A, B>`: those are its arguments.
  * (What the class makes of them is up to its extension, see `registerHiddenConstructorArguments`.)
  */
 function contextualizeInstantiation<Kind>(expression: ExpressionLite, targetType: Type<Kind>, context: TypeInferenceContext<Kind>): void
 {
     const node = expression as unknown as { callExpression?: { method?: { name?: unknown; value?: unknown }; arguments?: unknown[]; typeArgs?: unknown[] }; contextualTypeArgs?: Type<Kind>[] };
     const call = node.callExpression;
-    if (!call || call.arguments?.length || call.typeArgs?.length)
+    // (data handed over does not matter: what the place declares is what its readers will assume)
+    if (!call || call.typeArgs?.length)
         return;
     const constructed = typeof call.method?.name === 'string' ? call.method.name : call.method?.value;
     const resolved = resolveTypeReference(targetType, context);

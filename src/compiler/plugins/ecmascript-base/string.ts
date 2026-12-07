@@ -4,7 +4,7 @@
 
 import { Math } from './number.js'
 // where the last position conversion in a long non-ASCII string stopped (`byteOffset`, `charIndex`)
-let cursorBuffer: Uint8Array | undefined;
+let cursorData: ptr = undefined as unknown as ptr;
 let cursorCharacter = 0 as u32;
 let cursorByte = 0 as u32;
 
@@ -17,16 +17,35 @@ let appendUsed = 0 as u32;
 // ECMAScript-like String class - pure algorithmic implementation (compilable to LLVM)
 export class ECMAScriptString
 {
-    // what the object is (llvm/object-header.ts)
-    private header: u32;
-    public readonly buffer: Uint8Array;
+    // no header: a string is told from other objects by the tag of the slot it sits in (value.tsn)
     private readonly strLength: u32;
+    public readonly byteLength: u32;
+    public readonly data: ptr;
 
+    // (the bytes are read from `input` and stay where they are: the wrapper itself is not kept)
     constructor(input: Uint8Array, strLength: u32 = 0 as u32)
     {
-        this.header = 3 as u32;
-        this.buffer = input;
-        this.strLength = strLength === 0 as u32 ? this.computeUnicodeLength(this.buffer) as u32 : strLength;
+        this.data = input.address();
+        this.byteLength = input.length as u32;
+        this.strLength = strLength === 0 as u32 ? this.computeUnicodeLength() as u32 : strLength;
+    }
+
+    /** the bytes as an array (a view over them, made at each call: code that walks a string should read `data` and `byteLength`) */
+    public get buffer(): Uint8Array
+    {
+        return new Uint8Array(0 as u32).over(this.data, this.byteLength);
+    }
+
+    /** a copy of the bytes from `from` up to `to`, both kept within the string */
+    private slab(from: u32, to: u32): Uint8Array
+    {
+        const start = from < this.byteLength ? from : this.byteLength;
+        const end = to < this.byteLength ? to : this.byteLength;
+        const count = (end > start ? end - start : 0) as u32;
+        const result = new Uint8Array(count);
+        for (let i = 0 as u32; i < count; i++)
+            result[i] = (this.data[start + i] ?? 0);
+        return result;
     }
 
     public get length(): u32
@@ -34,12 +53,12 @@ export class ECMAScriptString
         return this.strLength;
     }
 
-    private computeUnicodeLength(buffer: Uint8Array): u32
+    private computeUnicodeLength(): u32
     {
         let length = 0 as u32;
-        for (let i = 0 as u32; i < buffer.length; i++)
+        for (let i = 0 as u32; i < this.byteLength; i++)
         {
-            const byte = buffer[i] ?? 0;
+            const byte = (this.data[i] ?? 0);
             if (byte === 0)
             {
                 break;
@@ -55,7 +74,7 @@ export class ECMAScriptString
     /** the byte where character `index` starts; the end of the buffer past the last character */
     byteOffset(index: u32): u32
     {
-        const size = this.buffer.length as u32;
+        const size = this.byteLength as u32;
         if (index >= this.strLength)
             return size;
         // ASCII only: characters are bytes
@@ -63,7 +82,7 @@ export class ECMAScriptString
             return index;
         let character = 0 as u32;
         let offset = 0 as u32;
-        if (cursorBuffer === this.buffer && (cursorCharacter <= index || cursorCharacter - index < index))
+        if (cursorData === this.data && (cursorCharacter <= index || cursorCharacter - index < index))
         {
             character = cursorCharacter;
             offset = cursorByte;
@@ -71,14 +90,14 @@ export class ECMAScriptString
         while (character < index && offset < size)
         {
             offset++;
-            while (offset < size && ((this.buffer[offset] ?? 0) & 0xC0) === 0x80)
+            while (offset < size && (((this.data[offset] ?? 0)) & 0xC0) === 0x80)
                 offset++;
             character++;
         }
         while (character > index)
         {
             offset--;
-            while (offset > 0 && ((this.buffer[offset] ?? 0) & 0xC0) === 0x80)
+            while (offset > 0 && (((this.data[offset] ?? 0)) & 0xC0) === 0x80)
                 offset--;
             character--;
         }
@@ -89,29 +108,29 @@ export class ECMAScriptString
     /** the number of characters before byte `offset` */
     charIndex(offset: u32): u32
     {
-        const size = this.buffer.length as u32;
+        const size = this.byteLength as u32;
         if (this.strLength === size)
             return offset;
         let characters = 0 as u32;
         let at = 0 as u32;
-        if (cursorBuffer === this.buffer && (cursorByte <= offset || cursorByte - offset < offset))
+        if (cursorData === this.data && (cursorByte <= offset || cursorByte - offset < offset))
         {
             characters = cursorCharacter;
             at = cursorByte;
         }
         while (at < offset)
         {
-            if (((this.buffer[at] ?? 0) & 0xC0) !== 0x80)
+            if ((((this.data[at] ?? 0)) & 0xC0) !== 0x80)
                 characters++;
             at++;
         }
         while (at > offset)
         {
             at--;
-            if (((this.buffer[at] ?? 0) & 0xC0) !== 0x80)
+            if ((((this.data[at] ?? 0)) & 0xC0) !== 0x80)
                 characters--;
         }
-        if (at >= size || ((this.buffer[at] ?? 0) & 0xC0) !== 0x80)
+        if (at >= size || (((this.data[at] ?? 0)) & 0xC0) !== 0x80)
             this.remember(characters, at);
         return characters;
     }
@@ -119,9 +138,9 @@ export class ECMAScriptString
     // short strings are cheap to walk, and would only evict the long one being read
     private remember(character: u32, offset: u32): void
     {
-        if ((this.buffer.length as u32) < 256)
+        if ((this.byteLength as u32) < 256)
             return;
-        cursorBuffer = this.buffer;
+        cursorData = this.data;
         cursorCharacter = character;
         cursorByte = offset;
     }
@@ -129,12 +148,12 @@ export class ECMAScriptString
     /** whether all the bytes of `needle` are found at byte `offset` */
     private matchesAt(needle: ECMAScriptString, offset: u32): boolean
     {
-        const size = needle.buffer.length as u32;
-        if (offset + size > (this.buffer.length as u32))
+        const size = needle.byteLength as u32;
+        if (offset + size > (this.byteLength as u32))
             return false;
         for (let i = 0 as u32; i < size; i++)
         {
-            if ((this.buffer[offset + i] ?? 0) !== (needle.buffer[i] ?? 0))
+            if (((this.data[offset + i] ?? 0)) !== ((needle.data[i] ?? 0)))
                 return false;
         }
         return true;
@@ -145,16 +164,16 @@ export class ECMAScriptString
     {
         // (counted here: a `\0` inside is a character, which the length read from a bare buffer would stop at)
         let characters = 0 as u32;
-        const end = to < (this.buffer.length as u32) ? to : this.buffer.length as u32;
+        const end = to < (this.byteLength as u32) ? to : this.byteLength as u32;
         for (let i = from; i < end; i++)
         {
-            if (((this.buffer[i] ?? 0) & 0xC0) !== 0x80)
+            if ((((this.data[i] ?? 0)) & 0xC0) !== 0x80)
                 characters++;
         }
         // an empty range is the empty string, which the constructor reads from its bytes
         if (characters === 0)
-            return new ECMAScriptString(this.buffer.subarray(from, to));
-        return new ECMAScriptString(this.buffer.subarray(from, to), characters);
+            return new ECMAScriptString(this.slab(from, to));
+        return new ECMAScriptString(this.slab(from, to), characters);
     }
 
     // the characters from `start` up to `end`; empty when `end` is not after `start`
@@ -165,11 +184,11 @@ export class ECMAScriptString
         return this.byteRange(from, to > from ? to : from);
     }
 
-    private static copyInto(target: Uint8Array, targetStart: u32, source: Uint8Array): void
+    private static copyInto(target: Uint8Array, targetStart: u32, source: ECMAScriptString): void
     {
-        for (let i = 0 as u32; i < source.length; i++)
+        for (let i = 0 as u32; i < source.byteLength; i++)
         {
-            target[targetStart + i] = source[i] ?? 0;
+            target[targetStart + i] = (source.data[i] ?? 0);
         }
     }
 
@@ -202,9 +221,9 @@ export class ECMAScriptString
             return 0 - 1;
 
         const i = this.byteOffset(index as u32);
-        if (i >= (this.buffer.length as u32))
+        if (i >= (this.byteLength as u32))
             return 0 - 1;
-        const lead = this.buffer[i] as u32;
+        const lead = (this.data[i] ?? 0) as u32;
         let size = 1 as u32;
         if (lead >= 240) size = 4 as u32;
         else if (lead >= 224) size = 3 as u32;
@@ -214,7 +233,7 @@ export class ECMAScriptString
         else if (size === 3) value = (lead & 15) as u32;
         else if (size === 4) value = (lead & 7) as u32;
         for (let k = 1 as u32; k < size; k++)
-            value = (value * 64 + ((this.buffer[i + k] as u32) & 63)) as u32;
+            value = (value * 64 + (((this.data[i + k] ?? 0) as u32) & 63)) as u32;
         return value as number;
     }
 
@@ -266,24 +285,7 @@ export class ECMAScriptString
             return right === undefined;
         if (right === undefined)
             return false;
-        // a field typed `string` may hold another object (a node's `type`): that equals only itself
-        if (left.header !== (3 as u32) || right.header !== (3 as u32))
-            return ECMAScriptString.sameObject(left, right);
         return left.matches(right);
-    }
-
-    /** a string, not another object a `string` slot may hold */
-    isText(): boolean
-    {
-        return this.header === (3 as u32);
-    }
-
-    /** are the two the very same object? (by address: `===` on them would compare text again) */
-    private static sameObject(left: ECMAScriptString, right: ECMAScriptString): boolean
-    {
-        const first: ptr = left as unknown as ptr;
-        const second: ptr = right as unknown as ptr;
-        return first === second;
     }
 
     /** `a !== b` */
@@ -293,24 +295,22 @@ export class ECMAScriptString
             return right !== undefined;
         if (right === undefined)
             return true;
-        if (left.header !== (3 as u32) || right.header !== (3 as u32))
-            return !ECMAScriptString.sameObject(left, right);
         return !left.matches(right);
     }
 
     /** the order of the default `sort()`: by code point (UTF-8 bytes keep it) */
     static compare(left: ECMAScriptString, right: ECMAScriptString): number
     {
-        const a = left.buffer;
-        const b = right.buffer;
-        for (let i = 0 as u32; i < a.length && i < b.length; i++)
+        const a = left.byteLength;
+        const b = right.byteLength;
+        for (let i = 0 as u32; i < a && i < b; i++)
         {
-            const x = a[i] ?? 0;
-            const y = b[i] ?? 0;
+            const x = (left.data[i] ?? 0);
+            const y = (right.data[i] ?? 0);
             if (x !== y)
                 return x < y ? -1 : 1;
         }
-        return a.length === b.length ? 0 : a.length < b.length ? -1 : 1;
+        return a === b ? 0 : a < b ? -1 : 1;
     }
 
     /** `concat(left, right)`: what `a + b` calls, without the array of a rest parameter and without a second list of the parts */
@@ -321,15 +321,15 @@ export class ECMAScriptString
             left = "undefined" as unknown as ECMAScriptString;
         if (right === undefined)
             right = "undefined" as unknown as ECMAScriptString;
-        const leftBytes = left.buffer.length as u32;
-        const totalBytes = (leftBytes + (right.buffer.length as u32)) as u32;
+        const leftBytes = left.byteLength as u32;
+        const totalBytes = (leftBytes + (right.byteLength as u32)) as u32;
         const totalLength = ((left.strLength as u32) + (right.strLength as u32)) as u32;
 
         if (appendBlock !== undefined && leftBytes >= (256 as u32) && leftBytes === appendUsed
-            && left.buffer.address() === appendBlock.address() && totalBytes <= appendCapacity)
+            && left.data === appendBlock.address() && totalBytes <= appendCapacity)
         {
             // the bytes of `left` are already in place, and nothing else was written after them
-            ECMAScriptString.copyInto(appendBlock, leftBytes, right.buffer);
+            ECMAScriptString.copyInto(appendBlock, leftBytes, right);
             appendUsed = totalBytes;
             return new ECMAScriptString(appendBlock.view(totalBytes), totalLength);
         }
@@ -339,8 +339,8 @@ export class ECMAScriptString
         {
             const capacity = (totalBytes + totalBytes / (2 as u32)) as u32;
             const block = new Uint8Array(capacity);
-            ECMAScriptString.copyInto(block, 0 as u32, left.buffer);
-            ECMAScriptString.copyInto(block, leftBytes, right.buffer);
+            ECMAScriptString.copyInto(block, 0 as u32, left);
+            ECMAScriptString.copyInto(block, leftBytes, right);
             appendBlock = block;
             appendCapacity = capacity;
             appendUsed = totalBytes;
@@ -348,8 +348,8 @@ export class ECMAScriptString
         }
 
         const result = new Uint8Array(totalBytes);
-        ECMAScriptString.copyInto(result, 0 as u32, left.buffer);
-        ECMAScriptString.copyInto(result, leftBytes, right.buffer);
+        ECMAScriptString.copyInto(result, 0 as u32, left);
+        ECMAScriptString.copyInto(result, leftBytes, right);
         return new ECMAScriptString(result, totalLength);
     }
 
@@ -376,21 +376,21 @@ export class ECMAScriptString
 
         for (const other of parts)
         {
-            totalBytes = totalBytes + other.buffer.length as u32;
+            totalBytes = totalBytes + other.byteLength as u32;
             totalLength = totalLength + other.strLength as u32;
         }
 
         const first = parts[0]!;
-        if (appendBlock !== undefined && first.buffer.length >= (256 as u32) && first.buffer.length === appendUsed
-            && first.buffer.address() === appendBlock.address() && totalBytes <= appendCapacity)
+        if (appendBlock !== undefined && first.byteLength >= (256 as u32) && first.byteLength === appendUsed
+            && first.data === appendBlock.address() && totalBytes <= appendCapacity)
         {
             // the bytes of `first` are already in place, and nothing else was written after them
-            let position: u32 = first.buffer.length as u32;
+            let position: u32 = first.byteLength as u32;
             for (let i = 1; i < parts.length; i++)
             {
                 const part = parts[i]!;
-                ECMAScriptString.copyInto(appendBlock, position, part.buffer);
-                position = position + part.buffer.length as u32;
+                ECMAScriptString.copyInto(appendBlock, position, part);
+                position = position + part.byteLength as u32;
             }
             appendUsed = totalBytes;
             return new ECMAScriptString(appendBlock.view(totalBytes), totalLength);
@@ -404,8 +404,8 @@ export class ECMAScriptString
             let position = 0 as u32;
             for (const value of parts)
             {
-                ECMAScriptString.copyInto(block, position, value.buffer);
-                position = position + value.buffer.length as u32;
+                ECMAScriptString.copyInto(block, position, value);
+                position = position + value.byteLength as u32;
             }
             appendBlock = block;
             appendCapacity = capacity;
@@ -418,8 +418,8 @@ export class ECMAScriptString
 
         for (const value of parts)
         {
-            ECMAScriptString.copyInto(result, writeIndex, value.buffer);
-            writeIndex = writeIndex + value.buffer.length as u32;
+            ECMAScriptString.copyInto(result, writeIndex, value);
+            writeIndex = writeIndex + value.byteLength as u32;
         }
 
         return new ECMAScriptString(result, totalLength);
@@ -433,8 +433,8 @@ export class ECMAScriptString
         if (startPos < 0) startPos = 0 as u32;
         if (startPos > this.strLength) startPos = this.strLength;
 
-        const size = this.buffer.length as u32;
-        const needleSize = needle.buffer.length as u32;
+        const size = this.byteLength as u32;
+        const needleSize = needle.byteLength as u32;
         if (needleSize === 0) return startPos as unknown as u32;
 
         for (let i = this.byteOffset(startPos); i + needleSize <= size; i++)
@@ -447,8 +447,8 @@ export class ECMAScriptString
     // Pure algorithmic lastIndexOf - compilable to LLVM
     lastIndexOf(searchString: ECMAScriptString, fromIndex: u32 = this.strLength): u32
     {
-        const size = this.buffer.length as u32;
-        const needleSize = searchString.buffer.length as u32;
+        const size = this.byteLength as u32;
+        const needleSize = searchString.byteLength as u32;
         if (needleSize === 0) return (fromIndex < this.strLength ? fromIndex : this.strLength) as u32;
 
         if (needleSize > size) return -1 as u32;
@@ -474,7 +474,7 @@ export class ECMAScriptString
     {
         let pos = position;
         if (pos < 0) pos = 0 as u32;
-        if (pos > this.strLength) return searchString.buffer.length === 0;
+        if (pos > this.strLength) return searchString.byteLength === 0;
 
         return this.matchesAt(searchString, this.byteOffset(pos));
     }
@@ -483,7 +483,7 @@ export class ECMAScriptString
     endsWith(searchString: ECMAScriptString, endPosition: u32 = this.strLength): boolean
     {
         const end = this.byteOffset((endPosition < this.strLength ? endPosition : this.strLength) as u32);
-        const size = searchString.buffer.length as u32;
+        const size = searchString.byteLength as u32;
 
         if (end < size) return false;
 
@@ -498,11 +498,11 @@ export class ECMAScriptString
             return new ECMAScriptString(new Uint8Array(0), 0 as u32);
         }
 
-        const size = this.buffer.length as u32;
+        const size = this.byteLength as u32;
         const result = new Uint8Array((size * count) as u32);
         for (let i = 0 as u32; i < count; i++)
         {
-            ECMAScriptString.copyInto(result, (i * size) as u32, this.buffer);
+            ECMAScriptString.copyInto(result, (i * size) as u32, this);
         }
         return new ECMAScriptString(result, (this.strLength * count) as u32);
     }
@@ -511,10 +511,10 @@ export class ECMAScriptString
     toLowerCase(): ECMAScriptString
     {
         // only ASCII letters change case; the bytes of other characters are copied
-        const result = new Uint8Array(this.buffer.length as u32);
-        for (let i = 0 as u32; i < this.buffer.length; i++)
+        const result = new Uint8Array(this.byteLength as u32);
+        for (let i = 0 as u32; i < this.byteLength; i++)
         {
-            const code = this.buffer[i];
+            const code = (this.data[i] ?? 0);
             const byte = code !== undefined ? code : 0;
             // A-Z are 65-90, convert to a-z (97-122)
             if (byte >= 65 && byte <= 90)
@@ -532,10 +532,10 @@ export class ECMAScriptString
     toUpperCase(): ECMAScriptString
     {
         // only ASCII letters change case; the bytes of other characters are copied
-        const result = new Uint8Array(this.buffer.length as u32);
-        for (let i = 0 as u32; i < this.buffer.length; i++)
+        const result = new Uint8Array(this.byteLength as u32);
+        for (let i = 0 as u32; i < this.byteLength; i++)
         {
-            const byte = this.buffer[i] ?? 0;
+            const byte = (this.data[i] ?? 0);
             // a-z are 97-122, convert to A-Z (65-90)
             if (byte >= 97 && byte <= 122)
             {
@@ -563,9 +563,9 @@ export class ECMAScriptString
     trimStart(): ECMAScriptString
     {
         // whitespace is ASCII, so bytes can be tested one by one
-        const size = this.buffer.length as u32;
+        const size = this.byteLength as u32;
         let start = 0 as u32;
-        while (start < size && this.isWhitespace(this.buffer[start] ?? 0))
+        while (start < size && this.isWhitespace((this.data[start] ?? 0)))
         {
             start++;
         }
@@ -575,8 +575,8 @@ export class ECMAScriptString
     // Pure algorithmic trimEnd - compilable to LLVM
     trimEnd(): ECMAScriptString
     {
-        let end = this.buffer.length as u32;
-        while (end > 0 && this.isWhitespace(this.buffer[end - 1] ?? 0))
+        let end = this.byteLength as u32;
+        while (end > 0 && this.isWhitespace((this.data[end - 1] ?? 0)))
         {
             end--;
         }
@@ -597,7 +597,7 @@ export class ECMAScriptString
             return [this];
         }
 
-        if (separator.buffer.length === 0)
+        if (separator.byteLength === 0)
         {
             const result: ECMAScriptString[] = [];
             for (let i = 0 as u32; i < this.strLength; i++)
@@ -612,8 +612,8 @@ export class ECMAScriptString
         }
 
         const result: ECMAScriptString[] = [];
-        const size = this.buffer.length as u32;
-        const sepSize = separator.buffer.length as u32;
+        const size = this.byteLength as u32;
+        const sepSize = separator.byteLength as u32;
         let currentStart = 0 as u32;
 
         for (let i = 0 as u32; i + sepSize <= size; i++)
@@ -646,7 +646,7 @@ export class ECMAScriptString
     }
     matches(arg0: ECMAScriptString): boolean
     {
-        return this.buffer.length === arg0.buffer.length && this.matchesAt(arg0, 0 as u32);
+        return this.byteLength === arg0.byteLength && this.matchesAt(arg0, 0 as u32);
     }
 
     // Pure algorithmic padStart - compilable to LLVM

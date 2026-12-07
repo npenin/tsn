@@ -106,7 +106,9 @@ export function tagStrings(module: LLVMIRModule): void
                         const declaration = instruction.func.kind === 'var' ? declarations.get(bare(instruction.func.name)) : undefined;
                         const signature = instruction.func.type as { parameters?: { type: LLVMIRType }[]; returnType?: LLVMIRType; to?: unknown };
                         const called = (signature.to ?? signature) as { parameters?: { type: LLVMIRType }[]; returnType?: LLVMIRType };
-                        const parameters = declaration?.parameters ?? called.parameters ?? [];
+                        // (a method is declared without its `this`: the signature of the call then says what each argument is)
+                        const declared = declaration?.parameters;
+                        const parameters = declared && declared.length === instruction.args.length ? declared : called.parameters ?? declared ?? [];
                         const returnType = declaration?.returnType ?? called.returnType;
                         const args = instruction.args.map((arg, index) =>
                         {

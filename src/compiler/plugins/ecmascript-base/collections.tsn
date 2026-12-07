@@ -205,6 +205,21 @@ class KeyIndex
         return KeyIndex.hasClearTop((cell as ptr as SlotTable).data);
     }
 
+    /** an address whose tag says text: a string in a slot keeps bit 0 set (value.tsn), other objects do not */
+    static isText(key: JSValue): boolean
+    {
+        if (!KeyIndex.isAddress(key))
+            return false;
+        const cell: JSValue[] = [];
+        cell.push(key);
+        return KeyIndex.oddFirstByte((cell as ptr as SlotTable).data);
+    }
+
+    private static oddFirstByte(bytes: ptr): boolean
+    {
+        return ((bytes[0 as u32] as u32) % (2 as u32)) === (1 as u32);
+    }
+
     // (`bytes` has to be a `ptr` parameter: indexing it then reads bytes)
     private static hasClearTop(bytes: ptr): boolean
     {
@@ -217,7 +232,7 @@ class KeyIndex
 
     static equalKeys(left: JSValue, right: JSValue, kind: number): boolean
     {
-        if (kind === 2 && !(KeyIndex.isAddress(left) && KeyIndex.isAddress(right)))
+        if (kind === 2 && !(KeyIndex.isText(left) && KeyIndex.isText(right)))
             return left === right;
         return ECMAScriptString.equals(left as ECMAScriptString, right as ECMAScriptString);
     }
@@ -226,14 +241,14 @@ class KeyIndex
     private hash(key: JSValue, kind: number): u32
     {
         let hash = 0 as u32;
-        if (kind === 1 || kind === 2 && KeyIndex.isAddress(key) && (key as ECMAScriptString).isText())
+        if (kind === 1 || kind === 2 && KeyIndex.isText(key))
         {
             const text = key as ECMAScriptString;
             if (text === undefined)
                 return hash;
-            for (let i = 0 as u32; i < text.buffer.length; i++)
+            for (let i = 0 as u32; i < text.byteLength; i++)
             {
-                const byte = text.buffer[i] ?? 0;
+                const byte = text.data[i];
                 hash = hash * (16777619 as u32) + (byte as u32);
             }
             return this.mix(hash);

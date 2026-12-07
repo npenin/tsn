@@ -21,6 +21,14 @@ export native class Uint8Array
         return this.data;
     }
 
+    /** this (empty) array made to cover bytes that are somewhere else (a string's): they are shared, not copied */
+    over(data: ptr, length: u32): Uint8Array
+    {
+        this.length = length;
+        this.data = data;
+        return this;
+    }
+
     /** another array over the same bytes, `length` of them */
     view(length: u32): Uint8Array
     {

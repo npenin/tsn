@@ -17,4 +17,5 @@ interface Uint8Array
 {
     address(): ptr;
     view(length: u32): Uint8Array;
+    over(data: ptr, length: u32): Uint8Array;
 }

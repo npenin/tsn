@@ -434,6 +434,19 @@ export const Uint8ArrayClassType = {
                 },
                 optional: false,
                 readonly: false
+            }],
+            // (this empty array made to cover bytes elsewhere: a string's, see `ECMAScriptString.buffer`)
+            ['over', {
+                type: {
+                    kind: 'function',
+                    parameters: [
+                        { name: 'data', optional: false, rest: false, type: { kind: 'native', native: { kind: 'ptr', to: { kind: 'i8' } } } },
+                        { name: 'length', optional: false, rest: false, type: { kind: 'native', native: u32Type } },
+                    ],
+                    returnType: { kind: 'typeRef', name: 'Uint8Array' }
+                },
+                optional: false,
+                readonly: false
             }]
         ]),
         callSignatures: [],

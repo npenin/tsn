@@ -9,10 +9,10 @@ import { strlen, calloc } from 'std:libc';
 /** the C string of a property name (the property table of `JSObject` is keyed by C strings) */
 function cKey(text: ECMAScriptString): ptr
 {
-    const length = text.buffer.length;
+    const length = text.byteLength;
     const out = calloc(length + (1 as u32), 1 as u32);
     for (let i = 0 as u32; i < length; i++)
-        out[i] = text.buffer[i];
+        out[i] = text.data[i];
     return out;
 }
 

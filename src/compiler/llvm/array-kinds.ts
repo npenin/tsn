@@ -12,6 +12,29 @@ import type { LocatedASTNode } from '../../shared/extensions.js';
 
 enum SlotKind { boxed = 0, double = 1, signed = 2, unsigned = 3, boolean = 4, string = 5, object = 6, array = 7, closure = 8, pointer = 9 }
 
+/**
+ * Whether an array has to say what its slots hold. Not where a slot is a `JSValue` that says what it is itself: a number (boxed), a plain
+ * object, a function or an array (their header). It does where a slot holds a bare word: a string (typed code stores the pointer; only
+ * the array knows it is one), a boolean, a native integer, a `Map`, a raw pointer. Those go when typed stores tag them (JSVALUE_REFACTOR_PLAN.md,
+ * step 5 and 6).
+ */
+export function arrayKindsNeeded(code: number): boolean
+{
+    for (; code > 0; code = Math.floor(code / 16))
+    {
+        const kind = code % 16;
+        if (kind !== SlotKind.boxed && kind !== SlotKind.double && kind !== SlotKind.object && kind !== SlotKind.array && kind !== SlotKind.closure)
+            return true;
+    }
+    return false;
+}
+
+/** the code to write in the header of an array whose slots hold `code`: 0 when the slots speak for themselves */
+export function arrayKindsOf(code: number): number
+{
+    return arrayKindsNeeded(code) ? code : 0;
+}
+
 /** slots of different types, stored raw: the runtime shows each as an opaque pointer */
 export const opaqueSlots: number = SlotKind.pointer;
 
@@ -44,7 +67,8 @@ export function slotKind(type: LLVMIRType): number
 function kindsOf(arrayType: Type<any> | undefined, context: LLVMTypeInferenceContext, depth = 0): number | undefined
 {
     const element = arrayType ? arrayElementOf(arrayType as never) as Type<any> | undefined : undefined;
-    return element && depth <= 5 ? slotCodeOf(element, context, depth) : undefined;
+    const code = element && depth <= 5 ? slotCodeOf(element, context, depth) : undefined;
+    return code !== undefined && depth === 0 ? arrayKindsOf(code) || undefined : code;
 }
 
 /** how a slot holding an `element` is read, `undefined` when that is not known */

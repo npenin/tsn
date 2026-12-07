@@ -1,3 +1,4 @@
+import { templateOf } from '../../../runtime-classes.js';
 import { resolveTypeReference } from './_implicit-casts.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 
@@ -81,9 +82,9 @@ export class TypeInferenceForStatementWalkerPlugin
                             // (a collection that may be absent is a collection: `names: Set<string> | undefined`, narrowed or not)
                             const members = rawIterableType?.kind === 'union' ? rawIterableType.members.filter(member => !(member.kind === 'primitive' && (member.name === 'undefined' || member.name === 'null'))) : [];
                             const held = members.length === 1 ? members[0] : rawIterableType;
-                            const collectionName = held?.kind === 'class' ? held.name
+                            const collectionName = templateOf(held?.kind === 'class' ? held.name
                                 : held?.kind === 'typeRef' ? (held.base?.kind === 'class' ? held.base.name : held.name)
-                                    : undefined;
+                                    : '');
                             if (collectionName === 'Map' || collectionName === 'Set')
                             {
                                 const loc = (statement.iterable as unknown as Located).loc;

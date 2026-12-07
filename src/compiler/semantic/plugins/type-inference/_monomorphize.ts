@@ -24,6 +24,7 @@
 
 import { relative, dirname } from 'node:path';
 import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
+import { hiddenConstructorArgumentsOf } from '../../../runtime-classes.js';
 import { declaredName, dependenciesOf, listedExports, templatesOf, type ClassTemplate, type ImportSpecifierNode, type TemplateHost } from './_templates.js';
 import { formatType } from './_type-match.js';
 
@@ -31,6 +32,7 @@ export type Node = Record<string, unknown>;
 
 export const isObject = (value: unknown): value is Node => typeof value === 'object' && value !== null;
 /** type nodes that are shared leaves: never cloned, never visited */
+const keepsErased = (name: string): boolean => hiddenConstructorArgumentsOf(name) !== undefined;
 const LEAF_KINDS = new Set(['class', 'primitive', 'native']);
 const SKIPPED_KEYS = new Set(['loc', 'parent', 'overloads']);
 /** past this many clones of one template, it is taken to instantiate itself forever (`f<T>` calling `f<Box<T>>`) */
@@ -286,7 +288,8 @@ export class Monomorphizer
             if (clones.length || own.classes.get(name)!.shared && !usesName(statements.filter(other => other !== statement), name))
             {
                 const before = statements[index - 1];
-                statements.splice(index, 1, ...clones);
+                // a runtime collection also stays as it is: `new Set()` where nothing says what it holds is built erased
+                statements.splice(index, 1, ...(keepsErased(name) ? [statement as Node] : []), ...clones);
                 this.classAnchors.set(name, clones.at(-1) ?? before);
             }
             else
@@ -509,7 +512,7 @@ export class Monomorphizer
                     visit(child);
             // `Box<number>` as a type
             const base = value.base as Node | undefined;
-            if (value.kind === 'typeRef' && isObject(base) && base.kind === 'typeRef' && typeof base.name === 'string' && this.has(base.name) && Array.isArray(value.typeArgs) && value.typeArgs.length)
+            if (value.kind === 'typeRef' && isObject(base) && (base.kind === 'typeRef' || base.kind === 'class') && typeof base.name === 'string' && this.has(base.name) && Array.isArray(value.typeArgs) && value.typeArgs.length)
             {
                 const mangled = this.specializeClass(this.templateName(base.name), value.typeArgs);
                 if (mangled)

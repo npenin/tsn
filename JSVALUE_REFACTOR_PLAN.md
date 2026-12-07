@@ -116,19 +116,33 @@ Still needed, with what blocks each (tried, reverted):
 - Functions and arrays keep their header (4/5/8): moving their tag into the pointer is only worth it once headers are not read elsewhere.
 - Dropping the codes also drops a check: a typed array seen as `any` refuses a value of another type in `push`; with no code it accepts it.
 
-## Step 6: studied, not started (2026-12-07)
+## Step 6: groundwork done, `Set` as a template not enabled (2026-12-07)
 
 Decision (user, 2026-12-07): clone the runtime `Map`, `Set` and array class per type argument list, as exported `native` generics already
-are (`_templates.ts`, `Lend$Vec`); `any` collections keep the `JSValue` version. Typed `Set<string>` then converts at the clone's own
-`as JSValue` / `as T` (a string is tagged there by `toSlot`), which also ends the kind 2 problem (no `kind`, no `keyShape`).
+are (`_templates.ts`, `Lend$Vec`); `any` collections keep the `JSValue` version. A typed `Set<string>` then converts at the clone's own
+`as JSValue` / `as T` (a string is tagged there by `toSlot`), which ends the kind 2 problem for it.
 
-First try: write `export native class Set<T>` in `collections.tsn` (a written `native` is not `nativeByDirective`, so the class is a
-template). It fails at once: `%class.Set` unsized in the module that uses it. A runtime class is not imported by the program: the
-runtime registry (`registerRuntimeModule`, `runtime-classes.ts`) injects it by global name, and `templatesOf` only clones what a module
-imports. Parts that name the class and that a clone (`Set$string`) would miss:
-- the template lookup for classes found through the registry, not through an import (`_templates.ts`, `type-inference.ts` `templateHost`);
-- `boxTagOfStruct` (`class.Set` is 11): strip the `$...` suffix, or register the clone;
-- `registerHiddenConstructorArguments('Set' | 'Map')` and `instantiate-emit.ts`: no hidden arguments for a clone;
-- `any-members.tsn` reads a `Set` / `Map` seen as `any` as `AnySet` / `AnyMap`: the clone must keep the same field order;
-- `linkonce_odr` clones in every module that uses them, and the runtime module that compiles `Set` itself.
-Do the lookup first (a runtime class found by name is a template), then `Set`, then `Map`, then the array class.
+**Committed, inert while `Set` stays erased** (everything passes, native compile of the compiler works):
+- `templateOf(name)` (`runtime-classes.ts`): `Set$String` is a `Set`; `boxTagOfStruct` and `hiddenConstructorArgumentsOf` look a clone up by it.
+- A clone's `ClassType` has `templateName` and `cloneTypeArgs` (`class.ts`, from `monomorphicOrigin`). Not `appliedTypeArgs`: that
+  field marks a specialization, and setting it on clones changed what the compiler did elsewhere.
+- Collection-specific code reads the template name: `Array.from`, `for..of`, spread, `new Set(set)`, string usage (`call.ts`,
+  `for-statement.ts`, `new.ts`, `instantiate.ts`, `_implicit-casts.ts`, `string-usage.ts`); the hidden constructor arguments use
+  `cloneTypeArgs` (`instantiate-emit.ts`).
+- `_monomorphize.ts`: a typeRef whose base is a class type is rewritten too (`Set<T>` inside the clone); a runtime collection keeps its
+  erased class next to its clones (`keepsErased`). `_generic-calls.ts`: `new Set()` with nothing to infer from is built erased, not an
+  error. `_implicit-casts.ts`: `new Set()` where the place holds `Set<string>` (a clone) constructs that clone.
+- `as-operator-emit.ts`: a number or boolean `as JSValue` is `toSlot`, `slot as T` is `fromSlot`; a `Value*` and a `JSValue` convert by
+  bitcast (keeps `null`). `call-emit.ts`: a `null` literal handed to a `Value*` parameter is boxed.
+
+**To switch it on** (these three edits; with them all 1084 tests pass, 0 fail):
+1. `extensions/llvm.ts`: `registerImplicitImport({ name: 'Set', from: runtimeSource('collections.tsn'), when: 'used' });`
+2. `collections.tsn`: `export native class Set<T>` (a written `native` makes it a template), `export class KeyIndex`, and
+   `values(): T[]` with `result.push(this.slots[i] as T)`.
+3. Nothing else.
+
+**Why it is off:** the natively built compiler no longer compiles itself with it. The Node build of `self.tsn` fails at
+`number.operators.ts:444` (`(arg as Located & BinaryExpression<TypeExpression<Type<any>>>).right.internalType`): "Cannot access member on
+non-struct type: jsvalue", i.e. the `T` of `BinaryExpression<T>` stays an erased slot. That file compiles alone, and the compiler builds
+with `Set` erased, so what a `Set` template changes in a program that uses it everywhere (`params` of the monomorphizer gaining `T`,
+module order, the global `typeParamNames`) is the next thing to find. `Map` and the array class come after that.

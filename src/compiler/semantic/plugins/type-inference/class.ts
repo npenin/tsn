@@ -104,7 +104,8 @@ export class TypeInferenceClassDeclarationPlugin
                 native: isNative,
                 ownMethods: new Set<string>(classDecl.methods.filter(m => !m.static).map(m => m.name)),
                 staticFields: new Set(classDecl.properties.filter(property => property.static).map(property => property.name)),
-                typeParams: (classDecl.types ?? []) as any
+                typeParams: (classDecl.types ?? []) as any,
+                ...monomorphicOriginOf(classDecl)
             }
             if (accessors.size || base?.type.accessors)
             {
@@ -718,4 +719,11 @@ export function resolveImportedFunction(context: TypeInferenceContext<any>, type
         type = next;
     }
     return type;
+}
+
+/** a clone of a generic native class remembers what it was cloned from: `Set<number>` is `Set$number` to the backend, and still a `Set` of numbers to the rest */
+function monomorphicOriginOf(declaration: unknown): { templateName?: string; cloneTypeArgs?: Type<any>[] }
+{
+    const origin = (declaration as { monomorphicOrigin?: { template: { name: string }; typeArgs: Type<any>[] } }).monomorphicOrigin;
+    return origin ? { templateName: origin.template.name, cloneTypeArgs: origin.typeArgs } : {};
 }

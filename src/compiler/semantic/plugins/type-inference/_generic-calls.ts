@@ -13,6 +13,7 @@ import type { TypeInferenceAnalyzer, TypeInferenceContext } from '../type-infere
 import { bindTypeParams } from './call.js';
 import { insertImplicitCast } from './_implicit-casts.js';
 import { baseClassName, findClassDeclaration } from './_inheritance.js';
+import { hiddenConstructorArgumentsOf } from '../../../runtime-classes.js';
 import { cloneWith, isObject, monomorphizerOf, type MethodTemplate, type Monomorphizer, type Node } from './_monomorphize.js';
 import { widen } from './_narrowing.js';
 import type { ClassTemplate } from './_templates.js';
@@ -360,6 +361,9 @@ export function specializeInstantiatedClass(expression: Call, context: Context, 
     let specialized: string | undefined = undefined;
     if (typeArgs.every(arg => !!arg))
         specialized = mono.specializeClass(name, typeArgs);
+    // a runtime collection that nothing tells the type of (`new Set()`, `cache = new Map()`) is built erased, or renamed to the clone of the place it goes to
+    if (!specialized && hiddenConstructorArgumentsOf(name))
+        return;
     if (!specialized)
     {
         context.reportRecoverableError(`Cannot infer the type arguments of '${name}': write them explicitly`, expression.loc as never);

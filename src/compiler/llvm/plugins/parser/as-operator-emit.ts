@@ -13,6 +13,9 @@ import { boxingEnabled, isValuePointer } from '../value-emit.js';
 import { coerceNumeric } from '../../numeric-coerce.js';
 import type { LLVMCodeGenerator } from '../../codeGenerator.js';
 import { irKind, isBytePointer } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { cast, fromSlot, toSlot } from '../slots.js';
+
+const isMachineValue = (type: LLVMIRType): boolean => ['double', 'float', 'i1', 'i8', 'i16', 'i32', 'i64', 'u8', 'u16', 'u32', 'u64'].includes(type.kind);
 
 export class AsOperatorEmitPlugin
     implements PhaseSupport<'emit', LLVMCodeGenContext, LocatedASTNode, Located & AsExpression<TypeExpression<Type<LLVMIRType>>>, LLVMOutput, LLVMOutput, Located & ExpressionLite, LLVMCodeGenerator>
@@ -26,12 +29,20 @@ export class AsOperatorEmitPlugin
         const targetType = context.getType(node) ?? context.getType(node.left);
         if (!targetType || targetType.kind === 'opaque')
             return result;
+        // a box and a slot are the same word: `value as JSValue` where `T` is an `any` (a generic native class cloned for `any` / a union) keeps `null` and numbers as they are
+        if (boxingEnabled(context) && (isValuePointer(result.output.type) && targetType.kind === 'jsvalue' || result.output.type.kind === 'jsvalue' && isValuePointer(targetType)))
+            return context.pass(cast(context, 'bitcast', result.output, targetType));
         // `x as string` on an `any` / `unknown`: unbox (both are pointers, so the kind check below would keep the box)
         if (boxingEnabled(context) && isValuePointer(targetType) !== isValuePointer(result.output.type))
         {
             const boxed = coerceNumeric(result.output, targetType, context);
             return boxed ? context.pass(boxed) : result;
         }
+        // a number or a boolean going into a slot, or coming out of one (a generic native class cloned for `number`: `value as JSValue`, `slot as T`)
+        if (targetType.kind === 'jsvalue' && isMachineValue(result.output.type))
+            return context.pass(toSlot(context, result.output) ?? result.output);
+        if (result.output.type.kind === 'jsvalue' && isMachineValue(targetType))
+            return context.pass(fromSlot(context, result.output, targetType) ?? result.output);
         // `x as JSValue`, `x as ptr`: the same `i8*`, now meant as the other
         if (isBytePointer(result.output.type) && isBytePointer(targetType))
             return context.pass({ ...result.output, type: targetType });

@@ -204,6 +204,10 @@ export interface ClassType<TNative>
     appliedTypeArgs?: Type<TNative>[];
     /** a specialization: the generic declaration it was made from (so free parameters in `appliedTypeArgs` can be bound later) */
     genericOrigin?: ClassType<TNative>;
+    /** a clone of a generic native class (`Set$number`): the template it was cloned from (`appliedTypeArgs` has the arguments) */
+    templateName?: string;
+    /** a clone of a generic native class: the type arguments it was cloned for (not `appliedTypeArgs`: the class is not a specialization) */
+    cloneTypeArgs?: Type<TNative>[];
     /** names of the instance methods this class declares itself (not inherited) */
     ownMethods?: Set<string>;
     /** names of the static fields: read from their storage, even when they hold a function (unlike a static method) */

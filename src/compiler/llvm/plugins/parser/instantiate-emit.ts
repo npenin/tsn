@@ -231,6 +231,13 @@ export class InstantiateEmitPlugin implements ILLVMEmitPlugin<Located & Instanti
             let semanticTypeArguments: Type<any>[] = [];
             if (semantic && semantic.kind === 'typeRef' && semantic.typeArgs)
                 semanticTypeArguments = semantic.typeArgs as Type<any>[];
+            // a clone of a generic class (`Set$string`) remembers the arguments it was made with
+            if (!semanticTypeArguments.length && semantic)
+            {
+                const cloned = semantic.kind === 'class' ? semantic : semantic.kind === 'typeRef' && semantic.base?.kind === 'class' ? semantic.base : undefined;
+                if (cloned?.cloneTypeArgs?.length)
+                    semanticTypeArguments = cloned.cloneTypeArgs as Type<any>[];
+            }
             // `new C()` stored into a declared `C<..>`: what the inference noted on the node
             const contextual = (expression as unknown as { contextualTypeArgs?: Type<any>[] }).contextualTypeArgs;
             if (!semanticTypeArguments.length && contextual)

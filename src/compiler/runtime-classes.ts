@@ -76,7 +76,7 @@ export function registerHiddenConstructorArguments(className: string, compute: H
 
 export function hiddenConstructorArgumentsOf(className: string): HiddenConstructorArguments | undefined
 {
-    return hiddenConstructorArguments.get(className);
+    return hiddenConstructorArguments.get(className) ?? hiddenConstructorArguments.get(templateOf(className));
 }
 
 const boxTags = new Map<string, number>();
@@ -90,9 +90,18 @@ export function registerBoxTag(className: string, tag: number): void
     boxTags.set(`class.${className}`, tag);
 }
 
+/** the class a clone (`Set$String`) was made from: it is told apart from it by a type argument only */
+export function templateOf(name: string | undefined): string
+{
+    if (name === undefined)
+        return '';
+    const at = name.indexOf('$');
+    return at < 0 ? name : name.slice(0, at);
+}
+
 export function boxTagOfStruct(structName: string): number | undefined
 {
-    return boxTags.get(structName);
+    return boxTags.get(structName) ?? boxTags.get(templateOf(structName));
 }
 
 const pairArgumentAliases = new Map<string, string>();

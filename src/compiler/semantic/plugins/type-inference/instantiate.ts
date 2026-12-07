@@ -1,3 +1,4 @@
+import { templateOf } from '../../../runtime-classes.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
 
@@ -57,7 +58,7 @@ export class TypeInferenceInstantiateExpressionWalkerPlugin
             };
             // `new Map(xs.map(x => [key, value]))`: the constructor takes `Iterable<readonly [K, V]>`, so the pair is a tuple, not an array
             const constructed = expression.callExpression.method as unknown as { name?: unknown; value?: unknown };
-            if ((constructed.name ?? constructed.value) === 'Map' && expression.callExpression.arguments.length === 1)
+            if (templateOf(String(constructed.name ?? constructed.value)) === 'Map' && expression.callExpression.arguments.length === 1)
                 markEntryLiterals(expression.callExpression.arguments[0]);
             const lateArguments: number[] = [];
             for (let argumentIndex = 0; argumentIndex < expression.callExpression.arguments.length; argumentIndex++)
@@ -73,7 +74,7 @@ export class TypeInferenceInstantiateExpressionWalkerPlugin
                     expression.callExpression.arguments[i] = newArg.output as any;
             }
             // `new Set(set)` / `new Map(map)`: the constructors take an array, so the collection is handed over as its `values()` / `entries()`
-            const copied = constructed.name ?? constructed.value;
+            const copied = templateOf(String(constructed.name ?? constructed.value));
             if ((copied === 'Map' || copied === 'Set') && expression.callExpression.arguments.length === 1)
             {
                 const data = expression.callExpression.arguments[0] as unknown as ExpressionLite;

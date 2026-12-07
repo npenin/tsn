@@ -1,3 +1,4 @@
+import { templateOf } from '../../../runtime-classes.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
 import type { NewExpression } from '../../../../parser/expressions/new-expression.js';
@@ -128,7 +129,7 @@ export class TypeInferenceNewExpressionWalkerPlugin
                     if ((expression.init[subTypeIdx]!.source as { type?: string }).type === 'spread' && expType?.kind === 'typeRef' && expType.typeArgs?.[0])
                     {
                         // `[...map]` spreads the `[key, value]` entries
-                        const collection = expType.base?.kind === 'class' ? expType.base.name : expType.name;
+                        const collection = templateOf(expType.base?.kind === 'class' ? expType.base.name : expType.name);
                         expType = collection === 'Map' && expType.typeArgs[1]
                             ? { kind: 'tuple', elements: [{ type: expType.typeArgs[0] }, { type: expType.typeArgs[1] }] } as Type<any>
                             : expType.typeArgs[0] as Type<any>;

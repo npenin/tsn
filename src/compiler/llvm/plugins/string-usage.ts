@@ -1,3 +1,4 @@
+import { templateOf } from '../../runtime-classes.js';
 import { Expression, type ExpressionLite } from '../../../parser/expressions/expression.js';
 import { runtimeDirectory as runtimeSourceDirectory, runtimeFile, runtimeUrl, fileUrlToPath } from '../../../shared/source-root.js';
 import { ExpressionType } from '../../../parser/expressions/expression-type.js';
@@ -157,8 +158,8 @@ export class LLVMStringUsageAnalyzer
             {
                 const method = candidate.callExpression?.method;
                 const name = typeof method?.name === 'string' ? method.name : typeof method?.value === 'string' ? method.value : undefined;
-                if (name === 'Map' || name === 'Set')
-                    used.add(name);
+                if (name !== undefined && (templateOf(name) === 'Map' || templateOf(name) === 'Set'))
+                    used.add(templateOf(name));
                 else if (name === 'RegExp')
                     usedRegExp = true;
             }

@@ -793,7 +793,9 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
 
             // `m.set(k, null)` on a `Map<K, number | null>`: the slot parameter does not say that `null` has a word of its own,
             // the signature at this call does
-            if ((actualValue as { nullLiteral?: boolean }).nullLiteral && isSlotType(parameterType) && boxingEnabled(context) && typeContext)
+            if ((actualValue as { nullLiteral?: boolean }).nullLiteral && isValuePointer(parameterType) && boxingEnabled(context))
+                actualValue = boxValue(context, actualValue) ?? actualValue;
+            else if ((actualValue as { nullLiteral?: boolean }).nullLiteral && isSlotType(parameterType) && boxingEnabled(context) && typeContext)
             {
                 const declared = callableSemanticType?.kind === 'function' ? callableSemanticType.parameters[i]?.type : undefined;
                 const lowered = declared ? lowerSemanticType(declared, typeContext) : undefined;

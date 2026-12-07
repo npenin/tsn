@@ -1,3 +1,4 @@
+import { templateOf } from '../../../runtime-classes.js';
 import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
 import { anyType, ArrayClassType } from './_types.js';
 import { expandFunctionAlias } from './call.js';
@@ -86,10 +87,10 @@ export function collectionAsArray<Kind>(
         return present.length === 1 ? present[0] : type;
     };
     const source = withoutAbsent(sourceType);
-    const collection = source?.kind === 'class' ? source.name : source?.kind === 'typeRef' ? (source.base?.kind === 'class' ? source.base.name : source.name) : undefined;
+    const collection = templateOf(source?.kind === 'class' ? source.name : source?.kind === 'typeRef' ? (source.base?.kind === 'class' ? source.base.name : source.name) : '');
     if (collection !== 'Set' && collection !== 'Map')
         return undefined;
-    const typeArgs = source?.kind === 'class' ? source.appliedTypeArgs : source?.kind === 'typeRef' ? source.typeArgs : undefined;
+    const typeArgs = source?.kind === 'class' ? (source.appliedTypeArgs ?? source.cloneTypeArgs) : source?.kind === 'typeRef' ? (source.typeArgs?.length ? source.typeArgs : source.base?.kind === 'class' ? source.base.cloneTypeArgs : undefined) : undefined;
     const element: Type<Kind> | undefined = collection === 'Set' ? typeArgs?.[0] : typeArgs?.[0] && typeArgs[1]
         ? { kind: 'tuple', elements: [{ type: typeArgs[0] }, { type: typeArgs[1] }] } as unknown as Type<Kind> : undefined;
     if (!element)
@@ -175,13 +176,23 @@ function contextualizeInstantiation<Kind>(expression: ExpressionLite, targetType
                 candidates.push(member, resolveTypeReference(member, context));
     for (const candidate of candidates)
     {
-        const found = candidate as { kind?: string; name?: string; base?: { name?: string }; typeArgs?: Type<Kind>[]; appliedTypeArgs?: Type<Kind>[] } | undefined;
-        const typeArgs = found?.kind === 'typeRef' ? found.typeArgs : found?.kind === 'class' ? found.appliedTypeArgs : undefined;
+        const found = candidate as { kind?: string; name?: string; base?: { name?: string }; typeArgs?: Type<Kind>[]; appliedTypeArgs?: Type<Kind>[]; cloneTypeArgs?: Type<Kind>[] } | undefined;
+        const typeArgs = found?.kind === 'typeRef' ? (found.typeArgs?.length ? found.typeArgs : (found.base as { appliedTypeArgs?: Type<Kind>[]; cloneTypeArgs?: Type<Kind>[] } | undefined)?.cloneTypeArgs)
+            : found?.kind === 'class' ? (found.appliedTypeArgs ?? found.cloneTypeArgs) : undefined;
         // (a reference to a built-in class carries it as `base`, without a name of its own)
         const foundName: unknown = found?.name ?? found?.base?.name;
         if (foundName === constructed && typeArgs?.length)
         {
             node.contextualTypeArgs = typeArgs;
+            return;
+        }
+        // the place holds a clone of the class (`Set<string>` is `Set$string`): `new Set()` there constructs that clone
+        if (typeof foundName === 'string' && foundName !== constructed && templateOf(foundName) === constructed)
+        {
+            if (typeArgs?.length)
+                node.contextualTypeArgs = typeArgs;
+            if (call.method && typeof call.method.name === 'string')
+                call.method.name = foundName;
             return;
         }
     }

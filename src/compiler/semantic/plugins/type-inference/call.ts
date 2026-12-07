@@ -1,3 +1,4 @@
+import { templateOf } from '../../../runtime-classes.js';
 import type { ParamDescriptor } from './_types.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
@@ -215,8 +216,8 @@ export class TypeInferenceCallExpressionWalkerPlugin
                 augmentResults(context, iterableResult);
                 const iterable = (iterableResult.output ?? expression.arguments[0]) as Located & ExpressionLite;
                 const rawType = iterableResult.success ? widen(context.getType(iterable)) : undefined;
-                const collectionName = rawType?.kind === 'class' ? rawType.name
-                    : rawType?.kind === 'typeRef' ? (rawType.base?.kind === 'class' ? rawType.base.name : rawType.name) : undefined;
+                const collectionName = templateOf(rawType?.kind === 'class' ? rawType.name
+                    : rawType?.kind === 'typeRef' ? (rawType.base?.kind === 'class' ? rawType.base.name : rawType.name) : '')
                 const copyMethod = collectionName === 'Map' ? 'entries' : collectionName === 'Set' ? 'values' : 'slice';
                 let copy = at(new CallExpression(iterable as never, at(new ConstantExpression(copyMethod)) as never, [], false));
                 (copy as { sourceInferred?: boolean }).sourceInferred = true;

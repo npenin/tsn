@@ -228,6 +228,7 @@ registerImplicitImport({ name: 'setTimeout', from: runtimeSource('async.tsn'), w
 registerImplicitImport({ name: 'clearTimeout', from: runtimeSource('async.tsn'), when: 'used' });
 registerImplicitImport({ name: 'JSON', from: runtimeSource('json.tsn'), when: 'used' });
 // weak collections hold their keys strongly (nothing is ever freed anyway): the same runtime classes
+registerImplicitImport({ name: 'Set', from: runtimeSource('collections.tsn'), when: 'used' });
 registerImplicitImport({ name: 'WeakMap', exportName: 'Map', from: runtimeSource('collections.tsn'), when: 'used' });
 registerImplicitImport({ name: 'WeakSet', exportName: 'Set', from: runtimeSource('collections.tsn'), when: 'used' });
 registerImplicitImport({ name: 'process', from: 'node:process', when: 'used' });

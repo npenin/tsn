@@ -25,4 +25,15 @@ export function childrenOf(node: Node): Node[]
 
 export const isIdentifier = (node: Node | undefined) => node?.['type'] === 'param';
 export const memberName = (member: Node | undefined): string => member?.['value'] ?? member?.['name'];
-export const typeName = (type: Node | undefined): string | undefined => type?.['name'] ?? type?.['native']?.to?.name?.replace(/^class\./, '');
+export const typeName = (type: Node | undefined): string | undefined =>
+{
+    const named: string | undefined = type?.['name'];
+    if (named !== undefined)
+        return named;
+    // (through a `string` local: natively `replace` is not among the methods found on an `any`)
+    const struct: string | undefined = type?.['native']?.to?.name;
+    // (not `struct?.replace(..)`: with a regex the call becomes the RegExp's, which does not stop at an absent text)
+    if (struct === undefined)
+        return undefined;
+    return struct.replace(/^class\./, '');
+};

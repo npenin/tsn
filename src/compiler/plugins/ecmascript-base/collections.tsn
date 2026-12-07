@@ -168,7 +168,7 @@ export class Map<K, V>
 // Open addressing over the positions of a key array it does not own: a bucket holds position + 1, 0 is free.
 // A removal moves positions and growth needs room: both leave the index stale. It is refilled only after several lookups in
 // a row (the caller scans meanwhile), so that alternating removals and lookups never rebuilds it each time.
-class KeyIndex
+export class KeyIndex
 {
     buckets: u32[];
     capacity: u32;
@@ -356,7 +356,7 @@ class KeyIndex
     }
 }
 
-export class Set<T>
+export native class Set<T>
 {
     slots: JSValue[];
     kind: number;
@@ -376,7 +376,7 @@ export class Set<T>
         this.index = undefined as KeyIndex;
         if (values !== undefined)
         {
-            const items = values as ptr as JSValue[];
+            const items: JSValue[] = values as ptr as JSValue[];
             for (let i = 0; i < items.length; i++)
                 this.add(items[i] as T);
         }
@@ -444,12 +444,13 @@ export class Set<T>
             this.index.invalidate();
     }
 
-    values(): JSValue[]
+    values(): T[]
     {
+        // (the slots as they are: a string stays tagged, so that the array can also be read as `any`)
         const result: JSValue[] = [];
         for (let i = 0; i < this.size; i++)
             result.push(this.slots[i]);
-        return result;
+        return result as ptr as T[];
     }
 
     toString(): string

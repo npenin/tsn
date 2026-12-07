@@ -64,7 +64,7 @@ export function declarationParameters(parameters: readonly ParameterDeclaration<
 {
     return parameters.map(parameter =>
     {
-        const name = typeof parameter.name === 'string' ? parameter.name : 'arg';
+        const name: string = typeof parameter.name === 'string' ? parameter.name as string : 'arg';
         const optional = parameter.optional || parameter.initializer !== undefined;
         return `${parameter.rest ? '...' : ''}${name}${optional ? '?' : ''}: ${typeName(parameter.declaredType)}`;
     }).join(', ');

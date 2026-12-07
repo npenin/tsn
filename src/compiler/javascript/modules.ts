@@ -1,5 +1,5 @@
 import type { Statement } from '../../parser/statements/index.js';
-import type { ImportDeclaration } from '../plugins/statements/import-declaration.js';
+import type { ImportDeclaration, ImportSpecifier } from '../plugins/statements/import-declaration.js';
 
 export function moduleSpecifier(declaration: ImportDeclaration, sourceText?: string): string
 {
@@ -18,7 +18,7 @@ export function moduleSpecifier(declaration: ImportDeclaration, sourceText?: str
 
 export function writeImport(statement: ImportDeclaration, includeTypes = false, sourceText?: string): string
 {
-    const imported = includeTypes ? statement.imports : statement.imports.filter(item => !item.typeOnly);
+    const imported: ImportSpecifier[] = includeTypes ? statement.imports : statement.imports.filter(item => !item.typeOnly);
     if (imported.length === 0)
         return '';
     if (imported.some(item => item.name === '*'))

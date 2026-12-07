@@ -116,38 +116,24 @@ Still needed, with what blocks each (tried, reverted):
 - Functions and arrays keep their header (4/5/8): moving their tag into the pointer is only worth it once headers are not read elsewhere.
 - Dropping the codes also drops a check: a typed array seen as `any` refuses a value of another type in `push`; with no code it accepts it.
 
-## Step 6: groundwork done, `Set` as a template not enabled (2026-12-07)
+## Step 6: `Set` done (2026-12-07)
 
 Decision (user, 2026-12-07): clone the runtime `Map`, `Set` and array class per type argument list, as exported `native` generics already
-are (`_templates.ts`, `Lend$Vec`); `any` collections keep the `JSValue` version. A typed `Set<string>` then converts at the clone's own
-`as JSValue` / `as T` (a string is tagged there by `toSlot`), which ends the kind 2 problem for it.
+are (`_templates.ts`, `Lend$Vec`); `any` collections keep the `JSValue` version.
 
-**Committed, inert while `Set` stays erased** (everything passes, native compile of the compiler works):
-- `templateOf(name)` (`runtime-classes.ts`): `Set$String` is a `Set`; `boxTagOfStruct` and `hiddenConstructorArgumentsOf` look a clone up by it.
-- A clone's `ClassType` has `templateName` and `cloneTypeArgs` (`class.ts`, from `monomorphicOrigin`). Not `appliedTypeArgs`: that
-  field marks a specialization, and setting it on clones changed what the compiler did elsewhere.
-- Collection-specific code reads the template name: `Array.from`, `for..of`, spread, `new Set(set)`, string usage (`call.ts`,
-  `for-statement.ts`, `new.ts`, `instantiate.ts`, `_implicit-casts.ts`, `string-usage.ts`); the hidden constructor arguments use
-  `cloneTypeArgs` (`instantiate-emit.ts`).
-- `_monomorphize.ts`: a typeRef whose base is a class type is rewritten too (`Set<T>` inside the clone); a runtime collection keeps its
-  erased class next to its clones (`keepsErased`). `_generic-calls.ts`: `new Set()` with nothing to infer from is built erased, not an
-  error. `_implicit-casts.ts`: `new Set()` where the place holds `Set<string>` (a clone) constructs that clone.
-- `as-operator-emit.ts`: a number or boolean `as JSValue` is `toSlot`, `slot as T` is `fromSlot`; a `Value*` and a `JSValue` convert by
-  bitcast (keeps `null`). `call-emit.ts`: a `null` literal handed to a `Value*` parameter is boxed.
+`Set` is a template: implicit import (`extensions/llvm.ts`), `export native class Set<T>` (`collections.tsn`). A `Set<string>` is
+`Set$String`; its own `as JSValue` / `as T` tag and untag, so typed callers and the slots agree.
+- `templateOf(name)`: a clone is a `Set` (box tag, hidden constructor arguments, `for..of`, `Array.from`, spread, `new Set(set)`).
+- A clone's `ClassType` has `templateName` / `cloneTypeArgs` (not `appliedTypeArgs`, which marks a specialization).
+- `new Set()` takes the clone of the place it goes to; with nothing to go by it is built erased (the erased class stays).
+- `values()` returns the slots as they are (strings tagged), so the array can also be read as `any`.
 
-**To switch it on** (these three edits; with them all 1084 tests pass, 0 fail):
-1. `extensions/llvm.ts`: `registerImplicitImport({ name: 'Set', from: runtimeSource('collections.tsn'), when: 'used' });`
-2. `collections.tsn`: `export native class Set<T>` (a written `native` makes it a template), `export class KeyIndex`, and
-   `values(): T[]` with `result.push(this.slots[i] as T)`.
-3. Nothing else.
+What making it a template broke when the compiler compiled itself, all fixed: type arguments of a class reached by module path
+(`member.ts`); template imports lost when a module of an import cycle is inferred again (`Monomorphizer.relink`); three places the dialect
+needed an explicit type (`collections.tsn` constructor, `javascript/modules.ts`, `javascript/type-printer.ts`); `typeName`
+(`ownership/ast.ts`) calling `replace` on an `any`.
 
-**Why it is off:** the natively built compiler does not compile itself with it. A quicker reproduction than `self.tsn` (~2 min): a program
-that only imports `createLLVMExtension` from `src/extensions/llvm.js`, built with the `Set` edits on. Found so far, all in modules of
-import cycles:
-- fixed: `BinaryExpression<X>` whose class is only reached by module path left `right: T` unsubstituted (`member.ts`, `findMemberQuietly`);
-- fixed: a clone's imports (`KeyIndex`) were bound only in the first inference of a module; a module of a cycle is inferred again
-  (`Monomorphizer.relink`, and `link` binds even when the module has no import list yet);
-- open: `collections.tsn:380` in a clone, "could not determine type of length on native" (`values as ptr as JSValue[]`);
-- open: `javascript/type-printer.ts:69`, "Unable to infer return type" of `toString` on a union with a type parameter;
-- open: `javascript/modules.ts:24`, "Unable to determine function type for call to ECMAScriptArray.some".
-These modules compile when `Set` is erased. More may follow once these three are gone. `Map` and the array class come after `Set`.
+Found on the way, not fixed: `x?.replace(/re/, y)` with `x` absent calls the RegExp runtime anyway (segfault); `replace` is not among the
+methods of a string held as `any`.
+
+Next: `Map`, then the array class. The hidden `kind` / `shape` arguments and `keyShape` stay until then (clones still use them).

@@ -98,3 +98,20 @@ collection and an `any` collection are different things; or give kind 2 collecti
   code that walks a string should read `data` and `byteLength` (done in `string.ts`, `collections.tsn`, `proxy.tsn`; regexp, json,
   inspect, number-string, node-fs still use the getter).
 - Checked: 1083 tests pass, IR of the native compiler equals Node's on 7 programs, native full compile 407 files, no diagnostics.
+
+## Step 5: partly done (2026-12-07)
+
+Done: an array only records what its slots hold (`array-kinds.ts`, `arrayKindsNeeded`) where a slot is not a value that says what it is
+itself. Arrays of numbers, plain objects, functions and arrays (of those) carry no code any more, and `stampArray` is not called for them.
+Test: `array-slots-self-describing.test.ts`.
+
+Still needed, with what blocks each (tried, reverted):
+- **Native integers (8 to 32 bits)** are raw in slots. Boxing them as numbers in `slots.ts` passes the tests, but the natively built compiler
+  then fails at its first import (`record.output` reads `undefined`). Native runtime code holds raw integers in slots (hash buckets
+  `u32[]` filled by `calloc`, `cachedAnswers`, `SlotTable` casts). An empty slot has to read as 0 too. This is the native / ECMAScript
+  split of step 6: do it there.
+- **Strings** in a typed `string[]` are stored as bare pointers (the array stores do not go through `toSlot`); only the array code says they
+  are strings. Tag them on store (`array-emit.ts` `storeElement`, the inline `push`, `ECMAScriptArray` methods).
+- **Booleans** (kind 4) are read from the low word; **`Map` / `Set` / `RegExp`** elements are bare and need `JSNative` on store.
+- Functions and arrays keep their header (4/5/8): moving their tag into the pointer is only worth it once headers are not read elsewhere.
+- Dropping the codes also drops a check: a typed array seen as `any` refuses a value of another type in `push`; with no code it accepts it.

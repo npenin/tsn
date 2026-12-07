@@ -10,7 +10,7 @@ import { LLVMEmitPlugin, type CompilerResult, type ILLVMEmitPlugin } from '../..
 import { coerceNumeric } from '../../numeric-coerce.js';
 import { fromSlot, slotSize, slotType, toSlot } from '../slots.js';
 import { boxValue, boxingEnabled, isValuePointer, valuePointer } from '../value-emit.js';
-import { opaqueSlots, slotKind } from '../../array-kinds.js';
+import { arrayKindsOf, opaqueSlots, slotKind } from '../../array-kinds.js';
 import { arrayStructName } from '../../../runtime-classes.js';
 import { arrayHeader } from '../../object-header.js';
 import { arrayElementOf } from '../../../semantic/plugins/type-inference/_types.js';
@@ -262,7 +262,7 @@ export function emitArrayValues(
     });
 
     // what the slots hold, known here for what the literal was built from (an empty one is described where it becomes `any`)
-    const kinds = values.length ? slotKind(elementType) : 0;
+    const kinds = values.length ? arrayKindsOf(slotKind(elementType)) : 0;
     if (kinds)
         context.currentBlock!.instructions.push({ kind: 'store', value: { kind: 'const-int', value: kinds, type: i32Type }, ptr: emitFieldPointer(context, instance, 2, i32Type) });
 
@@ -361,7 +361,7 @@ export class ArrayEmitPlugin extends LLVMEmitPlugin<Located & NewExpression<any>
         });
         // (an empty literal is described where it becomes `any`, once its element type matters)
         // (mixed raw slots say nothing about themselves: seen as `any` they read as opaque pointers, which nothing follows)
-        const kinds = mixedElements ? opaqueSlots : !expression.init.length ? 0 : slotKind(loweredElementType);
+        const kinds = mixedElements ? opaqueSlots : !expression.init.length ? 0 : arrayKindsOf(slotKind(loweredElementType));
         if (kinds)
             context.currentBlock!.instructions.push({ kind: 'store', value: { kind: 'const-int', value: kinds, type: i32Type }, ptr: emitFieldPointer(context, typedInstance, 2, i32Type) });
 

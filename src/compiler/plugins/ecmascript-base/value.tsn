@@ -185,7 +185,7 @@ export class Value
         const kinds = items.kinds();
         const kind = kinds % 16;
         const slot = items.at(index);
-        // boxes already, as `number` slots are
+        // a boxed number, an object, a function, an array: the slot is a value
         if (kind === 0 || kind === 1)
             return slot as Value;
         // (an array nothing was written to yet holds no box)

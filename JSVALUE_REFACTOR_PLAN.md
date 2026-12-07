@@ -115,3 +115,20 @@ Still needed, with what blocks each (tried, reverted):
 - **Booleans** (kind 4) are read from the low word; **`Map` / `Set` / `RegExp`** elements are bare and need `JSNative` on store.
 - Functions and arrays keep their header (4/5/8): moving their tag into the pointer is only worth it once headers are not read elsewhere.
 - Dropping the codes also drops a check: a typed array seen as `any` refuses a value of another type in `push`; with no code it accepts it.
+
+## Step 6: studied, not started (2026-12-07)
+
+Decision (user, 2026-12-07): clone the runtime `Map`, `Set` and array class per type argument list, as exported `native` generics already
+are (`_templates.ts`, `Lend$Vec`); `any` collections keep the `JSValue` version. Typed `Set<string>` then converts at the clone's own
+`as JSValue` / `as T` (a string is tagged there by `toSlot`), which also ends the kind 2 problem (no `kind`, no `keyShape`).
+
+First try: write `export native class Set<T>` in `collections.tsn` (a written `native` is not `nativeByDirective`, so the class is a
+template). It fails at once: `%class.Set` unsized in the module that uses it. A runtime class is not imported by the program: the
+runtime registry (`registerRuntimeModule`, `runtime-classes.ts`) injects it by global name, and `templatesOf` only clones what a module
+imports. Parts that name the class and that a clone (`Set$string`) would miss:
+- the template lookup for classes found through the registry, not through an import (`_templates.ts`, `type-inference.ts` `templateHost`);
+- `boxTagOfStruct` (`class.Set` is 11): strip the `$...` suffix, or register the clone;
+- `registerHiddenConstructorArguments('Set' | 'Map')` and `instantiate-emit.ts`: no hidden arguments for a clone;
+- `any-members.tsn` reads a `Set` / `Map` seen as `any` as `AnySet` / `AnyMap`: the clone must keep the same field order;
+- `linkonce_odr` clones in every module that uses them, and the runtime module that compiles `Set` itself.
+Do the lookup first (a runtime class found by name is a template), then `Set`, then `Map`, then the array class.

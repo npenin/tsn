@@ -141,8 +141,13 @@ are (`_templates.ts`, `Lend$Vec`); `any` collections keep the `JSValue` version.
    `values(): T[]` with `result.push(this.slots[i] as T)`.
 3. Nothing else.
 
-**Why it is off:** the natively built compiler no longer compiles itself with it. The Node build of `self.tsn` fails at
-`number.operators.ts:444` (`(arg as Located & BinaryExpression<TypeExpression<Type<any>>>).right.internalType`): "Cannot access member on
-non-struct type: jsvalue", i.e. the `T` of `BinaryExpression<T>` stays an erased slot. That file compiles alone, and the compiler builds
-with `Set` erased, so what a `Set` template changes in a program that uses it everywhere (`params` of the monomorphizer gaining `T`,
-module order, the global `typeParamNames`) is the next thing to find. `Map` and the array class come after that.
+**Why it is off:** the natively built compiler does not compile itself with it. A quicker reproduction than `self.tsn` (~2 min): a program
+that only imports `createLLVMExtension` from `src/extensions/llvm.js`, built with the `Set` edits on. Found so far, all in modules of
+import cycles:
+- fixed: `BinaryExpression<X>` whose class is only reached by module path left `right: T` unsubstituted (`member.ts`, `findMemberQuietly`);
+- fixed: a clone's imports (`KeyIndex`) were bound only in the first inference of a module; a module of a cycle is inferred again
+  (`Monomorphizer.relink`, and `link` binds even when the module has no import list yet);
+- open: `collections.tsn:380` in a clone, "could not determine type of length on native" (`values as ptr as JSValue[]`);
+- open: `javascript/type-printer.ts:69`, "Unable to infer return type" of `toString` on a union with a type parameter;
+- open: `javascript/modules.ts:24`, "Unable to determine function type for call to ECMAScriptArray.some".
+These modules compile when `Set` is erased. More may follow once these three are gone. `Map` and the array class come after `Set`.

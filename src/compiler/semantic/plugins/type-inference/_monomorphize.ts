@@ -205,6 +205,7 @@ export class Monomorphizer
     readonly pendingClasses: Node[] = [];
     /** imports the clones of imported templates need, added during inference and still to be inferred */
     readonly pendingImports: Node[] = [];
+    private readonly linked: { source: string; specifier: ImportSpecifierNode }[] = [];
     /** templates that cannot be instantiated here, to report */
     readonly errors: string[] = [];
 
@@ -354,7 +355,15 @@ export class Monomorphizer
             }
             this.pendingImports.push({ statementKind: 'import-declaration', from: source, imports: [{ ...specifier }], loc: template.node.loc });
             this.host?.link(source, specifier);
+            this.linked.push({ source, specifier });
         }
+    }
+
+    /** the imports the templates needed, bound again: a module of an import cycle is inferred once more, with new scopes */
+    relink(host: TemplateHost | undefined): void
+    {
+        for (const { source, specifier } of this.linked)
+            host?.link(source, specifier);
     }
 
     /** an import added during inference joins the program */
@@ -554,6 +563,8 @@ export function monomorphizeNativeGenerics(program: { statements?: unknown[] }, 
     let monomorphizer = monomorphizers.get(program);
     if (!monomorphizer)
         monomorphizers.set(program, monomorphizer = new Monomorphizer());
+    else
+        monomorphizer.relink(host);
     monomorphizer.prepare(program, path, host);
     return monomorphizer;
 }

@@ -327,7 +327,25 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                         resolved = substituteTypeParams(declared, env);
                     }
                 }
-                return resolved && resolved !== type ? TypeInferenceMemberExpressionWalkerPlugin.findMemberQuietly(resolved, member, context, depth + 1, explicitOnly) : undefined;
+                const found = resolved && resolved !== type ? TypeInferenceMemberExpressionWalkerPlugin.findMemberQuietly(resolved, member, context, depth + 1, explicitOnly) : undefined;
+                // `BinaryExpression<X>` with the class known by name only: its `right: T` is an `X`
+                if (found && type.typeArgs?.length && (found.kind === 'typeParam' || found.kind === 'typeRef' && !found.base && !found.typeArgs?.length))
+                {
+                    let owner: Type<any> | undefined = resolved;
+                    for (let i = 0; i < 8 && owner?.kind === 'typeRef'; i++)
+                    {
+                        const reference: any = owner;
+                        // (an imported class is known as a reference into its module)
+                        const exported: Type<any> | undefined = reference.modulePath ? context.modules.get(reference.modulePath)?.output?.exports[reference.name] : undefined;
+                        owner = reference.base ?? exported ?? (reference.name ? context.lookupVariable(reference.name)?.type : undefined);
+                    }
+                    const params = owner?.kind === 'class' ? (owner as ClassType<any>).typeParams : undefined;
+                    if (params)
+                        for (let i = 0; i < params.length; i++)
+                            if ((params[i] as { name?: string }).name === (found as { name?: string }).name && type.typeArgs[i])
+                                return type.typeArgs[i];
+                }
+                return found;
             }
             case 'intersection':
             case 'union':

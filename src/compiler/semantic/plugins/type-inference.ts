@@ -471,11 +471,13 @@ function templateHost(options: CompilationOptions<any>, context: TypeInferenceCo
         {
             // like an import written in the module: compiled, linked with it and bound in its scope
             const target = resolve(options.source!, specifier);
+            // (a module of an import cycle may have no list of imports yet: the name is bound all the same)
             const imports = options.compiledModules?.get(options.source!)?.output?.imports;
-            if (!imports)
-                return;
-            const known = imports[specifier] ??= { importPath: specifier, resolvedPath: target, imports: [], position: { line: 0, column: 0, offset: 0 } };
-            known.imports.push({ ...imported } as ImportSpecifier);
+            if (imports)
+            {
+                const known = imports[specifier] ??= { importPath: specifier, resolvedPath: target, imports: [], position: { line: 0, column: 0, offset: 0 } };
+                known.imports.push({ ...imported } as ImportSpecifier);
+            }
             const module = ModuleScheduler.of(options).advance(target, 'last', options);
             context.modules.set(target, module);
             const local = imported.alias ?? imported.name;

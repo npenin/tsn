@@ -35,6 +35,8 @@ export class ArrayTypePlugin<NativeKind> implements PostfixPlugin<Type<NativeKin
 
         const view = source.freeze();
         view.offset++;
+        // `[]`, or `[33]`: a length, which only an `inline` property accepts
+        view.exec(/\d+/y);
         return closeBracketToken.can_parse(view);
 
     }
@@ -55,12 +57,15 @@ export class ArrayTypePlugin<NativeKind> implements PostfixPlugin<Type<NativeKin
         }
 
         source.skipWhitespaceAndComments(context.tokens);
+        const length = source.exec(/\d+/y);
+        source.skipWhitespaceAndComments(context.tokens);
         if (!closeBracketToken.parse(source))
         {
             context.reportUnrecoverableError(`Expected ']' to close array type`);
         }
 
         return context.pass({
+            ...(length ? { fixedLength: Number(length[0]) } : {}),
             kind: 'typeRef',
             base: ArrayClassType,
             name: (baseType as { name?: string }).name !== undefined ? (baseType as { name?: string }).name + '[]' : formatType(baseType) + '[]',

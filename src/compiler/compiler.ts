@@ -53,6 +53,8 @@ export class Compiler<Kind, TOutput>
             target: options.target ?? CompilationTarget.LLVM_IR,
             runtime: options.runtime ?? 'libc',
             optimize: options.optimize ?? false,
+            ...(options.pointerBytes ? { pointerBytes: options.pointerBytes } : {}),
+            ...(options.cTarget ? { cTarget: options.cTarget } : {}),
             debug: options.debug ?? false,
             outputPath: options.outputPath,
             loader: options.loader ?? new ExtensionLoader<Kind>(),

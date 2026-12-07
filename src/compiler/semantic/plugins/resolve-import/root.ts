@@ -207,6 +207,10 @@ const resolvedImports = new Map<string, string>();
 
 export function resolveImportPath(importPath: string, baseDir: string): string
 {
+    // `std:wasm`: the runtime of the `@wasmInterop` host imports (src/wasm/guest.tsn), written in the language
+    if (importPath === 'std:wasm')
+        return path.resolve(runtimeDirectory(), '../../../wasm/guest.tsn');
+
     const shim = shimModules[importPath];
     if (shim)
         return runtimeFile(shim);

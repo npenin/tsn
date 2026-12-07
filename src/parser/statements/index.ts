@@ -71,6 +71,8 @@ export interface VariableDeclarationNode<TNative>
     readonly optional: boolean
     initializer: (ExpressionLite) | undefined;
     readonly exported: boolean;
+    /** `inline let b: u8[16]`: the variable is the array's own storage */
+    readonly inline?: boolean | undefined;
 }
 
 export interface IfStatement extends Statement
@@ -213,6 +215,8 @@ export interface FunctionSignature<TNative> extends ExpressionLite
     readonly isOwned?: boolean | undefined;
     /** `native function`: a C function (exact name, C ABI) */
     readonly isNative?: boolean | undefined;
+    /** `inline function f()`: calls are replaced by the body */
+    readonly isInline?: boolean | undefined;
     /** a `native function` without a body: defined by C or Rust */
     readonly isExternalDeclaration?: boolean | undefined;
     /** `): borrow(x) T`: the result is a reference into what these parameters borrow */

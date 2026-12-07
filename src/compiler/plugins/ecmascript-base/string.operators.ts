@@ -7,7 +7,8 @@ import { TernaryExpression } from "../../../parser/expressions/ternary-expressio
 import { TernaryOperator } from "../../../parser/expressions/ternary-operator.js";
 import { ArrayClassType, StringClassType, type Type, type ClassType, type FunctionType, type Operator } from "../../semantic/plugins/type-inference/_types.js";
 import type { LLVMCodeGenContext } from "../../llvm/codeGenContext.js";
-import { emitECMAScriptStringToCString } from "../../llvm/plugins/operators/ecmascript-string-cstring.js";
+import { constantStringOf } from "../../llvm/plugins/parser/member-emit.js";
+import { emitCStringLiteral, emitECMAScriptStringToCString } from "../../llvm/plugins/operators/ecmascript-string-cstring.js";
 /** Compile-time marker of the `ECMAScriptString` class as the receiver of a lowered string call (`ECMAScriptString.concat(a, b)`); the llvm-string-usage phase swaps it for the `#ECMAScriptString` import alias */
 export const ECMAScriptStringMarker: object = { name: 'ECMAScriptString' };
 
@@ -68,8 +69,12 @@ for (const name of ['equals', 'notEquals'])
         },
     });
 
-function emitStringToCString(context: unknown, value: unknown, options: unknown)
+function emitStringToCString(context: unknown, value: unknown, options: unknown, expression?: unknown)
 {
+    // a literal is a constant of the program (NUL-terminated, in the read-only data), not a copy made at run time
+    const text = constantStringOf(expression, context as LLVMCodeGenContext);
+    if (text !== undefined)
+        return emitCStringLiteral(context as LLVMCodeGenContext, text);
     const isVariableReference = typeof options === 'object'
         && options !== null
         && 'isVariableReference' in options
@@ -293,7 +298,7 @@ export const stringOperators: Operator<any, ExpressionLite>[] = [
         parsingModes: ['expressions'],
         emit(context, value, _expression, options)
         {
-            return emitStringToCString(context, value, options);
+            return emitStringToCString(context, value, options, _expression);
         },
     },
     {
@@ -310,7 +315,7 @@ export const stringOperators: Operator<any, ExpressionLite>[] = [
         parsingModes: ['expressions'],
         emit(context, value, _expression, options)
         {
-            return emitStringToCString(context, value, options);
+            return emitStringToCString(context, value, options, _expression);
         },
     },
     {
@@ -327,7 +332,7 @@ export const stringOperators: Operator<any, ExpressionLite>[] = [
         parsingModes: ['expressions'],
         emit(context, value, _expression, options)
         {
-            return emitStringToCString(context, value, options);
+            return emitStringToCString(context, value, options, _expression);
         },
     },
     {

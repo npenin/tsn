@@ -83,7 +83,8 @@ export class LLVMNodeRenderEngine extends PhaseHolder<LLVMIRType, 'llvm-serializ
             case 'const-bool':
                 return value.value ? 'true' : 'false';
             case 'const-null':
-                return 'null';
+                // an array or struct has no `null`: all zero bytes
+                return value.type.kind === 'array' || value.type.kind === 'struct' ? 'zeroinitializer' : 'null';
             case 'var':
                 return value.name.startsWith('@') ? value.name : `@${value.name}`;
             case 'ssa':

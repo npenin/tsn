@@ -39,6 +39,9 @@ export class FunctionDeclarationPlugin<TNative> implements ParserWalkerPlugin<Lo
         // `native function` is a C function: exact name, C ABI; without a body it is defined by C or Rust
         parser.registerScopedModifier({ modifier: 'Native', token: new Token('native') }, 'function');
         parser.nonReservedKeywords.add('native');
+        // `inline function`: every call is replaced by the body (LLVM `alwaysinline`)
+        parser.registerScopedModifier({ modifier: 'Inline', token: new Token('inline') }, 'function');
+        parser.nonReservedKeywords.add('inline');
     }
 
     can_parse(source: StringCursor, context: ParseContext, parser: Parser<TNative>, previous?: ExpressionLite): boolean
@@ -157,6 +160,7 @@ export class FunctionDeclarationPlugin<TNative> implements ParserWalkerPlugin<Lo
             ...(isGenerator ? { isGenerator: true } : {}),
             isOwned: modifiers.isOwned ?? false,
             ...(modifiers.isNative ? { isNative: true } : {}),
+            ...(modifiers.isInline ? { isInline: true } : {}),
             ...(external ? { isExternalDeclaration: true } : {}),
             returnType: returnType,
             ...(returnBorrow ? { returnBorrow } : {}),

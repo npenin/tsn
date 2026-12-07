@@ -44,6 +44,10 @@ export interface CompilationOptions<TNative>
 {
     target: CompilationTarget | null;
     runtime?: NativeRuntime;
+    /** the width of a pointer on the target (and of `size_t`, `long`): 8 unless it is a 32 bit target (`--arch wasm32`) */
+    pointerBytes?: number;
+    /** the clang target a C header is read for, when it is not this machine (`--arch wasm32`) */
+    cTarget?: string;
     optimize?: boolean;
     debug: boolean;
     outputPath?: string | undefined;

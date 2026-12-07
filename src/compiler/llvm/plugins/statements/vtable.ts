@@ -289,12 +289,14 @@ export function emitMethodCallOn(context: LLVMCodeGenContext, receiver: LLVMIRVa
     if (slot >= 0)
         return emitVirtualCall(context, receiver, slot, implementation.returnType, parameters, converted);
 
+    // (the cast first: unnamed values are numbered in the order they are written)
+    const self = upcastPointer(context, receiver, implementation.parameters[0]!.type);
     const result = implementation.returnType.kind === 'void' ? undefined : context.nextSSA();
     context.currentBlock!.instructions.push({
         kind: 'call',
         ...(result ? { result } : {}),
         func: { kind: 'var', name: implementation.name, type: { kind: 'function', returnType: implementation.returnType, parameters: implementation.parameters } },
-        args: [upcastPointer(context, receiver, implementation.parameters[0]!.type), ...converted],
+        args: [self, ...converted],
         type: implementation.returnType,
     });
     return result ? { kind: 'ssa', name: result, type: implementation.returnType } : undefined;

@@ -24,6 +24,24 @@ Part of the `compiler` agent guide. Start from `AGENTS.md` (the rules and comman
 
 ---
 
+## 13b. Open compiler bugs (LLVM backend, found 2026-12-07, not fixed)
+
+Remove an entry when it is fixed, with a test.
+
+1. `x?.replace(/re/, y)` with `x` absent still calls the RegExp runtime: segfault. Workaround: test `x` first, in a typed `string` local
+   (see `typeName` in `llvm/plugins/ownership/ast.ts`).
+2. A string held as `any` has no `replace` method natively ("replace is not a function"). Workaround: a typed `string` local.
+3. `sum += map.get('n' + i)!` in a loop does not compile ("Global indexers are not implemented"). Workaround: the key in a local.
+4. A boolean in a tuple or pair literal is stored as a number: `const p: [number, boolean][] = [[2, true]]` prints `[ [ 2, 1 ] ]`, and
+   `new Map<number, boolean>(p).get(2)` reads `false`. Workaround: `set` each entry.
+5. Self-compile: a member of a generic class can keep the bare type parameter (`expression.left` stays `T` on a
+   `BinaryExpression<ExpressionLite>` after the `if` chain in `emitAssignment`), depending on module order. Workaround: an explicit type.
+6. Two modules cannot declare classes, or exported functions, with the same name: "duplicate symbol" at link time. Workaround: unique
+   names.
+7. `import type` (and a barrel's `export … from`) still compiles and links the imported module.
+8. **The natively built compiler does not clone `Set<T>` / `Map<K, V>`**: its programs get the erased classes, while the Node-built
+   compiler gives them clones (`Set$String`). Compare the two on a program that uses a typed collection.
+
 ## 14. Glossary
 
 - **Phase**: one pass of the pipeline, identified by a `PhaseName`.

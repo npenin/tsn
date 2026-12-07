@@ -8,6 +8,8 @@
  */
 import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
 import { baseClassName } from './_inheritance.js';
+import { hiddenConstructorArgumentsOf } from '../../../runtime-classes.js';
+import { splitTemplate } from './_split-template.js';
 import { cloneWith, isObject, needsMonomorphization, some, type MethodTemplate, type Node } from './_monomorphize.js';
 
 /** what reading templates needs from the compilation */
@@ -116,6 +118,29 @@ function loadTemplates(module: ModuleTemplates, specifier: string): ModuleTempla
 
 const cache = new WeakMap<object, ModuleTemplates>();
 
+/** puts before each generic native class the base holding what does not depend on its type parameters (`_split-template.ts`) */
+function shareIndependentMembers(statements: Statement[], listed: Set<string>): void
+{
+    for (const statement of [...statements])
+    {
+        const declaration = unwrap(statement);
+        const modifiers = declaration.modifiers as { isNative?: boolean; nativeByDirective?: boolean } | undefined;
+        if (declaration.statementKind !== 'class-declaration' || !modifiers?.isNative || modifiers.nativeByDirective
+            || !Array.isArray(declaration.types) || !declaration.types.length)
+            continue;
+        // the runtime collections keep one layout, which other runtime code reads (inspect.tsn)
+        if (hiddenConstructorArgumentsOf(declaration.name as string))
+            continue;
+        const base = splitTemplate(declaration);
+        if (!base)
+            continue;
+        const exported = statement !== declaration || listed.has(declaration.name as string);
+        // an exported template is instantiated by its importers, which then import the base from here
+        statements.splice(statements.indexOf(statement), 0, !exported ? base as Statement
+            : (statement !== declaration ? { ...statement, declaration: base } : { statementKind: 'export-declaration', declaration: base, loc: declaration.loc }) as unknown as Statement);
+    }
+}
+
 /** to be called before anything rewrites the program: the copies it holds are made on the first call */
 export function templatesOf(program: { statements?: unknown[] }, path: string, host: TemplateHost | undefined): ModuleTemplates
 {
@@ -127,6 +152,7 @@ export function templatesOf(program: { statements?: unknown[] }, path: string, h
 
     const statements = (program.statements ?? []) as Statement[];
     const listed = listedExports(statements);
+    shareIndependentMembers(statements, listed);
     const classes = statements.map(unwrap).filter(declaration => declaration.statementKind === 'class-declaration' && typeof declaration.name === 'string');
     const generic = new Map<string, { declaration: Node; shared: boolean }>();
     const exported = new Set<Node>();

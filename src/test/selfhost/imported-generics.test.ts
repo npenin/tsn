@@ -120,7 +120,7 @@ export { Box };
         assert.throws(() => runProgram(main(`import { Box } from './box';`, `
     new Box<i32>(1 as i32);`), {
             'box.tsn': `function secret(): i32 { return 1 as i32; }
-export native class Box<T> { v: T; constructor(v: T) { this.v = v; } peek(): i32 { return secret(); } }
+export native class Box<T> { v: T; constructor(v: T) { this.v = v; } peek(): i32 { const kept: T = this.v; return secret(); } }
 `,
         }), /its module must export 'secret'/);
     });

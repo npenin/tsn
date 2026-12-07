@@ -137,3 +137,36 @@ Found on the way, not fixed: `x?.replace(/re/, y)` with `x` absent calls the Reg
 methods of a string held as `any`.
 
 Next: `Map`, then the array class. The hidden `kind` / `shape` arguments and `keyShape` stay until then (clones still use them).
+
+## Step 6: `Map` works under Node only, not committed (2026-12-07)
+
+`Map` is a template like `Set`. `get` returns `V | undefined`; `keys` / `values` / `entries` return the slots as they are.
+A module that only meets a clone declares it with the erased class's layout (`collectionLayout`, `member-emit.ts`). A type argument that
+is not a plain name (`T['kind']`) keeps the erased class. The JavaScript backend entered the native build, so its clashing names changed.
+
+**Blocks the commit:** the natively built compiler links, but fails compiling itself (206 of 407 files). First diagnostics:
+"could not determine type of length on native" (45:38), "cannot access constructorNode on Array" (189:172). Not diagnosed. To check
+first: two modules with a different type of the same name (`Node`) mangle to one clone, and `linkonce_odr` keeps only one.
+One of the seven IR comparisons (`mm`) differs too, because of the next point.
+
+Not done: the natively built compiler clones neither `Set` nor `Map` (true since the `Set` step; bug 8 in `agent-guide/state-glossary.md`).
+Then the array class, and the hidden `kind` / `shape` arguments.
+
+## Generics design (user, 2026-12-07): erase what does not depend on `T`, C# mode for what does
+
+For every generic class (not only `Map` / `Set`; no class names in the core):
+
+1. A method, field or accessor that does not depend on a type parameter exists once, shared by all instantiations. "Depends" includes
+   indirectly: calling a dependent member, or using `T` in the body, not only in the signature.
+2. A dependent one follows C#: its own copy for each value type (`number`, `boolean`, native integers), one shared copy for all
+   reference types (strings, objects, arrays, functions).
+3. What the shared reference copy must know about the actual type (how to compare, how to print) is passed at run time and kept in the
+   object, as the `kind` / `shape` arguments do today.
+
+Follows from 1: shared code reads fields at fixed offsets, so the independent fields come first in the layout, then the dependent ones.
+
+Steps: (a) classify the members of a template; (b) emit the independent ones once, under the template's name; (c) name clones by
+representation (value type, or "reference") instead of by type name; (d) drop the `Map` / `Set` special cases where this replaces them.
+
+**Iteration (user, 2026-12-07):** `for..of` and spread follow the JavaScript semantics, through `Iterable` (`[Symbol.iterator]()`).
+This is how step (d) removes the `Map` / `Set` name checks: `collections.tsn` declares how its classes are walked.

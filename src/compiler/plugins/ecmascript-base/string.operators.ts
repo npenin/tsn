@@ -54,7 +54,7 @@ ecmascriptStringType.staticType.properties.set('compare', {
     },
 });
 
-for (const name of ['equals', 'notEquals'])
+for (const name of ['equals', 'notEquals', 'lessThan', 'greaterThan', 'lessOrEqual', 'greaterOrEqual'])
     ecmascriptStringType.staticType.properties.set(name, {
         optional: false,
         readonly: true,
@@ -171,6 +171,35 @@ const stringEquality = (operator: string, runtimeMethod: 'equals' | 'notEquals',
     },
 });
 
+/** `a < b` and such between two strings: the order of their code points */
+const stringOrdering = (operator: string, runtimeMethod: string, leftType: Type<any>, rightType: Type<any>): Operator<any, ExpressionLite> => ({
+    kind: 'function',
+    operator,
+    tokenType: 'operator',
+    type: 'infix',
+    associative: false,
+    commutative: false,
+    distributive: false,
+    precedence: 50,
+    associativity: 'left',
+    parsingModes: ['expressions'],
+    parameters: [
+        { name: 'left', rest: false, optional: false, type: leftType },
+        { name: 'right', rest: false, optional: false, type: rightType },
+    ],
+    returnType: { kind: 'primitive', name: 'boolean' },
+    replace(_context, left: ExpressionLite, right: ExpressionLite)
+    {
+        return {
+            type: ExpressionType.CallExpression,
+            arguments: [left, right],
+            optional: false,
+            source: { type: ExpressionType.ConstantExpression, value: ECMAScriptStringMarker },
+            method: { type: ExpressionType.ConstantExpression, value: runtimeMethod },
+        } as CallExpression<any, any>;
+    },
+});
+
 export const stringOperators: Operator<any, ExpressionLite>[] = [
     // a declared `string` is the `String` class; a literal is the primitive
     ...[{ kind: 'primitive', name: 'string' } as Type<any>, StringClassType as Type<any>].flatMap(leftType =>
@@ -179,6 +208,10 @@ export const stringOperators: Operator<any, ExpressionLite>[] = [
             stringEquality('==', 'equals', leftType, rightType),
             stringEquality('!==', 'notEquals', leftType, rightType),
             stringEquality('!=', 'notEquals', leftType, rightType),
+            stringOrdering('<', 'lessThan', leftType, rightType),
+            stringOrdering('>', 'greaterThan', leftType, rightType),
+            stringOrdering('<=', 'lessOrEqual', leftType, rightType),
+            stringOrdering('>=', 'greaterOrEqual', leftType, rightType),
         ])),
     ...[{ kind: 'primitive', name: 'string' } as Type<any>, StringClassType as Type<any>].map((leftType): Operator<any, ExpressionLite> => ({
         ...binaryStringFunction,

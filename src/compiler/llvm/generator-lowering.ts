@@ -92,18 +92,20 @@ function isAwait(node: Node): boolean
 }
 
 /** does `node` contain a `yield` or an `await` of this function (not of a function nested in it)? */
-function yields(node: unknown): boolean
+function yields(node: unknown, seen: Set<object> = new Set()): boolean
 {
     if (Array.isArray(node))
-        return node.some(yields);
-    if (!node || typeof node !== 'object')
+        return node.some(item => yields(item, seen));
+    // (some properties hold types, which refer to themselves)
+    if (!node || typeof node !== 'object' || seen.has(node))
         return false;
+    seen.add(node);
     const record = node as Node;
     if (record['statementKind'] === 'yield' || isAwait(record))
         return true;
     if (record['type'] === 'function-declaration')
         return false;
-    return Object.keys(record).some(key => key !== 'loc' && key !== 'declaredType' && key !== 'elementType' && key !== 'awaitedType' && yields(record[key]));
+    return Object.keys(record).some(key => key !== 'loc' && key !== 'declaredType' && key !== 'elementType' && key !== 'awaitedType' && key !== 'castType' && yields(record[key], seen));
 }
 
 /** a `finally` that is cut into states: whatever leaves its `try` notes why, runs it, and then goes on */
@@ -164,7 +166,7 @@ class StateMachine
         if (node.type === 'ternary' || node.type === 'binary' && ['&&', '||', '??'].includes(node.operator))
             throw new GeneratorLoweringError(`'await' inside '&&', '||', '??' or '?:' is not supported yet`, node);
         for (const child of Object.keys(node))
-            if (child !== 'loc' && child !== 'awaitedType')
+            if (child !== 'loc' && child !== 'awaitedType' && child !== 'castType')
                 this.extract(node, child);
         if (!isAwait(node))
             return;
@@ -311,7 +313,7 @@ class StateMachine
         };
         if (kind !== 'expression')
             for (const key of Object.keys(node))
-                if (key !== 'loc')
+                if (key !== 'loc' && key !== 'castType')
                     node[key] = visit(node[key]);
         return node;
     }

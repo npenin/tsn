@@ -3,7 +3,7 @@ export type Node = Record<string, any>;
 export type Report = (message: string, loc: any) => void;
 
 /** not part of the code: positions, types, operator declarations and the contexts inference hangs on nodes */
-const skippedKeys = new Set(['loc', 'declaredType', 'returnType', 'overloads', 'generic', 'types', 'implements', 'inferenceContext']);
+const skippedKeys = new Set(['loc', 'declaredType', 'returnType', 'overloads', 'generic', 'types', 'implements', 'inferenceContext', 'castType']);
 
 /** the AST nodes directly under `node` */
 export function childrenOf(node: Node): Node[]

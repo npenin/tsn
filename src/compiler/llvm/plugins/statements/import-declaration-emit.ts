@@ -30,14 +30,8 @@ export class ImportDeclarationEmitPlugin
         // the imported module must be fully compiled (struct layouts, symbols) before this module is emitted
         if (!isStandardLibrary(statement.from) && context.options.compiledModules)
         {
-            try
-            {
-                ImportResolverAnalyzer.importModule(resolveImportPath(statement.from, path.dirname(context.options.source ?? process.cwd())), context.options);
-            }
-            catch
-            {
-                // reported when the module itself is compiled
-            }
+            // (what it throws goes up: caught here, the module would stay half compiled and be typed again over its rewritten tree)
+            ImportResolverAnalyzer.importModule(resolveImportPath(statement.from, path.dirname(context.options.source ?? process.cwd())), context.options);
         }
 
         for (const spec of statement.imports)

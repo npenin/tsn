@@ -572,7 +572,16 @@ export class TypeInferenceAnalyzer<TNative>
         {
             return this.analyzeProgram(node as Located & Program, context);
         }
-        return super.walk(node, context, composer, previous);
+        // read before walking: the walk of a cast sets the one of this walk
+        const castType = (node as { castType?: Type<TNative> }).castType;
+        const result = super.walk(node, context, composer, previous);
+        if (castType && result.success)
+        {
+            const walked = (result.output ?? node) as LocatedASTNode & { castType?: Type<TNative> };
+            walked.castType = castType;
+            context.setType(walked as never, castType);
+        }
+        return result;
     }
 
     // private errors: AnalysisError[] = [];

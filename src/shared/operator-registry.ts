@@ -177,11 +177,15 @@ export class OperatorRegistry<Kind>
                 {
                     const replaceHook = (op as { replace?: ReplaceHook }).replace;
                     if (replaceHook)
-                        return {
-                            type: ExpressionType.AssignmentExpression,
-                            left,
-                            right: replaceHook(context, left, right)
-                        } as Located & AssignmentExpression;
+                    {
+                        const value = replaceHook(context, left, right) as ExpressionLite;
+                        const assignment = { type: ExpressionType.AssignmentExpression, left, right: value } as Located & AssignmentExpression;
+                        // what the operator typed itself (`??` on an `any`) is also what the assignment gives
+                        const typed = context.getType(value);
+                        if (typed)
+                            context.setType(assignment as never, typed);
+                        return assignment;
+                    }
                     else
                         return {
                             type: ExpressionType.AssignmentExpression,

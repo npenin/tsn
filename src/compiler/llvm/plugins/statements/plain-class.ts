@@ -5,7 +5,7 @@ import { boxingEnabled, boxValue, declareValueTypeIfUsed, ensureValueType, isVal
 import { slotType, cast } from '../slots.js';
 import { i32Type, i64Type, i8Type, llvmVoidType, type LLVMIRBasicBlock, type LLVMIRFunction, type LLVMIRModule, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { ClassType } from '../../../semantic/plugins/type-inference/_types.js';
-import { lookupRegisteredAlias, lookupRegisteredClass } from '../../../semantic/plugins/type-inference/_inheritance.js';
+import { lookupRegisteredClass } from '../../../semantic/plugins/type-inference/_inheritance.js';
 import { concreteForSlot, convertArgument, convertResult, isSlotType } from '../erasure.js';
 import { ensureArrayType } from '../parser/array-emit.js';
 import { ensureFunctionDeclared } from './vtable.js';
@@ -15,7 +15,7 @@ import { callClosure, closurePointer, emitMethodClosure } from './closure.js';
 import { emitECMAScriptStringToCString } from '../operators/ecmascript-string-cstring.js';
 import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
 import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
-import { getActiveSemanticVariableType, getSemanticType, resolveLLVMTypeReference } from '../type-inference/inferred-type.js';
+import { aliasNamed, getActiveSemanticVariableType, getSemanticType, resolveLLVMTypeReference } from '../type-inference/inferred-type.js';
 import { isBytePointer, isPointer } from '../../../../llvm-adapter/llvm-ir-ast.js';
 
 /**
@@ -428,7 +428,7 @@ export function classOf(context: LLVMCodeGenContext, node: unknown): ClassType<a
         if (type.kind === 'typeRef')
         {
             const registered: Type<any> | undefined = type.name ? lookupRegisteredClass(type.name) : undefined;
-            type = registered ?? (type.name ? lookupRegisteredAlias(type.name) : undefined) ?? resolveLLVMTypeReference(typeContext, type) ?? (type.base as Type<any> | undefined);
+            type = registered ?? (type.name ? aliasNamed(typeContext, type.name) : undefined) ?? resolveLLVMTypeReference(typeContext, type) ?? (type.base as Type<any> | undefined);
         }
         else if (type.kind === 'union')
         {
@@ -458,7 +458,7 @@ export function unionPlainMethod(context: LLVMCodeGenContext, node: unknown, nam
         for (let guard = 0; type && guard < 4 && type.kind === 'typeRef'; guard++)
         {
             const registered: Type<any> | undefined = type.name ? lookupRegisteredClass(type.name) : undefined;
-            type = registered ?? (type.name ? lookupRegisteredAlias(type.name) : undefined) ?? resolveLLVMTypeReference(typeContext, type) ?? (type.base as Type<any> | undefined);
+            type = registered ?? (type.name ? aliasNamed(typeContext, type.name) : undefined) ?? resolveLLVMTypeReference(typeContext, type) ?? (type.base as Type<any> | undefined);
         }
         return type;
     };

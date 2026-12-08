@@ -378,7 +378,22 @@ async function runPipeline(source: string, options: CLIOptions): Promise<void>
     }
 
     // Check for errors
-    if (!result.success)
+    // a module that failed is left out of the output: the entry module can succeed without it
+    const failed = [...compiler.options.compiledModules ?? []].filter(([, module]) => !module.success);
+    const reported = new Set(result.diagnostics);
+    for (const [modulePath, module] of failed)
+    {
+        console.error(`Failed to compile ${path.relative(process.cwd(), modulePath)}`);
+        for (const diagnostic of module.diagnostics)
+            if (!reported.has(diagnostic))
+            {
+                reported.add(diagnostic);
+                console.error(formatAnalysisError(diagnostic, compiler.options));
+            }
+    }
+
+    // Check for errors
+    if (!result.success || failed.length)
     {
         process.exit(1);
     }

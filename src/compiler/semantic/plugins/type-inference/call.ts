@@ -230,6 +230,9 @@ export class TypeInferenceCallExpressionWalkerPlugin
             let previous = expression.source as ExpressionLite as Located & ExpressionLite | undefined;
             // a call an operator synthesized earlier (the tree is walked again by another inference context): typed as the operator typed it, its arguments walked again
             const synthesized = expression as { synthesizedType?: Type<any>; synthesizedArguments?: boolean };
+            // `NumberRuntime.toString(n)`, written by an earlier walk (`'a' + n`, `n.toString()`): only that walk typed its receiver
+            if (previous && (previous as { value?: unknown }).value === NumberRuntimeMarker)
+                context.setType(previous as ExpressionLite, numberRuntimeType as Type<any>);
             if (previous && synthesized.synthesizedType && (previous as { value?: unknown }).value === ECMAScriptStringMarker && !context.getType(expression))
             {
                 const rewalked = expression.arguments.map(argument => walker.inferType(argument as ASTNode as LocatedASTNode, context, walker));
@@ -736,10 +739,12 @@ export class TypeInferenceCallExpressionWalkerPlugin
                 // a method looked up on a union of objects: `any` if one member is `any`, else what the function members return
                 if (!returnType && member?.kind === 'union')
                 {
-                    const functions = member.members.filter((candidate): candidate is FunctionType<any> => candidate.kind === 'function');
-                    if (member.members.some(candidate => candidate.kind === 'primitive' && (candidate.name === 'any' || candidate.name === 'unknown')))
+                    // (a union of unions: `kind` of `A | B`, each with its own set of literals)
+                    const members = member.members.flatMap(leafMembers);
+                    const functions = members.filter((candidate): candidate is FunctionType<any> => candidate.kind === 'function');
+                    if (members.some(candidate => candidate.kind === 'primitive' && (candidate.name === 'any' || candidate.name === 'unknown')))
                         returnType = anyType;
-                    else if (functions.length && functions.length === member.members.length)
+                    else if (functions.length && functions.length === members.length)
                         returnType = unionOf(functions.map(candidate => candidate.returnType));
                 }
                 if (!returnType)
@@ -1037,4 +1042,10 @@ function arraySourceName(expression: { source?: unknown }): boolean
 {
     const source = expression.source as { type?: string; name?: unknown } | undefined;
     return source?.type === ExpressionType.ParameterExpression && source.name === 'Array';
+}
+
+/** the members of a union, those of the unions among them included */
+function leafMembers(type: Type<any>): Type<any>[]
+{
+    return type.kind === 'union' ? type.members.flatMap(member => leafMembers(member)) : [type];
 }

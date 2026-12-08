@@ -134,6 +134,9 @@ export class TypeInferenceNewExpressionWalkerPlugin
                             ? { kind: 'tuple', elements: [{ type: expType.typeArgs[0] }, { type: expType.typeArgs[1] }] } as Type<any>
                             : expType.typeArgs[0] as Type<any>;
                     }
+                    // (the result of a generic method returning `T[]` is the specialized `Array` class itself)
+                    else if ((expression.init[subTypeIdx]!.source as { type?: string }).type === 'spread' && expType?.kind === 'class' && expType.name === 'Array' && expType.appliedTypeArgs?.[0])
+                        expType = expType.appliedTypeArgs[0] as Type<any>;
                     // `[1, 2]` is `number[]`: literal element types widen
                     if (expType?.kind === 'literal')
                         expType = expType.parent as Type<any>;

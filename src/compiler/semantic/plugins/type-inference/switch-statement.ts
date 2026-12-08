@@ -50,15 +50,18 @@ export class TypeInferenceSwitchStatementPlugin
                 for (let clauseIndex = 0; clauseIndex < switchClauses.length; clauseIndex++)
                 {
                     const clause = switchClauses[clauseIndex]!;
-                    const pattern = walker.inferType(clause.pattern, context, walker);
+                    // what the case says: a tree typed again finds the comparison below in `pattern`
+                    const written = (clause as { writtenPattern?: Located & ExpressionLite }).writtenPattern ?? clause.pattern;
+                    const pattern = walker.inferType(written, context, walker);
                     augmentResults(context, pattern);
-                    if (pattern.success && pattern.output)
-                        (clause as { pattern: ExpressionLite }).pattern = pattern.output as ExpressionLite;
+                    const value = (pattern.success && pattern.output ? pattern.output : written) as Located & ExpressionLite;
+                    (clause as { pattern: ExpressionLite }).pattern = value;
 
-                    const lit = widen(context.getType(clause.pattern));
+                    const lit = widen(context.getType(value));
                     if (conditionCases)
                     {
-                        const comparison = Object.assign(new BinaryExpression(statement.expression as never, '===', clause.pattern as never), { loc: clause.pattern.loc });
+                        (clause as { writtenPattern?: ExpressionLite }).writtenPattern = value;
+                        const comparison = Object.assign(new BinaryExpression(statement.expression as never, '===', value as never), { loc: value.loc });
                         const test = walker.inferType(comparison as never, context, walker);
                         augmentResults(context, test);
                         if (test.success)

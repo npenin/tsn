@@ -313,6 +313,27 @@ export class ECMAScriptString
         return a === b ? 0 : a < b ? -1 : 1;
     }
 
+    /** `a < b`, `a > b`, `a <= b` and `a >= b` */
+    static lessThan(left: ECMAScriptString, right: ECMAScriptString): boolean
+    {
+        return ECMAScriptString.compare(left, right) < 0;
+    }
+
+    static greaterThan(left: ECMAScriptString, right: ECMAScriptString): boolean
+    {
+        return ECMAScriptString.compare(left, right) > 0;
+    }
+
+    static lessOrEqual(left: ECMAScriptString, right: ECMAScriptString): boolean
+    {
+        return ECMAScriptString.compare(left, right) <= 0;
+    }
+
+    static greaterOrEqual(left: ECMAScriptString, right: ECMAScriptString): boolean
+    {
+        return ECMAScriptString.compare(left, right) >= 0;
+    }
+
     /** `concat(left, right)`: what `a + b` calls, without the array of a rest parameter and without a second list of the parts */
     static concat2(left: ECMAScriptString, right: ECMAScriptString): ECMAScriptString
     {

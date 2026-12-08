@@ -1,7 +1,7 @@
 import { arrayStructName } from '../../../runtime-classes.js';
 import { closurePointer } from '../statements/closure-types.js';
 import { classStructName } from '../../../semantic/plugins/type-inference/_inheritance.js';
-import { isBoxedTypeParamName, isObjectTypeParamName, isTypeParamName, lookupRegisteredAlias } from '../../../semantic/plugins/type-inference/_inheritance.js';
+import { isBoxedTypeParamName, isObjectTypeParamName, isAliasWrittenIn, isTypeParamName, lookupRegisteredAlias } from '../../../semantic/plugins/type-inference/_inheritance.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 import type { Statement } from '../../../../parser/statements/index.js';
 import type { LocatedASTNode } from '../../../../shared/extensions.js';
@@ -103,6 +103,29 @@ function exportedByName(context: LLVMTypeInferenceContext, name: string): Type<L
     return undefined;
 }
 
+/**
+ * What an alias name met out of scope stands for. An interface some module exports is what its name means, but in a module that
+ * writes an alias of that name (aliases written inside a function are only known by their name).
+ */
+export function aliasNamed(context: LLVMTypeInferenceContext, name: string): Type<LLVMIRType> | undefined
+{
+    const source = (context.executedPhases.parse as unknown as { sourceFileName?: string } | undefined)?.sourceFileName;
+    const own = !!source && isAliasWrittenIn(source, name);
+    return (own ? undefined : exportedObjectByName(context, name)) ?? lookupRegisteredAlias(name);
+}
+
+/** an interface (or object type) some module exports under `name` */
+function exportedObjectByName(context: LLVMTypeInferenceContext, name: string): Type<LLVMIRType> | undefined
+{
+    for (const module of context.modules.values())
+    {
+        const exported = module.output?.exports[name];
+        if (exported?.kind === 'object')
+            return exported;
+    }
+    return undefined;
+}
+
 // An alias of plain values (`type Associativity = 'left' | 'right'`) named in a module that never imported it (an `import type` is not bound here).
 function exportedAliasByName(context: LLVMTypeInferenceContext, name: string): Type<LLVMIRType> | undefined
 {
@@ -197,7 +220,7 @@ export function lowerSemanticType(
                 found = exportedByName(context, referenceName) ?? exportedAliasByName(context, referenceName);
             // an alias declared inside a function (`type Scope = Map<..>;`) is in no module's exports
             if (!found && !isTypeParamName(referenceName))
-                found = lookupRegisteredAlias(referenceName);
+                found = aliasNamed(context, referenceName);
             resolvedType = found ?? resolvedType;
         }
         else

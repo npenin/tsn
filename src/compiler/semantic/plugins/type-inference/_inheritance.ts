@@ -266,6 +266,19 @@ export function registerTypeAliasType(name: string, type: Type<any>): void
     registeredAliases.set(name, type);
 }
 
+/** the aliases each module writes, as `source name` */
+const writtenAliases = new Set<string>();
+
+export function noteWrittenAlias(source: string, name: string): void
+{
+    writtenAliases.add(source + ' ' + name);
+}
+
+export function isAliasWrittenIn(source: string, name: string): boolean
+{
+    return writtenAliases.has(source + ' ' + name);
+}
+
 export function lookupRegisteredAlias(name: string): Type<any> | undefined
 {
     return registeredAliases.get(name);

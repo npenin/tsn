@@ -262,6 +262,8 @@ export const TypeScriptExtension: Extension<any> = {
                 const numericTarget = (right as any)?.kind === 'native' || ((right as any)?.kind === 'primitive' && (right as any)?.name === 'number');
                 if (!numericTarget || (left as ExpressionLite).type === ExpressionType.ConstantExpression)
                 {
+                    // the cast leaves the tree: a tree walked again (a clone of a template) reads its type from here
+                    (left as { castType?: unknown }).castType = right;
                     context.setType(left, right as unknown as Type<any>);
                     return left;
                 }

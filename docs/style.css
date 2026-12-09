@@ -85,3 +85,7 @@ nav a.u::before{background:var(--accent)}nav a.b::before{background:var(--accent
 .door ul{margin:0;padding-left:18px;color:var(--mute);font-size:.93rem}.door li{margin:2px 0}
 .steps{counter-reset:s;list-style:none;padding:0}.steps>li{counter-increment:s;position:relative;padding-left:40px;margin:18px 0}
 .steps>li::before{content:counter(s);position:absolute;left:0;top:0;width:26px;height:26px;border-radius:50%;background:var(--bg2);border:1px solid var(--line);text-align:center;font:600 .85rem/24px var(--mono)}
+nav a.star{border:1px solid var(--line);border-radius:6px;padding:2px 10px;color:var(--fg);background:var(--bg2);white-space:nowrap}
+nav a.star:hover{border-color:var(--accent2);text-decoration:none}
+nav a.star span{margin-left:6px;padding-left:8px;border-left:1px solid var(--line);color:var(--mute)}
+nav a.star::before{display:none}

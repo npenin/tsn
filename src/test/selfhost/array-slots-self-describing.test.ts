@@ -4,17 +4,16 @@ import { runProgram } from './run-program.js';
 
 describe('the slots of an array say what they hold', () =>
 {
-    // `i32[]` / `u8[]` are `TypedArray`s now (no `any` view yet, and no literal: JSVALUE_REFACTOR_PLAN.md, the array class); a growable array of native
-    // integers is `ECMAScriptArray<JSNative<i32>>`, which does not exist yet
-    it('reads integers, booleans, strings and nested arrays of a typed array seen as any', { todo: 'native arrays are TypedArray<T>: no literal and no any view yet' }, () =>
+    // (a growable array of native integers is `ECMAScriptArray<i32>`: `i32[]` is a fixed length `TypedECMAScriptArray<i32>`)
+    it('reads integers, booleans, strings and nested arrays of a typed array seen as any', { todo: 'indexing an explicit ECMAScriptArray<i32> / Array<i32> reads T (the element type is lost)' }, () =>
     {
         const out = runProgram(`
 import { puts } from 'std:libc';
 function seen(v: any): any { return v; }
 export function main(): i32
 {
-    const ints: i32[] = [10 as i32, -20 as i32, 30 as i32];
-    const bytes: u8[] = [200 as u8, 7 as u8];
+    const ints: ECMAScriptArray<i32> = [10 as i32, -20 as i32, 30 as i32];
+    const bytes: ECMAScriptArray<u8> = [200 as u8, 7 as u8];
     const flags: boolean[] = [true, false];
     const words: string[] = ["a", "b"];
     const grid: number[][] = [[1, 2], [3, 4]];

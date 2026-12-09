@@ -129,6 +129,6 @@ export function main(): i32
     return 0 as i32;
 }
 `);
-        assert.match(output, /a native array has a fixed length: 'push' needs a growable array, ECMAScriptArray<JSNative<.*u32.*>>/);
+        assert.match(output, /a native array has a fixed length: 'push' needs a growable array, ECMAScriptArray<.*u32.*>/);
     });
 });

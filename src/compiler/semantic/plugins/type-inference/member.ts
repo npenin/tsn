@@ -1,4 +1,4 @@
-import { templateOf } from '../../../runtime-classes.js';
+import { arrayClassName, templateOf } from '../../../runtime-classes.js';
 import { chainHasOptional } from '../../../llvm/plugins/parser/optional-chain.js';
 import { narrowKeyOf } from '../../../plugins/serialize/index.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
@@ -15,7 +15,7 @@ import { formatType, isAssignableTo, isImplicitlyConvertible, substituteTypePara
 import { bindAliasParam, isTypeParamName, lookupObjectConstraint, lookupTypeAliasParams } from './_inheritance.js';
 import { declareFromAnyModule } from './_declare.js';
 import type { SourceSpan } from '../../../../parser/types.js';
-import { ArrayClassType, StringClassType, RegExpClassType } from './_types.js'
+import { ArrayClassType, BuiltInTypes, StringClassType, RegExpClassType } from './_types.js'
 import type { ConstantExpression } from '../../../../parser/expressions/index.js';
 import { ParameterExpression } from '../../../../parser/expressions/index.js';
 import { resolveIndexedAccess } from './interface.js';
@@ -28,12 +28,32 @@ function declaredElsewhere(context: TypeInferenceContext<any>, name: string): Ty
 }
 
 /** the value type an index signature gives a member: a mapped type over `can_${P}` only covers the names that start with `can_` */
+/** a type argument written as a built-in name (`i32` in `Array<i32>`) is that type, as the operators know it */
+function builtin(type: Type<any>): Type<any>
+{
+    if (type.kind === 'typeRef' && !type.base && type.name !== undefined && !type.typeArgs?.length)
+    {
+        const found = (BuiltInTypes as unknown as Record<string, Type<any> | undefined>)[type.name];
+        if (found?.kind === 'native')
+            return found;
+    }
+    return type;
+}
+
 /** the element type of a `TypedArray<T>` (or of the copy made for a `T`): what indexing it gives */
 function typedArrayElement(type: Type<any>): Type<any> | undefined
 {
     if (type.kind !== 'class' || templateOf(type.name as string) !== 'TypedArray')
         return undefined;
     return ((type as { cloneTypeArgs?: Type<any>[] }).cloneTypeArgs ?? type.appliedTypeArgs)?.[0];
+}
+
+/** what indexing gives on a `TypedArray<T>`, or on the runtime class behind `Array` written out with its element (`ECMAScriptArray<u32>`) */
+function indexedElement(type: Type<any>): Type<any> | undefined
+{
+    if (type.kind === 'class' && templateOf(type.name as string) === arrayClassName())
+        return ((type as { cloneTypeArgs?: Type<any>[] }).cloneTypeArgs ?? type.appliedTypeArgs)?.[0];
+    return typedArrayElement(type);
 }
 
 function indexedValue(signature: { valueType: Type<any>; keyPrefix?: string } | undefined, member: string | number | symbol | Symbol): Type<any> | undefined
@@ -195,13 +215,13 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                     // `Array<T>` named without a base (result of `filter` / `map`): the element type
                     if (sourceType.kind === 'typeRef' && !sourceType.base && sourceType.name === 'Array' && sourceType.typeArgs?.length === 1)
                     {
-                        context.setType(expression, sourceType.typeArgs[0]!);
+                        context.setType(expression, builtin(sourceType.typeArgs[0]!));
                         break;
                     }
                     // a specialized array class (`Array<number>` from a generic method) remembers its element type
                     if (sourceType.kind === 'class' && sourceType.name === 'Array' && sourceType.appliedTypeArgs?.length === 1)
                     {
-                        context.setType(expression, sourceType.appliedTypeArgs[0]!);
+                        context.setType(expression, builtin(sourceType.appliedTypeArgs[0]!));
                         break;
                     }
                     if (sourceType.kind == 'typeRef' && sourceType.base)
@@ -217,15 +237,15 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                         const typeArgs = sourceType.typeArgs;
                         sourceType = resolveGenericOf(context, sourceType.base!, typeArgs);
                         // the specialization of `Array` remembers its element type
-                        if (sourceType.kind === 'class' && sourceType.name === 'Array' && (sourceType.appliedTypeArgs?.length ?? typeArgs?.length) === 1)
+                        if (sourceType.kind === 'class' && (sourceType.name === 'Array' || sourceType.name === arrayClassName()) && (sourceType.appliedTypeArgs?.length ?? typeArgs?.length) === 1)
                         {
-                            context.setType(expression, sourceType.appliedTypeArgs?.[0] ?? typeArgs![0]!);
+                            context.setType(expression, builtin(sourceType.appliedTypeArgs?.[0] ?? typeArgs![0]!));
                             break;
                         }
                     }
 
                     // `TypedArray<T>` (and each copy made for a `T`) is indexed by the element type it was made for
-                    const typedElement = typedArrayElement(sourceType);
+                    const typedElement = indexedElement(sourceType);
                     if (typedElement)
                     {
                         context.setType(expression, typedElement);
@@ -473,8 +493,8 @@ export class TypeInferenceMemberExpressionWalkerPlugin
 
             case 'class':
                 {
-                    if (typeof member === 'number' && typedArrayElement(sourceType))
-                        return typedArrayElement(sourceType)!;
+                    if (typeof member === 'number' && indexedElement(sourceType))
+                        return indexedElement(sourceType)!;
                     let currentType: ClassType<any> | TypeReference<any> | undefined = sourceType;
                     do
                     {
@@ -529,7 +549,7 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                     if (typedArrayElement(sourceType) && ['push', 'pop', 'shift', 'unshift', 'splice'].includes(String(member)))
                     {
                         const element = formatType(typedArrayElement(sourceType)!);
-                        context.reportRecoverableError(`a native array has a fixed length: '${String(member)}' needs a growable array, ECMAScriptArray<JSNative<${element}>>`, loc);
+                        context.reportRecoverableError(`a native array has a fixed length: '${String(member)}' needs a growable array, ECMAScriptArray<${element}>`, loc);
                         return undefined as unknown as Type<any>;
                     }
                     context.reportRecoverableError(`cannot access ${member} on ${sourceType?.name ?? 'unknown'}`, loc);

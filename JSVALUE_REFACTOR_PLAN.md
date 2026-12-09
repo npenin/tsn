@@ -299,3 +299,9 @@ Left, in this order:
 4. The `any` view of a `TypedArray`, then delete `kind`, `stampArray`, `array-kinds.ts`.
 5. `TypedArray` methods beyond `fill` (`subarray`, `slice`, `at`, `map`, `set`...), and `Uint8Array` as one of its named instances.
 The class gets its index signature from a name check (`templateOf(..) === 'TypedArray'`, like `Uint8Array`), until indexer syntax exists (TODO in `class.ts`).
+
+**User decision (2026-12-09), replaces the `JSNative<T>` idea:** a growable array of native values is written `ECMAScriptArray<T>`. With `T` a `JSValue` the elements are boxed
+by themselves; with `T` a `u32` they are not (raw in the slot, as today). The `push` error names `ECMAScriptArray<T>`. Also wanted: `const a: u32[] = [1, 2]` is a `TypedArray<u32>`
+(plain number literals, no `as u32`).
+Found, not fixed: indexing a variable declared `Array<i32>` / `ECMAScriptArray<i32>` reads the element as `T` (`ints[2] === (30 as i32)` fails to find an overload):
+`member.ts` is right for the typeRef shape it handles, but the node never reaches it (the bare class is used, its type arguments lost). `array-slots-self-describing.test.ts` is `todo` for this.

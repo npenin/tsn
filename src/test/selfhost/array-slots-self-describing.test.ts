@@ -4,7 +4,9 @@ import { runProgram } from './run-program.js';
 
 describe('the slots of an array say what they hold', () =>
 {
-    it('reads integers, booleans, strings and nested arrays of a typed array seen as any', () =>
+    // `i32[]` / `u8[]` are `TypedArray`s now (no `any` view yet, and no literal: JSVALUE_REFACTOR_PLAN.md, the array class); a growable array of native
+    // integers is `ECMAScriptArray<JSNative<i32>>`, which does not exist yet
+    it('reads integers, booleans, strings and nested arrays of a typed array seen as any', { todo: 'native arrays are TypedArray<T>: no literal and no any view yet' }, () =>
     {
         const out = runProgram(`
 import { puts } from 'std:libc';

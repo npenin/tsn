@@ -280,3 +280,22 @@ Supersedes the stages above (the raw copy of `ECMAScriptArray`, `RawSlots`, `sto
   `member-emit.ts:535,580` and `binary-emit.ts:582`. There is **no typed pointer** in the dialect, so a generic `TypedArray<T>` cannot yet say "element `index` of
   `data`, `T` wide".
 - `JSNative` today is only the wrapper of native objects (`value.tsn`), not a generic `JSNative<T>`: `ECMAScriptArray<JSNative<i32>>` needs it designed too.
+
+### The `T[]` redirect (2026-12-09), done in part
+
+Done: `Pointer<T>` (`pointer.stride`), `TypedArray<T>` (`typed-array.tsn`, always imported), indexing it (`member.ts` `typedArrayElement`, `member-emit.ts` / `binary-emit.ts`
+`typedArrayData`), `T[]` for `i8`..`u64` / `f32` / `f64` written as `TypedArray<T>` (`isNativeElementType`, both `array-plugin.ts` in `parser/plugins/type*`),
+`push` / `pop` / `shift` / `unshift` / `splice` on it a compile error naming `ECMAScriptArray<JSNative<T>>`, the runtime's `u32[]` tables (`buckets`, `cachedAnswers`)
+built with `new TypedArray<u32>(n)`. Tests: `pointer-typed.test.ts`. 1126 tests: all pass but one marked `todo` (see below).
+
+Left, in this order:
+1. **Literals and `[]`** for a native element (`const a: u32[] = [1 as u32, 2 as u32]`): still built as an `ECMAScriptArray`, so it does not fit its declared type. The
+   contextual type is already on the literal node (`variable-declaration.ts` sets the initializer's type to the declared one); the emitter of the literal
+   (`array-emit.ts`) should build the clone of `TypedArray` for it (length, `data` of `n * stride`, the elements stored raw). The same for call arguments, returns and properties.
+2. **`ptr[]` stays an `Array`** (`isNativeElementType` leaves it out): the runtime grows lists of raw pointers (`keys`, `names`, `open` in `inspect.tsn`, ...). It needs the
+   explicit growable form first.
+3. **`ECMAScriptArray<JSNative<T>>` does not exist** (`JSNative` is only the wrapper of native objects in `value.tsn`), so a growable native array cannot be written yet.
+   `array-slots-self-describing.test.ts` (typed `i32[]` / `u8[]` seen as `any`) is `todo` for that reason.
+4. The `any` view of a `TypedArray`, then delete `kind`, `stampArray`, `array-kinds.ts`.
+5. `TypedArray` methods beyond `fill` (`subarray`, `slice`, `at`, `map`, `set`...), and `Uint8Array` as one of its named instances.
+The class gets its index signature from a name check (`templateOf(..) === 'TypedArray'`, like `Uint8Array`), until indexer syntax exists (TODO in `class.ts`).

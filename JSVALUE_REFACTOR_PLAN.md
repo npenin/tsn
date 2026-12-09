@@ -183,3 +183,27 @@ the pass-through members; (2) adopt the C# rule (members of `T` only through `ex
 
 **Iteration (user, 2026-12-07):** `for..of` and spread follow the JavaScript semantics, through `Iterable` (`[Symbol.iterator]()`).
 This is how step (d) removes the `Map` / `Set` name checks: `collections.tsn` declares how its classes are walked.
+
+## The array class, C#-style (user decision 2026-12-09): analysis, not started in code
+
+Decision: value-type arrays (`number`, `boolean`, `i8`..`u64`, `f32`/`f64`) store **raw elements** and get **their own copy of the class**;
+reference-type arrays (string, objects, arrays, functions) keep **one shared copy** (JSValue slots, self-describing). An `any` view
+learns the element type from the header tag of the copy, so the `kind` field and `stampArray` go.
+
+State today: there is one erased `ECMAScriptArray` (23 methods in `ecmascript-array.tsn`), one LLVM struct (`class.ECMAScriptArray`) for every
+`T[]`; the element type exists only in the semantic type, and typed emitters convert at the boundary (`loadElement` / `storeElement` with
+`toSlot` / `fromSlot`, `array-emit.ts`). Everything assumes 8-byte slots: `slotAddress` (array-emit, `binary-emit.ts:632`), the inline `push` and
+resize, `capacity * 8` in `ecmascript-array.tsn`, `box-storage.ts`, literals, rest arguments, `for-emit.ts`, and the runtime that reads
+`this as ptr as JSValue[]` (`value.tsn` `element`, `json`, `inspect`, `any-members`).
+
+Stages (each: tests first, native compare, commit):
+1. **Seam.** One `elementStride(type)` / typed `slotAddress(..., elementType)`; every emitter and `capacity * 8` goes through it (all 8: no
+   behavior change).
+2. **Per value type struct.** The LLVM type of a value-type array is its own struct name (`class.ECMAScriptArray$i32`), with its own
+   `boxTagOfStruct` so `any` can read it; reference types keep `class.ECMAScriptArray`. `arrayStructName()` users that match by prefix
+   (`value-emit.ts:53`, `call-emit.ts:199`) need the variants.
+3. **The copy.** `ECMAScriptArray<T>` becomes a template cloned only for value types (the `specializeClass` rule of the generics session:
+   clone when every type argument is a value type), bodies read raw `T` elements through a ptr helper instead of `JSValue[]`.
+4. **Readers of `any`.** `Value.element`, json, inspect, any-members dispatch on the header tag of the copy; `kind`, `stampArray`,
+   `array-kinds.ts` go. This is what unblocks native integers and booleans in step 5.
+Depends on the generics session's `specializeClass` rule (branch `claude/inspiring-wu-28288e`, not merged here); stage 1 does not.

@@ -77,8 +77,8 @@ export function definingClass(context: TypeInferenceContext<any>, cls: ClassType
 
 /**
  * Classes by name, recorded when their declaration is inferred. Later phases (emit) run after the
- * inference scopes are gone, so they look classes up here. Names are not module-qualified: the last class
- * inferred under a name wins (same limitation as the rest of the emit-time class lookups).
+ * inference scopes are gone, so they look classes up here. A class name is unique in a compilation: a module
+ * that declares a class another module already declared gets a name of its own when it is parsed (`_qualify-classes.ts`).
  */
 const classRegistry = new Map<string, ClassType<any>>();
 

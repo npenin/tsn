@@ -57,6 +57,7 @@ src/
       plugins/type-inference/_implicit-casts.ts  Inserts `<>` cast nodes
       plugins/type-inference/*.ts       One plugin per node kind (binary, call, member, class, if, …)
       plugins/resolve-import/root.ts    Root of 'resolveImport' phase; multi-file compilation
+      plugins/resolve-import/_qualify-classes.ts  gives each class a name of its own in the compilation (two modules may declare `Node`)
       plugins/{expressions,parser,statements,operators}/  Generic "walker" plugins (traversal)
       ownership.ts, walkers/            Old ownership/lifetime/borrow analyzers: DEAD, see llvm/plugins/ownership/
     llvm/

@@ -20,6 +20,9 @@ export function hasRuntimeImport(importInfo: ImportInfo): boolean
     return importInfo.imports.length === 0 || importInfo.imports.some(specifier => !specifier.typeOnly);
 }
 
+/** a step on a parsed module: its path, its program and the module table of the compilation */
+export type ParsedModuleHook = (modulePath: string, program: Program, modules: object) => void;
+
 export type ModuleRecord<TNative = any> = PipelineRunResult<CompiledModuleInfo<TNative>>;
 
 /** a module that is not a file (`std:libc`): the record it has instead of a parsed program */
@@ -49,6 +52,14 @@ export class ModuleScheduler<TNative = any> implements ModuleDependencies
     public static registerVirtualModules(provider: VirtualModuleProvider): void
     {
         ModuleScheduler.virtualModules.push(provider);
+    }
+
+    private static readonly parsedHooks: ParsedModuleHook[] = [];
+
+    /** registers a step that runs on every module right after it is parsed, before any phase sees it */
+    public static registerParsedHook(hook: ParsedModuleHook): void
+    {
+        ModuleScheduler.parsedHooks.push(hook);
     }
 
     private static readonly schedulers = new WeakMap<object, ModuleScheduler>();
@@ -227,6 +238,10 @@ export class ModuleScheduler<TNative = any> implements ModuleDependencies
 
         augmentResults(record, parsed);
         if (parsed.success && record.output)
+        {
             record.output.lastPhase = 'parse';
+            for (const hook of ModuleScheduler.parsedHooks)
+                hook(modulePath, record.output.program, this.modules);
+        }
     }
 }

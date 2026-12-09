@@ -36,8 +36,9 @@ Remove an entry when it is fixed, with a test.
    `new Map<number, boolean>(p).get(2)` reads `false`. Workaround: `set` each entry.
 5. Self-compile: a member of a generic class can keep the bare type parameter (`expression.left` stays `T` on a
    `BinaryExpression<ExpressionLite>` after the `if` chain in `emitAssignment`), depending on module order. Workaround: an explicit type.
-6. Two modules cannot declare classes, or exported functions, with the same name: "duplicate symbol" at link time. Workaround: unique
-   names.
+6. Two modules cannot declare exported functions with the same name: "duplicate symbol" at link time. (Classes can: the first module
+   to declare `Node` keeps the name, the next gets `Node__<file>`; see `resolve-import/_qualify-classes.ts`. Not handled: a class reached
+   through a re-export, `export { Node } from './b.js'`, nor `import * as ns` then `new ns.Node()`.)
 7. `import type` (and a barrel's `export … from`) still compiles and links the imported module.
 8. **The natively built compiler does not clone `Set<T>` / `Map<K, V>`**: its programs get the erased classes, while the Node-built
    compiler gives them clones (`Set$String`). Compare the two on a program that uses a typed collection.

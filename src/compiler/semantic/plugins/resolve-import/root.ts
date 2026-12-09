@@ -7,6 +7,7 @@ import { declareExport, declareExportWithImports, importedDeclarationResolver, s
  */
 
 import { registerClassModule } from '../type-inference/_inheritance.js';
+import { qualifyImportedClasses, qualifyOwnClasses } from './_qualify-classes.js';
 import { runtimeDirectory, runtimeFile, runtimeUrl, fileUrlToPath } from '../../../../shared/source-root.js';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -465,6 +466,8 @@ export class ImportResolverAnalyzer
                 context.reportRecoverableError(`No module found for import: ${discovered.importPath}`, discovered.position);
             augmentResults(context, mdule);
         }
+        // (the modules are parsed now, and each named its own classes then: what this module imports is named the same way)
+        qualifyImportedClasses(node, from => isExternalNodeModule(from, context.options) ? undefined : context.options.compiledModules?.get(resolveImportPath(from, context.baseDir ?? process.cwd()))?.output?.program);
 
         if (!context.success)
             return context;
@@ -497,6 +500,9 @@ setImportedDeclarationLoader((options, importerSource, from, exportedName) =>
     const loaded = ModuleScheduler.of(options as CompilationOptions<any>).advance(target, 'parse', options as CompilationOptions<any>);
     return loaded.output?.exports?.[exportedName];
 });
+
+// a class has a name of its own in the whole compilation (two modules may declare `Node`): the module is renamed right after it is parsed
+ModuleScheduler.registerParsedHook((modulePath, program, modules) => qualifyOwnClasses(program, modulePath, modules));
 
 /** `std:libc` and the other standard libraries are not files: their module is built from their declarations */
 ModuleScheduler.registerVirtualModules({

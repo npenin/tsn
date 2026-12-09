@@ -1042,7 +1042,10 @@ function calleeSignature(expression: CallExpression<any, any>, context: TypeInfe
     const method = (expression.method as { value?: unknown }).value;
     if (!sourceType || typeof method !== 'string')
         return undefined;
-    const member = memberTypeOf(sourceType, method, context, expression.loc!, false);
+    // `Class.method(x => ..)`: the receiver is named like its class (a static method), as in the call itself
+    const sourceName = (expression.source as { name?: unknown }).name;
+    const isStaticAccess = typeof sourceName === 'string' && (sourceType.kind === 'class' || sourceType.kind === 'typeRef') && (sourceName === sourceType.name || sourceName === `#${sourceType.name}`);
+    const member = memberTypeOf(sourceType, method, context, expression.loc!, isStaticAccess);
     return member?.kind === 'function' ? member : undefined;
 }
 

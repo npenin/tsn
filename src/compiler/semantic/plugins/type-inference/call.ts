@@ -1,5 +1,5 @@
 import { NewExpression } from '../../../../parser/expressions/new-expression.js';
-import { templateOf } from '../../../runtime-classes.js';
+import { hiddenConstructorArgumentsOf, templateOf } from '../../../runtime-classes.js';
 import type { ParamDescriptor } from './_types.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
@@ -809,6 +809,12 @@ export class TypeInferenceCallExpressionWalkerPlugin
                 const predicate = expression.arguments[0] ? context.getType(expression.arguments[0] as ExpressionLite) as { arrayGuard?: boolean } | undefined : undefined;
                 if (methodName === 'filter' && predicate?.arrayGuard)
                     returnType = guardedElements(returnType);
+
+                // `m.set(a, b).set(c, d)` on a class that keeps one copy for every reference type (`hiddenConstructorArgumentsOf`):
+                // the result stays a reference with its type arguments, as `m` is (the bare specialization would be called with
+                // its concrete parameters, where the shared copy takes slots)
+                if (returnType?.kind === 'class' && returnType.genericOrigin && returnType.appliedTypeArgs?.length && hiddenConstructorArgumentsOf(returnType.name))
+                    returnType = { kind: 'typeRef', name: returnType.name, base: returnType.genericOrigin, typeArgs: returnType.appliedTypeArgs } as Type<any>;
 
                 context.setType(expression, returnType);
             }

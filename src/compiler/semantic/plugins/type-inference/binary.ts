@@ -213,7 +213,8 @@ export class TypeInferenceBinaryExpressionWalkerPlugin
 function combineShortCircuitFacts(left: NarrowingFact<any>[], right: NarrowingFact<any>[], shortCircuit: 'whenTrue' | 'whenFalse' | undefined,
     declared: (key: string) => Type<any> | undefined): NarrowingFact<any>[]
 {
-    if (!shortCircuit || !left.length || !right.length)
+    // (an operand without facts narrows nothing: the keys of the other one are not narrowed on the side where either decided the result)
+    if (!shortCircuit)
     {
         const everything: NarrowingFact<any>[] = [];
         for (const fact of left)

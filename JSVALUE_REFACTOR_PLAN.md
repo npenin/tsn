@@ -207,3 +207,36 @@ Stages (each: tests first, native compare, commit):
 4. **Readers of `any`.** `Value.element`, json, inspect, any-members dispatch on the header tag of the copy; `kind`, `stampArray`,
    `array-kinds.ts` go. This is what unblocks native integers and booleans in step 5.
 Depends on the generics session's `specializeClass` rule (branch `claude/inspiring-wu-28288e`, not merged here); stage 1 does not.
+
+## Generics design, implemented for `Set` / `Map` (2026-12-09)
+
+User decision (2026-12-09): a string put into a slot is implicitly boxed in a `JSValue`, "the same mode as previously defined", so strings
+are not a representation of their own: they follow the reference types.
+
+- **(c) done for the collections.** A class that is told at run time what its slots hold (`hiddenConstructorArgumentsOf`: the `kind` /
+  `shape` arguments, i.e. choice 3 of the design, "passed at run time and kept in the object") has one copy for every reference type: the
+  erased class itself (`Set`, `Map`), whose call sites box and unbox. A clone exists only when every type argument is a value type
+  (`number`, `boolean`, `bigint`, `i8`..`f64`), and is named by it (`Set$number`, `Map$number$boolean`). `Set<string>`, `Set<Foo>`,
+  `Map<string, Foo>` share `Set` / `Map`. Mixed arguments (`Map<string, number>`) take the erased class too (the value is boxed by the
+  call site). Rule in `Monomorphizer.specializeClass` (`_monomorphize.ts`). Other generic classes (`Box<T>`, `Lend<T>`) are unchanged: still
+  one clone per type argument list, because their bodies are duck-typed and choice (2) (members of `T` only through `extends`) is not
+  enforced for them.
+- **No typed clone view was needed.** Callers keep `string` for `T` because the erased class is typed through its type arguments
+  (`class Map<String, number>`), as before the 12-07 step. Two typing fixes came with it: a method returning `Map<K, V>` keeps its type
+  arguments as a reference (`m.set(a, b).set(c, d)` boxed the second call's arguments wrongly; `call.ts`), and a member of an alias to a
+  generic class (`type Table = Map<string, V>`) is bound with the alias's arguments (`member.ts`).
+- **Native compiler.** The natively built compiler never cloned anything (not only `Set` / `Map`): `new Box<number>(..)` was not matched in
+  `Monomorphizer.rewrite` because `value.source === null` is false there (a `null` field reads `undefined`). Now `!value.source`.
+  The Node-built and the natively built compiler give the same IR on programs using `Set<number>`, `Set<string>`, `Map<string, Foo>`,
+  `Map<number, boolean>`, an alias to `Map`, `Box<number>` / `Box<string>`.
+- **(b) not done for `Set` / `Map`.** Splitting them (`splitTemplate`) puts a shared base class under them: the struct then starts with a
+  vtable word, and `inspect.tsn` reads the layout at fixed offsets (`console.log(set)` printed garbage). Only `clear` and `toString` do not
+  depend on `T`, so there is little to share. The exemption `hiddenConstructorArgumentsOf` in `_templates.ts` stays; to lift it,
+  `inspect.tsn` has to read the layout after the vtable word. Splitting other generic classes works as before.
+- **(d) partly.** Cloning no longer depends on a collection name; the `templateOf(...) === 'Map' / 'Set'` checks in `new.ts`, `call.ts`,
+  `instantiate.ts`, `for-statement.ts`, `_implicit-casts.ts`, `string-usage.ts` and the registrations in `extensions/llvm.ts` are still there
+  (they handle typed copies and `for..of`, not the cloning). Not touched.
+- **Open:** whole-compiler comparison (`tmp-selfhost-drv2/self.tsn`): 392 IR files each, 377 identical, 15 differ. In those, the natively
+  built compiler calls the erased `Map.get` (declared `i8*`) with a `%class.JSObject*` result type and no bitcast, where the Node-built one
+  returns `i8*` and bitcasts: the native one is the wrong one (type mismatch in the IR). Cause not found (`convertResult` in `erasure.ts`
+  is the place to look). Also the native compile of the compiler took 27 minutes (stage 1 build 75 s); not measured before the change.

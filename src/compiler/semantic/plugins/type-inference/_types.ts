@@ -356,6 +356,26 @@ ArrayClassType.instanceType.properties.set('push', {
     }
 })
 
+/**
+ * `Pointer<T>`: a native pointer to elements of type `T`, indexed by the width of `T` (it lowers to `T*`). The block it points at has
+ * no header and no length; it is what `TypedArray<T>` is built over (JSVALUE_REFACTOR_PLAN.md, the array class).
+ */
+export const PointerClassType = {
+    kind: 'class',
+    name: 'Pointer',
+    typeParams: [{ kind: 'typeParam', name: 'T' }],
+    superClass: undefined,
+    interfaces: [],
+    constructors: [] as FunctionType<any>[],
+    instanceType: {
+        kind: 'object',
+        callSignatures: [],
+        indexSignature: { keyType: numberType, valueType: { kind: 'typeParam', name: 'T' } },
+        properties: new Map<string, PropertyDescriptor<any>>()
+    },
+    staticType: { kind: 'object', properties: new Map<PropertyKey, any>(), callSignatures: [], indexSignature: undefined }
+} satisfies ClassType<LLVMIRType>;
+
 export const TypedArrayClassType = {
     kind: 'class',
     constructors: [...ArrayClassType.constructors],
@@ -936,6 +956,7 @@ export const BuiltInTypes = {
     ReadonlyArray: ArrayClassType,
     '##Mandatory': MandatoryType,
     Uint8Array: Uint8ArrayClassType,
+    Pointer: PointerClassType,
     Error: ErrorClassType,
     RegExp: RegExpClassType,
     RegExpExecArray: stringArrayType,

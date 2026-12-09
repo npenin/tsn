@@ -79,25 +79,43 @@ export function emitCall(
     return { kind: 'ssa', name: result, type: returnType };
 }
 
-/** Byte size of one array element: every element is stored as one slot, whatever its type (see slots.ts). */
-export function sizeOfElement(_type: LLVMIRType): number
+/**
+ * Whether an array of `type` elements keeps them raw, at their own width, instead of as slots. The one place that decides it
+ * (JSVALUE_REFACTOR_PLAN.md, the array class, stage 1): nothing is raw yet, every element is one slot (see slots.ts).
+ */
+export function storesRaw(_type: LLVMIRType): boolean
 {
-    return slotSize;
+    return false;
 }
 
-/** Pointer to the slot holding element `index` of the raw data pointer `data` (an `i8*`). */
-export function slotAddress(context: LLVMCodeGenContext, data: LLVMIRValue, index: LLVMIRValue): LLVMIRValue
+const byteSizes: Partial<Record<LLVMIRType['kind'], number>> = { i8: 1, u8: 1, i16: 2, u16: 2, i32: 4, u32: 4, float: 4, i64: 8, u64: 8, double: 8, i1: 1 };
+
+/** Byte size of one array element: one slot, or its own width where `storesRaw`. */
+export function sizeOfElement(type: LLVMIRType): number
 {
-    const slots = emitCast(context, data, { kind: 'ptr', to: slotType });
+    return storesRaw(type) ? byteSizes[type.kind] ?? slotSize : slotSize;
+}
+
+/** Pointer to element `index` of the raw data pointer `data` (an `i8*`): a slot, or a raw element of `elementType` where `storesRaw`. */
+export function slotAddress(context: LLVMCodeGenContext, data: LLVMIRValue, index: LLVMIRValue, elementType?: LLVMIRType): LLVMIRValue
+{
+    const stored = elementType && storesRaw(elementType) ? elementType : slotType;
+    const elements = emitCast(context, data, { kind: 'ptr', to: stored });
     const result = context.nextSSA();
-    context.currentBlock!.instructions.push({ kind: 'gep', result, type: slotType, ptr: slots, indices: [index] });
-    return { kind: 'ssa', name: result, type: { kind: 'ptr', to: slotType } };
+    context.currentBlock!.instructions.push({ kind: 'gep', result, type: stored, ptr: elements, indices: [index] });
+    return { kind: 'ssa', name: result, type: { kind: 'ptr', to: stored } };
 }
 
 /** Reads element `index` (an integer value) of the array data `data` (an `i8*`), converted to `elementType`. */
 export function loadElement(context: LLVMCodeGenContext, data: LLVMIRValue, index: LLVMIRValue, elementType: LLVMIRType): LLVMIRValue
 {
-    const address = slotAddress(context, data, index);
+    const address = slotAddress(context, data, index, elementType);
+    if (storesRaw(elementType))
+    {
+        const raw = context.nextSSA();
+        context.currentBlock!.instructions.push({ kind: 'load', result: raw, type: elementType, ptr: address });
+        return { kind: 'ssa', name: raw, type: elementType };
+    }
     const slot = context.nextSSA();
     context.currentBlock!.instructions.push({ kind: 'load', result: slot, type: slotType, ptr: address });
     const slotValue: LLVMIRValue = { kind: 'ssa', name: slot, type: slotType };
@@ -123,7 +141,7 @@ export function loadElementInRange(context: LLVMCodeGenContext, source: LLVMIRVa
     // unsigned: a negative index is past the end too
     const inRange = ssa(i1Type);
     instructions().push({ kind: 'icmp', result: inRange.name, type: i32Type, cond: 'ult', left: index, right: length.value });
-    const element = slotAddress(context, data, index);
+    const element = slotAddress(context, data, index, elementType);
     const address = ssa(slotPointer);
     instructions().push({ kind: 'select', result: address.name, condition: inRange.value, trueValue: element, falseValue: absent.value, type: slotPointer });
     const slot = ssa(slotType);
@@ -134,9 +152,9 @@ export function loadElementInRange(context: LLVMCodeGenContext, source: LLVMIRVa
 /** Writes `value` (already of the element type) as element `index` of the array data `data` (an `i8*`). */
 export function storeElement(context: LLVMCodeGenContext, data: LLVMIRValue, index: LLVMIRValue, value: LLVMIRValue): void
 {
-    const address = slotAddress(context, data, index);
-    const slot = toSlot(context, value) ?? value;
-    context.currentBlock!.instructions.push({ kind: 'store', value: slot, ptr: address });
+    const address = slotAddress(context, data, index, value.type);
+    const stored = storesRaw(value.type) ? value : toSlot(context, value) ?? value;
+    context.currentBlock!.instructions.push({ kind: 'store', value: stored, ptr: address });
 }
 
 /** Element type of the array expression `node`, from its semantic `T[]` type. */

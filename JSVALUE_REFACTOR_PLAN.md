@@ -240,3 +240,7 @@ are not a representation of their own: they follow the reference types.
   built compiler calls the erased `Map.get` (declared `i8*`) with a `%class.JSObject*` result type and no bitcast, where the Node-built one
   returns `i8*` and bitcasts: the native one is the wrong one (type mismatch in the IR). Cause not found (`convertResult` in `erasure.ts`
   is the place to look). Also the native compile of the compiler took 27 minutes (stage 1 build 75 s); not measured before the change.
+
+**Stage 1 done (2026-12-09):** `storesRaw(type)` (`array-emit.ts`) is the one decision point; `sizeOfElement`, `slotAddress`, `loadElement`, `storeElement` go through it
+(false for every type, so no IR change). 1121 tests pass; native IR equals Node's on all 7 programs (`mm` too, after the generics merge).
+Not yet behind the seam: `capacity * 8` in `ecmascript-array.tsn`, `box-storage.ts`, `loadElementInRange` (reference types only), the runtime readers.

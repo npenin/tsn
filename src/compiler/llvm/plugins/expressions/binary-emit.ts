@@ -629,7 +629,7 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
                     : rawAssignIndex;
                 targetType = elementType;
                 if (slotStorage)
-                    pointer = slotAddress(context, dataPointer, assignIndex);
+                    pointer = slotAddress(context, dataPointer, assignIndex, elementType);
                 else
                 {
                     const elementPointer = context.nextSSA();

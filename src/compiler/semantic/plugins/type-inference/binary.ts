@@ -100,6 +100,9 @@ export class TypeInferenceBinaryExpressionWalkerPlugin
                             const target = typeof name === 'string' ? context.lookupVariable(name)?.type : context.getType(expression.left);
                             if (target?.kind === 'primitive' && (target.name === 'any' || target.name === 'unknown'))
                                 contextualizeObjectLiteral(expression.right, target, context);
+                            // a literal stored into a native array type (`later = [1, 2]` into a `u32[]`) is built as that type
+                            else if ((expression.right as { newType?: string }).newType === '[')
+                                contextualizeObjectLiteral(expression.right, context.getType(expression.left) ?? target, context);
                         }
                     }
                     finally

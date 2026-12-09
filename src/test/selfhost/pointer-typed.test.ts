@@ -149,4 +149,45 @@ export function main(): i32
 `);
         assert.strictEqual(out.trim(), 'u32\nu8\nempty');
     });
+
+    it('a literal is a TypedArray as an argument, a return value, a field, a property and an assignment', () =>
+    {
+        const out = runProgram(`import { puts } from 'std:libc';
+function total(values: u32[]): u32
+{
+    let t = 0 as u32;
+    for (let i = 0 as u32; i < values.length; i++)
+        t = t + values[i];
+    return t;
+}
+function make(): u32[]
+{
+    return [4, 5, 6];
+}
+class Holder
+{
+    items: u32[];
+    constructor()
+    {
+        this.items = [7, 8];
+    }
+}
+interface Box { data: u8[]; }
+export function main(): i32
+{
+    if (total([1, 2, 3]) === (6 as u32)) puts('arg');
+    const m = make();
+    if (m.length === (3 as u32) && m[2] === (6 as u32)) puts('return');
+    const h = new Holder();
+    if (h.items.length === (2 as u32) && h.items[1] === (8 as u32)) puts('field');
+    const b: Box = { data: [9, 10] };
+    if (b.data.length === (2 as u32) && b.data[1] === (10 as u8)) puts('property');
+    let later: u32[] = [1];
+    later = [11, 12];
+    if (later.length === (2 as u32) && later[1] === (12 as u32)) puts('assign');
+    return 0 as i32;
+}
+`);
+        assert.strictEqual(out.trim(), 'arg\nreturn\nfield\nproperty\nassign');
+    });
 });

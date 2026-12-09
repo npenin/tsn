@@ -375,7 +375,7 @@ export class ArrayEmitPlugin extends LLVMEmitPlugin<Located & NewExpression<any>
         const typeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext | undefined;
         const semanticType = getSemanticType(typeContext!, expression);
         // a literal stored into a `u32[]` (a `TypedArray<u32>`): the typed array itself, its elements raw
-        const typed = this.emitTypedArrayLiteral(expression, semanticType, context, walker, typeContext!);
+        const typed = this.emitTypedArrayLiteral(expression, (expression as { typedArrayTarget?: Type<any> }).typedArrayTarget ?? semanticType, context, walker, typeContext!);
         if (typed)
             return typed;
         // elements of a union (`["x", 5]`) are untagged slots, whatever the union lowers to elsewhere

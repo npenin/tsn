@@ -309,3 +309,7 @@ Found, not fixed: indexing a variable declared `Array<i32>` / `ECMAScriptArray<i
 **Literals (2026-12-09):** `const a: u32[] = [1, 2, 300]`, `[]` and `u8[]` build a `TypedArray` in place (`emitTypedArrayLiteral`, `array-emit.ts`: `length`, `data` of `n * stride`,
 elements stored raw; plain number literals are converted to the element type). The class is found by `lookupRegisteredClass(<clone name>)`. Tested for a typed variable only
 (`pointer-typed.test.ts`): a literal passed as an argument, returned, or held by a property is not tested yet. 1127 tests, 0 fail, 7 todo.
+
+**Literals in every position (2026-12-09):** an argument, a `return`, a property of an object literal, a field assigned in a constructor and a plain assignment all build the `TypedArray`
+(test in `pointer-typed.test.ts`). The type the literal is stored as is noted on the node by `contextualizeObjectLiteral` (`typedArrayTarget`, `_implicit-casts.ts`), which the declaration,
+return, call-argument and `=` (`binary.ts`) paths already call. 1128 tests, 0 fail, 7 todo.

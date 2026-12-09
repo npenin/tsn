@@ -982,3 +982,20 @@ export function arrayElementOf<Kind>(type: Type<Kind> | undefined): Type<Kind> |
         return type.appliedTypeArgs?.[0];
     return undefined;
 }
+
+
+/**
+ * Whether `T[]` is a `TypedArray<T>` (fixed length, raw elements) rather than an `Array<T>`: for the native numeric types
+ * (`i8`..`u64`, `f32`, `f64`). A growable array of them is asked for by name (`ECMAScriptArray<JSNative<T>>`).
+ */
+export function isNativeElementType(type: { kind: string; name?: string; base?: unknown; native?: { kind: string; to?: { kind: string } } } | undefined): boolean
+{
+    let element = type;
+    if (element?.kind === 'typeRef' && !element.base && element.name !== undefined)
+        element = (BuiltInTypes as unknown as Record<string, typeof element>)[element.name];
+    if (element?.kind !== 'native' || !element.native)
+        return false;
+    const native = element.native;
+    // (`ptr[]` stays an `Array`: the runtime grows lists of raw pointers, and has no explicit growable form for them yet)
+    return ['i8', 'i16', 'i32', 'i64', 'u8', 'u16', 'u32', 'u64', 'float', 'double'].includes(native.kind);
+}

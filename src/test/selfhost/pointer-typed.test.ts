@@ -1,6 +1,30 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { runProgram } from './run-program.js';
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+
+/** the output of compiling `source` (which must fail) */
+function compileFails(source: string): string
+{
+    const dir = fs.mkdtempSync(path.join(repoRoot, 'tmp-selfhost-run-'));
+    try
+    {
+        const file = path.join(dir, 'main.tsn');
+        fs.writeFileSync(file, source);
+        const build = spawnSync(process.execPath, [path.join(repoRoot, 'dist/cli.js'), file, '-c', path.join(repoRoot, 'compiler.config.json'), '-o', path.join(dir, 'out.ll')], { cwd: dir, encoding: 'utf8' });
+        assert.notStrictEqual(build.status, 0, 'compiling should fail');
+        return build.stdout + build.stderr;
+    }
+    finally
+    {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+}
 
 describe('Pointer<T>: a native pointer indexed by the width of T', () =>
 {
@@ -70,5 +94,41 @@ export function main(): i32
 }
 `);
         assert.strictEqual(out.trim(), 'sum\nbytes');
+    });
+
+    it('u32[] is a TypedArray<u32>: indexed, with a length, from a typed array', () =>
+    {
+        const out = runProgram(`
+import { puts } from 'std:libc';
+function sum(values: u32[]): u32
+{
+    let total = 0 as u32;
+    for (let i = 0 as u32; i < values.length; i++)
+        total = total + values[i];
+    return total;
+}
+export function main(): i32
+{
+    const values: u32[] = new TypedArray<u32>(3 as u32);
+    values[0] = 10 as u32;
+    values[2] = 5 as u32;
+    if (sum(values) === (15 as u32)) puts('sum');
+    return 0 as i32;
+}
+`);
+        assert.strictEqual(out.trim(), 'sum');
+    });
+
+    it('push on a native array is a compile error that names the growable array', () =>
+    {
+        const output = compileFails(`
+export function main(): i32
+{
+    const values: u32[] = new TypedArray<u32>(3 as u32);
+    values.push(4 as u32);
+    return 0 as i32;
+}
+`);
+        assert.match(output, /a native array has a fixed length: 'push' needs a growable array, ECMAScriptArray<JSNative<.*u32.*>>/);
     });
 });

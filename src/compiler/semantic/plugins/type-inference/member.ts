@@ -11,7 +11,7 @@ import { extendWalker, type PipelineRunResult } from '../../../../pipeline/types
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
 import { anyType, numberType, stringType, unknownType, type ClassType, type Type, type TypeReference, undefinedType } from './_types.js';
-import { isAssignableTo, isImplicitlyConvertible, substituteTypeParams } from './_type-match.js';
+import { formatType, isAssignableTo, isImplicitlyConvertible, substituteTypeParams } from './_type-match.js';
 import { bindAliasParam, isTypeParamName, lookupObjectConstraint, lookupTypeAliasParams } from './_inheritance.js';
 import { declareFromAnyModule } from './_declare.js';
 import type { SourceSpan } from '../../../../parser/types.js';
@@ -525,6 +525,13 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                         return { kind: 'function', parameters: [], returnType: stringType };
                     if (member === 'constructor')
                         return { kind: 'object', properties: new Map([['name', { type: stringType, optional: false, readonly: true }]]), callSignatures: [], indexSignature: undefined } as Type<any>;
+                    // a native array (`u32[]`, a `TypedArray<T>`) has a fixed length: what grows is asked for by name
+                    if (typedArrayElement(sourceType) && ['push', 'pop', 'shift', 'unshift', 'splice'].includes(String(member)))
+                    {
+                        const element = formatType(typedArrayElement(sourceType)!);
+                        context.reportRecoverableError(`a native array has a fixed length: '${String(member)}' needs a growable array, ECMAScriptArray<JSNative<${element}>>`, loc);
+                        return undefined as unknown as Type<any>;
+                    }
                     context.reportRecoverableError(`cannot access ${member} on ${sourceType?.name ?? 'unknown'}`, loc);
                     return undefined as unknown as Type<any>;
                 }

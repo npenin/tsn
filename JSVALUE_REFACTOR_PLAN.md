@@ -110,8 +110,9 @@ Still needed, with what blocks each (tried, reverted):
   then fails at its first import (`record.output` reads `undefined`). Native runtime code holds raw integers in slots (hash buckets
   `u32[]` filled by `calloc`, `cachedAnswers`, `SlotTable` casts). An empty slot has to read as 0 too. This is the native / ECMAScript
   split of step 6: do it there.
-- **Strings** in a typed `string[]` are stored as bare pointers (the array stores do not go through `toSlot`); only the array code says they
-  are strings. Tag them on store (`array-emit.ts` `storeElement`, the inline `push`, `ECMAScriptArray` methods).
+- **Strings** in a typed `string[]`: done (2026-12-09). Stores already go through `toSlot` (tagged), so `arrayKindsNeeded` no longer asks for
+  a code for strings. Test: `array-slots-self-describing.test.ts` (push, concat, map). 1119 tests pass; native IR equals Node's for
+  `gt sc p1 pu mini u1`; `mm` differs as before (bug 8).
 - **Booleans** (kind 4) are read from the low word; **`Map` / `Set` / `RegExp`** elements are bare and need `JSNative` on store.
 - Functions and arrays keep their header (4/5/8): moving their tag into the pointer is only worth it once headers are not read elsewhere.
 - Dropping the codes also drops a check: a typed array seen as `any` refuses a value of another type in `push`; with no code it accepts it.

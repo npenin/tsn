@@ -23,7 +23,7 @@ export function arrayKindsNeeded(code: number): boolean
     for (; code > 0; code = Math.floor(code / 16))
     {
         const kind = code % 16;
-        if (kind !== SlotKind.boxed && kind !== SlotKind.double && kind !== SlotKind.object && kind !== SlotKind.array && kind !== SlotKind.closure)
+        if (kind !== SlotKind.boxed && kind !== SlotKind.double && kind !== SlotKind.object && kind !== SlotKind.string && kind !== SlotKind.array && kind !== SlotKind.closure)
             return true;
     }
     return false;

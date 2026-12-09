@@ -34,4 +34,28 @@ export function main(): i32
 `);
         assert.strictEqual(out.trim(), 'int\nbyte\nflags\nb\ngrid\ntyped');
     });
+
+    it('reads a string array filled by push, splice, concat and map, seen as any', () =>
+    {
+        const out = runProgram(`
+import { puts } from 'std:libc';
+function seen(v: any): any { return v; }
+export function main(): i32
+{
+    const words: string[] = [];
+    words.push("x");
+    words.push("y" + "z");
+    const more = words.concat(["w"]);
+    const upper = more.map(s => s + "!");
+    const w = seen(upper);
+    puts(w[0] as string);
+    puts(w[1] as string);
+    puts(w[2] as string);
+    const joined = (seen(more) as string[]).join(",");
+    puts(joined);
+    return 0 as i32;
+}
+`);
+        assert.strictEqual(out.trim(), 'x!\nyz!\nw!\nx,yz,w');
+    });
 });

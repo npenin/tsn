@@ -155,7 +155,8 @@ export class ECMAScriptArray<T>
         return slots.length;
     }
 
-    splice(start: number, deleteCount: number, ...items: T[]): T[]
+    // (a count left out removes everything from `start` on)
+    splice(start: number, deleteCount: number = 4294967295, ...items: T[]): T[]
     {
         const slots = this as ptr as JSValue[];
         const added = items as ptr as JSValue[];

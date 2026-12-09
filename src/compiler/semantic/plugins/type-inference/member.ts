@@ -1,3 +1,4 @@
+import { chainHasOptional } from '../../../llvm/plugins/parser/optional-chain.js';
 import { narrowKeyOf } from '../../../plugins/serialize/index.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
@@ -8,7 +9,7 @@ import type { Statement } from '../../../../parser/statements/index.js';
 import { extendWalker, type PipelineRunResult } from '../../../../pipeline/types.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
-import { anyType, numberType, stringType, unknownType, type ClassType, type Type, type TypeReference } from './_types.js';
+import { anyType, numberType, stringType, unknownType, type ClassType, type Type, type TypeReference, undefinedType } from './_types.js';
 import { isAssignableTo, isImplicitlyConvertible, substituteTypeParams } from './_type-match.js';
 import { bindAliasParam, isTypeParamName, lookupObjectConstraint, lookupTypeAliasParams } from './_inheritance.js';
 import { declareFromAnyModule } from './_declare.js';
@@ -262,6 +263,10 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                         context.reportUnrecoverableError(`Cannot set type (indexing a ${sourceType.kind})`, expression.loc);
                     break;
             }
+            // `a?.length` may be `undefined`: a number or a boolean can only say so if its type does (it is then held boxed)
+            const read = chainHasOptional(expression) ? context.getType(expression) : undefined;
+            if (read?.kind === 'primitive' && (read.name === 'number' || read.name === 'boolean'))
+                context.setType(expression, { kind: 'union', members: [read, undefinedType] } as Type<any>);
             // `if (a.b.kind === 'x') a.b.name`: a member path that a check narrowed has the narrowed type (facts are registered under the path)
             const narrowKey = narrowKeyOf(expression as unknown as ExpressionLite);
             if (typeof narrowKey === 'string' && narrowKey.includes('.'))

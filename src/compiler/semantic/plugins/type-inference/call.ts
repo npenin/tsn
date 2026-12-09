@@ -144,6 +144,8 @@ export class TypeInferenceCallExpressionWalkerPlugin
                 (expression.arguments as unknown[]).length = 0;
                 // the argument was inferred just above: walking it again could trip over what the first walk rewrote (`new B().n`)
                 (expression as { sourceInferred?: boolean }).sourceInferred = argResult.success;
+                // `String(a?.b)` calls it on the value, absent or not: the call is no part of the `?.` chain
+                (expression as { chainGuarded?: boolean }).chainGuarded = true;
             }
             // `Boolean(x)` -> `!!x`; `Number(x)`: identity on numbers, `__toNumber(x)` on strings
             if (!expression.source && expression.method.type === ExpressionType.ParameterExpression

@@ -513,8 +513,15 @@ export const TypeScriptExtension: Extension<any> = {
                     // `Exclude<any, null | undefined>` would read as `never`: what an `any` holds minus nothing is still `any`
                     const typedContext = context as unknown as { setType(node: unknown, type: Type<any>): void };
                     const isAny = (type: Type<any> | undefined): boolean => type?.kind === 'primitive' && (type.name === 'any' || type.name === 'unknown') || type?.kind === 'union' && type.members.some(isAny);
+                    const isAbsent = (type: Type<any>): boolean => type.kind === 'primitive' && (type.name === 'undefined' || type.name === 'null');
+                    const fallback = widen((context as { getType?: (node: ExpressionLite) => Type<any> | undefined }).getType?.(right));
+                    // `a ?? b` with a `b` that may be absent too: a number or a boolean can only say so if the type does
+                    const absentNumber = !!leftType && leftType.kind === 'union' && !!fallback && (isAbsent(fallback) || fallback.kind === 'union' && fallback.members.some(isAbsent))
+                        && leftType.members.some(member => member.kind === 'primitive' && (member.name === 'number' || member.name === 'boolean'));
                     if (isAny(leftType))
                         typedContext.setType(coalesced, anyType);
+                    else if (absentNumber)
+                        typedContext.setType(coalesced, unionOf([...(leftType as UnionType<any>).members.filter(member => !isAbsent(member)), fallback!]));
                     else if (leftType && (leftType.kind === 'typeParam' || leftType.kind === 'union' && leftType.members.some(member => member.kind === 'typeParam' || member.kind === 'typeRef' && !member.base && isTypeParamName(member.name))))
                     {
                         // `a ?? b` is `a` without its absent members, or `b`

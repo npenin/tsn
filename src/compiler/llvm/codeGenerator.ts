@@ -173,7 +173,8 @@ export class LLVMCodeGenerator extends PhaseHolder<LLVMIRType, 'emit', LLVMCodeG
         }
 
         const compiled = context.options.compiledModules;
-        if (compiled && [...compiled.keys()].some(path => path.endsWith('/ecmascript-base/async.tsn')))
+        // (compiled, not only read for a type: the loop has to be part of the program)
+        if (compiled && [...compiled].some(([path, record]) => path.endsWith('/ecmascript-base/async.tsn') && 'inferType' in record.executedPhases))
             installEventLoop(module, entryPoint);
         installProcessEntry(module, entryPoint);
         // (the runtime's own modules are native code)

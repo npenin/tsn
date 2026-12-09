@@ -1,3 +1,4 @@
+import { chainHasOptional } from '../parser/optional-chain.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
 import type { MemberExpression } from '../../../../parser/expressions/member-expression.js';
@@ -167,6 +168,13 @@ export class LLVMTypeInferenceMemberExpressionWalkerPlugin
                         foundAcrossModules = true;
                     }
                 }
+            }
+            // `a?.b` that may be `undefined` is held as such, whatever the field itself is
+            if (chainHasOptional(expression))
+            {
+                const read = getSemanticType(context, expression);
+                if (read?.kind === 'union' && read.members.some(member => member.kind === 'primitive' && member.name === 'undefined'))
+                    semanticMemberType = read;
             }
             const llvmSourceType = getInferredLLVMType(context, expression.source);
             if (!semanticMemberType)

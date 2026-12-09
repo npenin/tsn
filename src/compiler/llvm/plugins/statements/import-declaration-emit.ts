@@ -28,7 +28,9 @@ export class ImportDeclarationEmitPlugin
         // }
 
         // the imported module must be fully compiled (struct layouts, symbols) before this module is emitted
-        if (!isStandardLibrary(statement.from) && context.options.compiledModules)
+        // (a module only types are imported from adds nothing to the program: it is not compiled for them)
+        const typesOnly = statement.imports.length > 0 && statement.imports.every(specifier => specifier.typeOnly);
+        if (!typesOnly && !isStandardLibrary(statement.from) && context.options.compiledModules)
         {
             // (what it throws goes up: caught here, the module would stay half compiled and be typed again over its rewritten tree)
             ImportResolverAnalyzer.importModule(resolveImportPath(statement.from, path.dirname(context.options.source ?? process.cwd())), context.options);

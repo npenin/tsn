@@ -833,12 +833,12 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             argValues.push(actualValue);
         }
 
-        // missing trailing arguments are `undefined` (default parameters test for it in the callee)
-        if (!restParameter)
+        // missing trailing arguments are `undefined` (default parameters test for it in the callee); those before a `...rest` too
         {
             // the receiver is in `argValues` even when the callee's type (taken from typing) does not list `this`
             const receiverNotListed = hasReceiver && !methodHasReceiver && funcType.parameters[0]?.name !== 'this' && argValues.length > 0 ? 1 : 0;
-            const missing = funcType.parameters.slice(argValues.length - receiverNotListed).filter(parameter => parameter.type.kind !== 'vararg');
+            const fixed = restParameter ? funcType.parameters.slice(0, -1) : funcType.parameters;
+            const missing = fixed.slice(argValues.length - receiverNotListed).filter(parameter => parameter.type.kind !== 'vararg');
             for (const parameter of missing)
             {
                 const t = parameter.type;
@@ -988,6 +988,9 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
 
         if (restIndex >= 0)
         {
+            // parameters left out before the rest are passed as `undefined` (their default tests for it)
+            while (args.length < restIndex)
+                args.push(undefinedFor(signature.parameters[args.length]!.type));
             const elementSemantic = restElementSemantic(declaredType.parameters[restIndex]!.type);
             const loweredElement = elementSemantic ? lowerSemanticType(elementSemantic, typeContext) : undefined;
             args.push(emitRestArray(context, restValues, spreadValues, loweredElement?.kind === 'native' ? loweredElement.native : restValues[0]?.type));
@@ -1223,6 +1226,8 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
         }
         if (restIndex >= 0)
         {
+            while (args.length < restIndex)
+                args.push(undefinedFor(parameters[args.length]!.type!));
             const restType = calleeSemantic.parameters[restIndex]!.type;
             const elementSemantic = restElementSemantic(restType);
             const loweredElement = elementSemantic ? lowerSemanticType(elementSemantic, typeContext) : undefined;

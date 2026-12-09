@@ -119,7 +119,12 @@ Still needed, with what blocks each (tried, reverted):
 
 ## Step 6: `Set` done (2026-12-07)
 
-Decision (user, 2026-12-07): clone the runtime `Map`, `Set` and array class per type argument list, as exported `native` generics already
+**Superseded (user, 2026-12-09):** native storage does not clone per type; it behaves as C# (see 'Generics design' below): one copy per value
+type, one shared copy for all reference types. The per-type clones below are the interim state; replacing them, and the array class, is
+the generics session's work (`collections.tsn`, `_monomorphize.ts`, `_templates.ts`, `_split-template.ts`). The array class follows the same
+rule, not a clone per type.
+
+Old decision (user, 2026-12-07): clone the runtime `Map`, `Set` and array class per type argument list, as exported `native` generics already
 are (`_templates.ts`, `Lend$Vec`); `any` collections keep the `JSValue` version.
 
 `Set` is a template: implicit import (`extensions/llvm.ts`), `export native class Set<T>` (`collections.tsn`). A `Set<string>` is

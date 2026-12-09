@@ -44,4 +44,31 @@ export function main(): i32
 `);
         assert.strictEqual(out.trim(), 'u8\ni32');
     });
+
+    it('TypedArray<T> is indexed and has a length', () =>
+    {
+        const out = runProgram(`
+import { puts } from 'std:libc';
+function sum(values: TypedArray<u32>): u32
+{
+    let total = 0 as u32;
+    for (let i = 0 as u32; i < values.length; i++)
+        total = total + values[i];
+    return total;
+}
+export function main(): i32
+{
+    const values = new TypedArray<u32>(3 as u32);
+    values[0] = 10 as u32;
+    values[1] = 20 as u32;
+    values[2] = 12 as u32;
+    if (sum(values) === (42 as u32)) puts('sum');
+    const bytes = new TypedArray<u8>(2 as u32);
+    bytes[1] = 255 as u8;
+    if (bytes[1] === (255 as u8) && bytes[0] === (0 as u8)) puts('bytes');
+    return 0 as i32;
+}
+`);
+        assert.strictEqual(out.trim(), 'sum\nbytes');
+    });
 });

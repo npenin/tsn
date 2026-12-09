@@ -537,3 +537,23 @@ export function emitAppendAll(context: LLVMCodeGenContext, destination: LLVMIRVa
     instructions().push({ kind: 'store', value: next.value, ptr: indexSlot.value }, { kind: 'br', label: condLabel }, { kind: 'label', text: endLabel });
 }
 
+
+/** whether a struct is a `TypedArray<T>` (typed-array.tsn): fixed length, raw elements behind a `Pointer<T>` in its `data` field */
+export function isTypedArrayStruct(type: LLVMIRType): boolean
+{
+    return type.kind === 'struct' && /^%?class\.TypedArray(\$|$)/.test(String(type.name));
+}
+
+/** the `data` pointer of the `TypedArray<T>` `source`, typed as a pointer to its elements (`elementType`, what `T` lowers to) */
+export function typedArrayData(context: LLVMCodeGenContext, source: LLVMIRValue, structType: LLVMIRType, elementType: LLVMIRType): LLVMIRValue
+{
+    const dataType: LLVMIRType = { kind: 'ptr', to: elementType };
+    const field = context.nextSSA();
+    context.currentBlock!.instructions.push({
+        kind: 'gep', result: field, type: structType, ptr: source,
+        indices: [{ kind: 'const-int', value: 0, type: i32Type }, { kind: 'const-int', value: context.getFieldIndex(structType as never, 'data'), type: i32Type }],
+    });
+    const data = context.nextSSA();
+    context.currentBlock!.instructions.push({ kind: 'load', result: data, type: dataType, ptr: { kind: 'ssa', name: field, type: { kind: 'ptr', to: dataType } } });
+    return { kind: 'ssa', name: data, type: dataType };
+}

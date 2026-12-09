@@ -1,3 +1,4 @@
+import { templateOf } from '../../../runtime-classes.js';
 import { chainHasOptional } from '../../../llvm/plugins/parser/optional-chain.js';
 import { narrowKeyOf } from '../../../plugins/serialize/index.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
@@ -27,6 +28,14 @@ function declaredElsewhere(context: TypeInferenceContext<any>, name: string): Ty
 }
 
 /** the value type an index signature gives a member: a mapped type over `can_${P}` only covers the names that start with `can_` */
+/** the element type of a `TypedArray<T>` (or of the copy made for a `T`): what indexing it gives */
+function typedArrayElement(type: Type<any>): Type<any> | undefined
+{
+    if (type.kind !== 'class' || templateOf(type.name as string) !== 'TypedArray')
+        return undefined;
+    return ((type as { cloneTypeArgs?: Type<any>[] }).cloneTypeArgs ?? type.appliedTypeArgs)?.[0];
+}
+
 function indexedValue(signature: { valueType: Type<any>; keyPrefix?: string } | undefined, member: string | number | symbol | Symbol): Type<any> | undefined
 {
     if (!signature)
@@ -215,6 +224,13 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                         }
                     }
 
+                    // `TypedArray<T>` (and each copy made for a `T`) is indexed by the element type it was made for
+                    const typedElement = typedArrayElement(sourceType);
+                    if (typedElement)
+                    {
+                        context.setType(expression, typedElement);
+                        break;
+                    }
                     if (sourceType.kind === 'class')
                     {
                         let current: ClassType<any> = sourceType as ClassType<any>;
@@ -230,7 +246,12 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                                     isImplicitlyConvertible(current.instanceType.indexSignature.keyType, memberType)
                                 )
                                 {
-                                    context.setType(expression, current.instanceType.indexSignature.valueType);
+                                    // (a generic class says which element it holds through its type arguments: `TypedArray<u32>`)
+                                    const elementArgs = current.appliedTypeArgs;
+                                    const valueType = current.instanceType.indexSignature.valueType;
+                                    context.setType(expression, elementArgs?.length && current.typeParams?.length
+                                        ? substituteTypeParams(valueType, new Map(current.typeParams.map((param, i) => [(param as { name: string }).name, elementArgs[i] ?? anyType] as const)))
+                                        : valueType);
                                     break;
                                 }
                             }
@@ -452,6 +473,8 @@ export class TypeInferenceMemberExpressionWalkerPlugin
 
             case 'class':
                 {
+                    if (typeof member === 'number' && typedArrayElement(sourceType))
+                        return typedArrayElement(sourceType)!;
                     let currentType: ClassType<any> | TypeReference<any> | undefined = sourceType;
                     do
                     {

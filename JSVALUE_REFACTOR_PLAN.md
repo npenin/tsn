@@ -250,3 +250,20 @@ reads `this as ptr as JSValue[]`, so one raw `i32[]` handed to `map`, `join`, `i
 (stage 3) has to exist first, and with it a way for the dialect to say "raw storage of `T`" inside the class (open design question: a typed
 pointer view `T[]` over `data`, as `Uint8Array.over` does for bytes, or ptr helpers per width). Then stage 2 (struct names, tags) and 4 (readers) follow,
 for one type first (`u8` or `i32`), then the rest.
+
+## The array class: revised (user, 2026-12-09) — native arrays are `TypedArray<T>`, not copies of `ECMAScriptArray`
+
+Supersedes the stages above (the raw copy of `ECMAScriptArray`, `RawSlots`, `storesRaw` per value type).
+
+- `i32[]` (any **native** element type: `i8`..`u64`, `f32`, `f64`) **is `TypedArray<i32>`**: fixed length, raw elements at their own width, **no `push`**, not `Array.isArray`.
+  `Uint8Array` and the other ECMAScript typed arrays are named instances of the same template.
+- `ECMAScriptArray<T>` stays what it is: one class, JSValue slots, self-describing. Someone who wants growable arrays of native values says so:
+  `ECMAScriptArray<JSNative<i32>>` (explicit; the elements are then boxed `JSNative`).
+- `number[]` and `boolean[]` are ECMAScript values, not native: they stay `ECMAScriptArray` (boxed in slots, already self-describing).
+- Consequence for the plan: the `kind` field, `stampArray`, `array-kinds.ts` go as typed arrays stop being `ECMAScriptArray`; no per-type clone of the array class
+  is needed (it was already one shared copy). `storesRaw` (stage 1) becomes "is the element type native", and its raw branch moves to `TypedArray`.
+- Work, in order: (1) one `TypedArray<T>` template (generalize `Uint8Array`: length, indexing by `sizeof T`, `over`/`from`, `at`, `fill`, `map`...; no growth);
+  (2) lowering of `T[]` for native `T` to it (`inferred-type.ts`), literals, `for..of`, indexing, `length`, spread; (3) code that pushes onto a native array
+  (hash buckets `u32[]`, `cachedAnswers`, `SlotTable`) is rewritten with a typed array of the final size or an explicit `ECMAScriptArray<JSNative<..>>`;
+  (4) `any` readers (`Value.element`, json, inspect) read a typed array by its own tag; (5) delete `kind`, `stampArray`, `array-kinds.ts`.
+- Open: how `TypedArray<T>` is allocated when its length is not known at creation (`[]` followed by pushes today): a type error, or `new TypedArray<i32>(n)` only.

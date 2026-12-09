@@ -1,0 +1,489 @@
+///<reference path="../../../llvm.d.ts" />
+
+// uint8array first: modules are emitted in import order and string.ts needs its struct layout.
+'use native';
+
+import { calloc, free } from 'std:libc';
+import { Uint8Array } from './uint8array.js';
+import { ECMAScriptString } from './string.js';
+import { SlotTable } from './js-object.js';
+
+// Runtime behind `Map<K, V>` and `Set<T>`.
+//
+// It is not generic: keys and values are stored as pointer-sized slots, and the compiler converts values
+// to and from slots at every call site (the generic boundary: erasure.ts, slots.ts). Entries stay in arrays, in insertion
+// order; past `scanLimit` of them a `KeyIndex` (hash table of positions) finds a key. Nothing is ever freed.
+//
+// `kind` tells how keys are compared: 1 = string content, anything else = identity (pointer / number bits).
+// A missing key reads as the null slot (so a `Map<string, number>` miss reads as 0).
+
+export native class Map<K, V>
+{
+    keySlots: JSValue[];
+    valueSlots: JSValue[];
+    kind: number;
+    size: number;
+    // how the slots are read by `console.log` (-1: not known, read as values); the layout up to here is also in inspect.tsn
+    keyShape: number;
+    valueShape: number;
+    // only once there are more than a few keys
+    private index: KeyIndex;
+
+    // `entries` are written by the program (`new Map(pairs)`), the rest is added by the compiler from the type arguments
+    constructor(entries?: [K, V][], kind: number = 0, keyShape: number = -1, valueShape: number = -1)
+    {
+        this.keyShape = keyShape;
+        this.valueShape = valueShape;
+        this.keySlots = [];
+        this.valueSlots = [];
+        this.kind = kind;
+        this.size = 0;
+        this.index = undefined as KeyIndex;
+        if (entries !== undefined)
+        {
+            const pairs = entries as ptr as JSValue[];
+            for (let i = 0; i < pairs.length; i++)
+            {
+                const pair = pairs[i] as ptr as JSValue[];
+                this.set(pair[0] as K, pair[1] as V);
+            }
+        }
+    }
+
+    private find(key: K): number
+    {
+        // a few entries are quicker to scan
+        if (this.size > 8)
+        {
+            if (!this.index)
+                this.index = new KeyIndex();
+            if (this.index.ready(this.keySlots, this.size as u32, this.kind))
+                return this.index.find(this.keySlots, key as JSValue, this.kind);
+        }
+        for (let i = 0; i < this.size; i++)
+        {
+            if (this.kind !== 0)
+            {
+                if (KeyIndex.equalKeys(this.keySlots[i], key as JSValue, this.kind))
+                    return i;
+            }
+            else if (this.keySlots[i] === (key as JSValue))
+                return i;
+        }
+        return 0 - 1;
+    }
+
+    get(key: K): V | undefined
+    {
+        const index = this.find(key);
+        if (index < 0)
+            return undefined;
+        return this.valueSlots[index] as V;
+    }
+
+    set(key: K, value: V): Map<K, V>
+    {
+        const index = this.find(key);
+        if (index < 0)
+        {
+            this.keySlots.push(key as JSValue);
+            this.valueSlots.push(value as JSValue);
+            if (this.index)
+                this.index.add(key as JSValue, this.size as u32, this.kind);
+            this.size = this.size + 1;
+        }
+        else
+            this.valueSlots[index] = value as JSValue;
+        return this;
+    }
+
+    has(key: K): boolean
+    {
+        return this.find(key) >= 0;
+    }
+
+    delete(key: K): boolean
+    {
+        const index = this.find(key);
+        if (index < 0)
+            return false;
+        for (let i = index; i < this.size - 1; i++)
+        {
+            this.keySlots[i] = this.keySlots[i + 1];
+            this.valueSlots[i] = this.valueSlots[i + 1];
+        }
+        this.keySlots.pop();
+        this.valueSlots.pop();
+        this.size = this.size - 1;
+        if (this.index)
+            this.index.invalidate();
+        return true;
+    }
+
+    clear(): void
+    {
+        this.keySlots = [];
+        this.valueSlots = [];
+        this.size = 0;
+        if (this.index)
+            this.index.invalidate();
+    }
+
+    // (`size` is read each time: what the callback adds is visited too)
+    forEach(callback: (value: V, key: K, map: Map<K, V>) => void): void
+    {
+        for (let i = 0; i < this.size; i++)
+            callback(this.valueSlots[i] as V, this.keySlots[i] as K, this);
+    }
+
+    toString(): string
+    {
+        return "[object Map]";
+    }
+
+    // (the slots as they are: a string stays tagged, as in `Set.values`)
+    keys(): K[]
+    {
+        const result: JSValue[] = [];
+        for (let i = 0; i < this.size; i++)
+            result.push(this.keySlots[i]);
+        return result as ptr as K[];
+    }
+
+    values(): V[]
+    {
+        const result: JSValue[] = [];
+        for (let i = 0; i < this.size; i++)
+            result.push(this.valueSlots[i]);
+        return result as ptr as V[];
+    }
+
+    // each entry is a tuple = an array of two slots
+    entries(): [K, V][]
+    {
+        const result: JSValue[] = [];
+        for (let i = 0; i < this.size; i++)
+        {
+            const pair: JSValue[] = [];
+            pair.push(this.keySlots[i]);
+            pair.push(this.valueSlots[i]);
+            result.push(pair as JSValue);
+        }
+        return result as ptr as [K, V][];
+    }
+}
+
+// Open addressing over the positions of a key array it does not own: a bucket holds position + 1, 0 is free.
+// A removal moves positions and growth needs room: both leave the index stale. It is refilled only after several lookups in
+// a row (the caller scans meanwhile), so that alternating removals and lookups never rebuilds it each time.
+export class KeyIndex
+{
+    buckets: u32[];
+    capacity: u32;
+    stale: boolean;
+    // lookups asked since it became stale
+    waited: u32;
+    // one slot, to read a key's bits byte by byte
+    probe: JSValue[];
+
+    constructor()
+    {
+        this.buckets = [];
+        this.capacity = 0 as u32;
+        this.stale = true;
+        this.waited = 0 as u32;
+        this.probe = [];
+        this.probe.push(undefined);
+    }
+
+    /** spreads every bit of `value` over the whole result: bucket numbers come from few of them */
+    private mix(value: u32): u32
+    {
+        let mixed = (value + value / (65536 as u32)) * (2246822507 as u32);
+        mixed = (mixed + mixed / (8192 as u32)) * (3266489909 as u32);
+        return mixed + mixed / (65536 as u32);
+    }
+
+    // Kind 1: every key is text, compared by content. Kind 2 (`Map<string | number, ..>`): a key may be text or another
+    // value; a boxed number is not an address (its top 16 bits are set), and only two addresses are compared as text.
+    static isAddress(key: JSValue): boolean
+    {
+        const cell: JSValue[] = [];
+        cell.push(key);
+        return KeyIndex.hasClearTop((cell as ptr as SlotTable).data);
+    }
+
+    /** an address whose tag says text: a string in a slot keeps bit 0 set (value.tsn), other objects do not */
+    static isText(key: JSValue): boolean
+    {
+        if (!KeyIndex.isAddress(key))
+            return false;
+        const cell: JSValue[] = [];
+        cell.push(key);
+        return KeyIndex.oddFirstByte((cell as ptr as SlotTable).data);
+    }
+
+    private static oddFirstByte(bytes: ptr): boolean
+    {
+        return ((bytes[0 as u32] as u32) % (2 as u32)) === (1 as u32);
+    }
+
+    // (`bytes` has to be a `ptr` parameter: indexing it then reads bytes)
+    private static hasClearTop(bytes: ptr): boolean
+    {
+        // (not `undefined`, `null`, `false` or `true` either: words below 16)
+        let low = 0 as u32;
+        for (let i = 1 as u32; i < (6 as u32); i++)
+            low = low + (bytes[i] as u32);
+        return bytes[6 as u32] === (0 as u8) && bytes[7 as u32] === (0 as u8) && (low > (0 as u32) || (bytes[0 as u32] as u32) >= (16 as u32));
+    }
+
+    static equalKeys(left: JSValue, right: JSValue, kind: number): boolean
+    {
+        if (kind === 2 && !(KeyIndex.isText(left) && KeyIndex.isText(right)))
+            return left === right;
+        return ECMAScriptString.equals(left as ECMAScriptString, right as ECMAScriptString);
+    }
+
+    /** equal keys (as `matches` sees them) hash alike */
+    private hash(key: JSValue, kind: number): u32
+    {
+        let hash = 0 as u32;
+        if (kind === 1 || kind === 2 && KeyIndex.isText(key))
+        {
+            const text = key as ECMAScriptString;
+            if (text === undefined)
+                return hash;
+            for (let i = 0 as u32; i < text.byteLength; i++)
+            {
+                const byte = text.data[i];
+                hash = hash * (16777619 as u32) + (byte as u32);
+            }
+            return this.mix(hash);
+        }
+        // the two halves of the slot: small integers (as doubles) only differ in the high one, pointers in the low one
+        this.probe[0] = key;
+        return this.mixBytes((this.probe as ptr as SlotTable).data);
+    }
+
+    // `bytes` has to be a `ptr` parameter: indexing it then reads bytes (an inferred local would index it as a value)
+    private mixBytes(bytes: ptr): u32
+    {
+        let low = 0 as u32;
+        let high = 0 as u32;
+        for (let i = 0 as u32; i < (4 as u32); i++)
+        {
+            low = low * (256 as u32) + (bytes[i] as u32);
+            high = high * (256 as u32) + (bytes[i + (4 as u32)] as u32);
+        }
+        return this.mix(this.mix(high) + low);
+    }
+
+    private matches(left: JSValue, right: JSValue, kind: number): boolean
+    {
+        if (kind !== 0)
+            return KeyIndex.equalKeys(left, right, kind);
+        return left === right;
+    }
+
+    private place(key: JSValue, position: u32, kind: number): void
+    {
+        let bucket = this.hash(key, kind) % this.capacity;
+        while (this.buckets[bucket] !== (0 as u32))
+            bucket = (bucket + (1 as u32)) % this.capacity;
+        this.buckets[bucket] = position + (1 as u32);
+    }
+
+    private fill(keys: JSValue[], count: u32, kind: number): void
+    {
+        // odd, so that every byte of the hash takes part in `%`; at most a quarter full after growing
+        let capacity = 31 as u32;
+        while (capacity < count * (4 as u32))
+            capacity = capacity * (2 as u32) + (1 as u32);
+        if (capacity === this.capacity)
+        {
+            for (let i = 0 as u32; i < capacity; i++)
+                this.buckets[i] = 0 as u32;
+        }
+        else
+        {
+            this.capacity = capacity;
+            // allocated at once: `push` would allocate for every bucket. A zeroed slot is a free bucket.
+            // (`SlotTable` comes from js-object.tsn: the same class declared here gets its fields boxed.)
+            const table = this.buckets as ptr as SlotTable;
+            free(table.data);
+            table.data = calloc(capacity, 8 as u32);
+            table.length = capacity;
+        }
+        for (let i = 0 as u32; i < count; i++)
+            this.place(keys[i], i, kind);
+        this.stale = false;
+    }
+
+    /** whether `find` may be used now; refills a stale index once enough lookups asked for it */
+    ready(keys: JSValue[], count: u32, kind: number): boolean
+    {
+        if (!this.stale)
+            return true;
+        this.waited = this.waited + (1 as u32);
+        if (this.waited < (16 as u32))
+            return false;
+        this.fill(keys, count, kind);
+        return true;
+    }
+
+    find(keys: JSValue[], key: JSValue, kind: number): number
+    {
+        let bucket = this.hash(key, kind) % this.capacity;
+        while (this.buckets[bucket] !== (0 as u32))
+        {
+            const position = this.buckets[bucket] - (1 as u32);
+            if (this.matches(keys[position], key, kind))
+                return position as number;
+            bucket = (bucket + (1 as u32)) % this.capacity;
+        }
+        return 0 - 1;
+    }
+
+    /** `key` was just appended at `position` */
+    add(key: JSValue, position: u32, kind: number): void
+    {
+        if (this.stale)
+            return;
+        // more than half full: refill with more room at the next lookup
+        if ((position + (1 as u32)) * (2 as u32) > this.capacity)
+            this.invalidate();
+        else
+            this.place(key, position, kind);
+    }
+
+    invalidate(): void
+    {
+        this.stale = true;
+        this.waited = 0 as u32;
+    }
+}
+
+export native class Set<T>
+{
+    slots: JSValue[];
+    kind: number;
+    size: number;
+    // as in `Map`
+    shape: number;
+    // only once there are more than a few values
+    private index: KeyIndex;
+
+    // `values` are written by the program (`new Set(list)`), the rest is added by the compiler from the element type
+    constructor(values?: T[], kind: number = 0, shape: number = -1)
+    {
+        this.shape = shape;
+        this.slots = [];
+        this.kind = kind;
+        this.size = 0;
+        this.index = undefined as KeyIndex;
+        if (values !== undefined)
+        {
+            const items: JSValue[] = values as ptr as JSValue[];
+            for (let i = 0; i < items.length; i++)
+                this.add(items[i] as T);
+        }
+    }
+
+    private find(value: T): number
+    {
+        // a few entries are quicker to scan
+        if (this.size > 8)
+        {
+            if (!this.index)
+                this.index = new KeyIndex();
+            if (this.index.ready(this.slots, this.size as u32, this.kind))
+                return this.index.find(this.slots, value as JSValue, this.kind);
+        }
+        for (let i = 0; i < this.size; i++)
+        {
+            if (this.kind !== 0)
+            {
+                if (KeyIndex.equalKeys(this.slots[i], value as JSValue, this.kind))
+                    return i;
+            }
+            else if (this.slots[i] === (value as JSValue))
+                return i;
+        }
+        return 0 - 1;
+    }
+
+    add(value: T): Set<T>
+    {
+        if (this.find(value) < 0)
+        {
+            this.slots.push(value as JSValue);
+            if (this.index)
+                this.index.add(value as JSValue, this.size as u32, this.kind);
+            this.size = this.size + 1;
+        }
+        return this;
+    }
+
+    has(value: T): boolean
+    {
+        return this.find(value) >= 0;
+    }
+
+    delete(value: T): boolean
+    {
+        const index = this.find(value);
+        if (index < 0)
+            return false;
+        for (let i = index; i < this.size - 1; i++)
+            this.slots[i] = this.slots[i + 1];
+        this.slots.pop();
+        this.size = this.size - 1;
+        if (this.index)
+            this.index.invalidate();
+        return true;
+    }
+
+    clear(): void
+    {
+        this.slots = [];
+        this.size = 0;
+        if (this.index)
+            this.index.invalidate();
+    }
+
+    // as in `Map`
+    forEach(callback: (value: T, again: T, set: Set<T>) => void): void
+    {
+        for (let i = 0; i < this.size; i++)
+            callback(this.slots[i] as T, this.slots[i] as T, this);
+    }
+
+    values(): T[]
+    {
+        // (the slots as they are: a string stays tagged, so that the array can also be read as `any`)
+        const result: JSValue[] = [];
+        for (let i = 0; i < this.size; i++)
+            result.push(this.slots[i]);
+        return result as ptr as T[];
+    }
+
+    toString(): string
+    {
+        return "[object Set]";
+    }
+
+    // a new set: this set's values, then the other's that are not in it yet
+    union(other: Set<T>): Set<T>
+    {
+        const result = new Set<T>();
+        result.kind = this.kind;
+        result.shape = this.shape;
+        for (let i = 0; i < this.size; i++)
+            result.add(this.slots[i] as T);
+        const others = other.values();
+        for (let i = 0; i < others.length; i++)
+            result.add(others[i] as T);
+        return result;
+    }
+}

@@ -1,0 +1,24 @@
+{
+  "name": "compiler-language-server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Language server for the dynamic LLVM compiler",
+  "type": "module",
+  "main": "dist/server.js",
+  "bin": {
+    "compiler-language-server": "./dist/server.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc --watch"
+  },
+  "dependencies": {
+    "compiler": "workspace:*",
+    "vscode-languageserver": "^10.1.2",
+    "vscode-languageserver-textdocument": "^1.0.12"
+  },
+  "devDependencies": {
+    "@types/node": "^26",
+    "typescript": "^7"
+  }
+}

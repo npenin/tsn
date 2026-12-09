@@ -23,6 +23,15 @@ export class TypeInferenceAssignmentExpressionWalkerPlugin
             augmentResults(context, walker.inferType(expression.left as ExpressionLite as LocatedASTNode, context, walker));
             augmentResults(context, walker.inferType(expression.right as ExpressionLite as LocatedASTNode, context, walker));
 
+            // `this.items = []`: an empty array literal takes the element type of its target
+            const emptyArrayLiteral = expression.right as { newType?: string; init?: unknown[] };
+            if (emptyArrayLiteral.newType === '[' && emptyArrayLiteral.init?.length === 0)
+            {
+                const targetType = context.getType(expression.left);
+                if (targetType?.kind === 'typeRef' && targetType.typeArgs?.length)
+                    context.setType(expression.right, targetType);
+            }
+
             const rightType = context.getType(expression.right);
             const leftType = context.getType(expression.left);
 

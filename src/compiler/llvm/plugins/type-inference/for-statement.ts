@@ -2,25 +2,25 @@ import type { ExpressionLite } from '../../../../parser/expressions/expression.j
 
 import type { ForStatement, Statement } from '../../../../parser/statements/index.js';
 import type { TypeInferenceContext } from '../../../semantic/plugins/type-inference.js';
-import type { TypeInferenceAnalyzer } from '../type-inference.js';
+import type { LLVMTypeInferenceAnalyzer } from '../type-inference.js';
 import { i64Type, type LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import { extendWalker } from '../../../../pipeline/types.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
-import { type Located, type LocatedASTNode } from '../../../../index.js';
+import type { Located, LocatedASTNode } from '../../../../index.js';
 import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
 import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
+import { getInferredLLVMType, getSemanticVariableType, lowerSemanticType } from './inferred-type.js';
 
-export class TypeInferenceForStatementWalkerPlugin
-    extends extendWalker<'llvmInferType', LLVMTypeInferenceContext, LocatedASTNode, Located & ForStatement, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, TypeInferenceAnalyzer>
+export class LLVMTypeInferenceForStatementWalkerPlugin
+    extends extendWalker<'llvmInferType', LLVMTypeInferenceContext, LocatedASTNode, Located & ForStatement, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, LLVMTypeInferenceAnalyzer>
         ('llvmInferType', function (expression: LocatedASTNode): expression is Located & ForStatement
         {
             return 'statementKind' in expression && expression.statementKind === 'for';
         },
             function (
-                this: TypeInferenceForStatementWalkerPlugin,
                 statement: Located & (ForStatement),
                 context: LLVMTypeInferenceContext,
-                walker: TypeInferenceAnalyzer
+                walker: LLVMTypeInferenceAnalyzer
             )
             {
                 switch (statement.loopType)
@@ -28,13 +28,19 @@ export class TypeInferenceForStatementWalkerPlugin
                     case 'for-in':
                         {
                             augmentResults(context, walker.llvmInferType(statement.object, context, walker));
-                            const keyType = i64Type;
+                            const variableName = typeof statement.variable === 'string' ? statement.variable : undefined;
+                            const inferredVariableType = variableName
+                                ? getSemanticVariableType(context, statement, variableName)
+                                : undefined;
+                            const keyType = inferredVariableType?.kind === 'native'
+                                ? inferredVariableType.native
+                                : i64Type;
 
                             context.enterScope(statement);
                             try
                             {
                                 context.registerVariable({
-                                    name: statement.variable,
+                                    name: statement.variable as string,
                                     type: { kind: 'native', native: keyType },
                                     mutable: true,
                                     exported: false,
@@ -49,15 +55,24 @@ export class TypeInferenceForStatementWalkerPlugin
                     case 'for-of':
                         {
                             augmentResults(context, walker.llvmInferType(statement.iterable, context, walker));
-                            const iterableType = context.getType(statement.iterable);
-                            const elementType = this.resolveIterationType(iterableType)
-                                ?? i64Type;
+                            const iterableType = getInferredLLVMType(context, statement.iterable);
+                            const variableName = typeof statement.variable === 'string' ? statement.variable : undefined;
+                            // (the type the semantic phase gave the elements: the variable's own type at the end of the body may be narrowed by a `typeof` test in it)
+                            const declaredElement = (statement as { elementType?: Type<LLVMIRType> }).elementType;
+                            const loweredDeclared = declaredElement ? lowerSemanticType(declaredElement, context) : undefined;
+                            const inferredVariableType = loweredDeclared
+                                ?? (variableName ? getSemanticVariableType(context, statement, variableName) : undefined);
+                            const elementType = inferredVariableType?.kind === 'native'
+                                ? inferredVariableType.native
+                                : resolveIterationType(iterableType);
+                            if (!elementType)
+                                return context.reportRecoverableError('Could not infer the for-of iteration variable type', statement.loc);
 
                             context.enterScope(statement);
                             try
                             {
                                 context.registerVariable({
-                                    name: statement.variable,
+                                    name: statement.variable as string,
                                     type: { kind: 'native', native: elementType },
                                     mutable: true,
                                     exported: false,
@@ -83,27 +98,28 @@ export class TypeInferenceForStatementWalkerPlugin
             }
         )
 {
-    private resolveIterationType(
-        iterableType: Type<LLVMIRType> | undefined
-    ): LLVMIRType | undefined
+}
+
+function resolveIterationType(
+    iterableType: Type<LLVMIRType> | undefined
+): LLVMIRType | undefined
+{
+    if (!iterableType)
     {
-        if (!iterableType)
-        {
-            return undefined;
-        }
-
-        if (iterableType.kind === 'native')
-        {
-            if (iterableType.native.kind === 'array')
-            {
-                return iterableType.native.elementType;
-            }
-
-            if (iterableType.native.kind === 'ptr' && iterableType.native.to.kind === 'array')
-            {
-                return iterableType.native.to.elementType;
-            }
-        }
         return undefined;
     }
+
+    if (iterableType.kind === 'native')
+    {
+        if (iterableType.native.kind === 'array')
+        {
+            return iterableType.native.elementType;
+        }
+
+        if (iterableType.native.kind === 'ptr' && iterableType.native.to.kind === 'array')
+        {
+            return iterableType.native.to.elementType;
+        }
+    }
+    return undefined;
 }

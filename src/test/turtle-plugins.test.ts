@@ -10,20 +10,19 @@ import { describe, it, beforeEach } from 'node:test';
 import assert from 'node:assert';
 
 import { Compiler } from '../compiler/compiler.js';
-import { Parser, StringCursor } from '../parser/parser.js';
+import { ParseContext, Parser, StringCursor } from '../parser/parser.js';
 import { TurtleExtension } from './turtle/config.js';
-import { BaseExtension, LLVMExtension, MathExtension } from '../extensions/index.js';
+import { BaseExtension, LLVMExtension, MathExtension, TypeScriptExtension } from '../extensions/index.js';
 import type { ForwardStatement } from './turtle/forward.js';
 import type { RepeatStatement } from './turtle/repeat.js';
 import { ExtensionLoader, type Extension } from '../compiler/index.js';
 import { formatAnalysisError, llvmSerialize, type Located } from '../index.js';
 import { type LLVMIRModule, type LLVMIRType } from '../llvm-adapter/llvm-ir-ast.js';
 import { DefaultPipelineContext } from '../pipeline/context.js';
-import type { ParseContext } from '../pipeline/types.js';
 
 const loader = new ExtensionLoader<LLVMIRType>();
 // Register base extensions for parsing numbers and basic statements
-for (const ext of [BaseExtension, MathExtension, LLVMExtension])
+for (const ext of [BaseExtension, MathExtension, TypeScriptExtension, LLVMExtension])
 {
     loader.registerExtension(ext);
 }
@@ -33,11 +32,12 @@ loader.registerExtension(TurtleExtension as Extension<LLVMIRType>);
 const parser = new Parser({ loader }, /[a-zA-Z_]\w*/, /;/g)
 loader.registerPlugin(parser);
 
+// parser caches matches per (file, offset): every parse needs its own name
+let parseCounter = 0;
+
 function createStatementParseContext(): ParseContext
 {
-    return Object.assign(new DefaultPipelineContext('parse'), {
-        currentMode: 'statements',
-    });
+    return new ParseContext(`memory:${++parseCounter}`);
 }
 
 describe('Turtle Statement Plugins', () =>
@@ -54,7 +54,7 @@ describe('Turtle Statement Plugins', () =>
         it('should parse forward with number', () =>
         {
             const source = new StringCursor('forward 100;');
-            const stmt = parser.parseStatement(source, createStatementParseContext());
+            const stmt = parser.parseStatement(source, createStatementParseContext(), 1);
 
             assert.ok(stmt);
             assert.ok(stmt.success && stmt.output);
@@ -66,7 +66,7 @@ describe('Turtle Statement Plugins', () =>
         it('should parse fd shorthand', () =>
         {
             const source = new StringCursor('fd 50;');
-            const stmt = parser.parseStatement(source, createStatementParseContext());
+            const stmt = parser.parseStatement(source, createStatementParseContext(), 1);
 
             assert.ok(stmt);
             assert.ok(stmt.success && stmt.output);
@@ -78,7 +78,7 @@ describe('Turtle Statement Plugins', () =>
         it('should parse forward with expression', () =>
         {
             const source = new StringCursor('forward 10 + 20;');
-            const stmt = parser.parseStatement(source, createStatementParseContext());
+            const stmt = parser.parseStatement(source, createStatementParseContext(), 1);
 
             assert.ok(stmt);
             assert.ok(stmt.success && stmt.output);
@@ -92,7 +92,7 @@ describe('Turtle Statement Plugins', () =>
         it('should parse backward', () =>
         {
             const source = new StringCursor('backward 75;');
-            const stmt = parser.parseStatement(source, createStatementParseContext());
+            const stmt = parser.parseStatement(source, createStatementParseContext(), 1);
 
             assert.ok(stmt);
             assert.ok(stmt.success && stmt.output);
@@ -103,7 +103,7 @@ describe('Turtle Statement Plugins', () =>
         it('should parse bk shorthand', () =>
         {
             const source = new StringCursor('bk 25;');
-            const stmt = parser.parseStatement(source, createStatementParseContext());
+            const stmt = parser.parseStatement(source, createStatementParseContext(), 1);
 
             assert.ok(stmt.success);
             assert.ok('statementKind' in stmt.output!);
@@ -115,7 +115,7 @@ describe('Turtle Statement Plugins', () =>
         it('should parse right', () =>
         {
             const source = new StringCursor('right 90;');
-            const stmt = parser.parseStatement(source, createStatementParseContext());
+            const stmt = parser.parseStatement(source, createStatementParseContext(), 1);
 
             assert.ok(stmt);
             assert.ok(stmt.success && stmt.output);
@@ -126,7 +126,7 @@ describe('Turtle Statement Plugins', () =>
         it('should parse rt shorthand', () =>
         {
             const source = new StringCursor('rt 45;');
-            const stmt = parser.parseStatement(source, createStatementParseContext());
+            const stmt = parser.parseStatement(source, createStatementParseContext(), 1);
 
             assert.ok(stmt);
         });
@@ -134,7 +134,7 @@ describe('Turtle Statement Plugins', () =>
         it('should parse left', () =>
         {
             const source = new StringCursor('left 90;');
-            const stmt = parser.parseStatement(source, createStatementParseContext());
+            const stmt = parser.parseStatement(source, createStatementParseContext(), 1);
 
             assert.ok(stmt);
         });
@@ -142,7 +142,7 @@ describe('Turtle Statement Plugins', () =>
         it('should parse lt shorthand', () =>
         {
             const source = new StringCursor('lt 45;');
-            const stmt = parser.parseStatement(source, createStatementParseContext());
+            const stmt = parser.parseStatement(source, createStatementParseContext(), 1);
 
             assert.ok(stmt);
         });
@@ -153,7 +153,7 @@ describe('Turtle Statement Plugins', () =>
         it('should parse penup', () =>
         {
             const source = new StringCursor('penup;');
-            const stmt = parser.parseStatement(source, createStatementParseContext());
+            const stmt = parser.parseStatement(source, createStatementParseContext(), 1);
 
             assert.ok(stmt.success);
             assert.ok('statementKind' in stmt.output!);
@@ -163,7 +163,7 @@ describe('Turtle Statement Plugins', () =>
         it('should parse pu shorthand', () =>
         {
             const source = new StringCursor('pu;');
-            const stmt = parser.parseStatement(source, createStatementParseContext());
+            const stmt = parser.parseStatement(source, createStatementParseContext(), 1);
 
             assert.ok(stmt.success);
         });
@@ -171,7 +171,7 @@ describe('Turtle Statement Plugins', () =>
         it('should parse pendown', () =>
         {
             const source = new StringCursor('pendown;');
-            const stmt = parser.parseStatement(source, createStatementParseContext());
+            const stmt = parser.parseStatement(source, createStatementParseContext(), 1);
 
             assert.ok(stmt);
         });
@@ -179,7 +179,7 @@ describe('Turtle Statement Plugins', () =>
         it('should parse pd shorthand', () =>
         {
             const source = new StringCursor('pd;');
-            const stmt = parser.parseStatement(source, createStatementParseContext());
+            const stmt = parser.parseStatement(source, createStatementParseContext(), 1);
 
             assert.ok(stmt);
         });
@@ -187,7 +187,7 @@ describe('Turtle Statement Plugins', () =>
         it('should parse pencolor', () =>
         {
             const source = new StringCursor('pencolor red;');
-            const stmt = parser.parseStatement(source, createStatementParseContext());
+            const stmt = parser.parseStatement(source, createStatementParseContext(), 1);
 
             assert.ok(stmt);
         });
@@ -198,7 +198,7 @@ describe('Turtle Statement Plugins', () =>
         it('should parse home', () =>
         {
             const source = new StringCursor('home;');
-            const stmt = parser.parseStatement(source, createStatementParseContext());
+            const stmt = parser.parseStatement(source, createStatementParseContext(), 1);
 
             assert.ok(stmt);
             assert.ok(stmt.success && stmt.output);
@@ -212,7 +212,7 @@ describe('Turtle Statement Plugins', () =>
         it('should parse repeat with body', () =>
         {
             const source = new StringCursor('repeat 4 { forward 100; right 90; }');
-            const stmt = parser.parseStatement(source, createStatementParseContext());
+            const stmt = parser.parseStatement(source, createStatementParseContext(), 1);
 
             assert.ok(stmt);
             assert.ok(stmt.success && stmt.output);
@@ -227,7 +227,7 @@ describe('Turtle Statement Plugins', () =>
         it('should parse nested repeat', () =>
         {
             const source = new StringCursor('repeat 3 { repeat 4 { fd 50; rt 90; } rt 120; }');
-            const stmt = parser.parseStatement(source, createStatementParseContext());
+            const stmt = parser.parseStatement(source, createStatementParseContext(), 1);
 
             assert.ok(stmt);
             assert.ok(stmt.success && stmt.output);

@@ -13,9 +13,9 @@
 // import { ModuloOperatorPlugin } from '../compiler/plugins/operators/modulo.js';
 // import { UnaryMinusOperatorPlugin } from '../compiler/plugins/operators/unary-minus.js';
 // import { UnaryPlusOperatorPlugin } from '../compiler/plugins/operators/unary-plus.js';
-import { operators } from '../compiler/plugins/ecmascript-base/number.js';
+import { numberOperators as operators } from '../compiler/plugins/ecmascript-base/number.operators.js';
 import type { Extension } from '../shared/extension-loader.js';
-import { operatorPlugin } from '../shared/operator-registry.js';
+import { operatorPlugin, operatorPluginOf } from '../shared/operator-registry.js';
 
 /**
  * Math extension - arithmetic and unary operators.
@@ -31,7 +31,7 @@ export const MathExtension: Extension<any> = {
      */
     plugins: [
         // Binary arithmetic operators
-        operatorPlugin(...operators),
+        operatorPluginOf(operators),
         // new AdditionOperatorPlugin(),
         // new SubtractionOperatorPlugin(),
         // new MultiplicationOperatorPlugin(),

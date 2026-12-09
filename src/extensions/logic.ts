@@ -25,13 +25,14 @@
 
 // Control flow statements
 import { IfStatementPlugin } from '../compiler/plugins/statements/if-statement.js';
+import { TryStatementPlugin } from '../compiler/plugins/statements/try-statement.js';
 import { WhileStatementPlugin } from '../compiler/plugins/statements/while-statement.js';
 import { ForStatementPlugin } from '../compiler/plugins/statements/for-statement.js';
 import { SwitchStatementPlugin } from '../compiler/plugins/statements/switch-statement.js';
 import { BreakStatementPlugin } from '../compiler/plugins/statements/break-statement.js';
 import { ContinueStatementPlugin } from '../compiler/plugins/statements/continue-statement.js';
 import type { Extension } from '../shared/extension-loader.js';
-import { BreakStatementWalkerPlugin, ContinueStatementWalkerPlugin, ForStatementWalkerPlugin, IfStatementWalkerPlugin, SwitchStatementWalkerPlugin, WhileStatementWalkerPlugin } from '../compiler/semantic/plugins/index.js';
+import { DoWhileStatementPlugin } from '../compiler/plugins/statements/do-while-statement.js';
 
 /**
  * Logic extension - comparison, logical operators, and control flow.
@@ -63,16 +64,12 @@ export const LogicExtension: Extension<any> = {
         // Control flow statements
         new IfStatementPlugin(),
         new WhileStatementPlugin(),
+        new TryStatementPlugin(),
+        new DoWhileStatementPlugin(),
         new ForStatementPlugin(),
         new SwitchStatementPlugin(),
         new BreakStatementPlugin(),
         new ContinueStatementPlugin(),
 
-        new IfStatementWalkerPlugin(),
-        new WhileStatementWalkerPlugin(),
-        new ForStatementWalkerPlugin(),
-        new SwitchStatementWalkerPlugin(),
-        new BreakStatementWalkerPlugin(),
-        new ContinueStatementWalkerPlugin(),
     ]
 };

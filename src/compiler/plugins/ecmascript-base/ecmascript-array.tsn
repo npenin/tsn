@@ -1,0 +1,362 @@
+///<reference path="../../../llvm.d.ts" />
+
+'use native';
+
+import { realloc } from 'std:libc';
+import { Value } from './value.js';
+
+// ECMAScript `Array`, written in the language itself.
+//
+// This is the object behind every `T[]`. The compiler creates it (literals, rest arguments) with the layout below and
+// reads `length` and the slots directly for `a.length` / `a[i]`, so the fields must stay `data` then `length`.
+// Elements are stored as slots (erased `T`, like `collections.tsn`); the compiler converts values to and from slots
+// at the boundary. The methods see the same object as a raw slot array (`JSValue[]`), the one native array the compiler
+// still builds itself.
+
+export class ECMAScriptArray<T>
+{
+    // what the object is: set by the compiler, which builds arrays (llvm/object-header.ts)
+    header: u32;
+    data: ptr;
+    length: u32;
+    /** what the slots hold, for a reader that only has `any` (0: tagged boxes) */
+    kind: u32;
+    /** how many slots `data` has room for, when `push` made it (0: not known: the compiler builds arrays with room for what they hold, and some code swaps `data`) */
+    capacity: u32;
+
+    /** `Array.isArray` */
+    static isArray(value: Value): boolean
+    {
+        return Value.isArray(value);
+    }
+
+    describe(kinds: number): void
+    {
+        this.kind = kinds as u32;
+    }
+
+    kinds(): number
+    {
+        return this.kind as number;
+    }
+
+    at(index: number): T
+    {
+        const slots = this as ptr as JSValue[];
+        const i = index < 0 ? slots.length + index : index;
+        // out of bounds (`[].at(-1)`): reading the slot would give whatever sits next to the elements
+        if (i < 0 || i >= slots.length)
+            return undefined;
+        return slots[i] as T;
+    }
+
+    set(index: number, value: T): void
+    {
+        const slots = this as ptr as JSValue[];
+        slots[index] = value as JSValue;
+    }
+
+    // `push` and `pop` are written on the layout (`data`, `length`) and on slot indexing, never on each other: this class is what a
+    // `T[]` is, so a method here cannot be built from `push` of a raw slot array
+    push(...items: T[]): number
+    {
+        const slots = this as ptr as JSValue[];
+        const added = items as ptr as JSValue[];
+        const count = added.length;
+        const length = this.length;
+        // sizes grow in powers of two, so most pushes keep the same block instead of moving the elements
+        if (this.capacity < length + count)
+        {
+            let capacity = 4;
+            while (capacity < length + count)
+                capacity = capacity * 2;
+            this.data = realloc(this.data, capacity * 8);
+            this.capacity = capacity;
+        }
+        for (let i = 0; i < count; i++)
+            slots[length + i] = added[i];
+        this.length = length + count;
+        return length + count;
+    }
+
+    /** `push(item)` with one item: what a call with one argument is compiled to, so that no array is built for the rest parameter (see `registerSingleArgumentAlias`) */
+    push1(item: T): number
+    {
+        const slots = this as ptr as JSValue[];
+        const length = this.length;
+        if (this.capacity < length + 1)
+        {
+            let capacity = 4;
+            while (capacity < length + 1)
+                capacity = capacity * 2;
+            this.data = realloc(this.data, capacity * 8);
+            this.capacity = capacity;
+        }
+        slots[length] = item as JSValue;
+        this.length = length + 1;
+        return length + 1;
+    }
+
+    pop(): T
+    {
+        const slots = this as ptr as JSValue[];
+        if (this.length === 0)
+            return undefined;
+        const last = this.length - 1;
+        const value = slots[last];
+        this.length = last;
+        return value as T;
+    }
+
+    slice(start?: number, end?: number): T[]
+    {
+        const slots = this as ptr as JSValue[];
+        const length = slots.length;
+        let from = start === undefined ? 0 : start;
+        if (from < 0)
+            from = length + from;
+        if (from < 0)
+            from = 0;
+        let to = end === undefined ? length : end;
+        if (to < 0)
+            to = length + to;
+        if (to > length)
+            to = length;
+        const result: JSValue[] = [];
+        for (let i = from; i < to; i++)
+            result.push(slots[i]);
+        return result as ptr as T[];
+    }
+
+    shift(): T
+    {
+        const slots = this as ptr as JSValue[];
+        if (slots.length === 0)
+            return undefined;
+        const first = slots[0];
+        for (let i = 0; i < slots.length - 1; i++)
+            slots[i] = slots[i + 1];
+        this.length = this.length - 1;
+        return first as T;
+    }
+
+    unshift(...items: T[]): number
+    {
+        const slots = this as ptr as JSValue[];
+        const added = items as ptr as JSValue[];
+        const count = added.length;
+        const length = slots.length;
+        for (let i = 0; i < count; i++)
+            slots.push(undefined);
+        for (let i = length - 1; i >= 0; i--)
+            slots[i + count] = slots[i];
+        for (let i = 0; i < count; i++)
+            slots[i] = added[i];
+        return slots.length;
+    }
+
+    // (a count left out removes everything from `start` on)
+    splice(start: number, deleteCount: number = 4294967295, ...items: T[]): T[]
+    {
+        const slots = this as ptr as JSValue[];
+        const added = items as ptr as JSValue[];
+        const length = slots.length;
+        let from = start < 0 ? length + start : start;
+        if (from < 0)
+            from = 0;
+        if (from > length)
+            from = length;
+        let count = deleteCount;
+        if (count > length - from)
+            count = length - from;
+        if (count < 0)
+            count = 0;
+        const removed: JSValue[] = [];
+        for (let i = 0; i < count; i++)
+            removed.push(slots[from + i]);
+        const tail: JSValue[] = [];
+        for (let i = from + count; i < length; i++)
+            tail.push(slots[i]);
+        this.length = from;
+        for (let i = 0; i < added.length; i++)
+            slots.push(added[i]);
+        for (let i = 0; i < tail.length; i++)
+            slots.push(tail[i]);
+        return removed as ptr as T[];
+    }
+
+    reverse(): T[]
+    {
+        const slots = this as ptr as JSValue[];
+        let low = 0;
+        let high = slots.length - 1;
+        while (low < high)
+        {
+            const swap = slots[low];
+            slots[low] = slots[high];
+            slots[high] = swap;
+            low++;
+            high--;
+        }
+        return slots as ptr as T[];
+    }
+
+    concat(...others: T[][]): T[]
+    {
+        const slots = this as ptr as JSValue[];
+        const result: JSValue[] = [];
+        for (let i = 0; i < slots.length; i++)
+            result.push(slots[i]);
+        const lists = others as ptr as JSValue[];
+        for (let i = 0; i < lists.length; i++)
+        {
+            const list = lists[i] as ptr as JSValue[];
+            for (let j = 0; j < list.length; j++)
+                result.push(list[j]);
+        }
+        return result as ptr as T[];
+    }
+
+    indexOf(item: T): number
+    {
+        const slots = this as ptr as JSValue[];
+        for (let i = 0; i < slots.length; i++)
+            if (slots[i] === (item as JSValue))
+                return i;
+        return 0 - 1;
+    }
+
+    lastIndexOf(item: T): number
+    {
+        const slots = this as ptr as JSValue[];
+        for (let i = slots.length - 1; i >= 0; i--)
+            if (slots[i] === (item as JSValue))
+                return i;
+        return 0 - 1;
+    }
+
+    // `[index, value]` pairs: each a tuple = an array of two slots (typed `[number, T][]` in _types.ts)
+    entries(): JSValue[]
+    {
+        const slots = this as ptr as JSValue[];
+        const result: JSValue[] = [];
+        for (let i = 0; i < slots.length; i++)
+        {
+            const pair: JSValue[] = [];
+            pair.push(i as JSValue);
+            pair.push(slots[i]);
+            result.push(pair as JSValue);
+        }
+        return result;
+    }
+
+    values(): T[]
+    {
+        const slots = this as ptr as JSValue[];
+        const result: JSValue[] = [];
+        for (let i = 0; i < slots.length; i++)
+            result.push(slots[i]);
+        return result as ptr as T[];
+    }
+
+    forEach(fn: (value: T, index: number) => void): void
+    {
+        const slots = this as ptr as JSValue[];
+        for (let i = 0; i < slots.length; i++)
+            fn(slots[i] as T, i);
+    }
+
+    map<U>(fn: (value: T, index: number) => U): U[]
+    {
+        const slots = this as ptr as JSValue[];
+        const result: JSValue[] = [];
+        for (let i = 0; i < slots.length; i++)
+            result.push(fn(slots[i] as T, i) as JSValue);
+        return result as ptr as U[];
+    }
+
+    flatMap<U>(fn: (value: T, index: number) => U[]): U[]
+    {
+        const slots = this as ptr as JSValue[];
+        const result: JSValue[] = [];
+        for (let i = 0; i < slots.length; i++)
+        {
+            const inner = fn(slots[i] as T, i) as ptr as JSValue[];
+            for (let j = 0; j < inner.length; j++)
+                result.push(inner[j]);
+        }
+        return result as ptr as U[];
+    }
+
+    filter(fn: (value: T, index: number) => boolean): T[]
+    {
+        const slots = this as ptr as JSValue[];
+        const result: JSValue[] = [];
+        for (let i = 0; i < slots.length; i++)
+            if (fn(slots[i] as T, i))
+                result.push(slots[i]);
+        return result as ptr as T[];
+    }
+
+    some(fn: (value: T, index: number) => boolean): boolean
+    {
+        const slots = this as ptr as JSValue[];
+        for (let i = 0; i < slots.length; i++)
+            if (fn(slots[i] as T, i))
+                return true;
+        return false;
+    }
+
+    every(fn: (value: T, index: number) => boolean): boolean
+    {
+        const slots = this as ptr as JSValue[];
+        for (let i = 0; i < slots.length; i++)
+            if (!fn(slots[i] as T, i))
+                return false;
+        return true;
+    }
+
+    findIndex(fn: (value: T, index: number) => boolean): number
+    {
+        const slots = this as ptr as JSValue[];
+        for (let i = 0; i < slots.length; i++)
+            if (fn(slots[i] as T, i))
+                return i;
+        return 0 - 1;
+    }
+
+    find(fn: (value: T, index: number) => boolean): T
+    {
+        const slots = this as ptr as JSValue[];
+        for (let i = 0; i < slots.length; i++)
+            if (fn(slots[i] as T, i))
+                return slots[i] as T;
+        return undefined as T;
+    }
+
+    reduce<U>(fn: (acc: U, value: T, index: number) => U, initial: U): U
+    {
+        const slots = this as ptr as JSValue[];
+        let acc = initial;
+        for (let i = 0; i < slots.length; i++)
+            acc = fn(acc, slots[i] as T, i);
+        return acc;
+    }
+
+    sort(compare: (a: T, b: T) => number): T[]
+    {
+        const slots = this as ptr as JSValue[];
+        for (let i = 1; i < slots.length; i++)
+        {
+            const key = slots[i];
+            let j = i - 1;
+            while (j >= 0 && compare(slots[j] as T, key as T) > 0)
+            {
+                slots[j + 1] = slots[j];
+                j--;
+            }
+            slots[j + 1] = key;
+        }
+        return slots as ptr as T[];
+    }
+}

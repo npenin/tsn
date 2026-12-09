@@ -1,11 +1,12 @@
 import { i1Type, type LLVMIRType } from "../../../llvm-adapter/llvm-ir-ast.js";
+import type { ExpressionLite } from "../../../parser/expressions/index.js";
 import { booleanType, type FunctionType, type NativeType, type Operator } from "../../semantic/plugins/type-inference/_types.js";
 
 export const i1 = { kind: 'native', native: i1Type } satisfies NativeType<LLVMIRType>
 
 const binaryFunction = {
     kind: 'function',
-    params: [
+    parameters: [
         { name: 'left', rest: false, optional: false, type: i1 },
         { name: 'right', rest: false, optional: false, type: i1 },
     ],
@@ -14,15 +15,16 @@ const binaryFunction = {
 
 const unaryFunction = {
     kind: 'function',
-    params: [
+    parameters: [
         { name: 'operand', rest: false, optional: false, type: i1 },
     ],
     returnType: i1
 } satisfies FunctionType<LLVMIRType>;
 
-export const operators = [
+export const i1Operators: Operator<any, ExpressionLite>[] = [
     {
         ...binaryFunction, operator: '&&',
+        tokenType: 'operator',
         type: 'infix',
         associative: true,
         commutative: true,
@@ -34,6 +36,7 @@ export const operators = [
     },
     {
         ...binaryFunction, operator: '||',
+        tokenType: 'operator',
         type: 'infix',
         associative: true,
         commutative: true,
@@ -45,6 +48,7 @@ export const operators = [
     },
     {
         ...unaryFunction, operator: '!',
+        tokenType: 'operator',
         type: 'prefix',
         precedence: 90,
         associativity: 'right',
@@ -52,8 +56,9 @@ export const operators = [
     },
     {
         ...unaryFunction, operator: '<>', returnType: booleanType,
+        tokenType: 'operator',
         type: 'implicit',
         parsingModes: ['expressions'],
         precedence: 0,
     },
-] satisfies Operator<LLVMIRType>[];
+] satisfies Operator<LLVMIRType, ExpressionLite>[];

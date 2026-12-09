@@ -1,19 +1,30 @@
+import { arrayElementOf } from '../../../semantic/plugins/type-inference/_types.js';
+import { hiddenConstructorArgumentsOf } from '../../../runtime-classes.js';
+import { classStructName } from '../../../semantic/plugins/type-inference/_inheritance.js';
 import type { CompilerResult, ILLVMEmitPlugin, ILLVMTypeInference, LLVMTypeInferenceContext } from '../../emit-plugin.js';
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 
 import type { InstantiateExpression } from '../../../../parser/expressions/instantiate-expression.js';
 import type { TypeExpression } from '../../../../parser/types.js';
 import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
-import { isValue, type LLVMIRType, type LLVMIRValue, voidType } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { f64Type, i32Type, i8Type, isValue, type LLVMIRType, type LLVMIRValue, llvmVoidType } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { coerceNumeric } from '../../numeric-coerce.js';
+import { castArrayValue, emitCall, ensureArrayType } from './array-emit.js';
 import type { ASTNode } from '../../../../shared/extensions.js';
+import { emitNewObject, isPlainClass } from '../statements/plain-class.js';
+import { slotCodeOf } from '../../array-kinds.js';
+import { concreteForSlot, convertArgument, isSlotType, padArguments } from '../erasure.js';
+import { isValuePointer } from '../value-emit.js';
+import { ensureFunctionDeclared, semanticClass } from '../statements/vtable.js';
+import { getSemanticType } from '../type-inference/inferred-type.js';
 import type { ASTNoPhaseSupport, Located, LocatedASTNode, PipelineContext } from '../../../../index.js';
 import type { TypeInference, TypeInferenceContext } from '../../../semantic/plugins/type-inference.js';
 import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
+import { irKind } from '../../../../llvm-adapter/llvm-ir-ast.js';
 
 export class InstantiateEmitPlugin implements ILLVMEmitPlugin<Located & InstantiateExpression>,
     ILLVMTypeInference<Located & InstantiateExpression>
 {
-    readonly pluginTypes = ['emit'] as const;
 
     can_walk(expression: LocatedASTNode): expression is Located & (InstantiateExpression)
     {
@@ -38,9 +49,10 @@ export class InstantiateEmitPlugin implements ILLVMEmitPlugin<Located & Instanti
             return context.reportRecoverableError('Only simple class instantiation is supported: new ClassName(...)');
         }
 
-        if (callExpr.method.type !== ExpressionType.ConstantExpression)
+        if (callExpr.method.type !== ExpressionType.ConstantExpression
+            && callExpr.method.type !== ExpressionType.ParameterExpression)
         {
-            return context.reportRecoverableError(`Only constant constructor calls can be emitted directly, got ${callExpr.method.type}`)
+            return context.reportRecoverableError(`Constructor name must be an identifier, got ${callExpr.method.type}`)
         }
 
         for (const arg of callExpr.arguments)
@@ -64,13 +76,18 @@ export class InstantiateEmitPlugin implements ILLVMEmitPlugin<Located & Instanti
             return context.reportRecoverableError('Only simple class instantiation is supported: new ClassName(...)')
         }
 
-        if (callExpr.method.type !== ExpressionType.ConstantExpression)
+        const constructorMethod = callExpr.method as unknown as { type: unknown; value?: unknown; name?: unknown };
+        let className: string | undefined = undefined;
+        if (constructorMethod.type === ExpressionType.ConstantExpression)
+            className = String(constructorMethod.value);
+        else if (constructorMethod.type === ExpressionType.ParameterExpression)
+            className = String(constructorMethod.name);
+        if (!className)
         {
             return context.reportRecoverableError(`Only constant constructor calls can be emitted directly, got ${callExpr.method.type}`)
         }
 
-        const className = String(callExpr.method.value);
-        const structType = { kind: 'struct', name: `class.${className}`, fields: [] as LLVMIRType[] } as const;
+        const structType = { kind: 'struct', name: classStructName(className), fields: new Map<string, LLVMIRType>() } as const;
         const structPtrType = { kind: 'ptr', to: structType } as const;
 
         const classType = {
@@ -105,13 +122,17 @@ export class InstantiateEmitPlugin implements ILLVMEmitPlugin<Located & Instanti
             return context.reportRecoverableError('Only simple class instantiation is supported: new ClassName(...)')
         }
 
-        if (callExpr.method.type !== ExpressionType.ConstantExpression)
+        if (callExpr.method.type !== ExpressionType.ConstantExpression
+            && callExpr.method.type !== ExpressionType.ParameterExpression)
         {
             return context.reportRecoverableError(`Only constant constructor calls can be emitted directly, got ${callExpr.method.type}`)
         }
 
-        const className = String(callExpr.method.value);
-        const structType = { kind: 'struct', name: `class.${className}`, fields: [] as LLVMIRType[] } as const;
+        const calledClass = callExpr.method as unknown as { type: unknown; value?: unknown; name?: unknown };
+        const className = calledClass.type === ExpressionType.ConstantExpression
+            ? String(calledClass.value)
+            : String(calledClass.name);
+        const structType = { kind: 'struct', name: classStructName(className), fields: new Map<string, LLVMIRType>() } as const;
         const structPtrType = { kind: 'ptr', to: structType } as const;
 
         // const classType = {
@@ -126,14 +147,57 @@ export class InstantiateEmitPlugin implements ILLVMEmitPlugin<Located & Instanti
         // } as TypeExpression<LLVMIRType>;
         // context.setType(expression, classType.internalType!);
 
-        const instancePtr = context.nextSSA();
-        context.currentBlock!.instructions.push({
-            kind: 'alloca',
-            result: instancePtr,
-            type: structType
-        });
+        const plainClass = isPlainClass(semanticClass(context, className));
+        let instanceValue: LLVMIRValue;
+        if (plainClass)
+        {
+            // a plain class instance is a JSObject whose prototype is `Class.prototype`
+            instanceValue = emitNewObject(context, className);
+        }
+        else
+        {
+            // Instances live on the heap (they can outlive the creating function, e.g. when stored in an array):
+            // size = ptrtoint(gep T* null, 1)
+            const sizePointer = context.nextSSA();
+            context.currentBlock!.instructions.push({
+                kind: 'gep',
+                result: sizePointer,
+                type: structType,
+                ptr: { kind: 'const-null', type: structPtrType },
+                indices: [{ kind: 'const-int', value: 1, type: i32Type }],
+            });
+            const sizeValue = context.nextSSA();
+            context.currentBlock!.instructions.push({
+                kind: 'cast',
+                op: 'ptrtoint',
+                result: sizeValue,
+                value: { kind: 'ssa', name: sizePointer, type: structPtrType },
+                toType: i32Type,
+            });
+            const rawInstance = emitCall(context, 'calloc', { kind: 'ptr', to: i8Type }, [
+                { kind: 'const-int', value: 1, type: i32Type },
+                { kind: 'ssa', name: sizeValue, type: i32Type },
+            ]);
+            instanceValue = castArrayValue(context, rawInstance, structPtrType);
+    
 
-        const argValues: LLVMIRValue[] = [{ kind: 'ssa', name: instancePtr, type: structPtrType }];
+        }
+
+        if (!plainClass && semanticClass(context, className)?.virtualSlots)
+        {
+            const initName = `${className}.__initvt`;
+            if (!ensureFunctionDeclared(context, initName))
+                context.module.functions.unshift({ kind: 'function', name: initName, returnType: llvmVoidType, parameters: [{ name: 'this', type: structPtrType }], blocks: [], linkage: 'external' });
+            context.currentBlock!.instructions.push({
+                kind: 'call',
+                func: { kind: 'var', name: initName, type: { kind: 'function', returnType: llvmVoidType, parameters: [{ name: 'this', type: structPtrType }] } },
+                args: [instanceValue],
+                type: llvmVoidType,
+            });
+        }
+
+        const declaredConstructor = ensureFunctionDeclared(context, `${className}.constructor`) ?? context.module.functions.find(func => func.name === `${className}.constructor`);
+        const argValues: LLVMIRValue[] = [instanceValue];
 
         for (const arg of callExpr.arguments)
         {
@@ -145,18 +209,87 @@ export class InstantiateEmitPlugin implements ILLVMEmitPlugin<Located & Instanti
             if (!argValue.output || !isValue(argValue.output))
                 return context.reportRecoverableError('Constructor arguments must produce a value');
 
-            argValues.push(argValue.output);
+            // convert to the constructor's declared parameter type (e.g. an `i32` literal to a `number`)
+            const declaredParameter = declaredConstructor?.parameters[argValues.length]?.type;
+            argValues.push(declaredParameter && (irKind(declaredParameter) !== irKind(argValue.output.type) || isSlotType(declaredParameter) || isValuePointer(declaredParameter) !== isValuePointer(argValue.output.type))
+                ? convertArgument(context, isSlotType(declaredParameter)
+                    ? concreteForSlot(context, argValue.output, getSemanticType(context.executedPhases.llvmInferType as LLVMTypeInferenceContext, arg as ASTNode as LocatedASTNode))
+                    : argValue.output, declaredParameter)
+                : argValue.output);
         }
 
         const constructorName = `${className}.constructor`;
+        const hiddenArguments = hiddenConstructorArgumentsOf(className);
+        // omitted optional / defaulted parameters are passed as `undefined` (the constructor body fills in the defaults)
+        if (!hiddenArguments && declaredConstructor && declaredConstructor.parameters.length > argValues.length)
+            argValues.push(...padArguments([], declaredConstructor.parameters.slice(argValues.length)));
+        if (hiddenArguments)
+        {
+            ensureArrayType(context);
+            const typeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext | undefined;
+            const semantic = typeContext ? getSemanticType(typeContext, expression as unknown as LocatedASTNode) : undefined;
+            let semanticTypeArguments: Type<any>[] = [];
+            if (semantic && semantic.kind === 'typeRef' && semantic.typeArgs)
+                semanticTypeArguments = semantic.typeArgs as Type<any>[];
+            // a clone of a generic class (`Set$string`) remembers the arguments it was made with
+            if (!semanticTypeArguments.length && semantic)
+            {
+                const cloned = semantic.kind === 'class' ? semantic : semantic.kind === 'typeRef' && semantic.base?.kind === 'class' ? semantic.base : undefined;
+                if (cloned?.cloneTypeArgs?.length)
+                    semanticTypeArguments = cloned.cloneTypeArgs as Type<any>[];
+            }
+            // `new C()` stored into a declared `C<..>`: what the inference noted on the node
+            const contextual = (expression as unknown as { contextualTypeArgs?: Type<any>[] }).contextualTypeArgs;
+            if (!semanticTypeArguments.length && contextual)
+                semanticTypeArguments = contextual;
+            // `new C(items)` without type arguments: what the elements of the data handed over are
+            const data = expression.callExpression.arguments[0] as unknown as LocatedASTNode | undefined;
+            const dataType = data && typeContext ? getSemanticType(typeContext, data) : undefined;
+            const dataElement = dataType ? arrayElementOf(dataType as Type<any>) : undefined;
+            const hidden = hiddenArguments(semanticTypeArguments, type => (type && typeContext ? slotCodeOf(type as Type<any>, typeContext) : undefined) ?? -1, dataElement);
+            // the hidden arguments come after the ones written (`new Map(entries)` passes `entries`, the compiler adds `kind`): pad the omitted ones
+            if (declaredConstructor)
+                argValues.push(...padArguments([], declaredConstructor.parameters.slice(argValues.length, declaredConstructor.parameters.length - hidden.length)));
+            const writtenParameters = argValues.slice(1).map((value, i) => ({ name: `arg${i}`, type: value.type }));
+            for (const hiddenValue of hidden)
+                argValues.push({ kind: 'const-float' as const, value: hiddenValue, type: f64Type });
+            const existing = context.module.functions.find(func => func.name === constructorName);
+            let parameters = [{ name: 'this', type: structPtrType as LLVMIRType }, ...writtenParameters, ...hidden.map((_, i) => ({ name: `hidden${i}`, type: f64Type as LLVMIRType }))];
+            // inside the class's own module the constructor is already defined (its `kind` parameter keeps its name)
+            if (existing && existing.blocks.length)
+                parameters = existing.parameters as typeof parameters;
+            else if (existing)
+                existing.parameters = parameters;
+            else
+                context.module.functions.unshift({ kind: 'function', name: constructorName, returnType: llvmVoidType, parameters, blocks: [], linkage: 'external' });
+            context.currentBlock!.instructions.push({
+                kind: 'call',
+                func: { kind: 'var', name: constructorName, type: { kind: 'function', returnType: llvmVoidType, parameters } },
+                args: argValues,
+                type: llvmVoidType,
+            });
+            return context.pass(instanceValue);
+        }
+        // A class defined in another module: declare its constructor so this module links against it.
+        if (!context.module.functions.some(func => func.name === constructorName))
+        {
+            context.module.functions.unshift({
+                kind: 'function',
+                name: constructorName,
+                returnType: llvmVoidType,
+                parameters: argValues.map((arg, i) => ({ name: i === 0 ? 'this' : `arg${i}`, type: arg.type })),
+                blocks: [],
+                linkage: 'external',
+            });
+        }
         context.currentBlock!.instructions.push({
             kind: 'call',
-            func: { kind: 'var', name: constructorName, type: { kind: 'function', returnType: voidType, params: argValues.map((arg, i) => ({ name: `arg${i}`, type: arg.type })) } },
+            func: { kind: 'var', name: constructorName, type: { kind: 'function', returnType: llvmVoidType, parameters: argValues.map((arg, i) => ({ name: `arg${i}`, type: arg.type })) } },
             args: argValues,
-            type: voidType
+            type: llvmVoidType
         });
 
-        return context.pass({ kind: 'ssa', name: instancePtr, type: structPtrType });
+        return context.pass(instanceValue);
     }
 
 }

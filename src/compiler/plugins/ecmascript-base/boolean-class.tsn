@@ -1,0 +1,15 @@
+///<reference path="../../../llvm.d.ts" />
+
+'use native';
+
+import { Value } from './value.js';
+
+// ECMAScript `Boolean`
+export class ECMAScriptBoolean
+{
+    /** `Boolean(value)`, as a function */
+    static from(value: Value): boolean
+    {
+        return Value.truthy(value);
+    }
+}

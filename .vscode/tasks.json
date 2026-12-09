@@ -1,0 +1,17 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "build: vscode",
+            "type": "shell",
+            "command": "pnpm run build && pnpm --dir vscode/server run build && pnpm --dir vscode/extension run build",
+            "problemMatcher": [
+                "$tsc"
+            ],
+            "group": {
+                "kind": "build",
+                "isDefault": false
+            }
+        }
+    ]
+}

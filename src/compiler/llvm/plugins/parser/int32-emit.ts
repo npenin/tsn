@@ -8,7 +8,6 @@ import type { PipelineContext } from '../../../../pipeline/types.js';
 
 export class Int32EmitPlugin implements ILLVMEmitPlugin<Located & ConstantExpression<number>>
 {
-    readonly pluginTypes = ['emit'] as const;
 
     can_walk(expression: LocatedASTNode): expression is Located & (ConstantExpression<number>)
     {

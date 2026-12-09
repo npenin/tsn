@@ -1,3 +1,4 @@
+import { templateOf } from '../../../runtime-classes.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
 import type { NewExpression } from '../../../../parser/expressions/new-expression.js';
@@ -10,9 +11,10 @@ import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
 import { ArrayClassType, neverType, undefinedType, unknownType, type Type } from './_types.js';
 import type { ConstantExpression } from '../../../../parser/expressions/constant-expression.js';
+import { resolveNamed } from './interface.js';
+import { collectionAsArray } from './_implicit-casts.js';
 import { isAssignableTo } from './_type-match.js';
 import type { ParameterExpression } from '../../../../parser/expressions/index.js';
-import { subtle } from 'crypto';
 
 export class TypeInferenceNewExpressionWalkerPlugin
     extends extendWalker<'inferType', TypeInferenceContext<any>, LocatedASTNode, Located & NewExpression<any>, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, TypeInferenceAnalyzer<any>>('inferType',
@@ -24,60 +26,145 @@ export class TypeInferenceNewExpressionWalkerPlugin
         function (
             expression: Located & NewExpression<any>,
             context: TypeInferenceContext<any>,
-            walker
+            walker: TypeInferenceAnalyzer<any>
         )
         {
             for (const initExpr of expression.init)
             {
-                augmentResults(context, walker.inferType(initExpr.source as ExpressionLite as LocatedASTNode, context, walker));
+                // `{ [expr]: v }`: the computed key is an expression of its own
+                const key = initExpr.member as unknown as { name?: unknown; value?: unknown; type?: unknown } | undefined;
+                if (key && typeof key === 'object' && key.type !== undefined && typeof key.name !== 'string' && typeof key.value !== 'string')
+                {
+                    const inferredKey = walker.inferType(key as unknown as LocatedASTNode, context, walker);
+                    augmentResults(context, inferredKey);
+                    if (inferredKey.output && inferredKey.output !== (key as unknown))
+                        (initExpr as { member: unknown }).member = inferredKey.output;
+                    if (!context.success)
+                        return context;
+                }
+                const inferred = walker.inferType(initExpr.source as ExpressionLite as LocatedASTNode, context, walker);
+                augmentResults(context, inferred);
+                // operators with a `replace` hook (`as`, `??`, `x++`) hand back a new node
+                if (inferred.output && inferred.output !== (initExpr.source as unknown))
+                    (initExpr as { source: unknown }).source = inferred.output;
+                if (!context.success)
+                    return context;
+                // `[...map]` / `[...set]`: the entries / values of the collection are what is spread
+                const spread = initExpr.source as unknown as { type?: string; source?: ExpressionLite };
+                if (expression.newType === '[' && spread.type === 'spread' && spread.source)
+                {
+                    const asArray = collectionAsArray(spread.source, context.getType(spread.source), context, node => { const result = walker.inferType(node as unknown as LocatedASTNode, context, walker); return (result.output ?? node) as ExpressionLite; });
+                    if (asArray)
+                    {
+                        spread.source = asArray;
+                        context.setType(initExpr.source as ExpressionLite, context.getType(asArray)!);
+                    }
+                }
             }
 
             if (expression.newType == '{')
                 context.setType(expression, {
                     kind: 'object',
                     callSignatures: [],
-                    indexSignature: undefined,
-                    properties: new Map(expression.init.map(m =>
+                    // `{ ...proxy }`: the copy holds what the property hook (`__get`) answers, so it keeps the index signature of the source class
+                    indexSignature: (() =>
                     {
-                        const sourceType = context.getType(m.source);
-                        if (!sourceType)
-                            context.reportRecoverableError('unable to determine type', (m.source as unknown as Located).loc)
-                        return [(m.member as ParameterExpression<any>).name, {
-                            optional: !!sourceType && isAssignableTo(sourceType, undefinedType),
-                            type: sourceType ?? unknownType,
-                            readonly: false
-                        }]
-                    }
-                    ))
+                        for (const m of expression.init)
+                        {
+                            if ((m.source as { type?: string }).type !== 'spread')
+                                continue;
+                            let spread = context.getType(m.source);
+                            if (spread?.kind === 'typeRef')
+                                spread = resolveNamed(context, spread) ?? spread;
+                            if (spread?.kind === 'class' && spread.instanceType.kind === 'object' && spread.instanceType.indexSignature)
+                                return spread.instanceType.indexSignature;
+                        }
+                        return undefined;
+                    })(),
+                    properties: (() =>
+                    {
+                        const properties = new Map<string | number | Symbol, { optional: boolean; type: Type<any>; readonly: boolean }>();
+                        for (const m of expression.init)
+                        {
+                            const sourceType = context.getType(m.source);
+                            // `{ ...other, y: 2 }`: the properties of `other` come first
+                            if ((m.source as { type?: string }).type === 'spread')
+                            {
+                                let spread = sourceType;
+                                if (spread?.kind === 'typeRef')
+                                    spread = resolveNamed(context, spread) ?? spread;
+                                if (spread?.kind === 'class')
+                                    spread = spread.instanceType;
+                                if (spread?.kind === 'object')
+                                    for (const [name, descriptor] of spread.properties)
+                                        // names starting with `__` belong to the runtime (property hooks, internal fields): not own properties
+                                        if (!(typeof name === 'string' && (name as string).startsWith('__')))
+                                            properties.set(name, descriptor);
+                                continue;
+                            }
+                            if (!sourceType)
+                                context.reportRecoverableError('unable to determine type', (m.source as unknown as Located).loc);
+                            // a computed key names no static property
+                            if (typeof (m.member as ParameterExpression<any>).name !== 'string' && typeof (m.member as unknown as { value?: unknown }).value !== 'string')
+                                continue;
+                            properties.set((m.member as ParameterExpression<any>).name, {
+                                optional: !!sourceType && isAssignableTo(sourceType, undefinedType),
+                                // `{ x: 1 }` has `x: number`, not the literal type 1
+                                type: sourceType?.kind === 'literal' && !(m.source as { asConst?: boolean }).asConst ? sourceType.parent as Type<any> : sourceType ?? unknownType,
+                                readonly: false
+                            });
+                        }
+                        return properties;
+                    })()
                 });
             else if (expression.newType === '[')
             {
-                const subTypes = expression.init.map(e => walker.inferType(e.source as unknown as Located & ExpressionLite, context, walker));
+                // the elements were inferred (and their replacement nodes stored) by the loop above: inferring them again would see
+                // the node an operator handed back (`x as T` is `x` retyped) without the retyping
                 const distinctSubTypes: Type<any>[] = [];
-                for (let subTypeIdx = 0; subTypeIdx < subTypes.length; subTypeIdx++)
+                for (let subTypeIdx = 0; subTypeIdx < expression.init.length; subTypeIdx++)
                 {
-                    augmentResults(context, subTypes[subTypeIdx]);
-                    if (subTypes[subTypeIdx]!.success)
+                    let expType = context.getType(expression.init[subTypeIdx]!.source);
+                    // `[...xs, 1]`: a spread contributes the element type of `xs`
+                    if ((expression.init[subTypeIdx]!.source as { type?: string }).type === 'spread' && expType?.kind === 'typeRef' && expType.typeArgs?.[0])
                     {
-                        if (subTypes[subTypeIdx]?.output)
-                            expression.init[subTypeIdx] = subTypes[subTypeIdx]!.output as any;
-                        const expType = context.getType(expression.init[subTypeIdx]!.source);
-                        if (expType && !distinctSubTypes.includes(expType))
-                            distinctSubTypes.push(expType);
-                        else
-                            debugger;
+                        // `[...map]` spreads the `[key, value]` entries
+                        const collection = templateOf(expType.base?.kind === 'class' ? expType.base.name : expType.name);
+                        expType = collection === 'Map' && expType.typeArgs[1]
+                            ? { kind: 'tuple', elements: [{ type: expType.typeArgs[0] }, { type: expType.typeArgs[1] }] } as Type<any>
+                            : expType.typeArgs[0] as Type<any>;
                     }
+                    // (the result of a generic method returning `T[]` is the specialized `Array` class itself)
+                    else if ((expression.init[subTypeIdx]!.source as { type?: string }).type === 'spread' && expType?.kind === 'class' && expType.name === 'Array' && expType.appliedTypeArgs?.[0])
+                        expType = expType.appliedTypeArgs[0] as Type<any>;
+                    // `[1, 2]` is `number[]`: literal element types widen
+                    if (expType?.kind === 'literal')
+                        expType = expType.parent as Type<any>;
+                    const widened = expType;
+                    if (widened && !distinctSubTypes.some(existing => existing === widened || (existing.kind === 'primitive' && widened.kind === 'primitive' && existing.name === widened.name)))
+                        distinctSubTypes.push(widened);
                 }
+                // a pair marked as a map entry (`new Map(xs.map(x => [k, v]))`): a tuple of the two element types
+                const entryElements = (expression as { entryTuple?: boolean }).entryTuple && expression.init.length === 2
+                    ? expression.init.map(member => { const memberType = context.getType(member.source); return memberType?.kind === 'literal' ? memberType.parent as Type<any> : memberType; })
+                    : undefined;
+                if (entryElements && entryElements.every(element => element !== undefined))
+                    context.setType(expression, { kind: 'tuple', elements: entryElements.map(element => ({ type: element! })) } as Type<any>);
+                else
                 switch (distinctSubTypes.length)
                 {
                     case 0:
                         context.setType(expression, { kind: 'typeRef', name: 'never[]', base: ArrayClassType, typeArgs: [neverType] })
                         break;
-                    case 1:
-                        context.setType(expression, distinctSubTypes[0]!);
-                        break;
                     default:
-                        context.setType(expression, { kind: 'union', members: distinctSubTypes });
+                        context.setType(expression, {
+                            kind: 'typeRef',
+                            name: 'Array',
+                            base: ArrayClassType,
+                            typeArgs: [distinctSubTypes.length === 1
+                                ? distinctSubTypes[0]!
+                                : { kind: 'union', members: distinctSubTypes }]
+                        });
                         break;
                 }
             }

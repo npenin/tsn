@@ -1,0 +1,198 @@
+import path from 'node:path';
+import type { Program } from '../../../../parser/statements/index.js';
+import { isRuntimeSource } from '../../../../shared/source-root.js';
+
+/**
+ * Two modules may each declare a class with the same name. Everything after parsing (the registries, the symbols of the
+ * emitted code) identifies a class by its name, so each class must have a name of its own for the whole compilation:
+ * the first module to declare `Node` keeps it, the next one gets `Node__other` (after its file name).
+ *
+ * This runs right after a module is parsed, before any phase sees it:
+ *  - the classes the module declares are renamed, and so is every reference to them inside the module;
+ *  - an import of a renamed class is rewritten to name it (`import { Node as N }` binds `N`; the module's references
+ *    to `N` become the class's own name), so that the importer too only ever speaks of the class by its unique name.
+ * A class keeps its source name for nothing but display: it is `declaration.sourceName`.
+ */
+
+/** the names taken in one compilation: name → the modules that declared a class of that name, with the unique name each got */
+export type ClassNameTable = Map<string, Map<string, string>>;
+
+const tables = new WeakMap<object, ClassNameTable>();
+
+export function classNamesOf(modules: object): ClassNameTable
+{
+    let table = tables.get(modules);
+    if (!table)
+    {
+        table = new Map<string, Map<string, string>>();
+        tables.set(modules, table);
+    }
+    return table;
+}
+
+/** the unique name of the class `name` declared by `modulePath` */
+export function uniqueClassName(table: ClassNameTable, name: string, modulePath: string): string
+{
+    let claims = table.get(name);
+    if (!claims)
+    {
+        claims = new Map<string, string>();
+        table.set(name, claims);
+    }
+    const known = claims.get(modulePath);
+    if (known !== undefined)
+        return known;
+    // the runtime classes (`Map`, `ECMAScriptString`, ...) are known to the compiler by their name
+    let unique = name;
+    if (claims.size > 0 && !isRuntimeSource(modulePath))
+    {
+        const base = path.basename(modulePath).replace(/\.[^.]*$/, '').replace(/[^A-Za-z0-9_]/g, '_');
+        unique = name + '__' + base;
+        let attempt = 2;
+        while (isTaken(table, unique))
+        {
+            unique = name + '__' + base + attempt;
+            attempt++;
+        }
+    }
+    claims.set(modulePath, unique);
+    if (unique !== name)
+        table.set(unique, new Map<string, string>([[modulePath, unique]]));
+    return unique;
+}
+
+function isTaken(table: ClassNameTable, name: string): boolean
+{
+    return table.has(name) && table.get(name)!.size > 0;
+}
+
+type Statement = { statementKind?: string; name?: string; declaration?: unknown; from?: string; imports?: { name: string; alias?: string | undefined }[] };
+
+/** the declaration a top-level statement stands for (`export class X` is an export declaration around the class) */
+function declarationOf(statement: Statement): Statement
+{
+    return statement.statementKind === 'export-declaration' && statement.declaration ? statement.declaration as Statement : statement;
+}
+
+/** names the classes a module declares (see above); runs when the module is parsed */
+export function qualifyOwnClasses(program: Program, modulePath: string, modules: object): void
+{
+    const table = classNamesOf(modules);
+    const own = new Map<string, string>();
+    const statements = program.statements as unknown as Statement[];
+
+    for (const statement of statements)
+    {
+        const declaration = declarationOf(statement);
+        if (declaration.statementKind !== 'class-declaration' || !declaration.name)
+            continue;
+        const unique = uniqueClassName(table, declaration.name, modulePath);
+        if (unique !== declaration.name)
+            own.set(declaration.name, unique);
+    }
+    if (!own.size)
+        return;
+    // `interface Foo` next to `class Foo` is one declaration (they merge): it follows the class
+    for (const statement of statements)
+    {
+        const declaration = declarationOf(statement);
+        if ((declaration.statementKind === 'interface-declaration' || declaration.statementKind === 'type-alias-declaration') && declaration.name && own.has(declaration.name))
+            declaration.name = own.get(declaration.name)!;
+    }
+    renameReferences(program, own);
+}
+
+/**
+ * What the module imports: a class that was renamed by its own module is named by its unique name here too.
+ * Runs once the modules it imports are parsed (`programOf` gives the program of an import path).
+ */
+export function qualifyImportedClasses(program: Program, programOf: (from: string) => Program | undefined): void
+{
+    const imported = new Map<string, string>();
+    for (const statement of program.statements as unknown as Statement[])
+    {
+        const declaration = declarationOf(statement);
+        if (declaration.statementKind !== 'import-declaration' || !declaration.from || !declaration.imports)
+            continue;
+        const targetProgram = programOf(declaration.from);
+        if (!targetProgram)
+            continue;
+        for (const specifier of declaration.imports)
+        {
+            const unique = exportedClassName(targetProgram, specifier.name);
+            if (unique === undefined || (unique === specifier.name && (specifier.alias === undefined || specifier.alias === specifier.name)))
+                continue;
+            // a re-export (`export { Node } from './b'`) has no local binding: only the name it reads changes
+            if (declaration === statement)
+            {
+                imported.set(specifier.alias ?? specifier.name, unique);
+                specifier.alias = undefined;
+            }
+            specifier.name = unique;
+        }
+    }
+    if (imported.size)
+        renameReferences(program, imported);
+}
+
+/** the (unique) name of the class that a module declares under the source name `name` */
+function exportedClassName(program: Program, name: string): string | undefined
+{
+    for (const statement of program.statements as unknown as Statement[])
+    {
+        const declaration = declarationOf(statement);
+        if (declaration.statementKind === 'class-declaration' && declaration.name !== undefined && ((declaration as { sourceName?: string }).sourceName ?? declaration.name) === name)
+            return declaration.name;
+    }
+    return undefined;
+}
+
+/** renames the references to the classes `renames` (old name → new name): identifiers, type names and the declarations themselves */
+function renameReferences(root: unknown, renames: Map<string, string>): void
+{
+    const seen = new Set<object>();
+    const visit = (node: unknown): void =>
+    {
+        if (node === null || typeof node !== 'object' || seen.has(node as object))
+            return;
+        seen.add(node as object);
+        if (Array.isArray(node))
+        {
+            for (const item of node)
+                visit(item);
+            return;
+        }
+        const record = node as { type?: string; kind?: string; statementKind?: string; name?: unknown; source?: unknown; method?: unknown; member?: unknown; newType?: unknown; init?: unknown };
+        const name = record.name;
+        if (typeof name === 'string' && renames.has(name))
+        {
+            if (record.statementKind === 'class-declaration')
+            {
+                (record as { sourceName?: string }).sourceName = name;
+                record.name = renames.get(name);
+            }
+            else if (record.type === 'param' || record.kind === 'typeRef')
+                record.name = renames.get(name);
+        }
+        const keys = Object.keys(node);
+        for (const key of keys)
+        {
+            // `a.Node(..)` / `new ns.Node()`: the method is a member of the source, not a reference
+            if (key === 'method' && record.source != null && record.type === 'call')
+                continue;
+            // `{ Node: 1 }`: a key of an object literal, not a reference
+            if (key === 'init' && record.newType === '{')
+            {
+                for (const entry of record.init as { member?: { type?: string }; source?: unknown }[])
+                {
+                    if (entry.member?.type !== 'param')
+                        visit(entry.member);
+                    visit(entry.source);
+                }
+                continue;
+            }
+            visit((node as Record<string, unknown>)[key]);
+        }
+    };
+    visit(root);
+}

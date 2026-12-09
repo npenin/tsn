@@ -10,7 +10,6 @@ import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 
 export class EnumDeclarationEmitPlugin extends LLVMEmitPlugin<Located & EnumDeclaration>
 {
-    readonly pluginTypes = ['emit'] as const;
     can_emit(expression: LocatedASTNode): expression is Located & EnumDeclaration
     {
         return 'statementKind' in expression && expression.statementKind === 'enum-declaration';

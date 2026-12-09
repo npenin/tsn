@@ -3,77 +3,123 @@
  * Parses class declarations and delegates member parsing to dedicated plugins via class-members mode.
  */
 
-import type { Parser, StringCursor } from '../../../parser/parser.js';
-import { formatAnalysisError, type ParseContext } from '../../../pipeline/types.js';
+import type { ParseContext, Parser, StringCursor } from '../../../parser/parser.js';
+import { type NoPhaseSupport, type PipelineContext, type PipelineRunResult } from '../../../pipeline/types.js';
 import { Token } from '../../../parser/helpers/token.js';
-import { initializeClassMemberTokens } from './class-member-utils.js';
+import { initializeClassMemberTokens, parseModifiers, type Modifiers } from './class-member-utils.js';
 
-import type { StatementParserPlugin } from '../../../shared/statement-plugin.js';
+import type { ParserWalkerPlugin } from '../../../shared/parser-plugin.js';
 import type { ExpressionLite } from '../../../parser/expressions/expression.js';
-import type { Statement } from '../../../parser/statements/index.js';
+import type { ClassDeclaration, Statement } from '../../../parser/statements/index.js';
 import type { ClassProperty, ClassMethod, ClassAccessor } from '../../../parser/statements/class-member-types.js';
-import type { Located } from '../../../shared/extensions.js';
+import type { Located, MaybeLocated } from '../../../shared/extensions.js';
+import type { Type } from '../../semantic/plugins/type-inference/_types.js';
+import { augmentResults } from '../../../pipeline/runner.js';
+import { ExpressionType, ParameterExpression } from '../../../parser/expressions/index.js';
+import { parseInModifierScope } from '../../../shared/modifier-scope.js';
 
-export interface ClassDeclaration<TType> extends Statement
-{
-    readonly statementKind: 'class-declaration';
-    readonly name: string;
-    readonly properties: ClassProperty<TType>[];
-    readonly methods: (Located & ClassMethod<TType>)[];
-    readonly accessors: (Located & ClassAccessor<TType>)[];
-    readonly constructor: (Located & ClassMethod<TType>) | undefined;
-    readonly exported?: boolean;
-}
 
 const ClassToken = new Token('class');
-const ExportToken = new Token('export');
+const AbstractToken = new Token('abstract');
+const implementsToken = new Token('implements');
+const extendsToken = new Token('extends');
 
-export class ClassDeclarationPlugin<TType> implements StatementParserPlugin<Located & ClassDeclaration<TType>, TType>
+export interface GenericExpression<TNative> extends ExpressionLite
 {
-    readonly pluginTypes = ['parser'] as const;
+    type: 'generic',
+    typeParams: Type<TNative>[];
+    source: ExpressionLite;
+}
 
-    initializeParser(parser: Parser<TType>): void
+
+export class ClassDeclarationPlugin<TNative> implements ParserWalkerPlugin<Located & ClassDeclaration<TNative>, TNative>
+{
+    can_walk(node: ExpressionLite | Statement): node is Located & ClassDeclaration<TNative>
     {
-        ClassToken.registerKeyword(parser);
-        ExportToken.registerKeyword(parser);
-        initializeClassMemberTokens(parser);
+        return 'statementKind' in node && node.statementKind === 'class-declaration';
     }
 
-    can_parse(source: StringCursor, context: ParseContext, parser: Parser<TType>, previous?: ExpressionLite): boolean
+    walk(statement: ClassDeclaration<TNative>, context: PipelineContext<any>, composer: NoPhaseSupport<ExpressionLite | Statement>): PipelineRunResult<any>
     {
-        if (context.currentMode !== 'statements')
+        for (const member of [statement.constructor, ...statement.properties, ...statement.methods, ...statement.accessors])
+        {
+            if (member)
+                augmentResults(context, composer.walk(member, context, composer));
+        }
+        return context;
+    }
+
+    initializeParser(parser: Parser<TNative>): void
+    {
+        ClassToken.registerKeyword(parser);
+        AbstractToken.registerKeyword(parser);
+        // ExportToken.registerKeyword(parser);
+        initializeClassMemberTokens(parser);
+        parser.registerScopedModifier({ modifier: 'Abstract', token: new Token('abstract') }, 'class', 'class-method', 'class-accessor', 'class-property');
+        // `native class` = fixed-layout struct class; a plain `class` follows ECMAScript prototype semantics
+        parser.registerScopedModifier({ modifier: 'Native', token: new Token('native') }, 'class');
+        parser.nonReservedKeywords.add('native');
+        parser.registerScopedModifier({ modifier: 'Static', token: new Token('static') }, 'class', 'class-method', 'class-property', 'class-accessor');
+        // `override` is a checked hint in TypeScript and changes nothing at run time: members are looked up by name
+        parser.registerScopedModifier({ modifier: 'Override', token: new Token('override') }, 'class-method', 'class-property', 'class-accessor');
+        parser.nonReservedKeywords.add('override');
+    }
+
+    can_parse(source: StringCursor, context: ParseContext, parser: Parser<TNative>, previous?: ExpressionLite): boolean
+    {
+        if (context.currentMode !== 'statements' && context.currentMode !== 'exports')
             return false;
+
 
         if (ClassToken.can_parse(source))
             return true;
 
-        const exportView = ExportToken.peek(source, /\s/);
-        if (!exportView)
-            return false;
+        // `abstract` and any extension-registered modifiers must be followed by `class`
+        const view = source.freeze();
+        ClassDeclarationPlugin.parseClassModifiers(view, context, parser);
+        return ClassToken.can_parse(view);
 
-        return ClassToken.can_parse(exportView);
+        // const exportView = ExportToken.peek(source, /\s/);
+        // if (!exportView)
+        //     return false;
+
+        // return ClassToken.can_parse(exportView);
     }
 
-    parse(source: StringCursor, context: ParseContext, parser: Parser<TType>)
+    /** Consumes `abstract` and extension-registered class modifiers (in any order). */
+    private static parseClassModifiers(source: StringCursor, context: ParseContext, parser: Parser<any>): Modifiers
+    {
+        return parseModifiers(source, context, { visibility: false, customModifiers: parser.modifiersByScope.get('class') })
+    }
+
+    parse(source: StringCursor, context: ParseContext, parser: Parser<TNative>, previous?: Statement)
     {
         if (!parser?.readIdentifier)
-            debugger;
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments(context.tokens);
 
         const start = source.getPosition();
-        let exported = false;
-        if (ExportToken.parse(source, /\s/))
+        const exported = context.currentMode === 'exports';
+
+        // const modifiers = parseModifiers(source, { visibility: false });
+        const modifiers = ClassDeclarationPlugin.parseClassModifiers(source, context, parser);
+        modifiers.visibility = exported ? 'public' : modifiers.visibility;
+        // a `'use native';` directive at the top of a file makes every class in it native (for files that must stay valid TypeScript)
+        if (!modifiers.isNative && source.nativeDirective)
         {
-            exported = true;
-            source.skipWhitespace();
+            modifiers.isNative = true;
+            // (told apart from a written `native`: such a file keeps its exported generic classes erased)
+            (modifiers as { nativeByDirective?: boolean }).nativeByDirective = true;
         }
+        source.skipWhitespaceAndComments(context.tokens);
 
         if (!ClassToken.parse(source))
         {
             return context.reportRecoverableError(`Expected 'class' keyword`, source.getPosition());
         }
+        context.tokens.push({ start: source.offset - ClassToken.value.length, end: source.offset, type: 'keyword' });
 
-        source.skipWhitespace();
+
+        source.skipWhitespaceAndComments(context.tokens);
 
         // Parse class name
         const name = parser.readIdentifier(source);
@@ -81,7 +127,102 @@ export class ClassDeclarationPlugin<TType> implements StatementParserPlugin<Loca
         {
             return context.reportRecoverableError(`Expected class name`, source.getPosition());
         }
-        source.skipWhitespace();
+        context.tokens.push({ start: source.offset - name.length, end: source.offset, type: 'class', modifiers: ['declaration'] });
+
+        source.skipWhitespaceAndComments(context.tokens);
+
+        context.enterMode('type-definition')
+        const gen = parser.parsePostFix<MaybeLocated & Type<TNative>>(source, context, 1, { kind: 'typeRef', name: name });
+        context.exitMode('type-definition');
+
+        const bases: ExpressionLite[] = [];
+        if (extendsToken.parse(source))
+        {
+            context.tokens.push({ start: source.offset - extendsToken.value.length, end: source.offset, type: 'keyword' });
+
+            source.skipWhitespaceAndComments(context.tokens);
+            const extendOffset = source.offset;
+
+            const clonedContext = context.clone();
+            const base = parser.parseExpression(source, clonedContext, 51);
+            // if (!base.success)
+
+            //     return context.reportRecoverableError(`Expected type after 'extends'`, source.getPosition());
+            source.skipWhitespaceAndComments(context.tokens);
+            let typeName: string | undefined;
+            if (!base.success)
+            {
+                source.offset = extendOffset;
+                typeName = parser.readIdentifier(source);
+                if (typeName)
+                    context.tokens.push({ start: source.offset - typeName!.length, end: source.offset, type: 'type' });
+            }
+            else
+                augmentResults(context, clonedContext);
+            if (!base.success && !typeName)
+                return context.reportRecoverableError(`Expected type after 'extends'`, source.getPosition());
+
+            if (source.read('<'))
+            {
+                if (!typeName)
+                {
+                    if (base.output!.type === ExpressionType.ParameterExpression)
+                    {
+                        typeName = (base.output as ParameterExpression<TNative>).name;
+                        context.tokens.push({ start: source.offset - typeName!.length - 1, end: source.offset, type: 'type' });
+                    }
+
+                }
+                base.output ??= Object.assign(new ParameterExpression(typeName!), { loc: { start: extendOffset, end: source.getPosition() } });
+                const types = [];
+                while (true)
+                {
+                    source.skipWhitespaceAndComments(context.tokens);
+                    const type = parser.parseType(source, context, 0);
+                    if (!type.success)
+                        return type;
+                    types.push(type.output);
+
+                    source.skipWhitespaceAndComments(context.tokens);
+
+                    if (source.read('>'))
+                        break;
+
+                    if (source.read(','))
+                        continue;
+
+                }
+                bases.push({
+                    type: 'generic',
+                    source: base.output!,
+                    typeParams: types,
+                } as GenericExpression<TNative>)
+            }
+            else if (!base.success)
+                return augmentResults(context, base);
+            else
+                bases.push(base.output!);
+            source.skipWhitespaceAndComments(context.tokens);
+        }
+
+        const ifaces: Type<TNative>[] = [];
+        if (implementsToken.parse(source))
+        {
+            context.tokens.push({ start: source.offset - implementsToken.value.length, end: source.offset, type: 'keyword' });
+
+            source.skipWhitespaceAndComments(context.tokens);
+            while (true)
+            {
+                const iface = parser.parseType(source, context, 1);
+                if (!iface.success)
+                    return context.reportRecoverableError(`Expected type after 'implements'`, source.getPosition());
+                ifaces.push(iface.output!);
+                source.skipWhitespaceAndComments(context.tokens);
+                if (!source.read(','))
+                    break;
+                source.skipWhitespaceAndComments(context.tokens);
+            }
+        }
 
         if (!source.read('{'))
         {
@@ -89,48 +230,52 @@ export class ClassDeclarationPlugin<TType> implements StatementParserPlugin<Loca
         }
 
         // Enter class-members mode to parse class members
-        parser.enterMode('class-members', context);
+        context.enterMode('class-members')
 
-        const properties: ClassProperty<TType>[] = [];
-        const methods: (Located & ClassMethod<TType>)[] = [];
-        const accessors: (Located & ClassAccessor<TType>)[] = [];
-        let constructor: (Located & ClassMethod<TType>) | undefined;
+        const properties: ClassProperty<Type<TNative>>[] = [];
+        const methods: (Located & ClassMethod<TNative>)[] = [];
+        const accessors: (Located & ClassAccessor<Type<TNative>>)[] = [];
+        let constructor: (Located & ClassMethod<TNative>) | undefined;
 
         while (!source.eof && source.char !== '}')
         {
-            source.skipWhitespace();
+            source.skipWhitespaceAndComments(context.tokens);
 
             if (source.char === '}') break;
 
             // Parse a class member using the plugins
-            const member = parser.parse(source, context, parser) as any;
+            const member = parseInModifierScope(parser, modifiers, () => parser.parse<Located & (ClassProperty<Type<TNative>> | ClassMethod<TNative> | ClassAccessor<Type<TNative>>)>(source, context, parser));
 
             if (!member.success)
             {
-                return context.reportRecoverableError(`Failed to parse class member: ${member.diagnostics.map(formatAnalysisError).join(', ')}`, source.getPosition());
+                return context//.reportRecoverableError(`Failed to parse class member: ${member.diagnostics.map(formatAnalysisError).join(', ')}`, source.getPosition());
             }
 
             // Categorize the member based on its statementKind
-            const kind = member.output.statementKind;
+            const kind = member.output && 'statementKind' in member.output ? member.output?.statementKind : member.output?.type;
 
             switch (kind)
             {
                 case 'class-property':
-                    properties.push(member.output);
+                    properties.push(member.output as ClassProperty<Type<TNative>>);
+                    source.skipWhitespaceAndComments(context.tokens);
+                    parser.tryReadEndOfStatement(source);
                     break;
                 case 'function-declaration':
-                    if (member.output.name === 'constructor' && member.output.visibility === 'public' && !member.output.static)
-                        constructor = member.output;
+                    if (member.output!.name === 'constructor' && !member.output!.static)
+                        constructor = member.output as Located & ClassMethod<TNative>;
                     else
-                        methods.push(member.output);
+                        methods.push(member.output as Located & ClassMethod<TNative>);
                     break;
 
                 case 'class-accessor':
-                    accessors.push(member.output);
+                    accessors.push(member.output as Located & ClassAccessor<Type<TNative>>);
+                    source.skipWhitespaceAndComments(context.tokens);
+                    parser.tryReadEndOfStatement(source);
                     break;
             }
 
-            source.skipWhitespace();
+            source.skipWhitespaceAndComments(context.tokens);
         }
 
         if (!source.read('}'))
@@ -139,17 +284,20 @@ export class ClassDeclarationPlugin<TType> implements StatementParserPlugin<Loca
         }
 
         // Exit class-members mode
-        if (!parser.exitMode('class-members', context).success)
+        if (!context.exitMode('class-members').success)
             return context;
 
-        const statement: Located & ClassDeclaration<TType> = {
+        const statement: Located & ClassDeclaration<TNative> = {
             statementKind: 'class-declaration',
+            modifiers,
             name,
             properties,
             methods,
             accessors,
             constructor,
-            exported,
+            extends: bases[0],
+            implements: ifaces.length > 0 ? ifaces : undefined,
+            types: gen?.output?.kind === 'generic' ? gen?.output?.typeParams : undefined,
             loc: { start, end: source.getPosition() }
         };
 

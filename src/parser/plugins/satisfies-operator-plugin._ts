@@ -9,7 +9,7 @@ import { Token } from '../helpers/token.js';
 import { InfixPlugin } from './infix-plugin.js';
 import { ExpressionType } from '../expressions/expression-type.js';
 import type { TypeExpression } from '../types.js';
-import type { ParseContext } from '../../pipeline/types.js';
+
 import type { Located } from '../../shared/extensions.js';
 
 const satisfiesToken = new Token('satisfies');

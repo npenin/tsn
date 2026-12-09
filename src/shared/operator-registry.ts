@@ -1,16 +1,33 @@
-import type { InfixOperator, Operator } from "../compiler/semantic/plugins/type-inference/_types.js";
+import type { InfixOperator, Operator, Type } from "../compiler/semantic/plugins/type-inference/_types.js";
 import { Token } from "../parser/helpers/token.js";
-import type { StringCursor } from "../parser/parser.js";
+import type { Parser, StringCursor } from "../parser/parser.js";
 import type { CompilerExtension, Located } from "./extensions.js";
 import type { AssignmentExpression } from "../parser/expressions/assignment-expression.js";
-import { ExpressionType } from "../parser/expressions/index.js";
+import { ExpressionType, type ExpressionLite } from "../parser/expressions/index.js";
+import type { TypeInferenceContext } from "../compiler/semantic/plugins/type-inference.js";
+import type { CompilationOptions } from "../compiler/index.js";
+
+/** what the registry keeps per token (not generic: a generic alias as an array element has no lowering yet) */
+type RegistryEntry = { token: Token, follow?: RegExp | undefined, operators: Operator<any>[] };
 
 export type MatchingOperator<Kind, TOperator extends Operator<Kind> = Operator<Kind>> = { token: Token, follow?: RegExp | undefined, operators: TOperator[] }
 
+/** the `narrow` hook of an operator (see `BaseOperator.narrow`) */
+type NarrowHook = (leftType: Type<any>, rightType: Type<any> | undefined, leftKey: PropertyKey | undefined, rightKey: PropertyKey | undefined) => Type<any> | undefined;
+
+/** the `replace` hook of an operator: hands back the node that stands for the operation */
+type ReplaceHook = (context: TypeInferenceContext<any>, left: ExpressionLite, right: ExpressionLite) => ExpressionLite;
+
 export function operatorPlugin<Kind>(...operators: Operator<Kind>[]): CompilerExtension<Kind>
 {
+    return operatorPluginOf(operators);
+}
+
+/** `operatorPlugin` for an array of operators (no call spread in the natively compiled dialect) */
+export function operatorPluginOf<Kind>(operators: Operator<Kind>[]): CompilerExtension<Kind>
+{
     return {
-        initializeOptions(options)
+        initializeOptions(options: CompilationOptions<Kind>)
         {
             options.operators!.registerAll(operators);
         }
@@ -39,7 +56,7 @@ export class OperatorRegistry<Kind>
     constructor(private readonly assignmentOperator: string) { }
 
     private readonly bySymbolAndType = new Map<string, Operator<Kind>[]>();
-    private readonly byMode = new Map<string, MatchingOperator<Kind>[]>();
+    private readonly byMode = new Map<string, RegistryEntry[]>();
 
     // FIX: previously only the assignment operator's SYMBOL was stored, so
     // compound-assignment derivation (below) had no way to read its actual
@@ -54,8 +71,12 @@ export class OperatorRegistry<Kind>
         return `${type}:${symbol}`;
     }
 
+    // what `getAllForSymbol` answered, until the next registration (the type checker asks for the same few symbols again and again)
+    private readonly bySymbolCache = new Map<string, Operator<Kind>[]>();
+
     register(op: Operator<Kind>): void
     {
+        this.bySymbolCache.clear();
         const k = this.key(op.operator, op.type);
         const list = this.bySymbolAndType.get(k);
         if (list)
@@ -77,25 +98,47 @@ export class OperatorRegistry<Kind>
             if (!list)
                 this.byMode.set(mode, list = []);
 
-            let matching = list.find(x => x.token.value === op.operator && '' + x.follow == '' + op.follow);
+            const tokenValue = op.type === 'ternary' || op.type === 'delimited' ? op.operator.substring(0, op.operator.indexOf(',')) : op.operator;
+            const wantedFollow = op.follow ? op.follow.source : '';
+            let matching = list.find(x => x.token.value === tokenValue && (x.follow ? x.follow.source : '') === wantedFollow);
 
             if (!matching)
-                list.push(matching = { token: new Token(op.operator), follow: op.follow, operators: [op] });
+                list.push(matching = {
+                    token: new Token(op.type === 'ternary' || op.type === 'delimited' ? op.operator.substring(0, op.operator.indexOf(',')) : op.operator),
+                    follow: op.follow,
+                    operators: [op]
+                });
             else
                 matching.operators.push(op);
 
             list.sort((a, b) => b.token.value.length - a.token.value.length);
 
-            if (op.type === 'infix' && op.commutative)
+            const operatorFlags = op as unknown as { commutative?: boolean; assignable?: boolean };
+            if (op.type === 'infix' && operatorFlags.commutative === true)
             {
-                if (op.params.length != 2)
+                if (op.parameters.length != 2)
                     throw new Error('infix commutative operators may only have 2 parameters');
-                if (op.params[0]!.type !== op.params[1]!.type)
-                    matching.operators.push({ ...op, params: [op.params[1]!, op.params[0]!] })
+                if (op.parameters[0]!.type !== op.parameters[1]!.type)
+                {
+                    const commutated = {
+                        ...op,
+                        parameters: [op.parameters[1]!, op.parameters[0]!]
+                    };
+                    matching.operators.push(commutated);
+
+                    if (op.returnType.kind === 'conditional')
+                        commutated.returnType = {
+                            ...op.returnType, trueType: op.returnType.falseType, falseType: op.returnType.trueType
+                        }
+
+                    const narrow = (op as { narrow?: NarrowHook }).narrow;
+                    if (narrow)
+                        commutated.narrow = (rightType, leftType, rightKey, leftKey) => leftType ? narrow(leftType, rightType, leftKey, rightKey) : undefined;
+                }
             }
         }
 
-        if (op.assignable && op.type === 'infix')
+        if ((op as unknown as { assignable?: boolean }).assignable === true && op.type === 'infix')
         {
             if (!this.assignmentOperatorDecl)
                 throw new Error(
@@ -123,21 +166,26 @@ export class OperatorRegistry<Kind>
                 // spread of `op` (which was silently inheriting +'s
                 // precedence/associativity for +=, etc).
                 precedence: this.assignmentOperatorDecl.precedence,
-                associativity: (this.assignmentOperatorDecl as InfixOperator<Kind>).associativity,
+                associativity: (this.assignmentOperatorDecl as InfixOperator<Kind, ExpressionLite>).associativity,
                 parsingModes: this.assignmentOperatorDecl.parsingModes,
                 // Never mirror a compound even if the underlying op is
                 // commutative — the left operand plays a dual role
                 // (assignment target AND left operand of the underlying
                 // op), so swapping is never safe here regardless.
                 commutative: false,
-                replace(context, left, right)
+                replace(context: TypeInferenceContext<Type<Kind>>, left: ExpressionLite, right: ExpressionLite)
                 {
-                    if (op.replace)
-                        return {
-                            type: ExpressionType.AssignmentExpression,
-                            left,
-                            right: op.replace(context, left, right)
-                        } as Located & AssignmentExpression;
+                    const replaceHook = (op as { replace?: ReplaceHook }).replace;
+                    if (replaceHook)
+                    {
+                        const value = replaceHook(context, left, right) as ExpressionLite;
+                        const assignment = { type: ExpressionType.AssignmentExpression, left, right: value } as Located & AssignmentExpression;
+                        // what the operator typed itself (`??` on an `any`) is also what the assignment gives
+                        const typed = context.getType(value);
+                        if (typed)
+                            context.setType(assignment as never, typed);
+                        return assignment;
+                    }
                     else
                         return {
                             type: ExpressionType.AssignmentExpression,
@@ -168,10 +216,13 @@ export class OperatorRegistry<Kind>
 
     can_parse<TOperator extends Operator<Kind> = Operator<Kind>>(source: StringCursor, mode: string): MatchingOperator<Kind, TOperator>[]
     {
-        return this.byMode.get(mode)?.filter(({ token, follow }) =>
-        {
-            return token.can_parse(source, follow);
-        }) as MatchingOperator<Kind, TOperator>[] ?? [];
+        const entries = this.byMode.get(mode);
+        const matched: RegistryEntry[] = [];
+        if (entries)
+            for (const entry of entries)
+                if (entry.token.can_parse(source, entry.follow))
+                    matched.push(entry);
+        return matched as unknown as MatchingOperator<Kind, TOperator>[];
     }
 
     /** Every overload for a symbol across ALL types (prefix + infix + …) —
@@ -180,10 +231,18 @@ export class OperatorRegistry<Kind>
      *  binary is itself a parsing decision, not a registry one). */
     getAllForSymbol(symbol: string): Operator<Kind>[]
     {
+        const known = this.bySymbolCache.get(symbol);
+        if (known)
+            return known.slice();
         const result: Operator<Kind>[] = [];
+        // (built once: a template inside the loop would build one text per entry of the map)
+        const suffix = `:${symbol}`;
         for (const [k, list] of this.bySymbolAndType)
-            if (k.endsWith(`:${symbol}`)) result.push(...list);
-        return result;
+            if (k.endsWith(suffix))
+                for (let i = 0; i < list.length; i++)
+                    result.push(list[i]!);
+        this.bySymbolCache.set(symbol, result);
+        return result.slice();
     }
 
     /** True if ANY overload of (symbol, type) applies in the given parsing
@@ -227,5 +286,22 @@ export class OperatorRegistry<Kind>
             associativity: (first as any).associativity,
             parsingModes: first!.parsingModes,
         };
+    }
+
+    public initializeParser(parser: Parser<Kind>)
+    {
+        for (const op of this.bySymbolAndType.values())
+        {
+            const declaration = op[0]!;
+            const token = declaration.type === 'ternary' || declaration.type === 'delimited'
+                ? declaration.operator.substring(0, declaration.operator.indexOf(','))
+                : declaration.operator;
+            // a word that is only an operator in type positions (`keyof`, `infer`) is still a valid name in code
+            const typeOnlyWord = /^[A-Za-z]+$/.test(token) && !declaration.parsingModes.some(mode => mode === 'expressions' || mode === 'statements');
+            if (typeOnlyWord)
+                parser.nonReservedKeywords.add(token);
+            else
+                parser.reservedKeywords.add(token);
+        }
     }
 }

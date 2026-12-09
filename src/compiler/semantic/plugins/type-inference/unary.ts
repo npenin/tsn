@@ -1,13 +1,16 @@
+import type { Type } from './_types.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
-import type { UnaryExpression } from '../../../../parser/expressions/unary-expression.js';
+import { UnaryExpression } from '../../../../parser/expressions/unary-expression.js';
 import type { TypeInferenceContext } from '../type-inference.js';
 import type { TypeInferenceAnalyzer } from '../type-inference.js';
-import { i1Type, i32Type, type LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import { extendWalker } from '../../../../pipeline/types.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
-import type { FunctionType, Operator, Type } from './_types.js';
+import type { Operator } from './_types.js';
+import { wrapNarrow } from './_narrowing.js';
+import { narrowKeyOf } from '../../../plugins/serialize/index.js';
+import { insertImplicitCast } from './_implicit-casts.js';
 
 export class TypeInferenceUnaryExpressionWalkerPlugin
 
@@ -20,39 +23,76 @@ export class TypeInferenceUnaryExpressionWalkerPlugin
         function (
             expression: Located & UnaryExpression & { overloads?: Operator<any>[] },
             context: TypeInferenceContext<any>,
-            walker
+            walker: TypeInferenceAnalyzer<any>
         )
         {
-            augmentResults(context, walker.inferType(expression.operand as LocatedASTNode, context, walker));
+            const isResolvedImplicitCast = expression.operator === '<>'
+                && expression.overloads?.length === 1
+                && context.getType(expression.operand) !== undefined;
+            if (!isResolvedImplicitCast)
+            {
+                const operandResult = walker.inferType(expression.operand as LocatedASTNode, context, walker);
+                augmentResults(context, operandResult);
+                // the operand may have been replaced (`Boolean(x)`, `(x as T)`)
+                if (operandResult.success && operandResult.output && operandResult.output !== expression.operand as unknown)
+                    (expression as { operand: unknown }).operand = operandResult.output;
+            }
 
             if (!context.success)
                 return context;
 
-            const operator = context.findOverload!(expression, expression.overloads ?? context.operators.getAllForSymbol(expression.operator), expression.operand) as Operator<any>
+            const operandType = context.getType(expression.operand);
+
+            let operator = expression.overloads?.length === 1
+                ? expression.overloads[0]
+                : context.findOverloadOf!(expression, expression.overloads ?? context.operators.getAllForSymbol(expression.operator), [expression.operand]) as Operator<any>
 
             if (!operator)
-                return context.reportRecoverableError(`No operator could be found for ${expression.operator} ${JSON.stringify(context.getType(expression.operand))}`, expression.loc)
+                return context.reportRecoverableError(`No operator could be found for ${expression.operator} ${JSON.stringify(operandType)}`, expression.loc)
+
+            operator = context.resolveGenericOf!(operator, [expression.operand]);
+            const convertedOperand = insertImplicitCast(
+                expression.operand,
+                operandType,
+                operator.parameters[0]?.type,
+                context,
+            );
+            let inferredExpression = expression;
+            if (convertedOperand !== expression.operand)
+            {
+                inferredExpression = new UnaryExpression(convertedOperand, expression.operator) as typeof expression;
+                inferredExpression.loc = expression.loc;
+                inferredExpression.overloads = [operator];
+            }
+
+            // a node built by a rewrite (`Boolean(x)` -> `!!x`) has no overloads yet: emit looks the operator up there
+            if (!inferredExpression.overloads?.length)
+                inferredExpression.overloads = [operator];
 
             if (operator.replace)
             {
-                const newExp = operator.replace(context, expression);
+                const replaceHook = operator.replace as unknown as (context: unknown, operand: unknown) => ExpressionLite;
+                const newExp = replaceHook(context, inferredExpression);
 
-                if (newExp !== expression)
+                if (newExp !== inferredExpression && !context.getType(newExp))
                     context.setType(newExp, operator.returnType ?? operator);
 
                 return context.pass(newExp);
             }
 
-            context.setType(expression, operator.returnType ?? operator);
+            // narrow() gets the RAW operand type (possibly a NarrowType), not
+            // widened — unlike the binary walker, which widens before calling
+            // narrow. That's deliberate: `!` needs to SEE the operand's own
+            // facts (via factsOf) to invert them, whereas an infix comparison
+            // like === expects a plain value type to compare against.
+            const narrowHook = (operator as { narrow?: (leftType: Type<any>, rightType: Type<any> | undefined, leftKey: PropertyKey | undefined, rightKey: PropertyKey | undefined) => Type<any> | undefined }).narrow;
+            let narrowed: Type<any> | undefined = undefined;
+            if (narrowHook)
+                narrowed = narrowHook(context.getType(inferredExpression.operand)!, undefined, narrowKeyOf(inferredExpression.operand), undefined);
 
-            // if (expression.operator === '!')
-            // {
-            //     context.setType(expression, i1Type);
-            // }
-            // else //if (expression.operator === '-' || expression.operator === '+')
-            //     context.setType(expression, context.getType(expression.operand) ?? i32Type);
+            context.setType(inferredExpression, narrowed ?? (operator.returnType ?? operator));
 
-            return context;
+            return inferredExpression === expression ? context : context.pass(inferredExpression);
         }
     )
 {

@@ -8,14 +8,14 @@
 
 
 import type { ExpressionLite } from '../../parser/expressions/expression.js';
-import { Parser, StringCursor } from '../../parser/parser.js';
-import { voidType, type LLVMIRType } from '../../llvm-adapter/llvm-ir-ast.js';
+import { ParseContext, Parser, StringCursor } from '../../parser/parser.js';
+import { llvmVoidType, type LLVMIRType } from '../../llvm-adapter/llvm-ir-ast.js';
 import { Token } from '../../parser/helpers/token.js';
 import type { StatementPlugin } from '../../shared/statement-plugin.js';
 import type { Statement } from '../../parser/statements/index.js';
 import type { LLVMCodeGenContext } from '../../compiler/llvm/codeGenContext.js';
 import type { LLVMOutput } from '../../compiler/llvm/index.js';
-import type { ParseContext, PipelineContext, PipelineRunResult } from '../../pipeline/types.js';
+import type { PipelineContext, PipelineRunResult } from '../../pipeline/types.js';
 import type { Located } from '../../shared/extensions.js';
 
 const token = new Token('penup', ['pu']);
@@ -28,7 +28,6 @@ export interface PenUpStatement extends Statement
 
 export class PenUpCommandPlugin implements StatementPlugin<Located & PenUpStatement, LLVMIRType, LLVMOutput, LLVMCodeGenContext>
 {
-    readonly pluginTypes = ['parser', 'emit', 'walker'] as const;
 
     initializeParser(parser: Parser<LLVMIRType>): void
     {
@@ -44,7 +43,7 @@ export class PenUpCommandPlugin implements StatementPlugin<Located & PenUpStatem
     {
         const start = source.getPosition();
         token.parse(source);
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments(context.tokens);
         if (!parser.tryReadEndOfStatement(source, context))
             return context;
 
@@ -77,10 +76,10 @@ export class PenUpCommandPlugin implements StatementPlugin<Located & PenUpStatem
 
         context.currentBlock?.instructions.push({
             kind: 'call',
-            type: voidType,
+            type: llvmVoidType,
             func: {
                 kind: 'var', name: 'turtle_penup', type: {
-                    kind: 'function', returnType: voidType, params: [
+                    kind: 'function', returnType: llvmVoidType, parameters: [
                     ]
                 }
             },

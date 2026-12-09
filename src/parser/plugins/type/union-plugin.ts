@@ -6,17 +6,21 @@
  * Example: Type1 | Type2 | Type3
  */
 
-import { isType, type InfixOperator } from "../../../compiler/semantic/plugins/type-inference/_types.js";
+import { isType, type InfixOperator, type PrefixOperator } from "../../../compiler/semantic/plugins/type-inference/_types.js";
+import type { PipelineContext } from "../../../pipeline/index.js";
+import type { ExpressionLite } from "../../expressions/index.js";
 
-export const operator: InfixOperator<any> = {
+export const unionOperator: InfixOperator<any, ExpressionLite> = {
     kind: 'function',
-    operator: '&',
-    parsingModes: ['type'],
+    operator: '|',
+    tokenType: 'operator',
+    follow: /\s/,
+    parsingModes: ['type', 'type-definition'],
     associativity: 'left',
     associative: true,
     commutative: true,
     distributive: true,
-    params: [{
+    parameters: [{
         name: 'left',
         type: { kind: 'typeRef', name: 'T1' },
         parsingMode: 'type'
@@ -25,22 +29,22 @@ export const operator: InfixOperator<any> = {
         type: { kind: 'typeRef', name: 'T2' },
         parsingMode: 'type'
     }],
-    combine<T>(left: T, right: T): T
+    parse<T>(_context: PipelineContext<'parse'>, left: T, right: T): T
     {
         if (!isType(left) || !isType(right))
             throw new Error('left or right are not types');
         if (left.kind === 'union')
             if (right.kind === 'union')
-                return { kind: 'union', members: [...left.members, right.members] } as T
+                return { kind: 'union', members: [...left.members, ...right.members] } as T
             else
                 return { kind: 'union', members: [...left.members, right] } as T
         else if (right.kind === 'union')
-            return { kind: 'union', members: [left, right.members] } as T
+            return { kind: 'union', members: [left, ...right.members] } as T
         else
             return { kind: 'union', members: [left, right] } as T
     },
     returnType: {
-        kind: 'intersection',
+        kind: 'union',
         members: [
             { kind: 'typeRef', name: 'T1' },
             { kind: 'typeRef', name: 'T2' }
@@ -49,8 +53,36 @@ export const operator: InfixOperator<any> = {
     precedence: 20,
     type: 'infix',
     assignable: true,
-    typeParams: [{ name: 'T1' }, { name: 'T2' }]
+    typeParams: [{ kind: 'typeParam', name: 'T1' }, { kind: 'typeParam', name: 'T2' }]
 }
+
+export const prefix: PrefixOperator<any, ExpressionLite> = {
+    kind: 'function',
+    operator: '|',
+    tokenType: 'operator',
+    parsingModes: ['type', 'type-definition'],
+    associativity: 'right',
+    parameters: [{
+        name: 'operand',
+        type: { kind: 'typeRef', name: 'T1' },
+        parsingMode: 'type'
+    }],
+    parse<T>(_context: PipelineContext<'parse'>, left: T): T
+    {
+        return { kind: 'union', members: [left] } as T
+    },
+    returnType: {
+        kind: 'union',
+        members: [
+            { kind: 'typeRef', name: 'T1' }
+        ],
+    },
+    precedence: 20,
+    type: 'prefix',
+    assignable: true,
+    typeParams: [{ kind: 'typeParam', name: 'T1' }]
+}
+
 // export class TypeUnionPlugin<NativeKind> extends InfixPlugin<TypeExpression<Type<NativeKind>>, Type<NativeKind>>
 // {
 //     constructor()

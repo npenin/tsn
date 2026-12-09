@@ -1,12 +1,13 @@
+import { formatType } from "../../compiler/semantic/plugins/type-inference/_type-match.js";
 import type { SuffixOperator } from "../../compiler/semantic/plugins/type-inference/_types.js";
-import type { ParseContext, PipelineRunResult } from "../../pipeline/types.js";
+import type { TokenType } from "../../shared/token-type.js";
 import type { Located } from "../../shared/extensions.js";
 import type { MatchingOperator, OperatorRegistry } from "../../shared/operator-registry.js";
-import type { PostfixPlugin } from "../../shared/parser-plugin.js";
+import { describeParsedNode, type PostfixPlugin } from "../../shared/parser-plugin.js";
 import type { ExpressionLite } from "../expressions/expression.js";
 import { UnaryExpression } from "../expressions/index.js";
-import { asExpression, type Parser, type StringCursor } from "../parser.js";
-import type { Statement } from "../statements/index.js";
+import { Token } from "../helpers/token.js";
+import { ParseContext, type Parser, type StringCursor } from "../parser.js";
 
 /**
  * Abstract class for infix (binary) operators with Pratt parsing support.
@@ -31,13 +32,18 @@ export class SuffixPlugin<TExpression extends ExpressionLite = UnaryExpression, 
         this.operators = parser.options.operators!;
     }
 
-    private cachedOperators: { offset: number, result: MatchingOperator<TType, SuffixOperator<TType>>[] | undefined } | undefined;
+    private cachedOperators: { offset: number, result: MatchingOperator<TType, SuffixOperator<TType, ExpressionLite>>[] | undefined } | undefined;
+
+    getMatches()
+    {
+        return this.cachedOperators!.result!;
+    }
 
     can_parse(source: StringCursor, context: ParseContext, parser: Parser<TType>, previous: ExpressionLite | undefined, minPrecedence: number | undefined): boolean
     {
         if (!previous) return false; // Binary operator must have a left operand
 
-        const allMatches = this.operators?.can_parse<SuffixOperator<TType>>(source, context.currentMode);
+        const allMatches = this.operators?.can_parse<SuffixOperator<TType, ExpressionLite>>(source, context.currentMode!);
 
         // Precedence gate, relocated here from findPostfixPlugin's old
         // external `plugin.leftBindingPower > minPrecedence` check. Same
@@ -59,13 +65,15 @@ export class SuffixPlugin<TExpression extends ExpressionLite = UnaryExpression, 
         if (this.cachedOperators.offset !== source.offset)
             return context.reportUnrecoverableError('Cannot proceed further. The cached offset is different from the current offset');
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments(context.tokens);
         const start = source.getPosition();
-        let matchingOperator: MatchingOperator<TType, SuffixOperator<TType>>;
+        let matchingOperator: MatchingOperator<TType, SuffixOperator<TType, ExpressionLite>>;
+        let firstToken: Token | undefined;
         for (const operator of this.cachedOperators.result!)
         {
             if (operator.token.parse(source, operator.follow))
             {
+                context.tokens.push({ start: start.offset, end: source.offset, type: operator.operators[0]!.tokenType as keyof typeof TokenType })
                 matchingOperator = operator;
                 break;
             }
@@ -73,7 +81,7 @@ export class SuffixPlugin<TExpression extends ExpressionLite = UnaryExpression, 
         if (start.offset == source.offset)
             return context.reportUnrecoverableError('Cannot proceed further. No operator could parse the symbol ' + source.char);
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments(context.tokens);
 
 
         let associativity = matchingOperator!.operators[0]!.associativity;
@@ -89,7 +97,20 @@ export class SuffixPlugin<TExpression extends ExpressionLite = UnaryExpression, 
             return context.reportUnrecoverableError("Left expression is required for suffix operator", source.getPosition());
 
         return context.pass(Object.assign(
-            new UnaryExpression(previous, matchingOperator!.token.value) as unknown as TExpression,
+            new UnaryExpression(previous, matchingOperator!.token.value, false) as unknown as TExpression,
             { loc: { start, end: source.getPosition() }, overloads: matchingOperator!.operators }));
+    }
+
+    describeMatch(source: StringCursor, context: ParseContext, parser: Parser<TType>, previous?: Located & (ExpressionLite) | undefined, minPrecedence?: number): string
+    {
+        const matches = this.operators?.can_parse<SuffixOperator<TType, ExpressionLite>>(source, context.currentMode) ?? [];
+        if (!matches.length)
+            return `no suffix operator matches '${source.char}' in mode '${context.currentMode}' at offset ${source.offset}`;
+        const claims = matches.map(match =>
+        {
+            const first = match.operators[0]!;
+            return `'${match.token.value}' with ${match.operators.length} overload(s) e.g. ${formatType(first)} (precedence ${first.precedence}, modes [${first.parsingModes.join(', ')}]${minPrecedence !== undefined ? `, minPrecedence ${minPrecedence}` : ''})`;
+        }).join('; ');
+        return `live operator lookup in mode '${context.currentMode}' after ${describeParsedNode(previous)}: ${claims}`;
     }
 }

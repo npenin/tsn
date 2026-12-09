@@ -4,7 +4,7 @@ import type { Statement } from '../parser/statements/index.js';
 import type { Scope, VariableInfo, TypeExpression } from '../parser/types.js';
 import type { PhaseName, PipelineContext } from '../pipeline/types.js';
 import type { CodeGenContext } from './CodeGenContext.js';
-import type { Located } from './extensions.js';
+import type { Located, LocatedASTNode } from './extensions.js';
 
 
 export interface ISemanticContext<Kind = string, TPhase extends PhaseName = PhaseName>
@@ -13,18 +13,18 @@ export interface ISemanticContext<Kind = string, TPhase extends PhaseName = Phas
     // codeGen?: CodeGenContext;
 
     readonly currentScope: Scope<Kind>;
-    readonly scopeMap: Map<Located & Statement, Scope<Kind>>;
+    readonly scopeMap: Map<LocatedASTNode, Scope<Kind>>;
     readonly scopeStack: Scope<Kind>[];
 
     /**
      * Enter a new scope.
      */
-    enterScope(statement: ExpressionLite | Statement): Scope<Kind>;
+    enterScope(statement: LocatedASTNode): Scope<Kind>;
 
     /**
      * Exit the current scope.
      */
-    exitScope(statement: ExpressionLite | Statement): Scope<Kind>;
+    exitScope(statement: LocatedASTNode): Scope<Kind>;
 
     /**
      * Declare a variable in the current scope.
@@ -34,7 +34,7 @@ export interface ISemanticContext<Kind = string, TPhase extends PhaseName = Phas
     /**
      * Look up a variable.
      */
-    lookupVariable<TExtension = {}>(name: string): (VariableInfo<Kind> & TExtension) | undefined;
+    lookupVariable<TExtension = {}>(name: PropertyKey): (VariableInfo<Kind> & TExtension) | undefined;
 
     /**
      * Get the inferred type for an expression.

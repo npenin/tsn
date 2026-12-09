@@ -8,13 +8,12 @@
 import { describe, it, before } from 'node:test';
 import assert from 'node:assert';
 
-import { Parser, StringCursor } from '../parser/parser.js';
+import { ParseContext, Parser, StringCursor } from '../parser/parser.js';
 import { BaseExtension, MathExtension } from '../extensions/index.js';
 import { BinaryExpression } from '../parser/expressions/binary-expression.js';
 import { InfixPlugin } from '../parser/plugins/infix-plugin.js';
 import { ExtensionLoader } from '../shared/extension-loader.js';
 import { DefaultPipelineContext } from '../pipeline/context.js';
-import type { ParseContext } from '../pipeline/types.js';
 import { numberType } from '../compiler/semantic/plugins/type-inference/_types.js';
 
 // /**
@@ -29,11 +28,12 @@ import { numberType } from '../compiler/semantic/plugins/type-inference/_types.j
 //     }
 // }
 
+// parser caches matches per (file, offset): every parse needs its own name
+let parseCounter = 0;
+
 function createExpressionParseContext(): ParseContext
 {
-    return Object.assign(new DefaultPipelineContext('parse'), {
-        currentMode: 'expressions',
-    });
+    return new ParseContext(`memory:${++parseCounter}`);
 }
 
 describe('Power Operator (**)', () =>
@@ -53,12 +53,13 @@ describe('Power Operator (**)', () =>
         // loader.registerPlugin(new TestPowerOperatorPlugin());
         loader.registerPlugin(parser = new Parser({ loader }));
         parser.options.operators?.register({
-            operator: '**', precedence: 30, associativity: 'right',
+            operator: '**', precedence: 80, associativity: 'right',
+            tokenType: 'operator',
             associative: true,
             commutative: false,
             distributive: false,
             kind: 'function',
-            params: [{ name: 'left', type: numberType }, { name: 'right', type: numberType }],
+            parameters: [{ name: 'left', type: numberType }, { name: 'right', type: numberType }],
             returnType: numberType,
             parsingModes: ['expressions'],
             type: 'infix',

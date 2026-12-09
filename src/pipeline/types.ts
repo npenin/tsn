@@ -8,9 +8,11 @@ export type PhaseName = 'parse' |
     'walk' |
     'inferType' |
     'resolveImport' |
+    'before-target' |
     'ownership' |
     'lifetime' |
     'borrow-checker' |
+    'llvm-lower' |
     'llvmInferType' |
     'llvm-stdlib-usage' |
     'llvm-string-usage' |
@@ -28,7 +30,7 @@ export interface PipelineDiagnostic
     span?: SourceSpan | undefined;
 }
 
-export function formatPosition(position: SourcePosition | undefined, withOffset?: boolean)
+export function formatPosition(position: SourcePosition | undefined, withOffset?: boolean): string
 {
     const result = formatLocation(position?.line, position?.column, position?.source);
     if (withOffset)
@@ -68,6 +70,12 @@ export interface PipelinePhaseConfig<TPhase extends PhaseName = PhaseName>
     enabled?: boolean | undefined;
     options?: Record<string, unknown> | undefined;
     root?: PhaseWalkerPlugin<TPhase>
+    /**
+     * What the modules a module imports at runtime must have reached before this phase runs on it:
+     * a phase name, or `'last'` for the last phase of the pipeline. Unset: no requirement.
+     * Dependencies are advanced on demand by the module scheduler; modules of an import cycle are skipped, not waited for.
+     */
+    imports?: PhaseName | 'last' | undefined;
 }
 
 export interface PipelineConfig
@@ -86,7 +94,7 @@ export interface PipelineContext<TPhase extends PhaseName> extends PipelineRunRe
     reportUnrecoverableErrorWithCode(code: string, message: string, span?: SourcePosition | SourceSpan): PipelineRunResult<any>;
     reportWarningWithCode(code: string, message: string, span?: SourcePosition | SourceSpan): this;
     pass<TOutput>(output: TOutput): PipelineRunResult<TOutput>;
-    clone(): this;
+    clone(): PipelineContext<TPhase>;
 }
 
 export type NoPhaseSupport<Transitive, TOutput = Transitive, TContext extends PipelineContext<any> = PipelineContext<any>, TInput extends Transitive = Transitive, TPrevious = Transitive> =
@@ -189,6 +197,8 @@ export type PhaseSupport<
         [key in `can_${TPhase}`]: IsSupported<TPhase, TContext, TAnyInput, TInput, TAnyOutput, TOutput, TPrevious, TRoot>;
     } & {
         [key in `${TPhase}`]: SupportedWalk<TPhase, TContext, TAnyInput, TInput, TAnyOutput, TOutput, TPrevious, TRoot>;
+    } & {
+        precedence?: number;
     };
 
 export type IsSupported<
@@ -227,6 +237,7 @@ export type SupportedWalk<
 export interface PipelineRunResult<TOutput = unknown>
 {
     success: boolean;
+    canContinue: boolean;
     output?: TOutput | undefined;
     diagnostics: PipelineDiagnostic[];
     executedPhases: { [key in PhaseName]?: PipelineContext<key> };
@@ -236,12 +247,6 @@ export interface PipelineRunnerOptions<TPhase extends PhaseName, TContext extend
     extends CompilationOptions<any>
 {
     plugins?: PhaseSupport<TPhase, TContext, unknown, PipelineRunResult<unknown>>[] | undefined;
-}
-
-export interface ParseContext extends PipelineContext<'parse'>
-{
-    sourceFileName?: string | undefined;
-    currentMode: string;
 }
 
 export abstract class PhaseHolder<TNative,
@@ -277,6 +282,11 @@ export abstract class PhaseHolder<TNative,
         }
         this.initialized = loader;
         this.firstTimeInitialize(loader);
+    }
+
+    finalize(context: TContext): PipelineRunResult<void>
+    {
+        return context.pass(void 0);
     }
 
     protected firstTimeInitialize(loader: ExtensionLoader<TNative>): void

@@ -6,7 +6,6 @@ import type { NoPhaseSupport, PipelineContext, PipelineRunResult } from '../../.
 export class EnumDeclarationWalkerPlugin
     implements NoPhaseSupport<ExpressionLite | Statement, any, PipelineContext<any>, EnumDeclaration>
 {
-    readonly pluginTypes = ['walker'] as const;
 
     can_walk(expression: ExpressionLite | Statement): expression is EnumDeclaration
     {

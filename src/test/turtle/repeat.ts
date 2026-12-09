@@ -7,15 +7,15 @@
 
 
 import type { ExpressionLite } from '../../parser/expressions/expression.js';
-import { asExpression, asFailure, asStatement, Parser, StringCursor } from '../../parser/parser.js';
+import { asExpression, asStatement, ParseContext, Parser, StringCursor } from '../../parser/parser.js';
 import type { StatementPlugin } from '../../shared/statement-plugin.js';
-import { i32Type, isValue, voidType, type LLVMIRType } from '../../llvm-adapter/llvm-ir-ast.js';
+import { i32Type, isValue, type LLVMIRType } from '../../llvm-adapter/llvm-ir-ast.js';
 
 import type { Statement } from '../../parser/statements/index.js';
 import type { LLVMCodeGenContext } from '../../compiler/llvm/codeGenContext.js';
 import type { LLVMEmitPlugin, LLVMOutput } from '../../compiler/llvm/index.js';
-import type { ASTNoPhaseSupport, NoPhaseSupport, ParseContext, PipelineContext, PipelineRunResult } from '../../pipeline/types.js';
-import type { ASTNode, Located, LocatedASTNode } from '../../shared/extensions.js';
+import type { ASTNoPhaseSupport, PipelineContext } from '../../pipeline/types.js';
+import type { Located, LocatedASTNode } from '../../shared/extensions.js';
 import { augmentResults } from '../../pipeline/runner.js';
 
 export interface RepeatStatement extends Statement
@@ -28,34 +28,32 @@ export interface RepeatStatement extends Statement
 
 export class RepeatCommandPlugin implements StatementPlugin<Located & RepeatStatement, LLVMIRType, LLVMOutput, LLVMCodeGenContext, LLVMEmitPlugin>
 {
-    public readonly pluginTypes = ['parser', 'emit', 'walker'] as const;
-
     can_parse(source: StringCursor, context: ParseContext): boolean
     {
         if (context.currentMode !== 'statements')
             return false;
 
         const src = source.freeze();
-        src.skipWhitespace();
+        src.skipWhitespaceAndComments(context.tokens);
         return src.read('repeat');
     }
 
     parse(source: StringCursor, context: ParseContext, parser: Parser<LLVMIRType>)
     {
         const start = source.getPosition();
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments(context.tokens);
 
         if (!source.read('repeat'))
             return context.reportRecoverableError('Expected repeat', source.getPosition());
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments(context.tokens);
 
         // Parse count expression
         const count = asExpression(parser.parseExpression(source, context), context);
         if (!count.success || !count.output)
             return count;
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments(context.tokens);
 
         // Expect opening brace
         if (!source.read('{'))
@@ -63,7 +61,7 @@ export class RepeatCommandPlugin implements StatementPlugin<Located & RepeatStat
 
         // Parse body statements
         const body: Statement[] = [];
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments(context.tokens);
 
         while (!source.eof)
         {
@@ -75,13 +73,13 @@ export class RepeatCommandPlugin implements StatementPlugin<Located & RepeatStat
                 break;
             }
 
-            const stmt = asStatement(parser.parseStatement(source, context), context);
+            const stmt = asStatement(parser.parseStatement(source, context, 1), context);
 
             if (!stmt.success || !stmt.output)
                 return stmt;
 
             body.push(stmt.output);
-            source.skipWhitespace();
+            source.skipWhitespaceAndComments(context.tokens);
         }
 
         if (!source.read('}'))

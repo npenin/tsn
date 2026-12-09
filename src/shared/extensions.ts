@@ -41,8 +41,14 @@ export interface ExtensionMetadata
 }
 
 export type Located = { loc: SourceSpan };
+export type MaybeLocated = { loc?: SourceSpan | undefined };
 export type ASTNode = (ExpressionLite | Statement);
-export type LocatedASTNode = Partial<Located> & ASTNode;
+export type LocatedASTNode = MaybeLocated & ASTNode;
+
+export function isLocated(x: unknown): x is Located
+{
+    return !!x && typeof x == 'object' && 'loc' in x && typeof x.loc == 'object';
+}
 
 // ============================================================================
 // Operator Registry
@@ -52,11 +58,15 @@ export type LocatedASTNode = Partial<Located> & ASTNode;
 // Extension Types Union
 // ============================================================================
 
+type AnyPhaseSupport<TPhase extends PhaseName> =
+    TPhase extends PhaseName ? PhaseSupport<TPhase, any, any, any, any, any, any, any> : never;
+
 export type CompilerExtension<TType = string> =
     | ParserPlugin<LocatedASTNode, TType>
     | ParserPlugin<Located & Type<TType>, TType>
     | EmitPlugin<unknown, LocatedASTNode>
     | SemanticAnalyzer<TType, ISemanticContext<TType, PhaseName>>
+    | AnyPhaseSupport<PhaseName>
     | NoPhaseSupport<any>
     | CodeGenerator<TType, CodeGenContext<any, any>, any, any>
     | LLVMRenderPlugin
@@ -64,5 +74,5 @@ export type CompilerExtension<TType = string> =
 
 export interface OptionPlugin<TType>
 {
-    initializeOptions(option: CompilationOptions<TType>): void;
+    initializeOptions(option: Omit<CompilationOptions<TType>, 'source'>): void;
 }

@@ -1,0 +1,608 @@
+///<reference path="../../../llvm.d.ts" />
+
+'use native';
+
+import { Uint8Array } from './uint8array.js';
+import { ECMAScriptString } from './string.js';
+import { NumberRuntime } from './number-string.js';
+import { Error } from './error.js';
+import { ECMAScriptArray } from './ecmascript-array.js';
+import { JSObject } from './js-object.js';
+import { ObjectRuntime } from './object-runtime.js';
+import { Value } from './value.js';
+import { FunctionObject } from './js-object.js';
+
+// `x.name` and `x.name(..)` where `x` is `any`: only the value knows what it is. A plain object has its own properties
+// (the compiler calls those itself); everything else gets its built-in members here.
+
+/** the fields of a `Map` and of a `Set` (collections.tsn) */
+class AnyMap
+{
+    keys: ECMAScriptArray<JSValue>;
+    values: ECMAScriptArray<JSValue>;
+    kind: number;
+    size: number;
+    keyShape: number;
+    valueShape: number;
+}
+
+class AnySet
+{
+    values: ECMAScriptArray<JSValue>;
+    kind: number;
+    size: number;
+    shape: number;
+}
+
+function argument(args: any[], index: number): Value
+{
+    return index < args.length ? args[index] as Value : undefined as Value;
+}
+
+function integer(args: any[], index: number, missing: number): number
+{
+    const value = argument(args, index);
+    return Value.tagOf(value) === 0 ? missing : Value.toNumber(value);
+}
+
+/** a position counted from the end when negative, kept within `0 .. length` */
+function position(args: any[], index: number, length: number, missing: number): number
+{
+    let at = integer(args, index, missing);
+    if (at < 0)
+        at = length + at;
+    if (at < 0)
+        return 0;
+    return at > length ? length : at;
+}
+
+function text(args: any[], index: number): ECMAScriptString
+{
+    return Value.toString(argument(args, index)) as unknown as ECMAScriptString;
+}
+
+function boxText(value: ECMAScriptString): Value
+{
+    return Value.fromPointer(3, value as ptr);
+}
+
+function boxArray(items: any[]): Value
+{
+    return Value.fromPointer(8, items as ptr);
+}
+
+function notAFunction(name: string): Error
+{
+    return new Error(name + " is not a function");
+}
+
+/** `value` as a slot of an array whose header says `shape`: a typed array cannot hold anything else */
+function slotFor(shape: number, value: Value): JSValue
+{
+    const kind = shape % 16;
+    // (the slots are values already; -1: built by generic code, which stores them so)
+    if (kind <= 0)
+        return Value.bitsAsSlot(value);
+    const tag = Value.tagOf(value);
+    let fits = false;
+    if (kind >= 1 && kind <= 3)
+        fits = tag === 2;
+    else if (kind === 4)
+        fits = tag === 1;
+    else if (kind === 5)
+        fits = tag === 3 || tag === 0 || tag === 9;
+    else if (kind === 6)
+        fits = tag === 4 || tag === 0 || tag === 9;
+    else if (kind === 7)
+        fits = tag === 8 || tag === 0 || tag === 9;
+    else if (kind === 8)
+        fits = tag === 5 || tag === 0 || tag === 9;
+    else if (kind >= 10)
+        fits = tag === kind || tag === 0 || tag === 9;
+    if (!fits)
+        throw new Error("a typed array, Map or Set held as 'any' cannot take a value of another type");
+    if (kind === 2 || kind === 3)
+        return Value.integerSlot(Value.toNumber(value));
+    return Value.toSlot(value);
+}
+
+function same(left: Value, right: Value): boolean
+{
+    if (Value.strictEquals(left, right))
+        return true;
+    // `includes`, `Map` and `Set` find NaN
+    if (Value.tagOf(left) !== 2 || Value.tagOf(right) !== 2)
+        return false;
+    const a = Value.toNumber(left);
+    const b = Value.toNumber(right);
+    return a !== a && b !== b;
+}
+
+function indexIn(items: ECMAScriptArray<JSValue>, wanted: Value): number
+{
+    for (let i = 0; i < items.length; i++)
+        if (same(Value.element(items, i), wanted))
+            return i;
+    return 0 - 1;
+}
+
+function joined(items: ECMAScriptArray<JSValue>, separator: string): string
+{
+    let result: string = "";
+    for (let i = 0; i < items.length; i++)
+    {
+        if (i > 0)
+            result = result + separator;
+        const element = Value.element(items, i);
+        const tag = Value.tagOf(element);
+        if (tag === 8)
+            result = result + joined(Value.toPointer(element) as ECMAScriptArray<JSValue>, ",");
+        else if (tag !== 0 && tag !== 9)
+            result = result + Value.toString(element);
+    }
+    return result;
+}
+
+function copy(items: ECMAScriptArray<JSValue>, from: number, to: number): any[]
+{
+    const result: any[] = [];
+    for (let i = from; i < to; i++)
+        result.push(Value.element(items, i));
+    return result;
+}
+
+function removeAt(items: ECMAScriptArray<JSValue>, index: number): void
+{
+    const slots = items as ptr as JSValue[];
+    for (let i = index; i < items.length - 1; i++)
+        slots[i] = slots[i + 1];
+    items.pop();
+}
+
+export class AnyMembers
+{
+    /** whether `value.name(..)` is the call of a function the object holds (the compiler makes that call) */
+    static isOwnCall(value: any, name: ptr): boolean
+    {
+        if (Value.tagOf(value as Value) !== 4)
+            return false;
+        const found = (Value.toPointer(value as Value) as JSObject).get(name);
+        const tag = Value.tagOf(Value.fromBits(found));
+        return tag === 4 || tag === 5 || tag === 6;
+    }
+
+    /** the function behind `value`, to call it */
+    static callable(value: any, name: ptr): ptr
+    {
+        if (Value.tagOf(value as Value) !== 5)
+            throw notAFunction(ObjectRuntime.fromKey(name) as unknown as string);
+        return Value.toPointer(value as Value);
+    }
+
+    /**
+     * Argument `index` of a call of `closure` by code that does not know what it takes: the slot to hand over, or an error
+     * when the function was compiled for another type
+     */
+    static argument(closure: ptr, index: number, value: any): any
+    {
+        if (index >= 8)
+            return value;
+        const fn = closure as FunctionObject;
+        let takes = fn.takes;
+        for (let i = 0; i < index; i++)
+            takes = takes / (16 as u32);
+        const kind = (takes % (16 as u32)) as number;
+        const tag = Value.tagOf(value as Value);
+        if (kind === 0)
+            return value;
+        // absent: a number slot reads NaN, a boolean one false, any other a null pointer
+        if (tag === 0 || tag === 9)
+            return undefined;
+        if (kind === 6 && (tag === 6 || tag >= 10))
+            return Value.fromBits(Value.toSlot(value as Value));
+        if (kind === tag)
+            return value;
+        // JavaScript checks no argument: a string, array or function where an object is declared goes in as it is (a property
+        // read finds nothing there, `JSObject.isPlain`). A number or boolean is no address, and is still refused.
+        if (kind === 4 && tag !== 1 && tag !== 2)
+            return Value.fromBits(Value.toSlot(value as Value));
+        let wanted: string = "a native object";
+        if (kind === 1)
+            wanted = "a boolean";
+        else if (kind === 2)
+            wanted = "a number";
+        else if (kind === 3)
+            wanted = "a string";
+        else if (kind === 4)
+            wanted = "an object";
+        else if (kind === 5)
+            wanted = "a function";
+        else if (kind === 8)
+            wanted = "an array";
+        throw new Error("argument " + NumberRuntime.toString(index + 1) + " must be " + wanted + " (value tag " + NumberRuntime.toString(tag) + ")");
+    }
+
+    /** `value.name` */
+    static read(value: any, name: ptr): any
+    {
+        const tag = Value.tagOf(value as Value);
+        const property = ObjectRuntime.fromKey(name) as unknown as string;
+        if (tag === 0 || tag === 9)
+        {
+            const what: string = tag === 9 ? "null" : "undefined";
+            throw new Error("Cannot read properties of " + what + " (reading '" + property + "')");
+        }
+        if (tag === 4)
+        {
+            const object = Value.toPointer(value as Value) as JSObject;
+            const found = Value.fromBits(object.get(name));
+            const foundTag = Value.tagOf(found);
+            // nothing under that name: an accessor (`get type()`) is kept on the prototype as `__get_type`
+            if (foundTag === 0 && object.hasAccessor(name))
+            {
+                const holder: any = value;
+                const accessor: string = "__get_" + property;
+                if (holder[accessor] !== undefined)
+                    return holder[accessor]();
+            }
+            return found;
+        }
+        if (tag === 5)
+            return Value.fromBits(JSObject.functionProps(Value.toPointer(value as Value)).get(name));
+        if (property === "length")
+            return Value.lengthOf(value as Value);
+        if (property === "size" && tag === 10)
+            return Value.fromNumber((Value.toPointer(value as Value) as AnyMap).size);
+        if (property === "size" && tag === 11)
+            return Value.fromNumber((Value.toPointer(value as Value) as AnySet).size);
+        return undefined;
+    }
+
+    /** `value.name(args)` for anything that is not a function held by a plain object */
+    static call(value: any, name: ptr, args: any[]): any
+    {
+        const tag = Value.tagOf(value as Value);
+        const method = ObjectRuntime.fromKey(name) as unknown as string;
+        if (tag === 0 || tag === 9)
+        {
+            const what: string = tag === 9 ? "null" : "undefined";
+            throw new Error("Cannot read properties of " + what + " (reading '" + method + "')");
+        }
+        if (method === "toString" && tag !== 8)
+            return boxText(Value.toString(value as Value) as unknown as ECMAScriptString);
+        const pointer = Value.toPointer(value as Value);
+        if (tag === 8)
+            return AnyMembers.onArray(pointer as ECMAScriptArray<JSValue>, method, args);
+        if (tag === 3)
+            return AnyMembers.onString(pointer as ECMAScriptString, method, args);
+        if (tag === 10)
+            return AnyMembers.onMap(pointer as AnyMap, method, args);
+        if (tag === 11)
+            return AnyMembers.onSet(pointer as AnySet, method, args);
+        throw notAFunction(method);
+    }
+
+    private static onArray(items: ECMAScriptArray<JSValue>, method: string, args: any[]): any
+    {
+        const shape = items.kinds();
+        const length = items.length as number;
+        if (method === "push")
+        {
+            for (let i = 0; i < args.length; i++)
+                items.push(slotFor(shape, argument(args, i)));
+            return Value.fromNumber(items.length as number);
+        }
+        if (method === "pop" || method === "shift")
+        {
+            if (length === 0)
+                return undefined;
+            const at = method === "pop" ? length - 1 : 0;
+            const removed = Value.element(items, at);
+            removeAt(items, at);
+            return removed;
+        }
+        if (method === "at")
+        {
+            let at = integer(args, 0, 0);
+            if (at < 0)
+                at = length + at;
+            return at < 0 || at >= length ? undefined : Value.element(items, at);
+        }
+        if (method === "indexOf")
+            return Value.fromNumber(indexIn(items, argument(args, 0)));
+        if (method === "includes")
+            return Value.fromBoolean(indexIn(items, argument(args, 0)) >= 0);
+        if (method === "join" || method === "toString")
+        {
+            const separator = method === "join" && args.length > 0 ? Value.toString(argument(args, 0)) : ",";
+            return boxText(joined(items, separator) as unknown as ECMAScriptString);
+        }
+        if (method === "slice")
+            return boxArray(copy(items, position(args, 0, length, 0), position(args, 1, length, length)));
+        if (method === "concat")
+        {
+            const result = copy(items, 0, length);
+            for (let i = 0; i < args.length; i++)
+            {
+                const other = argument(args, i);
+                if (Value.tagOf(other) !== 8)
+                    result.push(other);
+                else
+                {
+                    const list = Value.toPointer(other) as ECMAScriptArray<JSValue>;
+                    for (let j = 0; j < list.length; j++)
+                        result.push(Value.element(list, j));
+                }
+            }
+            return boxArray(result);
+        }
+        if (method === "reverse")
+        {
+            const slots = items as ptr as JSValue[];
+            for (let i = 0; i < length - 1 - i; i++)
+            {
+                const first = slots[i];
+                slots[i] = slots[length - 1 - i];
+                slots[length - 1 - i] = first;
+            }
+            return Value.fromPointer(8, items as ptr);
+        }
+        if (method === "forEach" || method === "map" || method === "filter" || method === "some" || method === "every"
+            || method === "find" || method === "findIndex")
+            return AnyMembers.visit(items, method, args);
+        if (method === "reduce")
+        {
+            const combine: any = args[0];
+            let first = 0;
+            let total: any = argument(args, 1);
+            if (args.length < 2)
+            {
+                if (length === 0)
+                    throw new Error("Reduce of empty array with no initial value");
+                total = Value.element(items, 0);
+                first = 1;
+            }
+            for (let i = first; i < items.length; i++)
+                total = combine(total, Value.element(items, i), Value.fromNumber(i), Value.fromPointer(8, items as ptr));
+            return total;
+        }
+        if (method === "sort")
+        {
+            AnyMembers.sort(items, argument(args, 0));
+            return Value.fromPointer(8, items as ptr);
+        }
+        throw notAFunction(method);
+    }
+
+    /** the methods that hand each element to a callback */
+    private static visit(items: ECMAScriptArray<JSValue>, method: string, args: any[]): any
+    {
+        const callback: any = argument(args, 0);
+        const array = Value.fromPointer(8, items as ptr);
+        const results: any[] = [];
+        const length = items.length as number;
+        for (let i = 0; i < length && i < items.length; i++)
+        {
+            const element = Value.element(items, i);
+            const result: any = callback(element, Value.fromNumber(i), array);
+            if (method === "map")
+                results.push(result);
+            else if (method === "filter")
+            {
+                if (Value.truthy(result as Value))
+                    results.push(element);
+            }
+            else if (method === "some" || method === "every")
+            {
+                if (Value.truthy(result as Value) === (method === "some"))
+                    return Value.fromBoolean(method === "some");
+            }
+            else if (method !== "forEach" && Value.truthy(result as Value))
+                return method === "find" ? element : Value.fromNumber(i);
+        }
+        if (method === "map" || method === "filter")
+            return boxArray(results);
+        if (method === "some" || method === "every")
+            return Value.fromBoolean(method === "every");
+        if (method === "findIndex")
+            return Value.fromNumber(0 - 1);
+        return undefined;
+    }
+
+    /** a stable (insertion) sort of the slots: by `compare`, else by the text of the elements */
+    private static sort(items: ECMAScriptArray<JSValue>, compare: any): void
+    {
+        const slots = items as ptr as JSValue[];
+        for (let i = 1; i < items.length; i++)
+        {
+            const slot = slots[i];
+            const value = Value.element(items, i);
+            let at = i;
+            while (at > 0)
+            {
+                const before = Value.element(items, at - 1);
+                let order: number = 0;
+                if (Value.tagOf(compare as Value) === 5)
+                    order = Value.toNumber(compare(before, value) as Value);
+                else
+                    order = ECMAScriptString.compare(Value.toString(before) as unknown as ECMAScriptString, Value.toString(value) as unknown as ECMAScriptString);
+                if (!(order > 0))
+                    break;
+                slots[at] = slots[at - 1];
+                at--;
+            }
+            slots[at] = slot;
+        }
+    }
+
+    private static onString(value: ECMAScriptString, method: string, args: any[]): any
+    {
+        const length = value.length as number;
+        if (method === "toUpperCase")
+            return boxText(value.toUpperCase());
+        if (method === "toLowerCase")
+            return boxText(value.toLowerCase());
+        if (method === "trim")
+            return boxText(value.trim());
+        if (method === "trimStart")
+            return boxText(value.trimStart());
+        if (method === "trimEnd")
+            return boxText(value.trimEnd());
+        if (method === "charAt")
+        {
+            const at = integer(args, 0, 0);
+            const from = at < 0 || at >= length ? length : at;
+            const to = from < length ? from + 1 : length;
+            return boxText(value.substring(from as u32, to as u32));
+        }
+        if (method === "slice")
+        {
+            const from = position(args, 0, length, 0);
+            const to = position(args, 1, length, length);
+            return boxText(value.substring(from as u32, (to < from ? from : to) as u32));
+        }
+        if (method === "substring")
+        {
+            let from = integer(args, 0, 0);
+            let to = integer(args, 1, length);
+            if (from < 0)
+                from = 0;
+            if (to < 0)
+                to = 0;
+            return boxText(value.substring(from as u32, to as u32));
+        }
+        if (method === "indexOf")
+        {
+            const found = value.indexOf(text(args, 0)) as number;
+            return Value.fromNumber(found > length ? 0 - 1 : found);
+        }
+        if (method === "includes")
+            return Value.fromBoolean(value.includes(text(args, 0)));
+        if (method === "startsWith")
+            return Value.fromBoolean(value.startsWith(text(args, 0)));
+        if (method === "endsWith")
+            return Value.fromBoolean(value.endsWith(text(args, 0)));
+        if (method === "repeat")
+            return boxText(value.repeat(integer(args, 0, 0) as u32));
+        if (method === "concat")
+        {
+            let result: string = value as unknown as string;
+            for (let i = 0; i < args.length; i++)
+                result = result + Value.toString(argument(args, i));
+            return boxText(result as unknown as ECMAScriptString);
+        }
+        if (method === "split")
+        {
+            const parts: any[] = [];
+            if (args.length === 0)
+                parts.push(boxText(value));
+            else
+            {
+                const found = value.split(text(args, 0));
+                for (let i = 0; i < found.length; i++)
+                    parts.push(boxText(found[i]!));
+            }
+            return boxArray(parts);
+        }
+        throw notAFunction(method);
+    }
+
+    private static onMap(map: AnyMap, method: string, args: any[]): any
+    {
+        Value.stampArray(map.keys as ptr, map.keyShape);
+        Value.stampArray(map.values as ptr, map.valueShape);
+        const key = argument(args, 0);
+        if (method === "get" || method === "has" || method === "delete" || method === "set")
+        {
+            const at = indexIn(map.keys, key);
+            if (method === "get")
+                return at < 0 ? undefined : Value.element(map.values, at);
+            if (method === "has")
+                return Value.fromBoolean(at >= 0);
+            if (method === "delete")
+            {
+                if (at < 0)
+                    return Value.fromBoolean(false);
+                removeAt(map.keys, at);
+                removeAt(map.values, at);
+                map.size = map.size - 1;
+                return Value.fromBoolean(true);
+            }
+            const slot = slotFor(map.valueShape, argument(args, 1));
+            if (at < 0)
+            {
+                map.keys.push(slotFor(map.keyShape, key));
+                map.values.push(slot);
+                map.size = map.size + 1;
+            }
+            else
+                (map.values as ptr as JSValue[])[at] = slot;
+            return Value.fromPointer(10, map as ptr);
+        }
+        if (method === "clear")
+        {
+            while (map.size > 0)
+            {
+                map.keys.pop();
+                map.values.pop();
+                map.size = map.size - 1;
+            }
+            return undefined;
+        }
+        if (method === "keys")
+            return boxArray(copy(map.keys, 0, map.size));
+        if (method === "values")
+            return boxArray(copy(map.values, 0, map.size));
+        if (method === "entries")
+        {
+            const entries: any[] = [];
+            for (let i = 0; i < map.size; i++)
+            {
+                const pair: any[] = [];
+                pair.push(Value.element(map.keys, i));
+                pair.push(Value.element(map.values, i));
+                entries.push(boxArray(pair));
+            }
+            return boxArray(entries);
+        }
+        throw notAFunction(method);
+    }
+
+    private static onSet(set: AnySet, method: string, args: any[]): any
+    {
+        Value.stampArray(set.values as ptr, set.shape);
+        const wanted = argument(args, 0);
+        if (method === "has")
+            return Value.fromBoolean(indexIn(set.values, wanted) >= 0);
+        if (method === "add")
+        {
+            if (indexIn(set.values, wanted) < 0)
+            {
+                set.values.push(slotFor(set.shape, wanted));
+                set.size = set.size + 1;
+            }
+            return Value.fromPointer(11, set as ptr);
+        }
+        if (method === "delete")
+        {
+            const at = indexIn(set.values, wanted);
+            if (at < 0)
+                return Value.fromBoolean(false);
+            removeAt(set.values, at);
+            set.size = set.size - 1;
+            return Value.fromBoolean(true);
+        }
+        if (method === "clear")
+        {
+            while (set.size > 0)
+            {
+                set.values.pop();
+                set.size = set.size - 1;
+            }
+            return undefined;
+        }
+        if (method === "values" || method === "keys")
+            return boxArray(copy(set.values, 0, set.size));
+        throw notAFunction(method);
+    }
+}

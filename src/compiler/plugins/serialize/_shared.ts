@@ -12,5 +12,5 @@ export type SerializePlugin<T extends LocatedASTNode> = PhaseSupport<
     T,
     string[],
     string[],
-    Partial<Located> & ExpressionLite
+    ExpressionLite
 >;

@@ -14,7 +14,7 @@ export class MemberWalkerPlugin
     {
         return 'type' in expression
             && expression.type === ExpressionType.MemberExpression
-            && (expression as MemberExpression<any, any, any>).optional === false;
+;
     }
 
     walk(expression: MemberExpression<any, any, any>, context: PipelineContext<any>, composer: NoPhaseSupport<ExpressionLite | Statement>): PipelineRunResult<any>

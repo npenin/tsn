@@ -36,6 +36,26 @@ compiler examples/hello-libc.ts -t x64 -o hello
 ./hello
 ```
 
+Executable targets use the system `libc` by default. On Linux, select musl
+instead with `--runtime musl` (requires `musl-gcc`):
+
+```bash
+compiler examples/hello-libc.ts -t x64 --runtime musl -o hello
+```
+
+The same choice can be set in `compiler.config.json`:
+
+```json
+{
+  "compiler": {
+    "runtime": "musl"
+  }
+}
+```
+
+Set `runtime` to `libc` or `musl`. The runtime option affects native executable
+linking; LLVM IR output remains target-neutral.
+
 ## Available Functions
 
 ### Console I/O

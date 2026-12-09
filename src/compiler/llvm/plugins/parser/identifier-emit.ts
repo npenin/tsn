@@ -5,15 +5,20 @@ import { ParameterExpression } from '../../../../parser/expressions/parameter-ex
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 import type { Statement } from '../../../../parser/statements/index.js';
 import { type LLVMVariable } from '../../codeGenerator.js';
-import { i32Type, type LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.js';
-import type { Located, LocatedASTNode, PhaseSupport, PipelineContext } from '../../../../index.js';
+import { boxingEnabled, isValuePointer, unboxValue } from '../value-emit.js';
+import { isValue, i1Type, i32Type, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import type { Located, LocatedASTNode, MaybeLocated, PhaseSupport, PipelineContext } from '../../../../index.js';
 import type { TypeInference, TypeInferenceContext } from '../../../semantic/plugins/type-inference.js';
+import { resolvePendingDeclaration } from '../../../semantic/plugins/type-inference/_pending.js';
+import { emitFunctionValue } from '../statements/closure.js';
+import { declareRuntimeFunction } from '../runtime-declare.js';
+import { emitOwnershipUse } from '../ownership/drops.js';
+import { getActiveSemanticVariableType, getSemanticType, lowerSemanticType, resolveLLVMTypeReference } from '../type-inference/inferred-type.js';
 import type { NativeType, Type } from '../../../semantic/plugins/type-inference/_types.js';
 
 export class IdentifierEmitPlugin implements ILLVMEmitPlugin<Located & ParameterExpression<any>>,
     TypeInference<Located & ParameterExpression<any>, LLVMIRType, 'llvmInferType'>
 {
-    readonly pluginTypes = ['emit'] as const;
     can_walk(expression: LocatedASTNode): expression is Located & (ParameterExpression<any>)
     {
         return 'type' in expression && expression.type === 'param';
@@ -32,48 +37,126 @@ export class IdentifierEmitPlugin implements ILLVMEmitPlugin<Located & Parameter
         return context.pass(exp);
     }
 
-    llvmInferType<T>(expression: ParameterExpression<T>, context: LLVMTypeInferenceContext): CompilerResult<LLVMIRType>
+    llvmInferType<T>(expression: ParameterExpression<T>, context: LLVMTypeInferenceContext, walker?: { llvmInferType(node: LocatedASTNode, context: LLVMTypeInferenceContext, root: unknown): unknown }): CompilerResult<LLVMIRType>
     {
-        if (expression.type !== 'param')
+        if ((expression as { type: unknown }).type !== 'param')
         {
             return context.reportRecoverableError('Expression is not a parameter expression');
         }
 
+        if (expression.name === 'true' || expression.name === 'false')
+            return context.pass(i1Type);
+
+        // a module-level variable declared further down: infer it now
+        if (!context.lookupVariable(expression.name) && walker)
+            resolvePendingDeclaration(context as never, expression.name, declaration => walker.llvmInferType(declaration as LocatedASTNode, context, walker));
         const variable = context.lookupVariable<LLVMVariable>(expression.name);
         if (variable)
         {
             if (variable.type.kind !== 'native')
-                context.reportUnrecoverableError(`Variable ${variable.name} is not native`, (variable.type as Partial<Located>).loc);
+                context.reportUnrecoverableError(`Variable ${String(variable.name)} is not native`, (variable.type as MaybeLocated).loc);
             context.setType(expression, variable.type);
-            return context.pass(variable.type as LLVMIRType);
+            return context.pass((variable.type as NativeType<LLVMIRType>).native);
         }
         return context.pass(i32Type);
     }
     emit<T>(expression: ParameterExpression<T>, context: LLVMCodeGenContext): CompilerResult
     {
-        if (expression.type !== 'param')
+        const result = this.emitIdentifier(expression, context);
+        // set by the ownership analysis on a move, copy or drop of a local
+        const use = (expression as { ownershipUse?: 'move' | 'copy' | 'drop' }).ownershipUse;
+        if (use && result.success && isValue(result.output))
+            return context.pass(emitOwnershipUse(context, use, expression.name.toString(), result.output, (expression as { ownershipGlue?: string }).ownershipGlue));
+        const value = result.success ? result.output : undefined;
+        if (!value || !isValue(value) || !boxingEnabled(context) || !isValuePointer(value.type))
+            return result;
+        // a variable declared `any` / `unknown` that narrowing gave a concrete type (`typeof x === 'string'`) is read unboxed
+        const typeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext | undefined;
+        const narrowed = typeContext ? lowerSemanticType(getSemanticType(typeContext, expression), typeContext) : undefined;
+        if (narrowed?.kind !== 'native' || isValuePointer(narrowed.native) || narrowed.native.kind === 'opaque' || narrowed.native.kind === 'void')
+            return result;
+        const unboxed = unboxValue(context, value, narrowed.native);
+        return unboxed ? context.pass(unboxed) : result;
+    }
+
+    private builtInFunction<T>(expression: ParameterExpression<T>, context: LLVMCodeGenContext): LLVMIRValue | undefined
+    {
+        const typeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext | undefined;
+        if (!typeContext || context.lookupVariable(expression.name))
+            return undefined;
+        const type = getSemanticType(typeContext, expression);
+        const implementation = type?.kind === 'function' ? (type as { implementation?: string }).implementation : undefined;
+        const declared = implementation ? declareRuntimeFunction(context, implementation) : undefined;
+        return declared ? emitFunctionValue(context, implementation!, declared.returnType, declared.parameters) : undefined;
+    }
+
+    private emitIdentifier<T>(expression: ParameterExpression<T>, context: LLVMCodeGenContext): CompilerResult
+    {
+        if ((expression as { type: unknown }).type !== 'param')
         {
             return context.reportRecoverableError('Expression is not a parameter expression');
         }
 
-        const variable = context.lookupVariable<LLVMVariable>(expression.name);
-        if (variable)
+        if (expression.name === 'true' || expression.name === 'false')
         {
-            // context.setType(expression, variable.type);
-            let ssa = variable.ssa;
-            if (!ssa)
+            return context.pass({ kind: 'const-bool', value: expression.name === 'true', type: i1Type });
+        }
+
+        // a built-in used as a function (`xs.filter(Boolean)`): the runtime function its type names
+        const builtIn = this.builtInFunction(expression, context);
+        if (builtIn)
+            return context.pass(builtIn);
+        if (expression.name === 'undefined')
+            // `undefinedLiteral` lets the `any` boxing tell this sentinel from a real -1
+            return context.pass({ kind: 'const-int', value: -1, type: i32Type, undefinedLiteral: true, nullLiteral: !!(expression as { isNull?: boolean }).isNull } as LLVMIRValue);
+
+        const variable = context.lookupVariable<LLVMVariable>(expression.name);
+        // an imported function (no value of its own) used as a value is a closure around the function, like a local one
+        if (variable && !(variable.isExternal && !variable.ssa && !variable.isGlobal))
+        {
+            const type = variable.type.kind === 'native' ? variable.type.native : { kind: 'opaque' as const };
+            if (variable.isGlobal)
             {
-                ssa = context.nextSSA();
-                context.setVariableSSA(expression.name, ssa);
+                // a global of another module: declared here, defined there
+                const globalName = String((variable as { ssa?: string }).ssa ?? expression.name);
+                if (variable.isExternal && !context.module.globals.some(global => global.name === globalName))
+                    context.module.globals.push({ kind: 'global', name: globalName, type, external: true });
+                const result = context.nextSSA();
+                context.currentBlock!.instructions.push({
+                    kind: 'load', result, type,
+                    ptr: context.variablePointer(expression.name.toString(), type) as any,
+                });
+                return context.pass({ kind: 'ssa', name: result, type });
+            }
+            if (!variable.isParameter && !variable.isExternal)
+            {
+                const result = context.nextSSA();
                 context.currentBlock!.instructions.push({
                     kind: 'load',
-                    result: ssa,
-                    type: variable.type.kind === 'native' ? variable.type.native : { kind: 'opaque' },
-                    ptr: { kind: 'var', name: expression.name, type: { kind: 'ptr', to: (variable.type as NativeType<LLVMIRType>).native ?? i32Type } }
+                    result,
+                    type,
+                    ptr: { kind: 'ssa', name: variable.ssa, type: { kind: 'ptr', to: type } },
                 });
+                return context.pass({ kind: 'ssa', name: result, type });
             }
 
-            return context.pass({ kind: 'ssa', name: ssa, type: variable.type.kind === 'native' ? variable.type.native : { kind: 'opaque' } });
+            return context.pass({ kind: 'ssa', name: variable.ssa, type });
+        }
+        // a function name used as a value: a closure around the function
+        const typeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext | undefined;
+        const semantic = typeContext ? getSemanticType(typeContext, expression) ?? getActiveSemanticVariableType(typeContext, expression.name.toString()) : undefined;
+        const resolved = semantic && typeContext ? resolveLLVMTypeReference(typeContext, semantic) : undefined;
+        if (resolved?.kind === 'function' && typeContext)
+        {
+            const lowerPart = (type: Type<any>): LLVMIRType | undefined =>
+            {
+                const lowered = lowerSemanticType(type, typeContext);
+                return lowered?.kind === 'native' ? lowered.native : undefined;
+            };
+            const returnType = lowerPart(resolved.returnType);
+            const parameters = resolved.parameters.map(parameter => ({ name: String(parameter.name), type: lowerPart(parameter.type) }));
+            if (returnType && parameters.every(parameter => parameter.type))
+                return context.pass(emitFunctionValue(context, expression.name.toString(), returnType, parameters as { name: string; type: LLVMIRType }[], { arity: resolved.parameters.length, rest: resolved.parameters.some(parameter => parameter.rest === true) }));
         }
         return context.pass({ kind: 'var', name: expression.name.toString(), type: i32Type });
     }

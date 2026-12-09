@@ -7,7 +7,6 @@ import type { NoPhaseSupport, PipelineContext, PipelineRunResult } from '../../.
 export class StringLiteralWalkerPlugin
     implements NoPhaseSupport<ExpressionLite | Statement, any, PipelineContext<any>, ConstantExpression<string>>
 {
-    readonly pluginTypes = ['walker'] as const;
 
     can_walk(expression: ExpressionLite | Statement): expression is ConstantExpression<string>
     {

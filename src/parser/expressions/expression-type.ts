@@ -13,6 +13,7 @@ export enum ExpressionType
     LambdaExpression = 'lambda',
     MemberExpression = 'member',
     CallExpression = 'call',
+    TaggedTemplateExpression = 'tagged-template',
     ApplySymbolExpression = 'applySymbol',
     NewExpression = 'new',
     Instantiate = 'instantiate',

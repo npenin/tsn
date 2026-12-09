@@ -8,8 +8,8 @@ import type { ExpressionLite } from '../../../../parser/expressions/expression.j
 import { Compiler } from '../../../compiler.js';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { ImportResolverContext } from '../../import-resolver.js';
-import { resolveImportPath } from '../../import-resolver.js';
+import type { CompiledModuleInfo, ImportResolverContext } from '../resolve-import/root.js';
+import { ImportResolverAnalyzer, resolveImportPath } from '../resolve-import/root.js';
 
 export class TypeInferenceImportStatementPlugin
     extends extendWalker<'inferType', TypeInferenceContext<Type<any>>, LocatedASTNode, Located & ImportDeclaration, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, TypeInferenceAnalyzer<any>>('inferType', function (expression: LocatedASTNode): expression is Located & ImportDeclaration
@@ -17,24 +17,23 @@ export class TypeInferenceImportStatementPlugin
         return 'statementKind' in expression && expression.statementKind === 'import-declaration';
     },
         function (
-            this: TypeInferenceImportStatementPlugin,
             expression: Located & ImportDeclaration,
             context: TypeInferenceContext<Type<any>>,
             walker: TypeInferenceAnalyzer<any>
         ): PipelineRunResult<LocatedASTNode>
         {
             const resolveImportContext = context.executedPhases.resolveImport as ImportResolverContext<Type<any>> | undefined;
-            const moduleInfo = this.ensureModuleInfo(expression, context, resolveImportContext);
+            const moduleInfo = ensureModuleInfo(expression, context, resolveImportContext);
 
             for (const x of expression.imports)
             {
-                if (!moduleInfo)
+                if (!moduleInfo?.success)
                 {
                     context.reportWarning(`Module ${expression.from} could not be resolved`, expression.loc);
                     continue;
                 }
 
-                const exportType = moduleInfo.exports[x.name];
+                const exportType = moduleInfo.output!.exports[x.name];
                 if (exportType === undefined)
                 {
                     context.reportWarning(`Module ${expression.from} does not export ${x.name}`, expression.loc);
@@ -52,58 +51,43 @@ export class TypeInferenceImportStatementPlugin
 
             return context.pass(expression);
         })
+{ }
+
+function ensureModuleInfo(
+    expression: Located & ImportDeclaration,
+    context: TypeInferenceContext<Type<any>>,
+    resolveImportContext?: ImportResolverContext<Type<any>>
+): PipelineRunResult<CompiledModuleInfo<any>> | undefined
 {
-    private ensureModuleInfo(
-        expression: Located & ImportDeclaration,
-        context: TypeInferenceContext<Type<any>>,
-        resolveImportContext?: ImportResolverContext<Type<any>>
-    )
+    const cached = context.modules.get(expression.from);
+    if (cached)
+        return cached;
+
+    const resolvedPath = resolveImportContext?.baseDir
+        ? resolveImportPath(expression.from, resolveImportContext.baseDir)
+        : expression.from;
+
+    const cachedResolved = resolvedPath && resolvedPath !== expression.from ? context.modules.get(resolvedPath) : undefined;
+    if (cachedResolved)
     {
-        const cached = context.modules.get(expression.from);
-        if (cached)
-            return cached;
+        context.modules.set(expression.from, cachedResolved);
+        return cachedResolved;
+    }
 
-        const resolvedPath = resolveImportContext?.baseDir
-            ? resolveImportPath(expression.from, resolveImportContext.baseDir)
-            : expression.from;
+    if (!resolvedPath || resolvedPath === expression.from)
+        return undefined;
 
-        const cachedResolved = resolvedPath && resolvedPath !== expression.from ? context.modules.get(resolvedPath) : undefined;
-        if (cachedResolved)
-        {
-            context.modules.set(expression.from, cachedResolved);
-            return cachedResolved;
-        }
+    try
+    {
 
-        if (!resolvedPath || resolvedPath === expression.from)
-            return undefined;
+        const resolved = ImportResolverAnalyzer.importModule(resolvedPath, resolveImportContext?.options!)
 
-        try
-        {
-            const source = fs.readFileSync(resolvedPath, 'utf8');
-            const compiledModules: Map<string, PipelineRunResult<{ program: Program; exports: Record<string, Type<any>> }>> = context.modules;
-            const compiler = new Compiler<Type<any>, any>({
-                ...resolveImportContext?.options,
-                phases: resolveImportContext?.options?.phases ?? ['parse', 'resolveImport', 'inferType'],
-                source: resolvedPath,
-                loader: resolveImportContext?.loader ?? ({} as any),
-                compiledModules,
-            });
-
-            const result = compiler.compile(source, path.basename(resolvedPath), true);
-            const inferredModuleContext = result.executedPhases?.inferType as TypeInferenceContext<Type<any>> | undefined;
-            const exports = Object.fromEntries(
-                Array.from(inferredModuleContext?.currentScope?.variables?.entries() ?? []).map(([name, variable]) => [name, variable.type])
-            );
-
-            const entry = { program: result.output ?? { statementKind: 'program', statements: [] }, exports };
-            context.modules.set(resolvedPath, entry as any);
-            context.modules.set(expression.from, entry as any);
-            return entry as any;
-        }
-        catch (error)
-        {
-            context.reportWarning(`Could not load module ${expression.from}: ${error instanceof Error ? error.message : String(error)}`, expression.loc);
-            return undefined;
-        }
+        context.modules.set(expression.from, resolved);
+        return resolved;
+    }
+    catch (error)
+    {
+        context.reportWarning(`Could not load module ${expression.from}: ${error instanceof Error ? error.message : String(error)}`, expression.loc);
+        return undefined;
     }
 }

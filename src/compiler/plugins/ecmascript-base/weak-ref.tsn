@@ -1,0 +1,20 @@
+///<reference path="../../../llvm.d.ts" />
+
+// js-object first: a plain (prototype based) class.
+import { JSObject } from './js-object';
+
+// `WeakRef`. Nothing is ever freed yet, so the reference is an ordinary strong one and `deref` always answers.
+export class WeakRef<T>
+{
+    private target: T;
+
+    constructor(target: T)
+    {
+        this.target = target;
+    }
+
+    deref(): T
+    {
+        return this.target;
+    }
+}

@@ -1,3 +1,4 @@
+import type { TypeInferenceAnalyzer } from '../type-inference.js';
 import type { ReturnStatement } from '../../../../parser/statements/index.js';
 import type { TypeInferenceContext } from '../type-inference.js';
 import { extendWalker } from '../../../../pipeline/types.js';
@@ -5,10 +6,11 @@ import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
 import { voidType, type Type } from './_types.js';
 import type { ExpressionLite } from '../../../../parser/expressions/index.js';
+import { contextualizeLambdas, contextualizeObjectLiteral } from './_implicit-casts.js';
 
 export class TypeInferenceReturnStatementWalkerPlugin
 
-    extends extendWalker<'inferType', TypeInferenceContext<any>, LocatedASTNode, Located & ReturnStatement, LocatedASTNode, LocatedASTNode, Located & ExpressionLite>('inferType',
+    extends extendWalker<'inferType', TypeInferenceContext<any>, LocatedASTNode, Located & ReturnStatement, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, TypeInferenceAnalyzer<any>>('inferType',
         function (expression: LocatedASTNode): expression is Located & ReturnStatement
         {
             return 'statementKind' in expression && expression.statementKind === 'return';
@@ -17,7 +19,7 @@ export class TypeInferenceReturnStatementWalkerPlugin
         function (
             statement: Located & ReturnStatement,
             context: TypeInferenceContext<any>,
-            walker
+            walker: TypeInferenceAnalyzer<any>
         )
         {
             const currentFunction = context.functionStack?.at(-1) as ({
@@ -27,7 +29,13 @@ export class TypeInferenceReturnStatementWalkerPlugin
 
             if (statement.value)
             {
-                augmentResults(context, walker.inferType(statement.value as LocatedASTNode, context, walker));
+                contextualizeLambdas(statement.value as ExpressionLite, currentFunction?.returnTypes[0], context);
+                const valueResult = walker.inferType(statement.value as LocatedASTNode, context, walker);
+                augmentResults(context, valueResult);
+                // operators with a `replace` hook (`x++`, `+=`, `??`) return a new node
+                if (valueResult.output && valueResult.output !== statement.value as unknown)
+                    (statement as { value: unknown }).value = valueResult.output;
+                contextualizeObjectLiteral(statement.value as ExpressionLite, currentFunction?.returnTypes[0], context);
             }
 
             // if (!currentFunction)

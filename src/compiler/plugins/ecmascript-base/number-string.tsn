@@ -1,0 +1,301 @@
+///<reference path="../../../llvm.d.ts" />
+
+// uint8array first: modules are emitted in import order and string.ts needs its struct layout.
+'use native';
+
+import { atof, calloc, snprintf } from 'std:libc';
+import { Uint8Array } from './uint8array.js';
+import { ECMAScriptString } from './string.js';
+
+// Runtime behind (n).toString(): ECMAScript Number::toString, with the shortest digits that read back as the same number.
+export class NumberRuntime
+{
+    static toString(value: number): ECMAScriptString
+    {
+        if (value !== value)
+            return NumberRuntime.fromAscii("NaN");
+        // only an infinity differs from itself once subtracted from itself
+        if (value - value !== 0)
+            return NumberRuntime.fromAscii(value < 0 ? "-Infinity" : "Infinity");
+        if (value === 0)
+            return NumberRuntime.fromAscii("0");
+        const magnitude = value < 0 ? 0 - value : value;
+
+        // a whole number that fits 32 bits (counters, line numbers: most of what is printed) needs no `snprintf`
+        if (magnitude < 4294967296)
+        {
+            let rest = magnitude as u32;
+            if ((rest as number) === magnitude)
+            {
+                // count the digits, then write them from the last: no scratch buffer
+                let found = 1 as u32;
+                for (let left = rest / (10 as u32); left > (0 as u32); left = left / (10 as u32))
+                    found++;
+                const negative = value < 0 ? (1 as u32) : (0 as u32);
+                const whole = new Uint8Array(found + negative);
+                if (negative > (0 as u32))
+                    whole.set(0 as u32, 45 as u8);
+                for (let at = found + negative; at > negative; at--)
+                {
+                    whole.set(at - (1 as u32), ((48 as u32) + rest % (10 as u32)) as u8);
+                    rest = rest / (10 as u32);
+                }
+                return new ECMAScriptString(whole, found + negative);
+            }
+        }
+
+        // `d.ddde+XX` with as few digits as still round-trip (17 always do)
+        const scratch: ptr = calloc(40 as u32, 1 as u32);
+        let precision = 0 as u32;
+        let exact = false;
+        while (!exact)
+        {
+            snprintf(scratch, 40, "%.*e", precision, magnitude);
+            exact = precision >= 16 || atof(scratch) === magnitude;
+            precision++;
+        }
+
+        const digits: ptr = calloc(24 as u32, 1 as u32);
+        let count = 0 as u32;
+        let index = 0 as u32;
+        let c = scratch[index] as u32;
+        while (c !== 101)
+        {
+            if (c !== 46)
+            {
+                digits[count] = c as u8;
+                count++;
+            }
+            index++;
+            c = scratch[index] as u32;
+        }
+        index++;
+        const negativeExponent = (scratch[index] as u32) === 45;
+        index++;
+        let exponent = 0;
+        c = scratch[index] as u32;
+        while (c !== 0)
+        {
+            exponent = exponent * 10 + ((c - 48) as number);
+            index++;
+            c = scratch[index] as u32;
+        }
+        if (negativeExponent)
+            exponent = 0 - exponent;
+        while (count > 1 && (digits[(count - 1) as u32] as u32) === 48)
+            count--;
+
+        // `point`: how many digits stand before the decimal point
+        const point = exponent + 1;
+        const length = count as number;
+        const text: ptr = calloc(48 as u32, 1 as u32);
+        let size = 0 as u32;
+        if (value < 0)
+            size = NumberRuntime.put(text, size, 45 as u32);
+        if (length <= point && point <= 21)
+        {
+            for (let i = 0 as u32; i < count; i++)
+                size = NumberRuntime.put(text, size, digits[i] as u32);
+            for (let zeros = length; zeros < point; zeros++)
+                size = NumberRuntime.put(text, size, 48 as u32);
+        }
+        else if (0 < point && point <= 21)
+        {
+            for (let i = 0 as u32; i < count; i++)
+            {
+                if ((i as number) === point)
+                    size = NumberRuntime.put(text, size, 46 as u32);
+                size = NumberRuntime.put(text, size, digits[i] as u32);
+            }
+        }
+        else if (-6 < point && point <= 0)
+        {
+            size = NumberRuntime.put(text, size, 48 as u32);
+            size = NumberRuntime.put(text, size, 46 as u32);
+            for (let zeros = point; zeros < 0; zeros++)
+                size = NumberRuntime.put(text, size, 48 as u32);
+            for (let i = 0 as u32; i < count; i++)
+                size = NumberRuntime.put(text, size, digits[i] as u32);
+        }
+        else
+        {
+            const lead = 0 as u32;
+            size = NumberRuntime.put(text, size, digits[lead] as u32);
+            if (count > 1)
+                size = NumberRuntime.put(text, size, 46 as u32);
+            for (let i = 1 as u32; i < count; i++)
+                size = NumberRuntime.put(text, size, digits[i] as u32);
+            size = NumberRuntime.put(text, size, 101 as u32);
+            let power = point - 1;
+            size = NumberRuntime.put(text, size, (power < 0 ? 45 : 43) as u32);
+            if (power < 0)
+                power = 0 - power;
+            let scale = 1 as u32;
+            while ((power as u32) / scale >= 10)
+                scale = (scale * 10) as u32;
+            while (scale > 0)
+            {
+                size = NumberRuntime.put(text, size, (48 + ((power as u32) / scale) % 10) as u32);
+                scale = (scale / 10) as u32;
+            }
+        }
+
+        const buffer = new Uint8Array(size);
+        for (let i = 0 as u32; i < size; i++)
+            buffer.set(i as u32, text[i] as u8);
+        return new ECMAScriptString(buffer, size);
+    }
+
+    private static put(target: ptr, at: u32, byte: u32): u32
+    {
+        target[at] = byte as u8;
+        return (at + 1) as u32;
+    }
+
+    private static fromAscii(text: string): ECMAScriptString
+    {
+        return text as unknown as ECMAScriptString;
+    }
+
+    static fromCharCode(code: number): ECMAScriptString
+    {
+        return ECMAScriptString.fromCharCode(code);
+    }
+
+    /** the byte at `index`, 0 past the end */
+    private static byteAt(bytes: Uint8Array, index: u32): u32
+    {
+        return index < bytes.length ? bytes[index] as u32 : 0 as u32;
+    }
+
+    /** a NUL-terminated copy of the first `count` bytes, for libc (never freed, like all heap data for now) */
+    private static cString(bytes: Uint8Array, count: u32): ptr
+    {
+        const copy: ptr = calloc((count + 1) as u32, 1 as u32);
+        for (let index = 0 as u32; index < count; index++)
+            copy[index] = NumberRuntime.byteAt(bytes, index as u32) as u8;
+        return copy;
+    }
+
+    private static isSpace(c: u32): boolean
+    {
+        return c === 32 || (c >= 9 && c <= 13);
+    }
+
+    private static digitsEnd(bytes: Uint8Array, from: u32): u32
+    {
+        let index = from;
+        while (index < bytes.length && NumberRuntime.byteAt(bytes, index) >= 48 && NumberRuntime.byteAt(bytes, index) <= 57)
+            index++;
+        return index;
+    }
+
+    /** where the decimal literal (`-1.5e3`, `Infinity`) starting at `from` ends; `from` when there is none */
+    private static literalEnd(bytes: Uint8Array, from: u32): u32
+    {
+        let index = from;
+        const sign = NumberRuntime.byteAt(bytes, index);
+        if (sign === 43 || sign === 45)
+            index++;
+        if (NumberRuntime.byteAt(bytes, index) === 73)
+        {
+            const word = "Infinity";
+            for (let offset = 0 as u32; offset < 8; offset++)
+                if (NumberRuntime.byteAt(bytes, (index + offset) as u32) !== NumberRuntime.byteAt((word as unknown as ECMAScriptString).buffer, offset))
+                    return from;
+            return (index + 8) as u32;
+        }
+        let end = NumberRuntime.digitsEnd(bytes, index);
+        let digits = (end - index) as u32;
+        if (NumberRuntime.byteAt(bytes, end) === 46)
+        {
+            const fraction = (end + 1) as u32;
+            end = NumberRuntime.digitsEnd(bytes, fraction);
+            digits = (digits + end - fraction) as u32;
+        }
+        if (digits === 0)
+            return from;
+        const marker = NumberRuntime.byteAt(bytes, end);
+        if (marker === 101 || marker === 69)
+        {
+            let exponent = (end + 1) as u32;
+            const exponentSign = NumberRuntime.byteAt(bytes, exponent);
+            if (exponentSign === 43 || exponentSign === 45)
+                exponent++;
+            const exponentEnd = NumberRuntime.digitsEnd(bytes, exponent);
+            if (exponentEnd > exponent)
+                end = exponentEnd;
+        }
+        return end;
+    }
+
+    private static skipSpaces(bytes: Uint8Array, from: u32): u32
+    {
+        let index = from;
+        while (index < bytes.length && NumberRuntime.isSpace(NumberRuntime.byteAt(bytes, index)))
+            index++;
+        return index;
+    }
+
+    /** the global `parseFloat(text)`: the longest leading decimal literal, NaN when there is none */
+    static parseFloat(text: ECMAScriptString): number
+    {
+        const bytes = text.buffer;
+        const start = NumberRuntime.skipSpaces(bytes, 0 as u32);
+        const end = NumberRuntime.literalEnd(bytes, start);
+        const zero = 0;
+        return end === start ? zero / zero : atof(NumberRuntime.cString(bytes, end));
+    }
+
+    /** `Number(text)`: the whole text has to be a literal (spaces around it aside); a blank text is 0 */
+    static toNumber(text: ECMAScriptString): number
+    {
+        const bytes = text.buffer;
+        const start = NumberRuntime.skipSpaces(bytes, 0 as u32);
+        if (start >= bytes.length)
+            return 0;
+        const end = NumberRuntime.literalEnd(bytes, start);
+        const zero = 0;
+        return end === start || NumberRuntime.skipSpaces(bytes, end) < bytes.length ? zero / zero : atof(NumberRuntime.cString(bytes, end));
+    }
+
+    static parseInt(text: ECMAScriptString, radix: number): number
+    {
+        const bytes = text.buffer;
+        let index = 0 as u32;
+        let negative = false;
+        if (bytes.length > 0 && bytes[0 as u32] === 45)
+        {
+            negative = true;
+            index = 1 as u32;
+        }
+        let result = 0;
+        let seen = false;
+        let go = true;
+        while (go && index < bytes.length)
+        {
+            const c = bytes[index] as u32;
+            let digit = 99 as u32;
+            if (c >= 48 && c <= 57)
+                digit = (c - 48) as u32;
+            else if (c >= 97 && c <= 122)
+                digit = (c - 87) as u32;
+            else if (c >= 65 && c <= 90)
+                digit = (c - 55) as u32;
+            if ((digit as number) < radix)
+            {
+                result = result * radix + (digit as number);
+                seen = true;
+                index++;
+            }
+            else
+                go = false;
+        }
+        if (!seen)
+        {
+            const zero = 0;
+            return zero / zero;
+        }
+        return negative ? 0 - result : result;
+    }
+}

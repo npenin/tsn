@@ -1,15 +1,14 @@
-import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 
-import { type TypeExpression } from '../../../../parser/types.js';
-import type { FunctionDeclaration, Statement } from '../../../../parser/statements/index.js';
-import type { TypeInferenceContext } from '../../../semantic/plugins/type-inference.js';
+import type { FunctionDeclaration } from '../../../../parser/statements/index.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { extendWalker } from '../../../../pipeline/types.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
 import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
-import { voidType, type LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { llvmVoidType, type LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { getSemanticVariableType } from './inferred-type.js';
+import { llvmTypesEqual } from './_type-match.js';
 
-export class TypeInferenceFunctionDeclarationWalkerPlugin
+export class LLVMTypeInferenceFunctionDeclarationWalkerPlugin
     extends extendWalker<'llvmInferType', LLVMTypeInferenceContext, LocatedASTNode, Located & FunctionDeclaration<LLVMIRType>, LocatedASTNode>('llvmInferType',
         function (expression: LocatedASTNode): expression is Located & FunctionDeclaration<LLVMIRType>
         {
@@ -23,7 +22,7 @@ export class TypeInferenceFunctionDeclarationWalkerPlugin
         )
         {
             const functionStack = context.functionStack ??= [];
-            functionStack.push({ name: statement.name, returnTypes: [{ kind: 'native', native: statement.returnType! }] });
+            functionStack.push({ name: statement.name, modifiers: { isAsync: statement.isAsync }, returnTypes: [] });
 
             // if (statement.returnType?.internalType)
             // {
@@ -37,10 +36,13 @@ export class TypeInferenceFunctionDeclarationWalkerPlugin
                 {
                     if (param?.name)
                     {
-                        const paramType = param.paramType;
+                        if (typeof param.name !== 'string')
+                            return context.reportRecoverableError('not supported destructured variable registration');
+                        const paramType = getSemanticVariableType(context, statement, param.name)
+                            ?? param.declaredType;
                         context.registerVariable({
                             name: param.name,
-                            type: { kind: 'native', native: paramType },
+                            type: paramType!,
                             mutable: !!param.mutable,
                             exported: false,
 
@@ -48,15 +50,23 @@ export class TypeInferenceFunctionDeclarationWalkerPlugin
                     }
                 }
 
-                for (const stmt of statement.body?.statements ?? [])
+                const bodyStatements = statement.body ? statement.body.statements : undefined;
+                for (let bodyIndex = 0; bodyStatements && bodyIndex < bodyStatements.length; bodyIndex++)
                 {
+                    const stmt = bodyStatements[bodyIndex]!;
                     augmentResults(context, walker.llvmInferType(stmt as LocatedASTNode, context, walker));
                 }
 
                 if (!statement.returnType)
                 {
-                    statement.returnType = voidType;
-                    // context.functionReturnTypes.set(statement.name, voidType);
+                    const inferredReturnTypes = functionStack.at(-1)!.returnTypes;
+                    const returnType = inferredReturnTypes[0];
+                    if (returnType && inferredReturnTypes.some(type => !type || type.kind !== 'native'
+                        || returnType.kind !== 'native'
+                        || !llvmTypesEqual(type.native, returnType.native)))
+                        return context.reportRecoverableError(`Conflicting return types in function '${statement.name}'`);
+
+                    statement.returnType = returnType ?? { kind: 'native', native: llvmVoidType };
                 }
             }
             finally

@@ -1,0 +1,119 @@
+///<reference path="../../../llvm.d.ts" />
+
+// js-object first: a plain (prototype based) class.
+import { JSObject } from './js-object';
+import { Math } from './number';
+import { time } from 'std:libc';
+
+// `Date`, the UTC part: construction from milliseconds (or now, to the second), the `getUTC*` readers and
+// `toISOString`. Local time, parsing and the setters are not written yet.
+
+const dayLength = 86400000;
+
+function pad(value: number, width: number): string
+{
+    let text: string = value.toString();
+    while (text.length < width)
+        text = "0" + text;
+    return text;
+}
+
+export class Date
+{
+    private ms: number;
+
+    constructor(ms: number = Date.now())
+    {
+        this.ms = ms;
+    }
+
+    static now(): number
+    {
+        return (time(undefined) as number) * 1000;
+    }
+
+    getTime(): number
+    {
+        return this.ms;
+    }
+
+    valueOf(): number
+    {
+        return this.ms;
+    }
+
+    private days(): number
+    {
+        return Math.floor(this.ms / dayLength);
+    }
+
+    /** milliseconds into the day */
+    private clock(): number
+    {
+        return this.ms - this.days() * dayLength;
+    }
+
+    /** year, month (0 based) and day of the month of the proleptic Gregorian calendar (H. Hinnant's `civil_from_days`) */
+    private civil(): number[]
+    {
+        const z = this.days() + 719468;
+        const era = Math.floor(z / 146097);
+        const dayOfEra = z - era * 146097;
+        const yearOfEra = Math.floor((dayOfEra - Math.floor(dayOfEra / 1460) + Math.floor(dayOfEra / 36524) - Math.floor(dayOfEra / 146096)) / 365);
+        const dayOfYear = dayOfEra - (365 * yearOfEra + Math.floor(yearOfEra / 4) - Math.floor(yearOfEra / 100));
+        const shifted = Math.floor((5 * dayOfYear + 2) / 153);
+        const day = dayOfYear - Math.floor((153 * shifted + 2) / 5) + 1;
+        const month = shifted < 10 ? shifted + 3 : shifted - 9;
+        const year = yearOfEra + era * 400 + (month <= 2 ? 1 : 0);
+        return [year, month - 1, day];
+    }
+
+    getUTCFullYear(): number
+    {
+        return this.civil()[0]!;
+    }
+
+    getUTCMonth(): number
+    {
+        return this.civil()[1]!;
+    }
+
+    getUTCDate(): number
+    {
+        return this.civil()[2]!;
+    }
+
+    getUTCDay(): number
+    {
+        const day = (this.days() + 4) % 7;
+        return day < 0 ? day + 7 : day;
+    }
+
+    getUTCHours(): number
+    {
+        return Math.floor(this.clock() / 3600000);
+    }
+
+    getUTCMinutes(): number
+    {
+        return Math.floor(this.clock() / 60000) % 60;
+    }
+
+    getUTCSeconds(): number
+    {
+        return Math.floor(this.clock() / 1000) % 60;
+    }
+
+    getUTCMilliseconds(): number
+    {
+        return this.clock() % 1000;
+    }
+
+    toISOString(): string
+    {
+        const civil = this.civil();
+        return pad(civil[0]!, 4) + "-" + pad(civil[1]! + 1, 2) + "-" + pad(civil[2]!, 2) + "T"
+            + pad(this.getUTCHours(), 2) + ":" + pad(this.getUTCMinutes(), 2) + ":" + pad(this.getUTCSeconds(), 2) + "."
+            + pad(this.getUTCMilliseconds(), 3) + "Z";
+    }
+}

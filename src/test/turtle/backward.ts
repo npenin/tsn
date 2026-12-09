@@ -7,13 +7,13 @@
 
 
 import type { ExpressionLite } from '../../parser/expressions/expression.js';
-import { asExpression, asFailure, Parser, StringCursor } from '../../parser/parser.js';
-import { isValue, voidType, type LLVMIRType } from '../../llvm-adapter/llvm-ir-ast.js';
+import { asExpression, asFailure, ParseContext, Parser, StringCursor } from '../../parser/parser.js';
+import { isValue, llvmVoidType, type LLVMIRType } from '../../llvm-adapter/llvm-ir-ast.js';
 import { Token } from '../../parser/helpers/token.js';
 import type { StatementPlugin } from '../../shared/statement-plugin.js';
 import type { Statement } from '../../parser/statements/index.js';
 import type { LLVMCodeGenContext } from '../../compiler/llvm/codeGenContext.js';
-import type { ParseContext, PipelineContext, PipelineRunResult } from '../../pipeline/types.js';
+import type { PipelineContext, PipelineRunResult } from '../../pipeline/types.js';
 import type { Located } from '../../shared/extensions.js';
 import { augmentResults } from '../../pipeline/runner.js';
 import type { LLVMOutput } from '../../compiler/llvm/index.js';
@@ -46,13 +46,13 @@ export class BackwardCommandPlugin implements StatementPlugin<Located & Backward
         const start = source.getPosition();
         token.parse(source);
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments(context.tokens);
 
         const distance = asExpression(parser.parseExpression(source, context), context);
         if (!distance.success || !distance.output)
             return asFailure(distance);
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments(context.tokens);
         if (!parser.tryReadEndOfStatement(source, context))
             return context;
 
@@ -92,10 +92,10 @@ export class BackwardCommandPlugin implements StatementPlugin<Located & Backward
 
         context.currentBlock?.instructions.push({
             kind: 'call',
-            type: voidType,
+            type: llvmVoidType,
             func: {
                 kind: 'var', name: 'turtle_backward', type: {
-                    kind: 'function', returnType: voidType, params: [
+                    kind: 'function', returnType: llvmVoidType, parameters: [
                         { name: 'dist', type: distVal.type }
                     ]
                 }

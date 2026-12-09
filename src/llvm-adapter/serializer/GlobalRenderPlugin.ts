@@ -11,12 +11,18 @@ export class GlobalRenderPlugin extends LLVMRenderPlugin<LLVMIRGlobal>
             return input.kind === 'global';
         }, (node, context, walker) =>
         {
-            if (node.name.startsWith('%') && node.type.kind === 'struct')
+            if (node.type.kind === 'struct'
+                && (node.name.startsWith('%') || node.name.startsWith('class.')))
             {
-                return context.pass(`${node.name} = type ${walker.renderType({ kind: 'type', fields: node.type.fields })}`);
+                const name = node.name.startsWith('%') ? node.name : `%${node.name}`;
+                return context.pass(`${name} = type ${walker.renderType({ kind: 'type', fields: [...node.type.fields.values()] })}`);
             }
+            if (node.name.startsWith('%') && node.type.kind === 'opaque')
+                return context.pass(`${node.name} = type opaque`);
 
-            return context.pass(`@${node.name} = ${node.isConst ? 'constant' : 'global'} ${walker.renderType(node.type)} ${node.value ? walker.renderValue(node.value) : '0'}`);
+            if (node.external)
+                return context.pass(`@${node.name} = external global ${walker.renderType(node.type)}`);
+            return context.pass(`@${node.name} = ${node.linkage ? `${node.linkage} ` : ''}${node.isConst ? 'constant' : 'global'} ${walker.renderType(node.type)} ${node.value ? walker.renderValue(node.value) : 'zeroinitializer'}`);
         });
     }
 }

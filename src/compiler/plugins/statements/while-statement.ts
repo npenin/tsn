@@ -4,19 +4,30 @@
  */
 
 
-import { asExpression, asFailure, asStatement, type Parser, type StringCursor } from '../../../parser/parser.js';
-import type { ParseContext } from '../../../pipeline/types.js';
+import { asExpression, asFailure, asStatement, ParseContext, type Parser, type StringCursor } from '../../../parser/parser.js';
+import type { NoPhaseSupport, PipelineContext, PipelineRunResult } from '../../../pipeline/types.js';
 import { Token } from '../../../parser/helpers/token.js';
-import type { StatementParserPlugin } from '../../../shared/statement-plugin.js';
-import type { WhileStatement } from '../../../parser/statements/index.js';
+import type { WhileStatement, Statement } from '../../../parser/statements/index.js';
 import type { ExpressionLite } from '../../../parser/expressions/expression.js';
 import type { Located } from '../../../shared/extensions.js';
+import { augmentResults } from '../../../pipeline/runner.js';
+import type { ParserWalkerPlugin } from '../../../shared/parser-plugin.js';
 
 const whileToken = new Token('while');
 
-export class WhileStatementPlugin implements StatementParserPlugin<WhileStatement>
+export class WhileStatementPlugin implements ParserWalkerPlugin<Located & WhileStatement>
 {
-    readonly pluginTypes = ['parser'] as const;
+
+    can_walk(node: ExpressionLite | Statement): node is Located & WhileStatement
+    {
+        return 'statementKind' in node && node.statementKind === 'while';
+    }
+
+    walk(statement: WhileStatement, context: PipelineContext<any>, composer: NoPhaseSupport<ExpressionLite | Statement>): PipelineRunResult
+    {
+        augmentResults(context, composer.walk(statement.condition, context, composer));
+        return augmentResults(context, composer.walk(statement.body, context, composer));
+    }
 
     initializeParser(parser: Parser): void
     {
@@ -31,35 +42,30 @@ export class WhileStatementPlugin implements StatementParserPlugin<WhileStatemen
 
     parse(source: StringCursor, context: ParseContext, parser: Parser, previous?: ExpressionLite)
     {
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments(context.tokens);
         const start = source.getPosition();
         whileToken.parse(source);
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments(context.tokens);
 
         const hasParens = source.read('(');
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments(context.tokens);
 
         const condition = asExpression(parser.parseExpression(source, context), context);
         if (!condition.success || !condition.output)
             return condition;
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments(context.tokens);
         if (hasParens && !source.read(')'))
         {
             return context.reportRecoverableError(`Expected ')'`, source.getPosition());
         }
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments(context.tokens);
 
-        parser.enterMode('statements', context);
-
-        const body = asStatement(parser.parse(source, context, parser), context);
+        const body = parser.parseStatement(source, context, 1);
         if (!body.success || !body.output)
             return body;
-
-        if (!parser.exitMode('statements', context))
-            return context;
 
         const statement: Located & WhileStatement = {
             statementKind: 'while',

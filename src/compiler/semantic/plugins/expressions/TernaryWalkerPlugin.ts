@@ -9,7 +9,6 @@ import { type AnalysisResult } from '../../../../shared/SemanticAnalyzer.js';
 export class TernaryWalkerPlugin<TType, TContext extends AnalysisResult>
     implements NoPhaseSupport<ExpressionLite | Statement, any, PipelineContext<any>, TernaryExpression<any>>
 {
-    readonly pluginTypes = ['walker'] as const;
 
     can_walk(expression: ExpressionLite | Statement): expression is TernaryExpression<any>
     {

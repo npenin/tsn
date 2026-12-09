@@ -16,21 +16,23 @@
  */
 
 // String plugins
-import { SingleQuotedStringPlugin, BacktickStringPlugin } from '../parser/plugins/string-plugin.js';
+import { isTypeParamName } from '../compiler/semantic/plugins/type-inference/_inheritance.js';
+import { widen } from '../compiler/semantic/plugins/type-inference/_narrowing.js';
+import { SingleQuotedStringPlugin, BacktickStringPlugin, DoubleQuotedTypeStringPlugin, SingleQuotedTypeStringPlugin, BacktickTypeStringPlugin, DoubleQuotedTypeDefinitionStringPlugin, SingleQuotedTypeDefinitionStringPlugin, BacktickTypeDefinitionStringPlugin } from '../parser/plugins/string-plugin.js';
 
 // Member access and call expressions
 import { MemberPlugin } from '../parser/plugins/member-plugin.js';
 import { IndexerPlugin } from '../parser/plugins/indexer-plugin.js';
-import { CallPlugin } from '../parser/plugins/call-plugin.js';
-import { TernaryPlugin } from '../parser/plugins/ternary-plugin.js';
+// import { CallPlugin } from '../parser/plugins/call-plugin.js';
+import { ternaryConditionOperator, TernaryPlugin } from '../parser/plugins/ternary-plugin.js';
 import { NewPlugin } from '../parser/plugins/new-plugin.js';
 // import { AsOperatorPlugin } from '../parser/plugins/as-operator-plugin.js';
 import { NonNullAssertionPlugin } from '../parser/plugins/non-null-assertion-plugin.js';
-import { operators as stringOperators } from '../compiler/plugins/ecmascript-base/string.js'
-import { operators as booleanOperators } from "../compiler/plugins/ecmascript-base/boolean.js";
-import { operator as intersectionOperator } from "../parser/plugins/type/intersection-plugin.js";
-import { operator as unionOperator } from "../parser/plugins/type/union-plugin.js";
-import { operators as narrowingOperators } from '../compiler/semantic/plugins/type-inference/_narrowing.js'
+import { stringOperators as stringOperators } from '../compiler/plugins/ecmascript-base/string.operators.js'
+import { booleanOperators as booleanOperators } from "../compiler/plugins/ecmascript-base/boolean.js";
+import { intersectionOperator } from "../parser/plugins/type/intersection-plugin.js";
+import { unionOperator, prefix as prefixUnionOperator } from "../parser/plugins/type/union-plugin.js";
+import { narrowingOperators as narrowingOperators } from '../compiler/semantic/plugins/type-inference/_narrowing.js'
 
 // Bitwise operators
 // import { BitwiseAndOperatorPlugin } from '../compiler/plugins/operators/bitwise-and.js';
@@ -44,11 +46,16 @@ import { operators as narrowingOperators } from '../compiler/semantic/plugins/ty
 
 // ECMAScript operators
 import { TypeofOperatorPlugin } from '../compiler/plugins/ecmascript/typeof-operator.js';
-import { VoidOperatorPlugin } from '../compiler/plugins/ecmascript/void-operator.js';
-import { DeleteOperatorPlugin } from '../compiler/plugins/ecmascript/delete-operator.js';
 // import { OptionalChainingPlugin } from '../compiler/plugins/ecmascript/optional-chaining.js';
 // import { MandatoryPlugin, MandatoryChainingPlugin } from '../compiler/plugins/ecmascript/mandatory-chaining.js';
 // import { InstanceofOperatorPlugin } from '../compiler/plugins/operators/instanceof.js';
+
+import { emitTypeofName } from '../compiler/llvm/plugins/parser/typeof-emit.js';
+import { emitThrow } from '../compiler/llvm/plugins/statements/try-emit.js';
+import type { LLVMCodeGenContext } from '../compiler/llvm/codeGenContext.js';
+import type { LLVMIRValue } from '../llvm-adapter/llvm-ir-ast.js';
+
+import { ConstantExpression } from '../parser/expressions/constant-expression.js';
 
 // Statement plugins
 import { ClassDeclarationPlugin } from '../compiler/plugins/statements/class-declaration.js';
@@ -72,29 +79,50 @@ import { AsExpressionWalkerPlugin, InstantiateExpressionWalkerPlugin } from '../
 import { TernaryWalkerPlugin } from '../compiler/semantic/plugins/expressions/TernaryWalkerPlugin.js';
 import { AsOperatorWalkerPlugin, CallWalkerPlugin, MemberWalkerPlugin } from '../compiler/semantic/plugins/parser/index.js';
 import { TypeAliasDeclarationWalkerPlugin } from '../compiler/semantic/plugins/statements/TypeAliasDeclarationWalkerPlugin.js';
-import { InterfaceDeclarationWalkerPlugin } from '../compiler/semantic/plugins/statements/InterfaceDeclarationWalkerPlugin.js';
 import { EnumDeclarationWalkerPlugin } from '../compiler/semantic/plugins/statements/EnumDeclarationWalkerPlugin.js';
 import { ExportDeclarationWalkerPlugin } from '../compiler/semantic/plugins/statements/ExportDeclarationWalkerPlugin.js';
 import { ImportDeclarationWalkerPlugin } from '../compiler/semantic/plugins/statements/ImportDeclarationWalkerPlugin.js';
-import { ClassAccessorWalkerPlugin, ClassDeclarationWalkerPlugin, ClassPropertyWalkerPlugin } from '../compiler/semantic/plugins/statements/ClassDeclarationWalkerPlugin.js';
 // import { ArrayTypeExpressionWalkerPlugin, TypeExpressionWalkerPlugin, UnionTypeExpressionWalkerPlugin } from '../compiler/semantic/plugins/index.js';
 import { NewExpressionWalkerPlugin } from '../compiler/semantic/plugins/expressions/NewExpressionWalkerPlugin.js';
 import { CommentWalkerPlugin } from '../compiler/semantic/plugins/expressions/comment-walker-plugin.js';
 // import { CoalescingEmitPlugin } from '../compiler/llvm/plugins/operators/coalescing-emit.js';
-import { TypeInferenceAnalyzer } from '../compiler/index.js';
+import { ImportResolverAnalyzer, TypeInferenceAnalyzer } from '../compiler/index.js';
 // import { SatisfiesOperatorPlugin } from '../parser/plugins/satisfies-operator-plugin.js';
 import { TypeGenericPlugin } from '../parser/plugins/type/generic-plugin.js';
 // import { TypeIntersectionPlugin } from '../parser/plugins/type/intersection-plugin.js';
 import { TypeNewObjectPlugin } from '../parser/plugins/type/json-plugin.js';
-import { operatorPlugin } from '../shared/operator-registry.js';
-import { ExpressionType, TernaryExpression, type ExpressionLite } from '../parser/expressions/index.js';
-import type { Located } from '../shared/extensions.js';
-import { MandatoryType, neverType, nullType, undefinedType, type UnionType } from '../compiler/semantic/plugins/type-inference/_types.js';
-import { typesEqual } from '../compiler/semantic/plugins/type-inference/_type-match.js';
+import { operatorPlugin, operatorPluginOf } from '../shared/operator-registry.js';
+import { AsExpression } from '../parser/plugins/as-operator-plugin.js';
+import { ExpressionType, MemberExpression, TernaryExpression, UnaryExpression, type ExpressionLite, type TypedExpression } from '../parser/expressions/index.js';
+import type { Located, MaybeLocated } from '../shared/extensions.js';
+import { anyType, booleanType, BuiltInTypes, MandatoryType, neverType, nullType, numberType, stringType, undefinedType, unknownType, voidType, type DelimitedOperator, type Operator, type Type, type UnionType } from '../compiler/semantic/plugins/type-inference/_types.js';
+import { isAssignableTo, typesEqual, unionOf } from '../compiler/semantic/plugins/type-inference/_type-match.js';
+import { LambdaPlugin } from '../compiler/plugins/ecmascript/lambda.js';
+import { TypeDefinitionGenericPlugin } from '../parser/plugins/type-definition/generic-plugin.js';
+import { TypeDefinitionNamePlugin } from '../parser/plugins/type-definition/named-type-plugin.js';
+import { TypeDefinitionNewObjectPlugin } from '../parser/plugins/type-definition/json-plugin.js';
+import { ArrayTypeDefinitionPlugin } from '../parser/plugins/type-definition/array-plugin.js';
+import type { BlockStatement, FunctionDeclaration } from '../parser/statements/index.js';
+import { narrowKeyOf } from '../compiler/plugins/serialize/index.js';
+import { AnonymousConstructorTypePlugin } from '../compiler/plugins/ecmascript/anonymous-constructor-type.js';
+import { LambdaTypePlugin } from '../compiler/plugins/ecmascript/lambda-type.js';
+import { RegexPlugin } from '../parser/plugins/regex-plugin.js'
+import { callOperator, optionalCallOperator } from '../parser/plugins/call-plugin.js';
+import { genericCallOperator } from '../parser/plugins/call-plugin.js';
+import { DelimitedPlugin } from '../parser/plugins/delimited-plugin.js';
+import { DynamicImportPlugin } from '../parser/plugins/dynamic-import-plugin.js';
+import { SpreadWalkerPlugin } from '../compiler/semantic/plugins/expressions/spread-walker-plugin.js';
 
 /**
  * TypeScript extension - TypeScript/ECMAScript language features.
  */
+import { registerImplicitImport } from '../compiler/runtime-classes.js';
+import { runtimeFile } from '../shared/source-root.js';
+
+// The ECMAScript runtime is only pulled in when this extension is used (never from the core).
+registerImplicitImport({ name: 'Reflect', from: runtimeFile('reflect.tsn'), when: 'used' });
+registerImplicitImport({ name: 'Proxy', from: runtimeFile('proxy.tsn'), when: 'used' });
+
 export const TypeScriptExtension: Extension<any> = {
     metadata: {
         name: 'typescript',
@@ -109,29 +137,274 @@ export const TypeScriptExtension: Extension<any> = {
         // String literals
         new SingleQuotedStringPlugin(),
         new BacktickStringPlugin(),
-        operatorPlugin(...stringOperators),
-        operatorPlugin(...booleanOperators),
+        new DoubleQuotedTypeStringPlugin(),
+        new SingleQuotedTypeStringPlugin(),
+        new BacktickTypeStringPlugin(),
+        new DoubleQuotedTypeDefinitionStringPlugin(),
+        new SingleQuotedTypeDefinitionStringPlugin(),
+        new BacktickTypeDefinitionStringPlugin(),
+        new SpreadWalkerPlugin(),
+        new ImportResolverAnalyzer(),
+        new RegexPlugin(),
+        operatorPluginOf(stringOperators),
+        operatorPluginOf(booleanOperators),
         // Member access and calls
         new MemberPlugin(),
-        new IndexerPlugin(),
-        new CallPlugin(),
+        // new IndexerPlugin(),
+        // new CallPlugin(),
+        new DelimitedPlugin(),
+        new DynamicImportPlugin<any>(),
         new TernaryPlugin(),
         new NewPlugin(),
+        new LambdaPlugin(),
         operatorPlugin({
+            operator: 'await',
+            tokenType: 'keyword',
+            kind: 'function',
+            type: 'prefix',
+            associativity: 'right',
+            parameters: [{ name: 'exp', type: anyType }],
+            parsingModes: ['expressions'],
+            // binds like the other unary operators: `await a + b` adds to what was awaited
+            precedence: 90,
+            returnType: anyType,
+            replace(context, node)
+            {
+                // the hook is handed the unary expression itself, not what it applies to
+                const exp = (node as { type?: string }).type === 'unary' ? (node as unknown as UnaryExpression).operand as typeof node : node;
+                if (!context.functionStack?.at(0)?.modifiers.isAsync)
+                    context.reportRecoverableError('await can be used only in the context of async', exp.loc);
+                // what an `async` function's promise is known to hold (see its inference); the rewrite casts to it
+                const awaited = Object.assign(new UnaryExpression(exp, 'await'), { loc: node.loc }) as UnaryExpression & { awaitedType?: unknown };
+                awaited.awaitedType = (context as unknown as { getType(node: unknown): { awaitedType?: unknown } | undefined }).getType(exp)?.awaitedType;
+                // the first inference already has to see it: what is done with the value is decided there
+                if (awaited.awaitedType)
+                    (context as unknown as { setType(node: unknown, type: unknown): void }).setType(awaited, awaited.awaitedType);
+                return awaited as never;
+            }
+        }, {
+            operator: '[,]',
+            tokenType: ['operator'],
+            type: 'delimited',
+            associativity: 'left',
+            parsingModes: ['expressions', 'type'],
+            precedence: 100,
+            kind: 'function',
+            typeParams: [
+                { kind: 'typeParam', name: 'TIn' },
+                { kind: 'typeParam', name: 'TMember' }
+            ],
+            parameters: [
+                {
+                    name: 'source',
+                    type: {
+                        kind: 'typeRef',
+                        name: 'TIn',
+                    },
+                    optional: false,
+                    rest: false,
+                },
+                {
+                    name: 'member',
+                    type: {
+                        kind: 'typeRef',
+                        name: 'TMember'
+                    },
+                    optional: false,
+                    rest: false,
+                }
+            ],
+            returnType: unknownType,
+            parse(context, source, member)
+            {
+                // `T['key']` in a type position is an indexed access type (approximated by `any`)
+                if ((context as { currentMode?: string }).currentMode === 'type')
+                {
+                    // `Ctx['tokens']`: resolved later, where the declarations are known (`resolveDeclared`); anything else stays `any`
+                    const owner = source as unknown as { kind?: string; name?: string };
+                    const key = member as unknown as { kind?: string; value?: unknown };
+                    if (owner?.kind === 'typeRef' && typeof owner.name === 'string' && key?.kind === 'literal' && typeof key.value === 'string')
+                        return { kind: 'typeRef', name: `${owner.name}['${key.value}']`, indexedAccess: { source: source, key: key.value } } as never;
+                    return { kind: 'primitive', name: 'any' } as never;
+                }
+                return new MemberExpression(source, member, false);
+            },
+            narrow(leftType, _, _leftKey, rightKey)
+            {
+                if (leftType.kind === 'object')
+                    return leftType.properties.get(rightKey!)?.type;
+            }
+        } as DelimitedOperator<any, MaybeLocated & TypedExpression<any>>, {
             operator: 'as',
             type: 'infix',
+            tokenType: 'keyword',
             associativity: 'left',
             parsingModes: ['expressions'],
+            precedence: 50,
+            kind: 'function',
+            associative: false,
+            commutative: false,
+            distributive: false,
+            typeParams: [
+                { kind: 'typeParam', name: 'TIn' },
+                { kind: 'typeParam', name: 'TOut' }
+            ],
+            replace(context, left, right)
+            {
+                // `x as const` keeps the (literal) type the value already has
+                if ((right as any)?.kind === 'typeRef' && (right as any)?.name === 'const')
+                {
+                    // const context: an object literal member keeps this literal type (`{ kind: 'a' as const }`)
+                    (left as { asConst?: boolean }).asConst = true;
+                    return left;
+                }
+                // A literal is simply retyped; a runtime value needs a real conversion at emit time.
+                const numericTarget = (right as any)?.kind === 'native' || ((right as any)?.kind === 'primitive' && (right as any)?.name === 'number');
+                if (!numericTarget || (left as ExpressionLite).type === ExpressionType.ConstantExpression)
+                {
+                    // the cast leaves the tree: a tree walked again (a clone of a template) reads its type from here
+                    (left as { castType?: unknown }).castType = right;
+                    context.setType(left, right as unknown as Type<any>);
+                    return left;
+                }
+                const cast = Object.assign(new AsExpression(left as ExpressionLite, right), { loc: (left as any).loc });
+                context.setType(cast as any, right as unknown as Type<any>);
+                return cast as any;
+            },
+            parameters: [
+                {
+                    name: 'operand',
+                    type: {
+                        kind: 'typeRef',
+                        name: 'TIn',
+                    },
+                    optional: false,
+                    rest: false,
+                },
+                {
+                    name: 'type',
+                    type: {
+                        kind: 'typeRef',
+                        name: 'TOut'
+                    },
+                    optional: false,
+                    rest: false,
+                    parsingMode: 'type',
+                    tokenType: 'type',
+                }
+            ],
+            returnType: {
+                kind: 'typeRef',
+                name: 'TOut',
+            }
+        }, {
+            operator: 'is',
+            tokenType: 'keyword',
+            type: 'infix',
+            associativity: 'left',
+            parsingModes: ['type'],
             precedence: 5,
             kind: 'function',
             associative: false,
             commutative: false,
             distributive: false,
             typeParams: [
-                { name: 'TIn' },
-                { name: 'TOut' }
+                { kind: 'typeParam', name: 'TIn' },
+                { kind: 'typeParam', name: 'TOut' }
             ],
-            params: [
+            parameters: [
+                {
+                    name: 'operand',
+                    type: {
+                        kind: 'typeRef',
+                        name: 'TIn',
+                    },
+                    parsingMode: 'expressions'
+                },
+                {
+                    name: 'type',
+                    type: {
+                        kind: 'typeRef',
+                        name: 'TOut'
+                    },
+                    parsingMode: 'type',
+                }
+            ],
+            returnType: booleanType,
+            narrow(leftType, rightType, leftKey, rightKey)
+            {
+                return rightType && leftKey ? {
+                    kind: 'narrow', of: leftType, facts: [{
+                        key: leftKey,
+                        whenTrue: rightType,
+                        whenFalse: unknownType
+                    }]
+                } : undefinedType;
+            }
+        }, {
+            operator: 'instanceof',
+            tokenType: 'keyword',
+            type: 'infix',
+            associativity: 'left',
+            parsingModes: ['expressions'],
+            precedence: 50,
+            kind: 'function',
+            associative: false,
+            commutative: false,
+            distributive: false,
+            typeParams: [
+                { kind: 'typeParam', name: 'TIn' },
+                { kind: 'typeParam', name: 'TOut' }
+            ],
+            parameters: [
+                {
+                    name: 'operand',
+                    type: {
+                        kind: 'typeRef',
+                        name: 'TIn',
+                    },
+                },
+                {
+                    name: 'type',
+                    type: {
+                        kind: 'typeRef',
+                        name: 'TOut'
+                    },
+                    parsingMode: 'type',
+                }
+            ],
+            returnType: booleanType,
+            narrow(leftType, rightType, leftKey, rightKey)
+            {
+                return rightType && leftKey ? {
+                    kind: 'narrow', of: leftType, facts: [{
+                        key: leftKey,
+                        whenTrue: rightType,
+                        whenFalse: leftType
+                    }]
+                } : undefinedType;
+            }
+        }, {
+            operator: 'satisfies',
+            tokenType: 'keyword',
+            type: 'infix',
+            associativity: 'left',
+            parsingModes: ['expressions'],
+            precedence: 50,
+            kind: 'function',
+            associative: false,
+            commutative: false,
+            distributive: false,
+            typeParams: [
+                { kind: 'typeParam', name: 'TIn' },
+                { kind: 'typeParam', name: 'TOut' },
+            ],
+            replace(context, operand, type)
+            {
+                context.setType(operand, type as unknown as Type<any>);
+                return operand;
+            },
+            parameters: [
                 {
                     name: 'operand',
                     type: {
@@ -157,60 +430,54 @@ export const TypeScriptExtension: Extension<any> = {
                 name: 'TOut',
             }
         }, {
-            operator: 'satisfies',
-            type: 'infix',
-            associativity: 'left',
-            parsingModes: ['expressions'],
+            operator: 'infer',
+            tokenType: 'keyword',
+            type: 'prefix',
+            associativity: 'right',
+            parsingModes: ['type'],
             precedence: 5,
             kind: 'function',
-            associative: false,
-            commutative: false,
-            distributive: false,
             typeParams: [
-                { name: 'TIn' },
-                { name: 'TOut' }
+                { kind: 'typeParam', name: 'TOut' },
             ],
-            params: [
+            parse(_context, typeRef)
+            {
+                if (typeRef.kind !== 'typeRef' || !typeRef.name)
+                    throw new Error('Invalid infer parsing');
+                return { kind: 'infer', name: typeRef.name };
+            },
+            parameters: [
                 {
                     name: 'operand',
                     type: {
                         kind: 'typeRef',
-                        name: 'TIn',
+                        name: 'TOut',
                     },
-                    optional: false,
-                    rest: false,
+                    tokenType: 'typeParameter'
                 },
-                {
-                    name: 'type',
-                    type: {
-                        kind: 'typeRef',
-                        name: 'TOut'
-                    },
-                    optional: false,
-                    rest: false,
-                    parsingMode: 'type',
-                }
             ],
             returnType: {
-                kind: 'typeRef',
+                kind: 'infer',
                 name: 'TOut',
             }
-        },
+        } as Operator<any, MaybeLocated & Type<any>>,
             {
                 operator: '??',
+                tokenType: 'operator',
                 type: 'infix',
                 associativity: 'left',
                 parsingModes: ['expressions'],
                 precedence: 5,
+                assignable: true,
                 associative: false,
                 commutative: false,
                 distributive: false,
                 kind: 'function',
                 typeParams: [
-                    { name: 'T1' },
-                    { name: 'T2' }
+                    { kind: 'typeParam', name: 'T1' },
+                    { kind: 'typeParam', name: 'T2' }
                 ],
-                params: [{
+                parameters: [{
                     name: 'left',
                     type: { kind: 'typeRef', name: 'T1' },
                     optional: false,
@@ -221,33 +488,68 @@ export const TypeScriptExtension: Extension<any> = {
                     optional: false,
                     rest: false
                 }],
-                returnType: { kind: 'intersection', members: [{ kind: 'typeRef', name: 'T1' }, { kind: 'typeRef', name: 'T2' }] },
-                replace(_context, left: Located & ExpressionLite, right: Located & ExpressionLite): Located & ExpressionLite
+                returnType: {
+                    kind: 'typeRef',
+                    base: BuiltInTypes.Exclude,
+                    typeArgs: [
+                        { kind: 'typeRef', name: 'T1' },
+                        { kind: 'union', members: [nullType, undefinedType] },
+                    ]
+                },
+                replace(context, left: Located & ExpressionLite, right: Located & ExpressionLite): Located & ExpressionLite
                 {
-                    return {
+                    // a left operand that can never hold a value (`never` / `undefined`, as `output` of a context that has none) always falls through to the right one
+                    const leftType = (context as { getType?: (node: ExpressionLite) => Type<any> | undefined }).getType?.(left);
+                    if (leftType?.kind === 'primitive' && (leftType.name === 'never' || leftType.name === 'undefined' || leftType.name === 'null'))
+                        return right;
+                    const coalesced = {
                         type: ExpressionType.TernaryExpression,
                         operator: '?:',
                         first: left,
                         second: left,
                         third: right,
                         loc: { start: left.loc.start, end: right.loc.end }
-                    } as Located & TernaryExpression<Located & ExpressionLite>
+                    } as Located & TernaryExpression<Located & ExpressionLite>;
+                    // `Exclude<any, null | undefined>` would read as `never`: what an `any` holds minus nothing is still `any`
+                    const typedContext = context as unknown as { setType(node: unknown, type: Type<any>): void };
+                    const isAny = (type: Type<any> | undefined): boolean => type?.kind === 'primitive' && (type.name === 'any' || type.name === 'unknown') || type?.kind === 'union' && type.members.some(isAny);
+                    const isAbsent = (type: Type<any>): boolean => type.kind === 'primitive' && (type.name === 'undefined' || type.name === 'null');
+                    const fallback = widen((context as { getType?: (node: ExpressionLite) => Type<any> | undefined }).getType?.(right));
+                    // `a ?? b` with a `b` that may be absent too: a number or a boolean can only say so if the type does
+                    const absentNumber = !!leftType && leftType.kind === 'union' && !!fallback && (isAbsent(fallback) || fallback.kind === 'union' && fallback.members.some(isAbsent))
+                        && leftType.members.some(member => member.kind === 'primitive' && (member.name === 'number' || member.name === 'boolean'));
+                    if (isAny(leftType))
+                        typedContext.setType(coalesced, anyType);
+                    else if (absentNumber)
+                        typedContext.setType(coalesced, unionOf([...(leftType as UnionType<any>).members.filter(member => !isAbsent(member)), fallback!]));
+                    else if (leftType && (leftType.kind === 'typeParam' || leftType.kind === 'union' && leftType.members.some(member => member.kind === 'typeParam' || member.kind === 'typeRef' && !member.base && isTypeParamName(member.name))))
+                    {
+                        // `a ?? b` is `a` without its absent members, or `b`
+                        const rightType = widen((context as { getType?: (node: ExpressionLite) => Type<any> | undefined }).getType?.(right));
+                        const present = leftType.kind === 'union'
+                            ? unionOf(leftType.members.filter(member => !(member.kind === 'primitive' && (member.name === 'undefined' || member.name === 'null'))))
+                            : leftType;
+                        if (rightType && present.kind !== 'typeParam' && present.kind !== 'conditional')
+                            typedContext.setType(coalesced, typesEqual(present, rightType) || isAssignableTo(rightType, present) || (right as { type?: string; newType?: string; init?: unknown[] }).type === 'new' && (right as { newType?: string }).newType === '[' && !(right as { init?: unknown[] }).init?.length ? present : unionOf([present, rightType]));
+                    }
+                    return coalesced;
                 }
             },
             {
                 operator: 'as',
+                tokenType: 'keyword',
                 type: 'infix',
                 associativity: 'left',
                 parsingModes: ['expressions'],
-                precedence: 5,
+                precedence: 50,
                 kind: 'function',
                 associative: false,
                 commutative: false,
                 distributive: false,
                 typeParams: [
-                    { name: 'TIn' },
+                    { kind: 'typeParam', name: 'TIn' },
                 ],
-                params: [
+                parameters: [
                     {
                         name: 'operand',
                         type: {
@@ -261,6 +563,7 @@ export const TypeScriptExtension: Extension<any> = {
                         name: 'type',
                         type: MandatoryType,
                         parsingMode: 'type',
+                        tokenType: 'type',
                         optional: false,
                         rest: false
                     }
@@ -268,6 +571,7 @@ export const TypeScriptExtension: Extension<any> = {
                 replace(context, left)
                 {
                     const type = context.getType(left)!;
+                    (left as { assertedPresent?: boolean }).assertedPresent = true;
 
                     if (type)
                     {
@@ -286,7 +590,8 @@ export const TypeScriptExtension: Extension<any> = {
                                 break;
                             }
                             default:
-                                debugger;
+                                break;
+                            // debugger;
                         }
                     }
                     return left;
@@ -299,9 +604,218 @@ export const TypeScriptExtension: Extension<any> = {
                     falseType: { kind: 'typeRef', name: 'TIn' }
                 }
             },
+            {
+                operator: 'in',
+                tokenType: 'keyword',
+                type: 'infix',
+                associativity: 'left',
+                parsingModes: ['expressions', 'type'],
+                precedence: 50,
+                kind: 'function',
+                associative: false,
+                commutative: false,
+                distributive: false,
+                typeParams: [
+                    { kind: 'typeParam', name: 'TProp', constraint: { kind: 'union', members: [stringType, numberType] } },
+                    { kind: 'typeParam', name: 'TIn' },
+                ],
+                narrow(leftType, rightType, leftKey, rightKey)
+                {
+                    if (leftType.kind === 'literal')
+                    {
+                        return {
+                            kind: 'intersection', members: [
+                                rightType!,
+                                {
+                                    kind: 'object',
+                                    callSignatures: [],
+                                    properties: new Map([[leftType.value as string | number, { type: unknownType, optional: false, readonly: false }]])
+                                }]
+                        } satisfies Type<any>
+                    }
+                    // `key in obj` with a key only known at run time says nothing about the type
+                    return undefined;
+                },
+                parameters: [
+                    {
+                        name: 'operand',
+                        type: {
+                            kind: 'typeRef',
+                            name: 'TProp',
+                        },
+                        optional: false,
+                        rest: false,
+                    },
+                    {
+                        name: 'type',
+                        type: { kind: 'typeRef', name: 'TIn' },
+                        optional: false,
+                        rest: false
+                    }
+                ],
+                returnType: booleanType
+            },
             intersectionOperator,
             unionOperator,
-            ...narrowingOperators,
+            prefixUnionOperator,
+            {
+                operator: '?.',
+                tokenType: 'operator',
+                kind: 'function',
+                type: 'infix',
+                parameters: [{ name: 'source', type: { kind: 'typeRef', name: 'TSource' } }, { name: 'source', type: { kind: 'typeRef', name: 'TSource' } }],
+                parsingModes: ['expressions'],
+                parse(_context, left, right)
+                {
+                    // `a?.name`: the name is a constant, like after a plain `.`
+                    const name = right as unknown as { type?: string; name?: string };
+                    // `a?.[i]`: the bracket is an index, not an array literal
+                    const bracket = right as unknown as { type?: string; newType?: string; init?: { source: unknown }[] };
+                    const member = bracket.type === 'new' && bracket.newType === '[' && bracket.init?.length === 1
+                        ? bracket.init[0]!.source
+                        : name.type === 'param' && typeof name.name === 'string' ? Object.assign(new ConstantExpression(name.name), { loc: (right as any).loc }) : right;
+                    return new MemberExpression(left as any, member as any, true) as any;
+                },
+                precedence: 100,
+                associativity: 'left',
+                returnType: unknownType,
+                narrow(left, right, leftKey, rightKey)
+                {
+                    if (right !== unknownType)
+                        return right;
+                    // nothing is known about the members of an `any`
+                    if (left.kind === 'primitive' && (left.name === 'any' || left.name === 'unknown'))
+                        return anyType;
+                    if (left.kind === 'class')
+                    {
+                        left = left.instanceType;
+                    }
+                    if (left.kind === 'object')
+                    {
+                        const knownProperties = left.properties as Map<string | number | Symbol, { type: Type<any> }>;
+                        if (knownProperties.has(rightKey!))
+                        {
+                            return knownProperties.get(rightKey!)!.type;
+                        }
+                    }
+                    return neverType;
+
+                }
+            },
+        ),
+        // (no call spread in the natively compiled dialect: the narrowing operators are their own plugin, in the same position)
+        operatorPluginOf(narrowingOperators),
+        operatorPlugin(
+            callOperator,
+            optionalCallOperator,
+            genericCallOperator,
+            ternaryConditionOperator,
+            {
+                // `typeof x` in code: the name of the static type (values are statically typed, there are no run-time tags)
+                kind: 'function',
+                tokenType: 'keyword',
+                operator: 'typeof',
+                type: 'prefix',
+                associativity: 'right',
+                parsingModes: ['expressions'],
+                precedence: 90,
+                parameters: [{ name: 'operand', type: anyType, parsingMode: 'expressions' }],
+                returnType: stringType,
+                emit(context: unknown, value: unknown, operand: unknown)
+                {
+                    return emitTypeofName(context as LLVMCodeGenContext, value as LLVMIRValue, operand);
+                },
+            },
+            {
+                // `delete o.x;` / `delete o[k];` (statement). Emitted by the unary emit plugin, which must not read the operand first
+                // (reading it would run a `__get` hook), so `emit` here only marks the operator as emittable.
+                kind: 'function',
+                tokenType: 'keyword',
+                operator: 'delete',
+                type: 'prefix',
+                associativity: 'right',
+                parsingModes: ['statements'],
+                precedence: 90,
+                parameters: [{ name: 'operand', type: anyType, parsingMode: 'expressions' }],
+                returnType: booleanType,
+                emit()
+                {
+                    return { error: "'delete' is only supported on a property of a plain object" } as unknown as LLVMIRValue;
+                },
+            },
+            {
+                kind: 'function',
+                tokenType: 'keyword',
+                operator: 'throw',
+                type: 'prefix',
+                associativity: 'right',
+                parsingModes: ['statements'],
+                precedence: 100,
+                parameters: [{ name: 'error', type: anyType, parsingMode: 'expressions' }],
+                returnType: voidType,
+                // `throw value`: store it and jump to the innermost `try` (see llvm/plugins/statements/try-emit.ts)
+                emit(context: unknown, value: unknown)
+                {
+                    emitThrow(context as LLVMCodeGenContext, value as LLVMIRValue);
+                    return { kind: 'const-int', value: 0, type: { kind: 'i32' } } as LLVMIRValue;
+                },
+            },
+            {
+                kind: 'function',
+                tokenType: 'operator',
+                operator: '=>',
+                type: 'infix',
+                associativity: 'left',
+                parsingModes: ['expressions'],
+                precedence: 2,
+                parameters: [
+                    { name: 'params', type: anyType, parsingMode: 'expressions' },
+                    { name: 'body', type: anyType, parsingMode: 'statements' }
+                ],
+                parse(_context, param, body)
+                {
+                    const paramName = narrowKeyOf(param as any)
+
+                    if (!paramName)
+                        throw new Error('No param name could be inferred');
+
+                    return {
+                        type: 'function-declaration',
+                        name: 'anonymous<' + crypto.randomUUID() + '>',
+                        parameters: [{ name: paramName, mutable: true, declaredType: unknownType, type: 'parameter-declaration' }],
+                        returnType: unknownType,
+                        body: body as unknown as Located & BlockStatement,
+                        exported: false,
+                        generic: undefined,
+                        loc: { start: param.loc?.start, end: body.loc?.end }
+                    } as FunctionDeclaration<any> as any;
+                },
+                returnType: voidType,
+            },
+            {
+                kind: 'function',
+                operator: 'extends,?,:',
+                tokenType: ['keyword', 'operator', 'operator'],
+                parsingModes: ['type'],
+                type: 'delimited',
+                precedence: 50,
+                parameters: [{ name: 'left', type: anyType },
+                { name: 'condition', type: anyType },
+                { name: 'trueCase', type: anyType },
+                { name: 'falseCase', type: anyType },
+                ],
+                returnType: anyType,
+                parse(_context, left, condition, trueCase, falseCase)
+                {
+                    return {
+                        kind: 'conditional',
+                        checkType: left,
+                        extendsType: condition,
+                        trueType: trueCase,
+                        falseType: falseCase
+                    } as Type<any>
+                }
+            } as DelimitedOperator<any, MaybeLocated & Type<any>>,
         ),
         // new AsOperatorPlugin(),
         // new SatisfiesOperatorPlugin(),
@@ -318,8 +832,7 @@ export const TypeScriptExtension: Extension<any> = {
         // new PostDecrementOperatorPlugin(),
         // ECMAScript operators
         new TypeofOperatorPlugin(),
-        new VoidOperatorPlugin(),
-        new DeleteOperatorPlugin(),
+        // `void x` is a prefix operator declared as data (ecmascript-base/boolean.ts)
         // new OptionalChainingPlugin(),
         // // new MandatoryChainingPlugin(),
         // // new MandatoryPlugin(),
@@ -337,11 +850,19 @@ export const TypeScriptExtension: Extension<any> = {
         new SingleLineComment(),
         new MultiLineComment(),
         new TypeNamePlugin(),
-        new TypeGenericPlugin(),
+        new TypeGenericPlugin() as any,
         // new TypeUnionPlugin(),
         // new TypeIntersectionPlugin(),
         new TypeParenthesisPlugin(),
         new TypeNewObjectPlugin(),
+        new AnonymousConstructorTypePlugin(),
+        new LambdaTypePlugin(),
+
+        new TypeDefinitionGenericPlugin(),
+        new TypeDefinitionNamePlugin(),
+        new TypeDefinitionNewObjectPlugin(),
+        new ArrayTypeDefinitionPlugin(),
+
         new ArrayTypePlugin<any>(),
         new NewArrayPlugin(),
         new NewObjectPlugin(),
@@ -352,10 +873,6 @@ export const TypeScriptExtension: Extension<any> = {
         new AsExpressionWalkerPlugin(),
         new TernaryWalkerPlugin(),
 
-        new ClassDeclarationWalkerPlugin(),
-        new ClassPropertyWalkerPlugin(),
-        new ClassAccessorWalkerPlugin(),
-        new InterfaceDeclarationWalkerPlugin(),
         new TypeAliasDeclarationWalkerPlugin(),
         new EnumDeclarationWalkerPlugin(),
         new ImportDeclarationWalkerPlugin(),

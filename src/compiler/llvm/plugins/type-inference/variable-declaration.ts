@@ -1,43 +1,39 @@
 import type { VariableDeclaration } from '../../../../parser/statements/index.js';
 import type { TypeInferenceContext } from '../../../semantic/plugins/type-inference.js';
-import { extendWalker, type PhaseName } from '../../../../pipeline/types.js';
+import { extendWalker } from '../../../../pipeline/types.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
-import type { LiteralType, Type } from '../../../semantic/plugins/type-inference/_types.js';
 import type { LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { getInferredLLVMType } from './inferred-type.js';
 
-export const BaseFactory = function <TNative, TPhase extends PhaseName>(phase: TPhase)
-{
-    return extendWalker<TPhase, TypeInferenceContext<TNative, TPhase>, LocatedASTNode, Located & VariableDeclaration<Type<TNative>>, LocatedASTNode>(phase,
-        function (expression: LocatedASTNode): expression is Located & VariableDeclaration<Type<TNative>>
+export class LLVMTypeInferenceVariableDeclarationWalkerPlugin
+    extends extendWalker<'llvmInferType', TypeInferenceContext<LLVMIRType, 'llvmInferType'>, LocatedASTNode, Located & VariableDeclaration<LLVMIRType>, LocatedASTNode>('llvmInferType',
+        function (expression: LocatedASTNode): expression is Located & VariableDeclaration<LLVMIRType>
         {
             return 'statementKind' in expression && expression.statementKind === 'variable-declaration';
         },
         function (
-            statement: Located & VariableDeclaration<Type<TNative>>,
-            context: TypeInferenceContext<TNative, TPhase>,
+            statement: Located & VariableDeclaration<LLVMIRType>,
+            context: TypeInferenceContext<LLVMIRType, 'llvmInferType'>,
             walker
         )
         {
+            if ((statement as { inferenceDone?: boolean }).inferenceDone)
+                return context.pass(statement);
             if (statement.initializer)
             {
-                augmentResults(context, (walker as any)[phase](statement.initializer, context, walker))
+                augmentResults(context, walker.llvmInferType(statement.initializer, context, walker))
             }
 
             const declaredType = statement.declaredType;
-            let inferredType = declaredType;
+            let inferredType = getInferredLLVMType(context, statement)
+                ?? (statement.initializer ? getInferredLLVMType(context, statement.initializer) : undefined)
+                ?? declaredType;
 
-            if (statement.initializer)
-            {
-                inferredType = context.getType(statement.initializer);
-                if (statement.mutable && inferredType?.kind === 'literal')
-                    inferredType = inferredType.parent;
-
-            }
             if (!inferredType)
                 return context.reportRecoverableError('Could not infer type for variable declaration');
 
-            if (statement.name)
+            if (typeof statement.name === 'string')
             {
                 context.registerVariable({
                     name: statement.name,
@@ -48,23 +44,14 @@ export const BaseFactory = function <TNative, TPhase extends PhaseName>(phase: T
             }
 
             context.setType(statement, inferredType);
-            if (statement.initializer)
+            // (into an `any`, some initializers keep their own type and are boxed where stored; see the semantic side)
+            if (statement.initializer && !(statement as { keepsOwnType?: boolean }).keepsOwnType)
             {
                 context.setType(statement.initializer, inferredType);
             }
 
             return context.pass(statement);
-        });
-}
-
-export class TypeInferenceVariableDeclarationWalkerPlugin
-    extends BaseFactory<Type<LLVMIRType>, 'inferType'>('inferType')
-{
-
-}
-
-export class LLVMTypeInferenceVariableDeclarationWalkerPlugin
-    extends BaseFactory<LLVMIRType, 'llvmInferType'>('llvmInferType')
+        })
 {
 
 }

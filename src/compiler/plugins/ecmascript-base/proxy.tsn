@@ -1,0 +1,112 @@
+///<reference path="../../../llvm.d.ts" />
+
+// uint8array first: modules are emitted in import order and string.ts needs its struct layout.
+import { Uint8Array } from './uint8array.js';
+import { ECMAScriptString } from './string.js';
+import { JSObject } from './js-object.js';
+import { strlen, calloc } from 'std:libc';
+
+/** the C string of a property name (the property table of `JSObject` is keyed by C strings) */
+function cKey(text: ECMAScriptString): ptr
+{
+    const length = text.byteLength;
+    const out = calloc(length + (1 as u32), 1 as u32);
+    for (let i = 0 as u32; i < length; i++)
+        out[i] = text.data[i];
+    return out;
+}
+
+/** the string of a C-string property key (exotic objects receive their keys as C strings) */
+function keyString(key: ptr): string
+{
+    const length = strlen(key) as u32;
+    const bytes = new Uint8Array(length);
+    for (let i = 0 as u32; i < length; i++)
+        bytes[i] = key[i];
+    const text = new ECMAScriptString(bytes, 0 as u32);
+    return text as string;
+}
+
+// Runtime behind `Proxy`. Only the `typescript` extension registers it (rule: the ECMAScript runtime is
+// not part of programs built without that extension).
+//
+// First slice: string-keyed records. `ProxyHandler<V>` holds the traps; a missing trap falls through to
+// the target. Not done yet: `p[k]` / `p.k` / `in` / `delete` dispatch (they must call `get`/`set`/`has`),
+// `apply`/`construct`, `Reflect`, revocable proxies.
+
+export interface ProxyHandler<T extends Record<PropertyKey, unknown>>
+{
+    get?: (target: T, key: string, receiver: unknown) => unknown;
+    set?: (target: T, key: string, value: unknown, receiver: unknown) => boolean;
+    has?: (target: T, key: string) => boolean;
+    deleteProperty?: (target: T, key: string) => boolean;
+    ownKeys?: (target: T) => string[];
+}
+
+export class Proxy<T extends Record<PropertyKey, unknown>>
+{
+    // `__` names are internal: an exotic object never traps them
+    __target: T;
+    __handler: ProxyHandler<T>;
+
+    constructor(target: T, handler: ProxyHandler<T>)
+    {
+        this.__target = target;
+        this.__handler = handler;
+        // an exotic object: `p[k]`, `k in p`, ... through a reference typed as the target's record type reach the traps too
+        const self = this;
+        JSObject.makeExotic(this as JSObject,
+            (key: ptr): unknown => self.__get(keyString(key)),
+            (key: ptr, value: unknown): boolean => self.__set(keyString(key), value),
+            (key: ptr): boolean => self.__has(keyString(key)),
+            (key: ptr): boolean => self.__delete(keyString(key)),
+            (): ptr => self.__cKeys());
+    }
+
+    __get(key: string): unknown
+    {
+        if (this.__handler.get)
+            return this.__handler.get(this.__target, key, this);
+        return this.__target[key];
+    }
+
+    __set(key: string, value: unknown): boolean
+    {
+        if (this.__handler.set)
+            return this.__handler.set(this.__target, key, value, this);
+        this.__target[key] = value;
+        return true;
+    }
+
+    __has(key: string): boolean
+    {
+        if (this.__handler.has)
+            return this.__handler.has(this.__target, key);
+        return key in this.__target;
+    }
+
+    __delete(key: string): boolean
+    {
+        if (this.__handler.deleteProperty)
+            return this.__handler.deleteProperty(this.__target, key);
+        delete this.__target[key];
+        return true;
+    }
+
+    __ownKeys(): string[]
+    {
+        if (this.__handler.ownKeys)
+            return this.__handler.ownKeys(this.__target);
+        return Object.keys(this.__target);
+    }
+
+    /** `__ownKeys()` as the array of C strings the exotic hook of `JSObject` returns */
+    __cKeys(): ptr
+    {
+        const names = this.__ownKeys();
+        const out: ptr[] = [];
+        for (let i = 0; i < names.length; i++)
+            out.push(cKey(names[i] as ECMAScriptString));
+        return out as ptr;
+    }
+}

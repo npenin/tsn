@@ -7,11 +7,12 @@ import { extendWalker, type PipelineRunResult } from '../../../../pipeline/types
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
 import type { TypeInferenceContext } from '../../../semantic/plugins/type-inference.js';
-import type { TypeInferenceAnalyzer } from '../type-inference.js';
+import type { LLVMTypeInferenceAnalyzer } from '../type-inference.js';
 import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
 import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
+import { getInferredLLVMType } from './inferred-type.js';
 
-export class TypeInferenceAssignmentExpressionWalkerPlugin
+export class LLVMTypeInferenceAssignmentExpressionWalkerPlugin
     extends extendWalker('llvmInferType', (expression: LocatedASTNode): expression is Located & AssignmentExpression =>
     {
         return 'type' in expression && expression.type === ExpressionType.AssignmentExpression;
@@ -19,16 +20,15 @@ export class TypeInferenceAssignmentExpressionWalkerPlugin
         function (
             expression: Located & AssignmentExpression,
             context: LLVMTypeInferenceContext,
-            walker: TypeInferenceAnalyzer
+            walker: LLVMTypeInferenceAnalyzer
         ): PipelineRunResult<LocatedASTNode>
         {
             augmentResults(context, walker.llvmInferType(expression.left as ExpressionLite as LocatedASTNode, context, walker));
             augmentResults(context, walker.llvmInferType(expression.right as ExpressionLite as LocatedASTNode, context, walker));
 
-            const rightType = context.getType(expression.right);
-            const leftType = context.getType(expression.left);
-
-            const inferredType = rightType ?? leftType;
+            const inferredType = getInferredLLVMType(context, expression)
+                ?? getInferredLLVMType(context, expression.right)
+                ?? getInferredLLVMType(context, expression.left);
 
             if (inferredType)
                 context.setType(expression, inferredType);

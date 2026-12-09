@@ -13,11 +13,11 @@ export class FunctionRenderPlugin extends LLVMRenderPlugin<LLVMIRFunction>
 
             (node, context, walker) =>
             {
-                const params = node.params.map(p => `${walker.renderType(p.type)} %${p.name}`).join(', ');
+                const params = node.parameters.map(p => p.type.kind === 'vararg' ? '...' : `${walker.renderType(p.type)} %${p.name}`).join(', ');
                 if (node.blocks.length === 0)
-                    return context.pass(`declare ${walker.renderType(node.returnType)} @${node.name}(${params});\n`);
+                    return context.pass(`declare ${walker.renderType(node.returnType)} @${node.name}(${params})${node.attributes?.length ? ` ${node.attributes.join(' ')}` : ''};\n`);
 
-                let result = `define ${walker.renderType(node.returnType)} @${node.name}(${params}) {\n`;
+                let result = `define ${node.linkage === 'internal' || node.linkage === 'linkonce_odr' ? `${node.linkage} ` : ''}${walker.renderType(node.returnType)} @${node.name}(${params}) {\n`;
                 for (const block of node.blocks)
                 {
                     const inst = walker['llvm-serialize'](block, context, walker);

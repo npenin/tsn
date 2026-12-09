@@ -7,7 +7,7 @@ import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import type { TypeInferenceContext } from '../../../semantic/plugins/type-inference.js';
 import type { LLVMTypeInferenceContext } from '../../index.js';
 
-export class TypeInferenceBlockStatementWalkerPlugin
+export class LLVMTypeInferenceBlockStatementWalkerPlugin
     extends extendWalker('llvmInferType',
         (expression: LocatedASTNode): expression is Located & BlockStatement =>
         {

@@ -1,7 +1,6 @@
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
-import type { ClassAccessor, ClassProperty, Statement } from '../../../../parser/statements/index.js';
+import type { ClassAccessor, ClassDeclaration, ClassProperty, Statement } from '../../../../parser/statements/index.js';
 import { type AnalysisResult } from '../../../../shared/SemanticAnalyzer.js';
-import type { ClassDeclaration } from '../../../plugins/statements/class-declaration.js';
 import type { NoPhaseSupport, PipelineContext, PipelineRunResult } from '../../../../pipeline/types.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
 import type { Type } from '../type-inference/_types.js';
@@ -9,7 +8,6 @@ import type { Type } from '../type-inference/_types.js';
 export class ClassDeclarationWalkerPlugin
     implements NoPhaseSupport<ExpressionLite | Statement, any, PipelineContext<any>, ClassDeclaration<any>>
 {
-    readonly pluginTypes = ['walker'] as const;
 
     can_walk(expression: ExpressionLite | Statement): expression is ClassDeclaration<any>
     {
@@ -18,6 +16,10 @@ export class ClassDeclarationWalkerPlugin
 
     walk(statement: ClassDeclaration<any>, context: PipelineContext<any>, composer: NoPhaseSupport<ExpressionLite | Statement>): PipelineRunResult<any>
     {
+        // `class D extends makeBase(..)`: the call is an expression evaluated when the class is created
+        const base = statement.extends as unknown as { type?: string } | undefined;
+        if (base?.type === 'call')
+            augmentResults(context, composer.walk(base as ExpressionLite, context, composer));
         for (const member of [statement.constructor, ...statement.properties, ...statement.methods, ...statement.accessors])
         {
             if (member)
@@ -30,7 +32,6 @@ export class ClassDeclarationWalkerPlugin
 export class ClassPropertyWalkerPlugin<TType>
     implements NoPhaseSupport<ExpressionLite | Statement, any, PipelineContext<any>, ClassProperty<any>>
 {
-    readonly pluginTypes = ['walker'] as const;
 
     can_walk(expression: ExpressionLite | Statement): expression is ClassProperty<any>
     {
@@ -51,7 +52,6 @@ export class ClassPropertyWalkerPlugin<TType>
 export class ClassAccessorWalkerPlugin<TType, TContext extends AnalysisResult>
     implements NoPhaseSupport<ExpressionLite | Statement, any, PipelineContext<any>, ClassAccessor<TType>>
 {
-    readonly pluginTypes = ['walker'] as const;
 
     can_walk(expression: ExpressionLite | Statement): expression is ClassAccessor<TType>
     {
@@ -63,7 +63,7 @@ export class ClassAccessorWalkerPlugin<TType, TContext extends AnalysisResult>
         // if (statement.type)
         //     augmentResults(context, composer.walk(statement.type, context, composer));
 
-        if (context.success)
+        if (context.success && statement.body)
             return augmentResults(context, composer.walk(statement.body, context, composer));
 
         return context;

@@ -1,3 +1,4 @@
+import './support/native-uint8array.js';
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
 import { ECMAScriptString } from '../compiler/plugins/ecmascript-base/string.js';
@@ -12,22 +13,22 @@ describe('ECMAScriptString ECMA-262 Standard Methods', () =>
         it('should return character code at index', () =>
         {
             const str = new ECMAScriptString(encoder.encode('hello'));
-            assert.strictEqual(str.charCodeAt(0 as u32).at(0), 104); // 'h'
-            assert.strictEqual(str.charCodeAt(1 as u32).at(0), 101); // 'e'
-            assert.strictEqual(str.charCodeAt(4 as u32).at(0), 111); // 'o'
+            assert.strictEqual(str.charCodeAt(0 as u32), 104); // 'h'
+            assert.strictEqual(str.charCodeAt(1 as u32), 101); // 'e'
+            assert.strictEqual(str.charCodeAt(4 as u32), 111); // 'o'
         });
 
         it('should return NaN for negative index', () =>
         {
             const str = new ECMAScriptString(encoder.encode('hello'));
-            assert.strictEqual(str.charCodeAt(-1 as u32).at(0), undefined);
+            assert.strictEqual(str.charCodeAt(-1 as u32), NaN);
         });
 
         it('should return NaN for out of bounds index', () =>
         {
             const str = new ECMAScriptString(encoder.encode('hello'));
-            assert.strictEqual(str.charCodeAt(5 as u32).at(0), undefined);
-            assert.strictEqual(str.charCodeAt(100 as u32).at(0), undefined);
+            assert.strictEqual(str.charCodeAt(5 as u32), NaN);
+            assert.strictEqual(str.charCodeAt(100 as u32), NaN);
         });
     });
 
@@ -233,16 +234,17 @@ describe('ECMAScriptString ECMA-262 Standard Methods', () =>
             assert.strictEqual(decoder.decode(str.repeat(5 as u32).buffer), 'xxxxx');
         });
 
-        it('should return empty string for negative count', () =>
+        // ECMA-262 String.prototype.repeat throws a RangeError for negative or infinite counts
+        it('should throw a RangeError for negative count', () =>
         {
             const str = new ECMAScriptString(encoder.encode('hello'));
-            assert.strictEqual(decoder.decode(str.repeat(-1 as unknown as u32).buffer), '');
+            assert.throws(() => str.repeat(-1 as unknown as u32), RangeError);
         });
 
-        it('should return empty string for infinity', () =>
+        it('should throw a RangeError for infinity', () =>
         {
             const str = new ECMAScriptString(encoder.encode('hello'));
-            assert.strictEqual(decoder.decode(str.repeat(Infinity as u32).buffer), '');
+            assert.throws(() => str.repeat(Infinity as u32), RangeError);
         });
     });
 

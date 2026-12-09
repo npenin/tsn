@@ -1,30 +1,40 @@
-import { i32Type, u32Type, u8Type, type LLVMIRType } from "../../../../llvm-adapter/llvm-ir-ast.js";
+import type { TokenType } from "../../../../shared/token-type.js";
+import { i32Type, jsValueType, u32Type, u8Type, type LLVMIRType } from "../../../../llvm-adapter/llvm-ir-ast.js";
+import { i16Type, u16Type, i64Type, u64Type, f32Type, f64Type } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { ExpressionLite } from "../../../../parser/expressions/index.js";
+import type { VariableDeclarationTarget } from "../../../../parser/statements/index.js";
+import type { PhaseName, PipelineContext } from "../../../../pipeline/index.js";
+import type { Located, MaybeLocated } from "../../../../shared/extensions.js";
 import type { TypeInferenceContext } from "../type-inference.js";
 import type { NarrowingFact } from "./_narrowing.js";
 
 // ─── Primitive types ───────────────────────────────────────────────
-export type PrimitiveKind = "number" | "string" | "boolean" | "void" | 'bigint' | "null" | "undefined" | "never" | "unknown" | "any";
+export type PrimitiveKind = 'regex' | "number" | "string" | "boolean" | "void" | 'bigint' | "null" | "undefined" | "never" | "unknown" | "any";
 
 export interface PrimitiveType
 {
     kind: "primitive";
     name: PrimitiveKind;
+    tokenType?: keyof typeof TokenType
 }
 
 export interface NativeType<NativeKind>
 {
     kind: "native";
     native: NativeKind;
+    tokenType?: keyof typeof TokenType
+    // members?: Map<string | number | Symbol, PropertyDescriptor<Type<NativeKind>>>;
+    // constructors?: FunctionType<NativeKind>[];
 }
 
 export const numberType: PrimitiveType = { kind: 'primitive', name: 'number' }
 export const stringType: PrimitiveType = { kind: 'primitive', name: 'string' }
+export const regexType: PrimitiveType = { kind: 'primitive', name: 'regex' }
 export const booleanType: PrimitiveType = { kind: 'primitive', name: 'boolean' }
 export const voidType: PrimitiveType = { kind: 'primitive', name: 'void' }
 export const bigIntType: PrimitiveType = { kind: 'primitive', name: 'bigint' }
 export const nullType: PrimitiveType = { kind: 'primitive', name: 'null' }
-export const undefinedType: PrimitiveType = { kind: 'primitive', name: 'undefined' }
+export const undefinedType: PrimitiveType = { kind: 'primitive', name: 'undefined', tokenType: 'constant' }
 export const neverType: PrimitiveType = { kind: 'primitive', name: 'never' }
 export const unknownType: PrimitiveType = { kind: 'primitive', name: 'unknown' }
 export const anyType: PrimitiveType = { kind: 'primitive', name: 'any' }
@@ -36,7 +46,8 @@ export interface LiteralType<NativeKind>
 {
     kind: "literal";
     parent: PrimitiveType | NativeType<NativeKind>;
-    value: string | number | boolean;
+    value: string | number | boolean | RegExp;
+    tokenType?: keyof typeof TokenType;
 }
 
 // ─── Object / interface types ──────────────────────────────────────
@@ -45,7 +56,7 @@ export interface ObjectType<NativeKind>
     kind: "object";
     properties: Map<string | number | Symbol, PropertyDescriptor<NativeKind>>;
     callSignatures: FunctionType<NativeKind>[];
-    indexSignature: { keyType: Type<NativeKind>; valueType: Type<NativeKind> } | undefined;
+    indexSignature?: { keyType: Type<NativeKind>; valueType: Type<NativeKind>; keyPrefix?: string } | undefined;
 }
 
 export interface PropertyDescriptor<NativeKind>
@@ -57,10 +68,10 @@ export interface PropertyDescriptor<NativeKind>
 
 // ─── Function types ────────────────────────────────────────────────
 export interface FunctionType<NativeKind>
+    extends Partial<GenericType<NativeKind>>
 {
     kind: "function";
-    typeParams?: TypeParam<NativeKind>[];
-    params: ParamDescriptor<NativeKind>[];
+    parameters: ParamDescriptor<NativeKind>[];
     returnType: Type<NativeKind>;
 }
 
@@ -69,56 +80,92 @@ export function isType(t: unknown): t is Type<any>
     return typeof t === 'object' && !!t && 'kind' in t && typeof t.kind === 'string';
 }
 
-export type BaseOperator<TNativeKind> = {
+type TokenTypes = keyof typeof TokenType | (keyof typeof TokenType)[];
+
+export type BaseOperator<TNativeKind, TCombine extends MaybeLocated> = {
+    [phase in Exclude<PhaseName, 'emit'>]?: <T extends TCombine>(context: PipelineContext<phase>, ...args: T[]) => T
+} & {
+    emit?(context: PipelineContext<'emit'>, value: unknown, expression?: unknown, options?: unknown): unknown
+} & {
     operator: string,
+    tokenType: TokenTypes,
     replace?(context: TypeInferenceContext<Type<TNativeKind>>, ...args: ExpressionLite[]): ExpressionLite,
-    combine?<T>(...args: T[]): T,
+    // combine?<T extends TCombine>(...args: T[]): T,
     precedence: number,
     parsingModes: string[],
     follow?: RegExp,
     assignable?: boolean,
+    appliesTo?(previous: MaybeLocated): boolean,
+    // Shared across EVERY operator kind — infix, prefix, etc. Takes the
+    // operand type(s) (already-widened value types, or a NarrowType if the
+    // caller wants this operator to see an existing narrowing — see boolean.ts's
+    // `!` for that case) and returns a NarrowType (or undefined if this
+    // evaluation doesn't imply anything about operand types). rightType/rightKey
+    // are optional since unary operators only ever pass one operand.
     narrow?(
-        leftType: Type<TNativeKind>, rightType: Type<TNativeKind>,
-        leftKey: string | undefined, rightKey: string | undefined,
-    ): NarrowingFact<Type<TNativeKind>> | undefined,
+        leftType: Type<TNativeKind>, rightType: Type<TNativeKind> | undefined,
+        leftKey: PropertyKey | undefined, rightKey: PropertyKey | undefined,
+        /** type of a narrowable key (`x`); undefined if unknown */
+        lookup?: (key: string) => Type<TNativeKind> | undefined,
+        /** expands a named reference (alias, interface) */
+        resolve?: (t: Type<TNativeKind>) => Type<TNativeKind> | undefined,
+    ): Type<TNativeKind> | undefined,
 } & FunctionType<TNativeKind> & ExpressionLite;
 
-export type ImplicitOperator<TNativeKind> = BaseOperator<TNativeKind> & {
+export type ImplicitOperator<TNativeKind, TCombine extends MaybeLocated> = BaseOperator<TNativeKind, TCombine> & {
     type: 'implicit'
 }
 
-export type ExplicitOperator<TNativeKind> = BaseOperator<TNativeKind> & {
+export type ExplicitOperator<TNativeKind, TCombine extends MaybeLocated> = BaseOperator<TNativeKind, TCombine> & {
     type: 'explicit'
 }
-export type PrefixOperator<TNativeKind> = BaseOperator<TNativeKind> & {
+export type PrefixOperator<TNativeKind, TCombine extends MaybeLocated> = BaseOperator<TNativeKind, TCombine> & {
     type: 'prefix',
     associativity: 'right',
 }
-export type SuffixOperator<TNativeKind> = BaseOperator<TNativeKind> & {
+export type TernaryOperator<TNativeKind, TCombine extends MaybeLocated> = BaseOperator<TNativeKind, TCombine> & {
+    type: 'ternary',
+    associativity: Associativity,
+}
+export type DelimitedOperator<TNativeKind, TCombine extends MaybeLocated> = BaseOperator<TNativeKind, TCombine> & {
+    type: 'delimited',
+    associativity: 'left',
+    // combine<T extends TCombine>(...args: T[]): T,
+}
+export type SuffixOperator<TNativeKind, TCombine extends MaybeLocated> = BaseOperator<TNativeKind, TCombine> & {
     type: 'suffix',
     associativity: 'left',
 }
 
 export type Associativity = 'left' | 'right';
 
-export type InfixOperator<TNativeKind> = BaseOperator<TNativeKind> & {
+export type InfixOperator<TNativeKind, TCombine extends MaybeLocated> = BaseOperator<TNativeKind, TCombine> & {
     type: 'infix',
-    commutative: boolean,
-    associative: boolean,
-    distributive: boolean,
+    commutative?: boolean,
+    associative?: boolean,
+    distributive?: boolean,
     transitive?: boolean,
     precedence: number,
     associativity: Associativity,
     parsingModes: string[],
-    shortCircuit?: 'whenTrue' | 'whenFalse';
+    // Marks &&/||-shaped operators: which polarity of the LEFT operand's
+    // facts should be applied as the environment for inferring the RIGHT
+    // operand, since a false-&&-left (or true-||-left) never evaluates it.
+    // Purely an evaluation-order hint — narrowing content itself is still
+    // produced by `narrow` (inherited from BaseOperator) if the operator
+    // has one, or (for &&/||) simply by the walker concatenating left's and
+    // right's own facts, since neither needs to invent anything new.
+    shortCircuit?: 'whenTrue' | 'whenFalse',
 }
 
-export type Operator<TNativeKind> =
-    ImplicitOperator<TNativeKind>
-    | ExplicitOperator<TNativeKind>
-    | PrefixOperator<TNativeKind>
-    | SuffixOperator<TNativeKind>
-    | InfixOperator<TNativeKind>;
+export type Operator<TNativeKind, TCombine extends MaybeLocated = ExpressionLite> =
+    ImplicitOperator<TNativeKind, TCombine>
+    | ExplicitOperator<TNativeKind, TCombine>
+    | TernaryOperator<TNativeKind, TCombine>
+    | DelimitedOperator<TNativeKind, TCombine>
+    | PrefixOperator<TNativeKind, TCombine>
+    | SuffixOperator<TNativeKind, TCombine>
+    | InfixOperator<TNativeKind, TCombine>;
 // {
 //     operator: string,
 //     replace?(context: TypeInferenceContext<Type<TNativeKind>>, ...args: ExpressionLite[]): ExpressionLite,
@@ -132,32 +179,57 @@ export type Operator<TNativeKind> =
 //     parsingModes: string[]
 // } & FunctionType<TNativeKind>;
 
-export interface ParamDescriptor<NativeKind>
+export interface ParamDescriptor<TNative>
 {
-    name: string;
-    type: Type<NativeKind>;
+    name: VariableDeclarationTarget<TNative>;
+    type: Type<TNative>;
     optional?: boolean | undefined;
     rest?: boolean | undefined;
     parsingMode?: string;
+    tokenType?: TokenTypes;
 }
 
 // ─── Class types ───────────────────────────────────────────────────
-export interface ClassType<NativeKind>
+export interface ClassType<TNative>
+    extends Partial<GenericType<TNative>>
 {
     kind: "class";
     name: string;
-    typeParams: TypeParam<NativeKind>[];
-    superClass: ClassType<NativeKind> | TypeReference<NativeKind> | undefined;
-    interfaces: Type<NativeKind>[];
-    instanceType: ObjectType<NativeKind>;   // the shape of `new C()`
-    staticType: ObjectType<NativeKind>;     // the shape of `C` itself
-    constructors: FunctionType<NativeKind>[];
+    superClass: ClassType<TNative> | TypeReference<TNative> | undefined;
+    interfaces: Type<TNative>[];
+    instanceType: ObjectType<TNative>;   // the shape of `new C()`
+    staticType: ObjectType<TNative>;     // the shape of `C` itself
+    constructors: FunctionType<TNative>[];
+    /** a specialization (`Array<number>`): the type arguments it was made with, in the order of the declaration's type parameters */
+    appliedTypeArgs?: Type<TNative>[];
+    /** a specialization: the generic declaration it was made from (so free parameters in `appliedTypeArgs` can be bound later) */
+    genericOrigin?: ClassType<TNative>;
+    /** a clone of a generic native class (`Set$number`): the template it was cloned from (`appliedTypeArgs` has the arguments) */
+    templateName?: string;
+    /** a clone of a generic native class: the type arguments it was cloned for (not `appliedTypeArgs`: the class is not a specialization) */
+    cloneTypeArgs?: Type<TNative>[];
+    /** names of the instance methods this class declares itself (not inherited) */
+    ownMethods?: Set<string>;
+    /** names of the static fields: read from their storage, even when they hold a function (unlike a static method) */
+    staticFields?: Set<string>;
+    /**
+     * Virtual dispatch table layout (method names, base slots first). Present on every class of an
+     * inheritance hierarchy; instances then carry the table pointer in their first field (`__vtable`).
+     */
+    virtualSlots?: string[];
+    /** `get x()` / `set x(v)` members: compiled as methods `__get_x` / `__set_x`, member access calls them */
+    accessors?: Map<string, { get: boolean; set: boolean; static: boolean }>;
+    /**
+     * `true`: a `native class` (fixed struct layout). `false`: a plain class, i.e. an ECMAScript object
+     * (`JSObject` with a prototype chain). Undefined for built-in classes without a declaration.
+     */
+    native?: boolean;
 }
 
 export const ArrayClassType = {
     kind: 'class',
     name: 'Array',
-    typeParams: [{ name: 'T' }],
+    typeParams: [{ kind: 'typeParam', name: 'T' }],
     superClass: undefined,
     interfaces: [],
     constructors: [] as FunctionType<any>[],
@@ -166,7 +238,7 @@ export const ArrayClassType = {
         callSignatures: [],
         indexSignature: {
             keyType: numberType,
-            valueType: { kind: 'union', members: [{ kind: 'typeParam', name: 'T' }, undefinedType] },
+            valueType: { kind: 'typeParam', name: 'T' },
         },
         properties: new Map<string, PropertyDescriptor<any>>([
             ['length', { type: numberType, optional: false, readonly: false }],
@@ -174,14 +246,21 @@ export const ArrayClassType = {
     },
     staticType: {
         kind: 'object',
-        properties: new Map(),
+        properties: new Map<PropertyKey, any>(),
         callSignatures: [],
         indexSignature: undefined
     }
 } satisfies ClassType<LLVMIRType>;
+// `Array.isArray(x)`: answered from the static type, or from the tag of a boxed `any`
+ArrayClassType.staticType.properties.set('isArray', {
+    optional: false,
+    readonly: true,
+    // (used as a value, it is this runtime function; `arrayGuard`: what it accepts is an array)
+    type: { kind: 'function', parameters: [{ name: 'value', optional: false, rest: false, type: anyType }], returnType: booleanType, implementation: 'ECMAScriptArray.isArray', arrayGuard: true } as FunctionType<any>,
+});
 ArrayClassType.constructors.push({
     kind: 'function',
-    params: [{ name: 'length', optional: true, rest: false, type: numberType }],
+    parameters: [{ name: 'length', optional: true, rest: false, type: numberType }],
     returnType: ArrayClassType
 })
 
@@ -190,7 +269,7 @@ ArrayClassType.instanceType.properties.set('slice', {
     readonly: false,
     type: {
         kind: 'function',
-        params: [
+        parameters: [
             {
                 name: 'start',
                 optional: true,
@@ -203,7 +282,7 @@ ArrayClassType.instanceType.properties.set('slice', {
                 type: numberType
             },
         ],
-        returnType: { kind: 'typeRef', name: '', base: ArrayClassType, typeArgs: [{ kind: 'typeRef', name: 'T' }] }
+        returnType: { kind: 'typeRef', name: 'Array<T>', base: ArrayClassType, typeArgs: [{ kind: 'typeRef', name: 'T' }] }
     }
 })
 
@@ -212,7 +291,7 @@ ArrayClassType.instanceType.properties.set('concat', {
     readonly: false,
     type: {
         kind: 'function',
-        params: [
+        parameters: [
             {
                 name: 'others',
                 optional: false,
@@ -223,10 +302,51 @@ ArrayClassType.instanceType.properties.set('concat', {
         returnType: { kind: 'typeRef', name: '', base: ArrayClassType, typeArgs: [{ kind: 'typeRef', name: 'T' }] }
     }
 })
+// Callback based methods (typing only: the code is in the array class, ecmascript-array.tsn)
+{
+    const T: Type<any> = { kind: 'typeRef', name: 'T' };
+    const U: Type<any> = { kind: 'typeRef', name: 'U' };
+    // no `base`: the class is looked up by name when the member is used, after a method-level type parameter (`U`) is bound
+    const arrayOf = (item: Type<any>): Type<any> => ({ kind: 'typeRef', name: 'Array', typeArgs: [item] });
+    const callback = (returnType: Type<any>, ...parameters: Type<any>[]): Type<any> => ({
+        kind: 'function',
+        parameters: parameters.map((type, i) => ({ name: ['value', 'index', 'array'][i]!, optional: false, rest: false, type })),
+        returnType,
+    });
+    const method = (name: string, parameters: { name: string; type: Type<any> }[], returnType: Type<any>, typeParams: Type<any>[] = []): void =>
+    {
+        ArrayClassType.instanceType.properties.set(name, {
+            optional: false, readonly: false,
+            type: { kind: 'function', parameters: parameters.map(parameter => ({ ...parameter, optional: false, rest: false })), returnType, typeParams: typeParams as any },
+        });
+    };
+    method('forEach', [{ name: 'callback', type: callback(voidType, T, numberType) }], voidType);
+    method('map', [{ name: 'callback', type: callback(U, T, numberType) }], arrayOf(U), [{ kind: 'typeParam', name: 'U' }]);
+    method('flatMap', [{ name: 'callback', type: callback(arrayOf(U), T, numberType) }], arrayOf(U), [{ kind: 'typeParam', name: 'U' }]);
+    method('filter', [{ name: 'callback', type: callback(booleanType, T, numberType) }], arrayOf(T));
+    method('some', [{ name: 'callback', type: callback(booleanType, T, numberType) }], booleanType);
+    method('every', [{ name: 'callback', type: callback(booleanType, T, numberType) }], booleanType);
+    method('findIndex', [{ name: 'callback', type: callback(booleanType, T, numberType) }], numberType);
+    method('find', [{ name: 'callback', type: callback(booleanType, T, numberType) }], { kind: 'union', members: [T, undefinedType] } as any);
+    method('sort', [{ name: 'compare', type: callback(numberType, T, T) }], arrayOf(T));
+    // `[index, value]` pairs: each a tuple (an array of slots), built by the runtime's `entries()` / `values()`
+    method('entries', [], arrayOf({ kind: 'tuple', elements: [{ type: numberType }, { type: T }] } as any));
+    method('values', [], arrayOf(T));
+    method('reduce', [{ name: 'callback', type: callback(U, U, T, numberType) }, { name: 'initial', type: U }], U, [{ kind: 'typeParam', name: 'U' }]);
+}
+// (an empty array has nothing to give)
+for (const name of ['pop', 'shift'])
+    ArrayClassType.instanceType.properties.set(name, {
+        optional: false, readonly: false, type: {
+            kind: 'function',
+            parameters: [],
+            returnType: { kind: 'union', members: [{ kind: 'typeRef', name: 'T' }, { kind: 'primitive', name: 'undefined', tokenType: 'constant' }] },
+        }
+    })
 ArrayClassType.instanceType.properties.set('push', {
     optional: false, readonly: false, type: {
         kind: 'function',
-        params: [{
+        parameters: [{
             name: 'items',
             rest: true,
             optional: false,
@@ -241,7 +361,7 @@ export const TypedArrayClassType = {
     constructors: [...ArrayClassType.constructors],
     superClass: { kind: 'typeRef', name: 'Array', base: ArrayClassType, typeArgs: [{ kind: 'typeRef', name: 'T' }] },
     instanceType: {
-        properties: new Map(),
+        properties: new Map<PropertyKey, any>(),
         callSignatures: [],
         indexSignature: undefined,
         kind: 'object',
@@ -257,7 +377,7 @@ TypedArrayClassType.instanceType.properties.set('subarray', {
     readonly: false,
     type: {
         kind: 'function',
-        params: [
+        parameters: [
             {
                 name: 'start',
                 optional: true,
@@ -274,10 +394,82 @@ TypedArrayClassType.instanceType.properties.set('subarray', {
     }
 })
 
+export const Uint8ArrayClassType = {
+    kind: 'class',
+    constructors: [{
+        kind: 'function',
+        parameters: [{ name: 'length', optional: true, rest: false, type: { kind: 'native', native: u32Type } }],
+        returnType: { kind: 'typeRef', name: 'Uint8Array' }
+    }],
+    superClass: undefined,
+    instanceType: {
+        properties: new Map<string, PropertyDescriptor<LLVMIRType>>([
+            ['length', { type: { kind: 'native', native: u32Type }, optional: false, readonly: false }],
+            ['subarray', {
+                type: {
+                    kind: 'function',
+                    parameters: [
+                        { name: 'start', optional: true, rest: false, type: { kind: 'native', native: u32Type } },
+                        { name: 'end', optional: true, rest: false, type: { kind: 'native', native: u32Type } },
+                    ],
+                    returnType: { kind: 'typeRef', name: 'Uint8Array' }
+                },
+                optional: false,
+                readonly: false
+            }],
+            ['slice', {
+                type: {
+                    kind: 'function',
+                    parameters: [
+                        { name: 'start', optional: true, rest: false, type: { kind: 'native', native: u32Type } },
+                        { name: 'end', optional: true, rest: false, type: { kind: 'native', native: u32Type } },
+                    ],
+                    returnType: { kind: 'typeRef', name: 'Uint8Array' }
+                },
+                optional: false,
+                readonly: false
+            }],
+            // (the bytes themselves, and another array over them: a string grows in place, see string.ts)
+            ['address', { type: { kind: 'function', parameters: [], returnType: { kind: 'native', native: { kind: 'ptr', to: { kind: 'i8' } } } }, optional: false, readonly: false }],
+            ['view', {
+                type: {
+                    kind: 'function',
+                    parameters: [{ name: 'length', optional: false, rest: false, type: { kind: 'native', native: u32Type } }],
+                    returnType: { kind: 'typeRef', name: 'Uint8Array' }
+                },
+                optional: false,
+                readonly: false
+            }],
+            // (this empty array made to cover bytes elsewhere: a string's, see `ECMAScriptString.buffer`)
+            ['over', {
+                type: {
+                    kind: 'function',
+                    parameters: [
+                        { name: 'data', optional: false, rest: false, type: { kind: 'native', native: { kind: 'ptr', to: { kind: 'i8' } } } },
+                        { name: 'length', optional: false, rest: false, type: { kind: 'native', native: u32Type } },
+                    ],
+                    returnType: { kind: 'typeRef', name: 'Uint8Array' }
+                },
+                optional: false,
+                readonly: false
+            }]
+        ]),
+        callSignatures: [],
+        indexSignature: {
+            keyType: numberType,
+            valueType: { kind: 'native', native: u8Type }
+        },
+        kind: 'object',
+    },
+    interfaces: [],
+    name: 'Uint8Array',
+    staticType: { kind: 'object', properties: new Map<PropertyKey, any>(), callSignatures: [], indexSignature: undefined },
+    typeParams: []
+} satisfies ClassType<LLVMIRType>;
+
 export const StringClassType = {
     kind: "class",
     name: "String",
-    typeParams: [],
     superClass: undefined,
     interfaces: [stringType],
     instanceType: {
@@ -285,7 +477,42 @@ export const StringClassType = {
         properties: new Map(
             [
                 ["length" as const, { type: numberType, optional: false, readonly: true }],
-                ["toString" as const, { type: { kind: "function", params: [], returnType: stringType }, optional: false, readonly: true }]
+                ["toString" as const, { type: { kind: "function", parameters: [], returnType: stringType }, optional: false, readonly: true }],
+                ...Object.entries({
+                    slice: [[numberType, true], [numberType, true]],
+                    substring: [[numberType, false], [numberType, true]],
+                    indexOf: [[stringType, false], [numberType, true]],
+                    lastIndexOf: [[stringType, false]],
+                    startsWith: [[stringType, false], [numberType, true]],
+                    endsWith: [[stringType, false]],
+                    includes: [[stringType, false]],
+                    charAt: [[numberType, false]],
+                    charCodeAt: [[numberType, false]],
+                    codePointAt: [[numberType, false]],
+                    trim: [],
+                    toLowerCase: [],
+                    toUpperCase: [],
+                    padStart: [[numberType, false], [stringType, true]],
+                    padEnd: [[numberType, false], [stringType, true]],
+                    repeat: [[numberType, false]],
+                    split: [[stringType, false]],
+                    replace: [[stringType, false], [stringType, false]],
+                    replaceAll: [[stringType, false], [stringType, false]],
+                    at: [[numberType, false]],
+                    trimStart: [],
+                    trimEnd: [],
+                } as Record<string, [Type<PrimitiveKind>, boolean][]>).map(([name, params]) => [name, {
+                    type: {
+                        kind: "function" as const,
+                        parameters: params.map(([type, optional], index) => ({ name: `arg${index}`, type, optional, rest: false })),
+                        returnType: name === 'split' ? { kind: 'typeRef' as const, name: 'string[]', base: ArrayClassType as Type<PrimitiveKind>, typeArgs: [stringType] }
+                            : ['indexOf', 'lastIndexOf', 'charCodeAt', 'codePointAt'].includes(name) ? numberType
+                                : ['startsWith', 'endsWith', 'includes'].includes(name) ? booleanType
+                                    : stringType
+                    } as Type<PrimitiveKind>,
+                    optional: false,
+                    readonly: true
+                }] as const)
             ]
         ),
         callSignatures: [],
@@ -294,7 +521,7 @@ export const StringClassType = {
     staticType: {
         kind: "object",
         properties: new Map(
-            [["concat" as const, { type: { kind: "function", params: [{ name: "str1", type: stringType, optional: false, rest: false }, { name: "str2", type: stringType, optional: false, rest: false }], returnType: stringType }, optional: false, readonly: true }]]
+            [["concat" as const, { type: { kind: "function", parameters: [{ name: "str1", type: stringType, optional: false, rest: false }, { name: "str2", type: stringType, optional: false, rest: false }], returnType: stringType }, optional: false, readonly: true }]]
         ),
         callSignatures: [],
         indexSignature: undefined
@@ -302,9 +529,20 @@ export const StringClassType = {
     constructors: []
 } satisfies ClassType<PrimitiveKind>;
 
+StringClassType.instanceType.properties.set('concat', {
+    optional: false,
+    readonly: true,
+    type: {
+        kind: 'function',
+        parameters: [{ name: 'others', optional: false, rest: true, type: { kind: 'typeRef', name: 'string[]', base: ArrayClassType, typeArgs: [stringType] } }],
+        returnType: stringType
+    }
+});
+
 // ─── Generic / parameterized ──────────────────────────────────────
 export interface TypeParam<NativeKind>
 {
+    kind: 'typeParam';
     name: string;
     constraint?: Type<NativeKind>;
     default?: Type<NativeKind>;
@@ -322,24 +560,27 @@ export interface ConditionalType<NativeKind>
 export interface NarrowType<NativeKind>
 {
     kind: "narrow";
-    checkType: Type<NativeKind>;    // usually a bare TypeParamRef, e.g. { kind: 'typeParam', name: 'T' }
-    trueType: Type<NativeKind>;
-    falseType: Type<NativeKind>;
+    of: Type<NativeKind>;
+    facts: NarrowingFact<NativeKind>[];
 }
 
-export interface TypeParamRef<NativeKind>
-{           // reference to a type param in scope
-    kind: "typeParam";
-    name: string;
-    constraint?: Type<NativeKind>;
-}
+// export interface TypeParamRef<NativeKind>
+// {           // reference to a type param in scope
+//     kind: "typeParam";
+//     name: string;
+//     constraint?: Type<NativeKind>;
+// }
 
 // e.g. Array<T>, Map<K,V>
 export interface GenericType<NativeKind>
 {
+    typeParams: TypeParam<NativeKind>[];
+}
+export interface GenericDeclarationType<NativeKind> extends GenericType<NativeKind>
+{
     kind: "generic";
-    base: Type<NativeKind>;
-    args: Type<NativeKind>[];
+    name: string;
+    base?: Type<NativeKind> | undefined;
 }
 
 // ─── Unions & intersections ───────────────────────────────────────
@@ -365,7 +606,7 @@ export interface EnumType
 export interface TypeReference<NativeKind>
 {
     kind: "typeRef";
-    name: string;                 // e.g. "MyClass"
+    name?: string;                 // e.g. "MyClass"
     base?: Type<NativeKind> | undefined;
     typeArgs?: Type<NativeKind>[] | undefined;
     modulePath?: string;          // filled in by import resolution
@@ -393,8 +634,8 @@ export type Type<NativeKind> =
     | ObjectType<NativeKind>
     | FunctionType<NativeKind>
     | ClassType<NativeKind>
-    | TypeParamRef<NativeKind>
-    | GenericType<NativeKind>
+    | TypeParam<NativeKind>
+    | GenericDeclarationType<NativeKind>
     | UnionType<NativeKind>
     | IntersectionType<NativeKind>
     | TupleType<NativeKind>
@@ -407,12 +648,220 @@ export type Type<NativeKind> =
     ;
 
 export const u8 = { kind: 'native', native: u8Type } satisfies NativeType<LLVMIRType>;
+export const ptr = { kind: 'native', native: { kind: 'ptr', to: { kind: 'i8' } } } satisfies NativeType<LLVMIRType>;
+/** runtime code writes `JSValue` where it holds an ECMAScript value and `ptr` where it holds an address (DYNAMIC_CALL_PLAN.md) */
+export const JSValue = { kind: 'native', native: jsValueType } satisfies NativeType<LLVMIRType>;
 export const u32 = { kind: 'native', native: u32Type } satisfies NativeType<LLVMIRType>;
 export const i32 = { kind: 'native', native: i32Type } satisfies NativeType<LLVMIRType>;
 
-export const MandatoryType = { kind: 'typeRef', name: '##Mandatory' } satisfies Type<any>;
+// the other integer and float widths of C
+export const i16 = { kind: 'native', native: i16Type } satisfies NativeType<LLVMIRType>;
+export const u16 = { kind: 'native', native: u16Type } satisfies NativeType<LLVMIRType>;
+export const i64 = { kind: 'native', native: i64Type } satisfies NativeType<LLVMIRType>;
+export const u64 = { kind: 'native', native: u64Type } satisfies NativeType<LLVMIRType>;
+export const f32 = { kind: 'native', native: f32Type } satisfies NativeType<LLVMIRType>;
+export const f64 = { kind: 'native', native: f64Type } satisfies NativeType<LLVMIRType>;
+/** the address of NUL-terminated bytes, as C takes text */
+export const cstring = { kind: 'native', native: { kind: 'cstring' } } satisfies NativeType<LLVMIRType>;
+
+export const MandatoryType ={ kind: 'typeRef', name: '##Mandatory' } satisfies Type<any>;
+
+const typeParamRef = (name: string): Type<PrimitiveKind> => ({ kind: 'typeRef', name });
+const selfRef = (name: string, base: ClassType<PrimitiveKind>, params: string[]): Type<PrimitiveKind> =>
+    ({ kind: 'typeRef', name: `${name}<${params.join(', ')}>`, base, typeArgs: params.map(typeParamRef) });
+const method = (parameters: [string, Type<PrimitiveKind>][], returnType: Type<PrimitiveKind>): PropertyDescriptor<PrimitiveKind> => ({
+    optional: false,
+    readonly: true,
+    type: { kind: 'function', parameters: parameters.map(([name, type]) => ({ name, type, optional: false, rest: false })), returnType },
+});
+const arrayOf = (element: Type<PrimitiveKind>): Type<PrimitiveKind> =>
+    ({ kind: 'typeRef', name: 'Array', typeArgs: [element] });
+
+/**
+ * `Map<K, V>` / `Set<T>`. Backed by the type-erased runtime in `collections.tsn`; the constructor takes
+ * a hidden `kind` argument (1 = string keys) that the compiler fills in from the key type.
+ */
+function parameterOf(name: string, type: any)
+{
+    return { name, optional: false, rest: false, type };
+}
+
+export const MapClassType: ClassType<PrimitiveKind> = {
+    kind: 'class',
+    name: 'Map',
+    typeParams: [{ kind: 'typeParam', name: 'K' }, { kind: 'typeParam', name: 'V' }],
+    superClass: undefined,
+    interfaces: [],
+    constructors: [],
+    instanceType: { kind: 'object', callSignatures: [], indexSignature: undefined, properties: new Map<PropertyKey, any>() },
+    staticType: { kind: 'object', callSignatures: [], indexSignature: undefined, properties: new Map<PropertyKey, any>() },
+};
+// `new Map(entries)`: an optional array of `[key, value]` pairs (the compiler adds the hidden `kind` after it)
+MapClassType.constructors.push({ kind: 'function', parameters: [{ name: 'entries', optional: true, rest: false, type: arrayOf({ kind: 'tuple', elements: [{ type: typeParamRef('K') }, { type: typeParamRef('V') }] }) }], returnType: selfRef('Map', MapClassType, ['K', 'V']) });
+(MapClassType.instanceType as ObjectType<PrimitiveKind>).properties.set('size', { type: numberType, optional: false, readonly: true });
+for (const [name, descriptor] of Object.entries({
+    get: method([['key', typeParamRef('K')]], { kind: 'union', members: [typeParamRef('V'), undefinedType] }),
+    set: method([['key', typeParamRef('K')], ['value', typeParamRef('V')]], selfRef('Map', MapClassType, ['K', 'V'])),
+    has: method([['key', typeParamRef('K')]], booleanType),
+    delete: method([['key', typeParamRef('K')]], booleanType),
+    clear: method([], voidType),
+    forEach: method([['callback', { kind: 'function', parameters: [parameterOf('value', typeParamRef('V')), parameterOf('key', typeParamRef('K')), parameterOf('map', selfRef('Map', MapClassType, ['K', 'V']))], returnType: voidType }]], voidType),
+    keys: method([], arrayOf(typeParamRef('K'))),
+    values: method([], arrayOf(typeParamRef('V'))),
+    entries: method([], arrayOf({ kind: 'tuple', elements: [{ type: typeParamRef('K') }, { type: typeParamRef('V') }] })),
+}))
+    (MapClassType.instanceType as ObjectType<PrimitiveKind>).properties.set(name, descriptor);
+
+/**
+ * The standard `Error`, a plain (prototype based) class implemented by `ecmascript-base/error.tsn`.
+ * Declared here so programs can use it before the runtime module is pulled in (`throw new Error("x")`).
+ */
+export const ErrorClassType: ClassType<PrimitiveKind> = {
+    kind: 'class',
+    name: 'Error',
+    native: false,
+    ownMethods: new Set(['toString']),
+    typeParams: [],
+    superClass: undefined,
+    interfaces: [],
+    constructors: [],
+    instanceType: { kind: 'object', callSignatures: [], indexSignature: undefined, properties: new Map<PropertyKey, any>() },
+    staticType: { kind: 'object', callSignatures: [], indexSignature: undefined, properties: new Map<PropertyKey, any>() },
+};
+ErrorClassType.constructors.push({ kind: 'function', parameters: [{ name: 'message', optional: true, rest: false, type: stringType }], returnType: ErrorClassType });
+(ErrorClassType.staticType as ObjectType<PrimitiveKind>).properties.set('captureStackTrace', { type: { kind: 'function', parameters: [{ name: 'target', optional: false, rest: false, type: anyType }], returnType: voidType }, optional: false, readonly: false });
+(ErrorClassType.instanceType as ObjectType<PrimitiveKind>).properties.set('message', { type: stringType, optional: false, readonly: false });
+(ErrorClassType.instanceType as ObjectType<PrimitiveKind>).properties.set('toString', { type: { kind: 'function', parameters: [], returnType: stringType }, optional: false, readonly: false });
+
+export const SetClassType: ClassType<PrimitiveKind> = {
+    kind: 'class',
+    name: 'Set',
+    typeParams: [{ kind: 'typeParam', name: 'T' }],
+    superClass: undefined,
+    interfaces: [],
+    constructors: [],
+    instanceType: { kind: 'object', callSignatures: [], indexSignature: undefined, properties: new Map<PropertyKey, any>() },
+    staticType: { kind: 'object', callSignatures: [], indexSignature: undefined, properties: new Map<PropertyKey, any>() },
+};
+// `new Set(values)`: an optional array of values (the compiler adds the hidden `kind` after it)
+SetClassType.constructors.push({ kind: 'function', parameters: [{ name: 'values', optional: true, rest: false, type: arrayOf(typeParamRef('T')) }], returnType: selfRef('Set', SetClassType, ['T']) });
+(SetClassType.instanceType as ObjectType<PrimitiveKind>).properties.set('size', { type: numberType, optional: false, readonly: true });
+for (const [name, descriptor] of Object.entries({
+    add: method([['value', typeParamRef('T')]], selfRef('Set', SetClassType, ['T'])),
+    has: method([['value', typeParamRef('T')]], booleanType),
+    delete: method([['value', typeParamRef('T')]], booleanType),
+    clear: method([], voidType),
+    values: method([], arrayOf(typeParamRef('T'))),
+    forEach: method([['callback', { kind: 'function', parameters: [parameterOf('value', typeParamRef('T')), parameterOf('again', typeParamRef('T')), parameterOf('set', selfRef('Set', SetClassType, ['T']))], returnType: voidType }]], voidType),
+    union: method([['other', selfRef('Set', SetClassType, ['T'])]], selfRef('Set', SetClassType, ['T'])),
+}))
+    (SetClassType.instanceType as ObjectType<PrimitiveKind>).properties.set(name, descriptor);
+
+/** `RegExp`: typing surface of the runtime class in `ecmascript-base/regexp.tsn` (like `Map`). */
+export const RegExpClassType: ClassType<PrimitiveKind> = {
+    kind: 'class',
+    name: 'RegExp',
+    native: true,
+    superClass: undefined,
+    interfaces: [],
+    instanceType: { kind: 'object', properties: new Map<PropertyKey, any>(), callSignatures: [], indexSignature: undefined },
+    staticType: { kind: 'object', properties: new Map<PropertyKey, any>(), callSignatures: [], indexSignature: undefined },
+    constructors: [],
+};
+RegExpClassType.constructors.push({
+    kind: 'function',
+    parameters: [{ name: 'source', optional: false, rest: false, type: stringType }, { name: 'flags', optional: true, rest: false, type: stringType }],
+    returnType: { kind: 'typeRef', name: 'RegExp', base: RegExpClassType },
+});
+{
+    const props = (RegExpClassType.instanceType as ObjectType<PrimitiveKind>).properties;
+    const matchArray: Type<PrimitiveKind> = { kind: 'union', members: [{ kind: 'typeRef', name: 'string[]', base: ArrayClassType as Type<PrimitiveKind>, typeArgs: [stringType] }, undefinedType] };
+    // `exec` returns a `RegExpExecArray` (regexp.tsn): the groups plus the offset of the match
+    const execArray: Type<PrimitiveKind> = { kind: 'union', members: [{ kind: 'intersection', members: [{ kind: 'typeRef', name: 'string[]', base: ArrayClassType as Type<PrimitiveKind>, typeArgs: [stringType] }, { kind: 'object', properties: new Map([['index', { type: numberType, optional: false, readonly: false }]]), callSignatures: [], indexSignature: undefined }] }, undefinedType] };
+    props.set('test', method([['input', stringType]], booleanType));
+    props.set('exec', method([['input', stringType]], execArray));
+    const stringArrays: Type<PrimitiveKind> = { kind: 'typeRef', name: 'string[][]', base: ArrayClassType as Type<PrimitiveKind>, typeArgs: [{ kind: 'typeRef', name: 'string[]', base: ArrayClassType as Type<PrimitiveKind>, typeArgs: [stringType] }] };
+    props.set('matchAll', method([['input', stringType]], stringArrays));
+    props.set('match', method([['input', stringType]], matchArray));
+    props.set('search', method([['input', stringType]], numberType));
+    props.set('replace', method([['input', stringType], ['replacement', stringType]], stringType));
+    props.set('split', method([['input', stringType]], { kind: 'typeRef', name: 'string[]', base: ArrayClassType as Type<PrimitiveKind>, typeArgs: [stringType] }));
+    for (const name of ['lastIndex', 'matchIndex'])
+        props.set(name, { type: numberType, optional: false, readonly: false });
+    for (const name of ['global', 'sticky', 'ignoreCase', 'multiline'])
+        props.set(name, { type: booleanType, optional: false, readonly: true });
+    for (const name of ['source', 'flags'])
+        props.set(name, { type: stringType, optional: false, readonly: true });
+}
+
+const stringArrayType: Type<PrimitiveKind> = { kind: 'typeRef', name: 'string[]', base: ArrayClassType as Type<PrimitiveKind>, typeArgs: [stringType] };
+const unknownArrayType: Type<PrimitiveKind> = { kind: 'typeRef', name: 'unknown[]', base: ArrayClassType as Type<PrimitiveKind>, typeArgs: [unknownType] };
+const objectFunction = (returnType: Type<PrimitiveKind>, implementation?: string): PropertyDescriptor<PrimitiveKind> => ({
+    // (`implementation`: the runtime function the method is when used as a value)
+    type: { kind: 'function', parameters: [{ name: 'o', type: anyType, optional: false, rest: false }], returnType, implementation } as FunctionType<PrimitiveKind>,
+    optional: false,
+    readonly: true
+});
+
+/** Minimal `Object` global: enough surface for type inference; runtime support is future work. */
+export const ObjectGlobalType: ObjectType<PrimitiveKind> = {
+    kind: 'object',
+    properties: new Map([
+        ['keys', objectFunction(stringArrayType, 'ObjectRuntime.keysOf')],
+        ['values', objectFunction(unknownArrayType, 'ObjectRuntime.valuesOf')],
+        ['assign', {
+            type: {
+                kind: 'function',
+                parameters: [
+                    { name: 'target', type: { kind: 'typeRef', name: 'T' }, optional: false, rest: false },
+                    { name: 'source', type: { kind: 'typeRef', name: 'U' }, optional: false, rest: false },
+                    { name: 'others', type: anyType, optional: true, rest: true },
+                ],
+                returnType: { kind: 'intersection', members: [{ kind: 'typeRef', name: 'T' }, { kind: 'typeRef', name: 'U' }] } as any,
+                typeParams: [{ kind: 'typeParam', name: 'T' }, { kind: 'typeParam', name: 'U' }] as any,
+            },
+            optional: false,
+            readonly: true,
+        }],
+        ['getOwnPropertyNames', objectFunction(stringArrayType)],
+        ['create', objectFunction(anyType)],
+        ['getPrototypeOf', objectFunction(anyType)],
+        ['entries', objectFunction({ kind: 'typeRef', name: 'unknown[][]', base: ArrayClassType as Type<PrimitiveKind>, typeArgs: [unknownArrayType] }, 'ObjectRuntime.entriesOf')],
+    ]),
+    callSignatures: [],
+    indexSignature: undefined
+};
+
+/** `String` global: only the static factories; runtime is `NumberRuntime` (swapped in by llvm-string-usage). */
+export const StringGlobalType: ObjectType<PrimitiveKind> = {
+    kind: 'object',
+    properties: new Map(['fromCharCode', 'fromCodePoint'].map(name => [name, {
+        type: { kind: 'function', parameters: [{ name: 'code', type: numberType, optional: false, rest: false }], returnType: stringType, implementation: `ECMAScriptString.${name}` } as FunctionType<PrimitiveKind>,
+        optional: false,
+        readonly: true,
+    }] as const)),
+    callSignatures: [{ kind: 'function', parameters: [{ name: 'value', type: anyType, optional: false, rest: false }], returnType: stringType }] as any,
+    indexSignature: undefined
+};
+
+export const parseIntType: Type<PrimitiveKind> = {
+    kind: 'function',
+    parameters: [
+        { name: 'text', type: stringType, optional: false, rest: false },
+        { name: 'radix', type: numberType, optional: true, rest: false },
+    ],
+    returnType: numberType,
+};
+
+const parseTextType: Type<PrimitiveKind> = {
+    kind: 'function',
+    parameters: [{ name: 'text', type: stringType, optional: false, rest: false }],
+    returnType: numberType,
+};
 
 export const BuiltInTypes = {
+    void: voidType,
+    never: neverType,
     string: StringClassType,
     array: ArrayClassType,
     typedArray: TypedArrayClassType,
@@ -421,44 +870,94 @@ export const BuiltInTypes = {
     number: numberType,
     any: anyType,
     undefined: undefinedType,
+    null: nullType,
     u32: u32,
     i32: i32,
     u8: u8,
-    [MandatoryType.name]: MandatoryType,
-    Uint8Array: { kind: 'typeRef', name: 'Uint8Array', base: TypedArrayClassType, typeArgs: [u8] },
-    true: { kind: 'literal', parent: booleanType, value: true },
-    false: { kind: 'literal', parent: booleanType, value: false },
-    isFinite: { kind: 'function', params: [{ name: 'input', optional: false, rest: false, type: numberType }], returnType: booleanType },
-    Math: {
-        kind: 'object',
-        callSignatures: [],
-        indexSignature: undefined,
-        properties: new Map([
-            ['max', {
-                optional: false,
-                readonly: false,
-                type: {
-                    kind: 'function',
-                    params: [
-                        { name: 'left', rest: false, optional: false, type: { kind: 'primitive', name: 'number' } },
-                        { name: 'right', rest: false, optional: false, type: { kind: 'primitive', name: 'number' } },
-                    ],
-                    returnType: { kind: 'primitive', name: 'number' }
-                }
-            }],
-            ['min', {
-                optional: false,
-                readonly: false,
-                type: {
-                    kind: 'function',
-                    params: [
-                        { name: 'left', rest: false, optional: false, type: { kind: 'primitive', name: 'number' } },
-                        { name: 'right', rest: false, optional: false, type: { kind: 'primitive', name: 'number' } },
-                    ],
-                    returnType: { kind: 'primitive', name: 'number' }
-                }
-            }],
-        ])
-    }
-
+    i16: i16,
+    u16: u16,
+    i64: i64,
+    u64: u64,
+    f32: f32,
+    f64: f64,
+    cstring: cstring,
+    ptr: ptr,
+    JSValue: JSValue,
+    // TypeScript's `string | number | symbol` (symbol keys are not told apart here): unknown, it was lowered as a plain
+    // object and `typeof key === 'string'` was false for every key
+    PropertyKey: { kind: 'union', members: [StringClassType, numberType] },
+    Exclude: {
+        kind: 'generic',
+        name: 'Exclude',
+        base: {
+            kind: 'conditional',
+            checkType: { kind: 'typeRef', name: 'TIn' },
+            extendsType: { kind: 'union', members: [{ kind: 'typeRef', name: 'TExclude' }] },
+            trueType: neverType,
+            falseType: { kind: 'typeRef', name: 'TIn' }
+        },
+        typeParams: [{ kind: 'typeParam', name: 'TIn' }, { kind: 'typeParam', name: 'TExclude' }]
+    },
+    // `Record<K, V>`: an object whose every key has the value type V
+    Record: {
+        kind: 'generic',
+        name: 'Record',
+        base: { kind: 'object', properties: new Map<PropertyKey, any>(), callSignatures: [], indexSignature: { keyType: { kind: 'typeRef', name: 'K' }, valueType: { kind: 'typeRef', name: 'V' } } },
+        typeParams: [{ kind: 'typeParam', name: 'K' }, { kind: 'typeParam', name: 'V' }]
+    },
+    // `Iterable<T>`: what `for..of` accepts. Arrays, Sets and Maps are native, so a parameter typed so is an `Array<T>`;
+    // a Set / Map / iterable object passed to it is converted at the call (see the call inference)
+    Iterable: {
+        kind: 'generic',
+        name: 'Iterable',
+        base: { kind: 'typeRef', name: 'Array', typeArgs: [{ kind: 'typeRef', name: 'T' }] },
+        typeParams: [{ kind: 'typeParam', name: 'T' }]
+    },
+    // `Extract<T, U>`: the members of T assignable to U
+    Extract: {
+        kind: 'generic',
+        name: 'Extract',
+        base: {
+            kind: 'conditional',
+            checkType: { kind: 'typeRef', name: 'TIn' },
+            extendsType: { kind: 'typeRef', name: 'TExtract' },
+            trueType: { kind: 'typeRef', name: 'TIn' },
+            falseType: neverType
+        },
+        typeParams: [{ kind: 'typeParam', name: 'TIn' }, { kind: 'typeParam', name: 'TExtract' }]
+    },
+    // `Partial<T>` / `Required<T>` / `Readonly<T>`: absence is not tracked (non-strict null) and readonly is not enforced, so they are `T`
+    Partial: { kind: 'generic', name: 'Partial', base: { kind: 'typeRef', name: 'T' }, typeParams: [{ kind: 'typeParam', name: 'T' }] },
+    Required: { kind: 'generic', name: 'Required', base: { kind: 'typeRef', name: 'T' }, typeParams: [{ kind: 'typeParam', name: 'T' }] },
+    Readonly: { kind: 'generic', name: 'Readonly', base: { kind: 'typeRef', name: 'T' }, typeParams: [{ kind: 'typeParam', name: 'T' }] },
+    // read-only views are the collection itself (readonly is not enforced)
+    ReadonlyMap: MapClassType,
+    ReadonlySet: SetClassType,
+    ReadonlyArray: ArrayClassType,
+    '##Mandatory': MandatoryType,
+    Uint8Array: Uint8ArrayClassType,
+    Error: ErrorClassType,
+    RegExp: RegExpClassType,
+    RegExpExecArray: stringArrayType,
+    Map: MapClassType,
+    Set: SetClassType,
+    Object: ObjectGlobalType,
+    String: StringGlobalType,
+    Boolean: { kind: 'function', parameters: [{ name: 'value', optional: false, rest: false, type: anyType }], returnType: booleanType, implementation: 'ECMAScriptBoolean.from' } as FunctionType<PrimitiveKind>,
+    parseInt: parseIntType,
+    parseFloat: parseTextType,
+    /** what `Number(text)` on a string is rewritten into */
+    __toNumber: parseTextType,
+    true: { kind: 'literal', parent: booleanType, value: true, tokenType: 'constant' },
+    false: { kind: 'literal', parent: booleanType, value: false, tokenType: 'constant' },
+    isFinite: { kind: 'function', parameters: [{ name: 'input', optional: false, rest: false, type: numberType }], returnType: booleanType },
 } satisfies Record<string, Type<any>>;
+/** the element type of an array type: `Array<T>` as a reference, or a specialized array class (which remembers its type arguments) */
+export function arrayElementOf<Kind>(type: Type<Kind> | undefined): Type<Kind> | undefined
+{
+    if (type?.kind === 'typeRef')
+        return type.typeArgs?.[0];
+    if (type?.kind === 'class')
+        return type.appliedTypeArgs?.[0];
+    return undefined;
+}

@@ -1,0 +1,81 @@
+// Ownership: `owned` code frees its objects itself, and the compiler checks that nothing uses them afterwards.
+// It is part of the LLVM backend; code that is not `owned` is unaffected.
+//
+//     node dist/cli.js examples/ownership.tsn -r
+
+import { puts } from 'std:libc';
+
+// copied on use instead of moved; never freed
+owned copy native class Size { n: i32; }
+
+// `drop()` runs when the object is destroyed; such a class always has exactly one owner
+owned native class Buffer
+{
+    used: i32;
+    constructor() { this.used = 0 as i32; }
+    // a method borrows `this`: exclusively when it changes it, as here, readonly otherwise
+    public add(n: i32): void { this.used = this.used + n; }
+    public size(): i32 { return this.used; }
+    // needed to `clone` a class with `drop()`
+    public clone(): Buffer { let copy = new Buffer(); copy.add(this.used); return copy; }
+    public drop(): void { puts("buffer dropped"); }
+}
+
+// an owned field is destroyed with the object that holds it
+owned native class Document
+{
+    body: Buffer;
+    constructor() { this.body = new Buffer(); }
+}
+
+// a plain (not `native`) class works the same way
+owned class Counter
+{
+    hits: i32;
+    constructor() { this.hits = 0 as i32; }
+    public hit(): void { this.hits = this.hits + (1 as i32); }
+}
+
+// lent: the caller keeps the object
+owned function measure(buffer: borrow readonly Buffer): i32 { return buffer.size(); }
+owned function fill(buffer: borrow Buffer): void { buffer.add(4 as i32); }
+// given: destroyed when this function returns, unless it passes it on
+owned function consume(buffer: Buffer): i32 { return buffer.size(); }
+// the result borrows from the argument, which stays borrowed while the result is used
+owned function body(document: borrow readonly Document): borrow(document) readonly Buffer { return borrow readonly document.body; }
+
+owned function demo(): i32
+{
+    let buffer = new Buffer();
+    fill(borrow buffer);
+    let length = measure(borrow readonly buffer);
+
+    let copy = clone buffer;
+    length = length + consume(move copy);
+    // measure(borrow readonly copy);    // error: use of moved value 'copy'
+
+    let size = new Size();
+    size.n = length;
+    let same = size;                     // a copy: both stay usable
+
+    let document = new Document();
+    fill(borrow document.body);
+    let view = body(borrow readonly document);
+    // fill(borrow document.body); view.size();    // error: 'view' borrows 'document', which was changed
+
+    let counter = new Counter();
+    counter.hit();
+
+    drop buffer;                         // now, rather than at the end of the function
+    puts("end of demo");
+    return same.n + size.n + counter.hits + view.size();
+}   // 'document' and its body are destroyed here
+
+// the entry point may be `owned`; other code that is not cannot call owned code
+export owned function main(): i32
+{
+    // 8 + 8 + 1 + 4
+    if (demo() == (21 as i32))
+        puts("ok");
+    return 0 as i32;
+}

@@ -2,7 +2,7 @@ import type { CodeGenContext } from '../../shared/CodeGenContext.js';
 import type { ExpressionLite } from '../../parser/expressions/expression.js';
 import type { LLVMCodeGenContext } from './codeGenContext.js';
 import type { LLVMIRBasicBlock, LLVMIRInstruction, LLVMIRModule, LLVMIRType, LLVMIRValue } from '../../llvm-adapter/llvm-ir-ast.js';
-import { type ASTNoPhaseSupport, type PhasePlugin, type PhaseSupport, type PipelineContext, type PipelineRunResult } from '../../pipeline/types.js';
+import { type PhaseSupport, type PipelineRunResult } from '../../pipeline/types.js';
 import type { Located, LocatedASTNode } from '../../shared/extensions.js';
 import type { TypeInference, TypeInferenceContext } from '../semantic/plugins/type-inference.js';
 
@@ -38,8 +38,8 @@ export abstract class EmitPlugin<
 >
     implements IEmitPlugin<TOutput, TInput, TContext, TRoot>
 {
-    abstract can_emit(node: LocatedASTNode, context: TContext, root: TRoot, previous?: Partial<Located> & ExpressionLite | undefined): boolean;
-    abstract emit(node: Partial<Located> & TInput, context: TContext, root: TRoot, previous?: Partial<Located> & ExpressionLite | undefined): PipelineRunResult<TOutput>;
+    abstract can_emit(node: LocatedASTNode, context: TContext, root: TRoot, previous?: ExpressionLite | undefined): boolean;
+    abstract emit(node: TInput, context: TContext, root: TRoot, previous?: ExpressionLite | undefined): PipelineRunResult<TOutput>;
     // can_walk(node: LocatedASTNode, context: PipelineContext<any>, root: ASTNoPhaseSupport, previous?: Located & (ExpressionLite) | undefined): boolean
     // {
     //     if (context.currentPhase === 'emit')

@@ -1,0 +1,179 @@
+# Refactoring plan: the JSValue says what a value is
+
+Status: **decided** (2026-12-02), steps 1 and 2 done, step 3 tried and not committed. Branch: `shapes`. Builds on DYNAMIC_CALL_PLAN.md (two worlds, JSC-like words).
+
+## Decisions
+
+- Two kinds of slot. **Native** slots hold the plain typed value (no tag, no header, no check). **ECMAScript** slots are `JSValue`,
+  always. Crossing between them is one explicit conversion (`JSNative`).
+- The kind of a value is carried by the `JSValue`, not by a field hard coded in the object (`ECMAScriptString` becomes a plain class).
+- `JSValue` stays one 64-bit word and never allocates: the kind of a pointer sits in its low 4 bits (allocations are 16-byte aligned;
+  the collector recognizes interior pointers, `ALL_INTERIOR_POINTERS`).
+- Value-level kinds are the ECMAScript runtime's own, not user types: string, symbol, bigint, object, plus function, array and
+  `JSNative` (7 of about 15). `Map`, `Set`, `RegExp` move under `JSNative`, which records which one. User classes and literals are
+  "object": shape and prototype say the rest.
+- Traits (to be designed): a trait implementation lives outside the type; the runtime picks it by kind
+  (`traits[kind] -> typeof, truthy, equals, toString, get, set`). Shapes play that role one level below, for objects.
+
+Unchanged words: `0` undefined, `2` null, `6` / `7` false / true, top 16 bits >= 2 a number (double + 2^49).
+
+## Why more than boxing changes
+
+Today a string or object goes into a slot (generic `T`, collection entry, property) as its bare pointer, and `boxValue`
+(`llvm/value-emit.ts`) reinterprets a slot as a value with no static type. Only the header saves it. A string in a slot must
+therefore be a tagged `JSValue`.
+
+## Steps (each: tests, native driver build, compare its IR; commit)
+
+1. **Tag strings, keep the header.** Tag in `llvm/plugins/slots.ts` (`toSlot`), `value-emit.ts` (`boxValue`), `value.tsn`
+   (`fromPointer` for tag 3); untag in `fromSlot`, `unboxValue`, `toPointer`, `rawSlot`, `toSlot`; `tagOf` reads the tag first.
+   Null / undefined strings stay the null word (tag only a non-null pointer; untag by clearing bit 0, harmless for objects).
+2. **Find the leaks.** `tagOf` reports every untagged pointer whose header is 3. Audit casts through `ptr` in the runtime
+   (`collections.tsn`, `json.tsn`, `inspect.tsn`, `any-members.tsn`, `object-runtime.tsn`, `node-*.tsn`); `--check-values` helps.
+   Also compiler-made values: string literal cache (`string-emit.ts`), array element kinds (`array-kinds.ts`).
+3. **Remove the string header.** `ECMAScriptString { strLength, buffer }`. Replace the header tests in `string.ts`
+   (`equals`, `isText`, `notEquals`): slots typed `string` that hold other objects (a node's `type`) must be typed honestly.
+4. **Drop the `Uint8Array` wrapper** inside strings: `{ strLength, byteLength, data }`. Layout is hard coded in `string-emit.ts`
+   and `operators/ecmascript-string-cstring.ts`.
+5. **Strict ECMAScript slots**: arrays and functions get their tags; `stampArray` / element `kind` codes go away for ECMAScript arrays.
+6. **Native storage**: native generics and collections get typed slots of their own, apart from `JSValue`.
+7. **Traits**: replace the `if (tag === ..)` chains of `value.tsn` by one dispatch per kind.
+
+## Step 1: done (2026-12-05)
+
+- The listed helpers were not enough: `llvm-lower` removes `x as string`, and a ternary may yield a box where a string is
+  expected, with no instruction in either case. `llvm/string-tags.ts` converts wherever a slot or a `Value*` meets a typed
+  string.
+- Left for step 3: an object that is no string but sits in a slot typed `string` is tagged too.
+- Checked on 237fad0: 1073 tests pass, none fail; the natively built `self.tsn` writes IR equal to Node's for `gt`, `sc`, `p1`,
+  `pu`, `mini`, `u1` and `mm`. On 6c2c9e9 the same 150 tests fail with and without step 1 (`-t arm64` is no longer a target),
+  and the native build has not been redone there.
+
+## Step 2: done (2026-12-06)
+
+Found with a temporary report in `tagOf` (a `puts` where the header of an untagged pointer is 3), on the tests and on the
+natively built compiler. The report is gone again; the header test still covers what it did not reach (it did not compile
+the whole compiler natively).
+
+- `Value.rawSlot`, `Value.toSlot`, `AnyMembers.argument` and unboxing into a `JSValue` handed out bare strings.
+- A tag is cleared only where a `string` is wanted. Reading a slot as another object type keeps it (`Value.toObject`):
+  narrowing may infer the wrong object type (`[key, child]` of `Object.entries`, in `_monomorphize.ts`, comes out as an
+  array), and a value boxed again from there could not be given its tag back.
+- In an import cycle a module may declare a type parameter of an imported generic as `JSObject*` while the definition takes a
+  box (`PhaseHolder.constructor`, `walker`). A `string` cast to `JSObject*` is tagged, which covers strings; the mismatched
+  declarations themselves are not fixed.
+
+## Step 3: tried, not committed (2026-12-06)
+
+Done in the working tree (1082 tests pass, the natively built `self.tsn` writes IR equal to Node's for `gt`, `sc`, `p1`, `pu`,
+`mini`, `u1` and `mm`): `ECMAScriptString { strLength, buffer }` without header (`string.ts`, `string-emit.ts`, `object-header.ts`),
+`equals` / `notEquals` / `isText` without the header test, `tagOf` without header 3, `KeyIndex.isText` (collections) asking the tag,
+`Value.toText` and a checked `untagSlot` so a `string` place that holds an object reads as `undefined`, and `string-tags.ts` taking
+a method's parameters from the call (a declaration has no `this`).
+
+**It breaks the natively built compiler on the whole compiler** (`self.tsn` as input): `'super.walk' is not defined on
+PhaseHolder`, the module fails, 224 files are written instead of 407. Cause: `Map` / `Set` built without a known key type get
+kind 2 ("may be text": 109 sites in the compiler, `new Set(list.map(m => m.name))` for `ClassType.ownMethods` among them). Kind 2
+told a string from another key by its header. Without it, only a tagged string is text. But a caller that sees `Set<string>`
+(the field is typed so) passes the bare pointer, since the declaration it calls is specialized (`Set.has(String*)`) while the
+body is generic over raw slots. The bare string is then compared as an object, by address. Node-built code does not show it (the
+types are known there, kind is 1); only the inference gaps of the natively compiled compiler do.
+
+Ways out, none done: tag a string argument and untag a string result of the `Map` / `Set` methods at the call (the iteration
+paths, `forEach` callbacks and the `keys()` arrays then need the same); or do step 6 (native storage) first, so that a typed
+collection and an `any` collection are different things; or give kind 2 collections a typed constructor argument at the 109 sites.
+
+## Pitfalls already met on this branch
+
+- A layout change that misses one emitter can break only the natively compiled compiler while all tests pass (array `capacity` and
+  the inline `push`). Always build `tmp-selfhost-drv2/self.tsn` and run it on `tmp-selfhost-drv2/gt.tsn`.
+- A closure operand in `||` boxes, which can make a runtime module compile another in the middle of itself.
+- Runtime class names are global: a runtime class must not use a name a program could (`Shape`).
+
+## Step 4: done (2026-12-06)
+
+- `ECMAScriptString` is `{ strLength, byteLength, data }` (16 bytes, no `Uint8Array` wrapper). The constructor still takes a
+  `Uint8Array` and keeps its `address()` and `length`; `string-emit.ts` and `ecmascript-string-cstring.ts` use the new fields.
+- `buffer` stays as a getter (a view made at each call, `Uint8Array.over`, declared in `_types.ts`, `llvm.d.ts`, `uint8array.tsn`);
+  code that walks a string should read `data` and `byteLength` (done in `string.ts`, `collections.tsn`, `proxy.tsn`; regexp, json,
+  inspect, number-string, node-fs still use the getter).
+- Checked: 1083 tests pass, IR of the native compiler equals Node's on 7 programs, native full compile 407 files, no diagnostics.
+
+## Step 5: partly done (2026-12-07)
+
+Done: an array only records what its slots hold (`array-kinds.ts`, `arrayKindsNeeded`) where a slot is not a value that says what it is
+itself. Arrays of numbers, plain objects, functions and arrays (of those) carry no code any more, and `stampArray` is not called for them.
+Test: `array-slots-self-describing.test.ts`.
+
+Still needed, with what blocks each (tried, reverted):
+- **Native integers (8 to 32 bits)** are raw in slots. Boxing them as numbers in `slots.ts` passes the tests, but the natively built compiler
+  then fails at its first import (`record.output` reads `undefined`). Native runtime code holds raw integers in slots (hash buckets
+  `u32[]` filled by `calloc`, `cachedAnswers`, `SlotTable` casts). An empty slot has to read as 0 too. This is the native / ECMAScript
+  split of step 6: do it there.
+- **Strings** in a typed `string[]` are stored as bare pointers (the array stores do not go through `toSlot`); only the array code says they
+  are strings. Tag them on store (`array-emit.ts` `storeElement`, the inline `push`, `ECMAScriptArray` methods).
+- **Booleans** (kind 4) are read from the low word; **`Map` / `Set` / `RegExp`** elements are bare and need `JSNative` on store.
+- Functions and arrays keep their header (4/5/8): moving their tag into the pointer is only worth it once headers are not read elsewhere.
+- Dropping the codes also drops a check: a typed array seen as `any` refuses a value of another type in `push`; with no code it accepts it.
+
+## Step 6: `Set` done (2026-12-07)
+
+Decision (user, 2026-12-07): clone the runtime `Map`, `Set` and array class per type argument list, as exported `native` generics already
+are (`_templates.ts`, `Lend$Vec`); `any` collections keep the `JSValue` version.
+
+`Set` is a template: implicit import (`extensions/llvm.ts`), `export native class Set<T>` (`collections.tsn`). A `Set<string>` is
+`Set$String`; its own `as JSValue` / `as T` tag and untag, so typed callers and the slots agree.
+- `templateOf(name)`: a clone is a `Set` (box tag, hidden constructor arguments, `for..of`, `Array.from`, spread, `new Set(set)`).
+- A clone's `ClassType` has `templateName` / `cloneTypeArgs` (not `appliedTypeArgs`, which marks a specialization).
+- `new Set()` takes the clone of the place it goes to; with nothing to go by it is built erased (the erased class stays).
+- `values()` returns the slots as they are (strings tagged), so the array can also be read as `any`.
+
+What making it a template broke when the compiler compiled itself, all fixed: type arguments of a class reached by module path
+(`member.ts`); template imports lost when a module of an import cycle is inferred again (`Monomorphizer.relink`); three places the dialect
+needed an explicit type (`collections.tsn` constructor, `javascript/modules.ts`, `javascript/type-printer.ts`); `typeName`
+(`ownership/ast.ts`) calling `replace` on an `any`.
+
+Found on the way, not fixed: `x?.replace(/re/, y)` with `x` absent calls the RegExp runtime anyway (segfault); `replace` is not among the
+methods of a string held as `any`.
+
+Next: `Map`, then the array class. The hidden `kind` / `shape` arguments and `keyShape` stay until then (clones still use them).
+
+## Step 6: `Map` works under Node only, not committed (2026-12-07)
+
+`Map` is a template like `Set`. `get` returns `V | undefined`; `keys` / `values` / `entries` return the slots as they are.
+A module that only meets a clone declares it with the erased class's layout (`collectionLayout`, `member-emit.ts`). A type argument that
+is not a plain name (`T['kind']`) keeps the erased class. The JavaScript backend entered the native build, so its clashing names changed.
+
+**Blocks the commit:** the natively built compiler links, but fails compiling itself (206 of 407 files). First diagnostics:
+"could not determine type of length on native" (45:38), "cannot access constructorNode on Array" (189:172). Not diagnosed. To check
+first: two modules with a different type of the same name (`Node`) mangle to one clone, and `linkonce_odr` keeps only one.
+One of the seven IR comparisons (`mm`) differs too, because of the next point.
+
+Not done: the natively built compiler clones neither `Set` nor `Map` (true since the `Set` step; bug 8 in `agent-guide/state-glossary.md`).
+Then the array class, and the hidden `kind` / `shape` arguments.
+
+## Generics design (user, 2026-12-07): erase what does not depend on `T`, C# mode for what does
+
+For every generic class (not only `Map` / `Set`; no class names in the core):
+
+1. A method, field or accessor that does not depend on a type parameter exists once, shared by all instantiations. "Depends" includes
+   indirectly: calling a dependent member, or using `T` in the body, not only in the signature.
+2. A dependent one follows C#: its own copy for each value type (`number`, `boolean`, native integers), one shared copy for all
+   reference types (strings, objects, arrays, functions).
+3. What the shared reference copy must know about the actual type (how to compare, how to print) is passed at run time and kept in the
+   object, as the `kind` / `shape` arguments do today.
+
+Follows from 1: shared code reads fields at fixed offsets, so the independent fields come first in the layout, then the dependent ones.
+
+Steps: (a) classify the members of a template; (b) emit the independent ones once, under the template's name; (c) name clones by
+representation (value type, or "reference") instead of by type name; (d) drop the `Map` / `Set` special cases where this replaces them.
+
+**Step (c) studied (2026-12-08), not implemented, needs a decision.** The dialect's templates are duck-typed (like C++): a body may
+use anything the actual `T` has. One copy for all reference types is only valid for members that merely store, pass and return `T`.
+Those compile to a few instructions each (checked on `Box<A>` / `Box<B>` / `Box<string>`: identical but for type names, three copies
+in the binary). C# can share everything else because a body only uses what the constraint of `T` declares. Choices: (1) share only
+the pass-through members; (2) adopt the C# rule (members of `T` only through `extends`, comparison and printing passed at run time);
+(3) keep one copy per type.
+
+**Iteration (user, 2026-12-07):** `for..of` and spread follow the JavaScript semantics, through `Iterable` (`[Symbol.iterator]()`).
+This is how step (d) removes the `Map` / `Set` name checks: `collections.tsn` declares how its classes are walked.

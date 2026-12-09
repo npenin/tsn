@@ -1,51 +1,150 @@
 
-import { LLVMEmitPlugin, type CompilerResult } from '../../emit-plugin.js';
+import { foreignFunctions } from '../../../../shared/foreign-functions.js';
+import { arrayStructName } from '../../../runtime-classes.js';
+import { enterParameterDrops, leaveParameterDrops } from '../ownership/drops.js';
+import { declareValueTypeIfUsed } from '../value-emit.js';
+import { LLVMEmitPlugin, type CompilerResult, type LLVMTypeInferenceContext } from '../../emit-plugin.js';
 import type { Expression } from '../../../../parser/expressions/expression.js';
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
-import { i32Type, type LLVMIRType, type LLVMIRFunction, type LLVMIRBasicBlock, voidType } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { i32Type, isValue, type LLVMIRType, type LLVMIRValue, type LLVMIRFunction, type LLVMIRBasicBlock, llvmVoidType, type LLVMIRInstruction } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { BlockStatement, FunctionDeclaration, Statement } from '../../../../parser/statements/index.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
+import type { NativeType, Type } from '../../../semantic/plugins/type-inference/_types.js';
+import { ParameterExpression } from '../../../../parser/expressions/parameter-expression.js';
+import { zeroValue } from '../erasure.js';
+import { assignedNames, declareParameter } from './parameters.js';
+import { bytePointer, capturedByLambdas, captureSlot, collectNames, emitClosure, loadCapture } from './closure.js';
+import { lowerSemanticType } from '../type-inference/inferred-type.js';
+
+/** whether a value of this type means something to C: no ECMAScript value (headered, boxed) crosses a `native function` */
+function isCType(type: LLVMIRType, declared: unknown): boolean
+{
+    if ((declared as { name?: string } | undefined)?.name === 'number')
+        return false;
+    const target = type.kind === 'ptr' ? type.to : undefined;
+    const struct = target?.kind === 'struct' ? String(target.name) : undefined;
+    return struct !== 'class.JSObject' && struct !== 'class.Value' && struct !== 'class.ECMAScriptString' && struct !== arrayStructName();
+}
 
 export class FunctionDeclarationEmitPlugin
     extends LLVMEmitPlugin<Located & FunctionDeclaration<LLVMIRType>>
 {
-    readonly pluginTypes = ['emit'] as const;
     can_emit(expression: LocatedASTNode): expression is Located & FunctionDeclaration<LLVMIRType>
     {
-        return 'statementKind' in expression && expression.statementKind === 'function-declaration';
+        return 'type' in expression && expression.type === 'function-declaration'
+            || 'statementKind' in expression && expression.statementKind === 'function-declaration';
     }
 
     emit(statement: Located & FunctionDeclaration<LLVMIRType>, context: LLVMCodeGenContext, walker: LLVMEmitPlugin): CompilerResult
     {
+        // variables of this function that closures capture live on the heap
+        const outerHeapVariables = context.heapVariables;
+        context.heapVariables = capturedByLambdas(statement.body);
+        // a `return` in this function releases its own locals only
+        const outerDropScopes = context.dropScopes;
+        context.dropScopes = [];
+        try
+        {
+            return this.emitFunction(statement, context, walker);
+        }
+        finally
+        {
+            context.heapVariables = outerHeapVariables;
+            context.dropScopes = outerDropScopes;
+        }
+    }
+
+    private emitFunction(statement: Located & FunctionDeclaration<LLVMIRType>, context: LLVMCodeGenContext, walker: LLVMEmitPlugin): CompilerResult
+    {
+        // an anonymous function in expression position (arrow / function expression) is a closure value
+        if (statement.name.startsWith('anonymous<'))
+            return this.emitLambda(statement, context, walker);
 
         if (!statement.returnType)
             return context.reportRecoverableError('Function declaration must have a return type');
+
+        const typeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext | undefined;
+        const parameterTypes = statement.parameters.map(param =>
+        {
+            const semanticType = param.declaredType as Type<LLVMIRType> | undefined;
+            const loweredType = lowerSemanticType(semanticType, typeContext);
+            return loweredType?.kind === 'native' ? loweredType.native : undefined;
+        });
+        const invalidParameterIndex = parameterTypes.findIndex(type => !type);
+        if (invalidParameterIndex >= 0)
+        {
+            return context.reportRecoverableError(
+                `Unable to lower parameter '${String(statement.parameters[invalidParameterIndex]!.name)}' to an LLVM type`,
+                statement.parameters[invalidParameterIndex]!.loc
+            );
+        }
+
+        const loweredReturn = lowerSemanticType(statement.returnType as Type<LLVMIRType>, typeContext);
+        if (loweredReturn?.kind !== 'native')
+            return context.reportRecoverableError(`Unable to lower return type of '${statement.name}' to an LLVM type`, statement.loc);
+        const returnNative = loweredReturn.native;
+
+        if (statement.isNative)
+        {
+            for (let i = 0; i < statement.parameters.length; i++)
+                if (!isCType(parameterTypes[i]!, statement.parameters[i]!.declaredType))
+                    return context.reportRecoverableError(`Parameter '${String(statement.parameters[i]!.name)}' of native function '${statement.name}' must have a native type`, statement.parameters[i]!.loc);
+            if (!isCType(returnNative, statement.returnType))
+                return context.reportRecoverableError(`Native function '${statement.name}' must return a native type`, statement.loc);
+        }
+
+        if (statement.isExternalDeclaration)
+        {
+            foreignFunctions.add(statement.name);
+            const parameters = statement.parameters.map((param, index) => ({ name: param.name as string, type: parameterTypes[index]! }));
+            const known = context.module.functions.findIndex(existing => existing.name === statement.name && existing.blocks.length === 0);
+            if (known >= 0)
+                context.module.functions.splice(known, 1);
+            context.module.functions.push({ kind: 'function', name: statement.name, returnType: returnNative, parameters, blocks: [], linkage: 'external' });
+            return context;
+        }
 
         // Build LLVMIRFunction node
         const func: LLVMIRFunction = {
             kind: 'function',
             name: statement.name,
-            returnType: statement.returnType,
-            params: statement.parameters.map(param => ({ name: param.name, type: param.paramType })),
+            returnType: returnNative,
+            parameters: statement.parameters.map((param, index) => ({ name: param.name as string, type: parameterTypes[index]! })),
             blocks: [],
+            // a module-private function must not clash with the same name in another module at link time
+            ...(statement.exported || statement.isNative || statement.name === 'main' ? {} : { linkage: 'internal' as const }),
         };
+        // a call emitted before this definition (function declared later in the module) left a `declare`: replace it
+        const stale = context.module.functions.findIndex(existing => existing.name === statement.name && existing.blocks.length === 0);
+        if (stale >= 0)
+            context.module.functions.splice(stale, 1);
+        declareValueTypeIfUsed(context, func);
         context.module.functions.push(func);
 
         context.enterScope(statement.body);
         func.blocks.push(context.currentBlock!);
 
 
+        const assigned = assignedNames(statement.body);
+        enterParameterDrops(context, statement.parameters, assigned);
         for (let i = 0; i < statement.parameters.length; i++)
         {
             const param = statement.parameters[i]!;
-            context.registerVariable({ ...param, type: { kind: 'native', native: param.paramType }, isParameter: true, ssa: `%${i}`, exported: statement.exported });
+            declareParameter(context, param.name as string, parameterTypes[i]!, assigned.has(param.name as string), { ...param, exported: statement.exported });
         }
 
+        const outerReturnType = context.currentReturnType;
+        const outerTries = context.tryStack;
+        context.tryStack = [];
+        context.currentReturnType = returnNative;
         const bodyResult = walker.emit(statement.body as Located & BlockStatement, context, walker);
+        context.currentReturnType = outerReturnType;
+        leaveParameterDrops(context, walker, statement.loc);
+        context.tryStack = outerTries;
 
         // Ensure function ends with a return
         const lastInstr = context.currentBlock!.instructions.at(-1);
-        const isVoid = statement.returnType === voidType;
+        const isVoid = returnNative === llvmVoidType;
         if (lastInstr?.kind !== 'ret')
         {
             if (isVoid)
@@ -54,7 +153,7 @@ export class FunctionDeclarationEmitPlugin
             }
             else
             {
-                context.currentBlock!.instructions.push({ kind: 'ret', value: { kind: 'const-int', value: 0, type: statement.returnType } });
+                context.currentBlock!.instructions.push({ kind: 'ret', value: zeroValue(returnNative) });
             }
         }
 
@@ -68,5 +167,126 @@ export class FunctionDeclarationEmitPlugin
         context.exitScope(statement.body);
         // context.currentBlock = previousBlock;
         return context;
+    }
+
+    /**
+     * Lifts the lambda to `lambda.N(env, params...)` and returns the closure `{ fn, env }`. Variables of the
+     * enclosing function that the body uses are captured by value into `env` and re-declared (as
+     * parameters) at the top of the lifted function.
+     */
+    private emitLambda(statement: Located & FunctionDeclaration<LLVMIRType>, context: LLVMCodeGenContext, walker: LLVMEmitPlugin): CompilerResult
+    {
+        const typeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext | undefined;
+        const parameterTypes: LLVMIRType[] = [];
+        for (const param of statement.parameters)
+        {
+            const lowered = lowerSemanticType(param.declaredType as Type<LLVMIRType> | undefined, typeContext);
+            if (lowered?.kind !== 'native')
+                return context.reportRecoverableError(`Unable to lower parameter '${String(param.name)}' of a function expression`, param.loc);
+            parameterTypes.push(lowered.native);
+        }
+        const loweredReturn = lowerSemanticType((statement.returnType ?? { kind: 'primitive', name: 'void' }) as Type<LLVMIRType>, typeContext);
+        if (loweredReturn?.kind !== 'native')
+            return context.reportRecoverableError('Unable to lower the return type of a function expression', statement.loc);
+        const returnNative = loweredReturn.native;
+
+        // what the body uses from the enclosing function
+        const declared = new Set<string>(statement.parameters.map(param => String(param.name)));
+        const referenced = new Set<string>();
+        collectNames(statement.body, declared, referenced);
+        const captures: { name: string; type: LLVMIRType; cell: string | undefined }[] = [];
+        for (const name of referenced)
+        {
+            if (declared.has(name))
+                continue;
+            const variable = context.lookupVariable(name) as ({ isGlobal?: boolean; isCell?: boolean; ssa?: string; type: { kind: string; native?: LLVMIRType } } | undefined);
+            if (!variable || variable.isGlobal || typeof variable.ssa !== 'string' || variable.type.kind !== 'native' || !variable.type.native)
+                continue;
+            captures.push({ name, type: variable.type.native, cell: variable.isCell ? variable.ssa : undefined });
+        }
+
+        // values to capture, read in the enclosing function
+        const slots: LLVMIRValue[] = [];
+        for (const capture of captures)
+        {
+            if (capture.cell)
+            {
+                // a variable on the heap is shared: the closure gets the pointer to its storage
+                const asBytes = context.nextSSA();
+                context.currentBlock!.instructions.push({ kind: 'cast', op: 'bitcast', result: asBytes, value: { kind: 'ssa', name: capture.cell, type: { kind: 'ptr', to: capture.type } }, toType: bytePointer });
+                slots.push({ kind: 'ssa', name: asBytes, type: bytePointer });
+                continue;
+            }
+            const value = walker.emit(Object.assign(new ParameterExpression(capture.name), { loc: statement.loc }) as unknown as LocatedASTNode, context, walker);
+            if (!value.success || !isValue(value.output))
+                return value.success ? context.reportRecoverableError(`Cannot capture '${capture.name}'`, statement.loc) : value;
+            slots.push(captureSlot(context, value.output));
+        }
+
+        const name = context.nextLabel('lambda');
+        const parameters = statement.parameters.map((param, index) => ({ name: String(param.name), type: parameterTypes[index]! }));
+        const lifted = { name, returnType: returnNative, parameters: [{ name: '__env', type: bytePointer }, ...parameters] };
+        // `lambda.N` counts per module: it must not clash with another module's
+        const func: LLVMIRFunction = { kind: 'function', ...lifted, blocks: [], linkage: 'internal' };
+        declareValueTypeIfUsed(context, func);
+        context.module.functions.push(func);
+
+        const outerBlock = context.currentBlock;
+        const outerReturnType = context.currentReturnType;
+        const outerTries = context.tryStack;
+        context.tryStack = [];
+        const outerHeapVariables = context.heapVariables;
+        context.heapVariables = capturedByLambdas(statement.body);
+        let result: CompilerResult = context;
+        context.enterScope(statement.body);
+        try
+        {
+            func.blocks.push(context.currentBlock!);
+            const assigned = assignedNames(statement.body);
+            for (let parameterIndex = 0; parameterIndex < statement.parameters.length; parameterIndex++)
+            {
+                const param = statement.parameters[parameterIndex]!;
+                declareParameter(context, String(param.name), parameterTypes[parameterIndex]!, assigned.has(String(param.name)), { ...param });
+            }
+            for (let i = 0; i < captures.length; i++)
+            {
+                const capture = captures[i]!;
+                if (capture.cell)
+                {
+                    // shared storage: read the pointer, then use it like any local variable
+                    const slot = loadCapture(context, { kind: 'ssa', name: '__env', type: bytePointer }, i, bytePointer);
+                    const pointer = context.nextSSA();
+                    context.currentBlock!.instructions.push({ kind: 'cast', op: 'bitcast', result: pointer, value: slot, toType: { kind: 'ptr', to: capture.type }, variableStorage: true } as LLVMIRInstruction);
+                    context.registerVariable({
+                        name: capture.name, type: { kind: 'native', native: capture.type } as NativeType<LLVMIRType>,
+                        mutable: true, ssa: pointer, exported: false, isCell: true,
+                    } as never);
+                    continue;
+                }
+                const value = loadCapture(context, { kind: 'ssa', name: '__env', type: bytePointer }, i, capture.type);
+                context.registerVariable({
+                    name: capture.name, type: { kind: 'native', native: capture.type } as NativeType<LLVMIRType>,
+                    mutable: false, isParameter: true, ssa: (value as { name: string }).name, exported: false,
+                });
+            }
+
+            context.currentReturnType = returnNative;
+            result = walker.emit(statement.body as Located & BlockStatement, context, walker);
+            if (context.currentBlock!.instructions.at(-1)?.kind !== 'ret')
+                context.currentBlock!.instructions.push(returnNative.kind === 'void'
+                    ? { kind: 'ret' }
+                    : { kind: 'ret', value: zeroValue(returnNative) });
+        }
+        finally
+        {
+            context.exitScope(statement.body);
+            context.currentBlock = outerBlock;
+            context.currentReturnType = outerReturnType;
+            context.tryStack = outerTries;
+            context.heapVariables = outerHeapVariables;
+        }
+        if (!result.success)
+            return result;
+        return context.pass(emitClosure(context, lifted, slots, false, { arity: statement.parameters.length, rest: statement.parameters.some(parameter => parameter.rest === true) }));
     }
 }

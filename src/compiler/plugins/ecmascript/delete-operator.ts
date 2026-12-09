@@ -3,18 +3,17 @@
  */
 import type { ExpressionLite } from '../../../parser/expressions/expression.js';
 import { UnaryExpression } from '../../../parser/expressions/unary-expression.js';
-import { asExpression, asFailure, type Parser, type StringCursor } from '../../../parser/parser.js';
+import { asExpression, asFailure, ParseContext, type Parser, type StringCursor } from '../../../parser/parser.js';
 import { Token } from '../../../parser/helpers/token.js';
 
 import type { ParserPlugin } from '../../../shared/parser-plugin.js';
-import type { ParseContext, PipelineRunResult } from '../../../pipeline/types.js';
+import type { PipelineRunResult } from '../../../pipeline/types.js';
 import type { Located } from '../../../shared/extensions.js';
 
 const DeleteToken = new Token('delete');
 
 export class DeleteOperatorPlugin<TType> implements ParserPlugin<Located & UnaryExpression, TType>
 {
-    readonly pluginTypes = ['parser'] as const;
 
     initializeParser(parser: Parser<TType>): void
     {
@@ -30,10 +29,14 @@ export class DeleteOperatorPlugin<TType> implements ParserPlugin<Located & Unary
     {
         const start = source.getPosition();
         DeleteToken.parse(source, /[\s(]/);
-        source.skipWhitespace();
-        const operand = asExpression(parser.parse(source, context, parser), context);
+        source.skipWhitespaceAndComments(context.tokens);
+        const operand = parser.parseExpression(source, context, 0);
         if (!operand.success)
             return asFailure(operand);
-        return context.pass(Object.assign(new UnaryExpression(operand.output!, DeleteToken.value), { loc: { start, end: source.getPosition() } }));
+        parser.tryReadEndOfStatement(source);
+        // `delete o.x;` is a statement (its boolean result is not used)
+        const loc = { start, end: source.getPosition() };
+        const expression = Object.assign(new UnaryExpression(operand.output!, DeleteToken.value), { loc });
+        return context.pass({ statementKind: 'expression', expression, loc } as unknown as Located & UnaryExpression);
     }
 }

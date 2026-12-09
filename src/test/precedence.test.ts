@@ -8,19 +8,19 @@
 import { describe, it, before } from 'node:test';
 import assert from 'node:assert';
 
-import { Parser, StringCursor } from '../parser/parser.js';
-import { BaseExtension, CoreStatementsExtension, MathExtension, LogicExtension } from '../extensions/index.js';
+import { ParseContext, Parser, StringCursor } from '../parser/parser.js';
+import { BaseExtension, CoreStatementsExtension, MathExtension, LogicExtension, TypeScriptExtension } from '../extensions/index.js';
 import { BinaryExpression } from '../parser/expressions/binary-expression.js';
-import { AssignmentExpression } from '../parser/expressions/assignment-expression.js';
 import { ExtensionLoader } from '../shared/extension-loader.js';
 import { DefaultPipelineContext } from '../pipeline/context.js';
-import { formatAnalysisError, type ParseContext } from '../pipeline/types.js';
+import { formatAnalysisError } from '../pipeline/types.js';
+
+// parser caches matches per (file, offset): every parse needs its own name
+let parseCounter = 0;
 
 function createExpressionParseContext(): ParseContext
 {
-    return Object.assign(new DefaultPipelineContext('parse'), {
-        currentMode: 'expressions',
-    });
+    return new ParseContext(`memory:${++parseCounter}`);
 }
 
 describe('Operator Precedence', () =>
@@ -32,7 +32,7 @@ describe('Operator Precedence', () =>
     {
         // Clear and register extensions
         loader = new ExtensionLoader();
-        for (const ext of [BaseExtension, MathExtension, LogicExtension, CoreStatementsExtension])
+        for (const ext of [BaseExtension, MathExtension, LogicExtension, CoreStatementsExtension, TypeScriptExtension])
         {
             loader.registerExtension(ext);
         }
@@ -195,6 +195,31 @@ describe('Operator Precedence', () =>
             assert.ok(ast.right instanceof BinaryExpression);
             assert.strictEqual((ast.right as BinaryExpression).operator, '&&');
         });
+
+        it('should parse a call argument `b = x === 1 || y === 2` with || above ===', () =>
+        {
+            // a lookup at the `||` made while parsing the right operand of `===` must not be reused with the lower precedence of the assignment
+            const cursor = new StringCursor('p(b = x === 1 || y === 2)');
+            const result = parser.parseExpression(cursor, createExpressionParseContext());
+            if (!result.success)
+                assert.fail(result.diagnostics.map(x => formatAnalysisError(x)).join('\n'));
+            const call = result.output as unknown as { parameters?: unknown[]; arguments?: unknown[] };
+            const assignment = (call.parameters ?? call.arguments)![0] as { right: BinaryExpression };
+            assert.ok(assignment.right instanceof BinaryExpression);
+            assert.strictEqual(assignment.right.operator, '||');
+        });
+
+        it('should parse `a?.b.c` as `(a?.b).c`', () =>
+        {
+            const cursor = new StringCursor('a?.b.c');
+            const result = parser.parseExpression(cursor, createExpressionParseContext());
+            if (!result.success)
+                assert.fail(result.diagnostics.map(x => formatAnalysisError(x)).join('\n'));
+            const outer = result.output as unknown as { source: { optional?: boolean; source: { name?: string } }; optional?: boolean };
+            assert.strictEqual(outer.optional, false);
+            assert.strictEqual(outer.source.optional, true);
+            assert.strictEqual(outer.source.source.name, 'a');
+        });
     });
 
     describe('Complex Expressions', () =>
@@ -231,9 +256,8 @@ describe('Operator Precedence', () =>
             const ast = result.output;
 
 
-            assert.ok(ast instanceof AssignmentExpression);
-            assert.ok(ast.right.type === 'binary');
-            assert.ok((ast.right as BinaryExpression).operator === '+');
+            assert.ok(ast instanceof BinaryExpression);
+            assert.strictEqual(ast.operator, '+=');
         });
 
         it('should parse logical assignment: a ||= b', () =>
@@ -245,9 +269,8 @@ describe('Operator Precedence', () =>
             const ast = result.output;
 
 
-            assert.ok(ast instanceof AssignmentExpression);
-            assert.ok(ast.right.type === 'binary');
-            assert.ok((ast.right as BinaryExpression).operator === '||');
+            assert.ok(ast instanceof BinaryExpression);
+            assert.strictEqual(ast.operator, '||=');
         });
 
         it('should parse null-coalescing assignment: a ??= b', () =>
@@ -258,9 +281,8 @@ describe('Operator Precedence', () =>
                 assert.fail(result.diagnostics.map(x => formatAnalysisError(x)).join('\n'));
             const ast = result.output;
 
-            assert.ok(ast instanceof AssignmentExpression);
-            assert.ok(ast.right.type === 'binary');
-            assert.ok((ast.right as BinaryExpression).operator === '??');
+            assert.ok(ast instanceof BinaryExpression);
+            assert.strictEqual(ast.operator, '??=');
         });
 
         it('should keep assignment right-associative: a += b *= c', () =>
@@ -270,12 +292,12 @@ describe('Operator Precedence', () =>
             if (!result.success)
                 assert.fail(result.diagnostics.map(x => formatAnalysisError(x)).join('\n'));
             const ast = result.output;
-            assert.ok(ast instanceof AssignmentExpression);
-            assert.strictEqual(ast.right.type, 'assign');
+            assert.ok(ast instanceof BinaryExpression);
+            assert.strictEqual(ast.operator, '+=');
 
-            const nested = ast.right as AssignmentExpression;
-            assert.strictEqual(nested.right.type, 'binary');
-            assert.strictEqual((nested.right as BinaryExpression).operator, '*');
+            const nested = ast.right as BinaryExpression;
+            assert.ok(nested instanceof BinaryExpression);
+            assert.strictEqual(nested.operator, '*=');
         });
     });
 });

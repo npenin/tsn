@@ -6,11 +6,10 @@
  * (llvmType field) is optional and handled by the LLVM extension.
  */
 
-import type { Program } from "../parser/statements/index.js";
 import type { PhaseName, PipelineRunResult } from "../pipeline/types.js";
 import type { ExtensionLoader } from "../shared/extension-loader.js";
 import type { OperatorRegistry } from "../shared/operator-registry.js";
-import type { Type } from "./semantic/plugins/type-inference/_types.js";
+import type { CompiledModuleInfo } from "./semantic/plugins/resolve-import/root.js";
 
 
 // Type alias for statement results (LLVM-specific, for backwards compatibility)
@@ -27,29 +26,36 @@ export interface LLVMStatementResult
 
 export enum CompilationTarget
 {
-    /** WebAssembly for browser/web runtime */
-    Web = 'web',
-    /** Native x86_64 executable */
-    X64 = 'x64',
-    /** Native ARM64 executable */
-    ARM64 = 'arm64',
+    // /** WebAssembly for browser/web runtime */
+    // Web = 'wasm',
+    // /** Native x86_64 executable */
+    // X64 = 'x64',
+    // /** Native ARM64 executable */
+    // ARM64 = 'arm64',
     /** LLVM IR (intermediate) */
-    LLVM_IR = 'llvm-ir',
+    LLVM_IR = 'compiler/llvm',
+    /** JavaScript modules with a companion TypeScript declaration file */
+    JavaScript = 'compiler/javascript',
 }
 
-export interface CompilationOptions<Kind>
+export type NativeRuntime = 'libc' | 'musl';
+
+export interface CompilationOptions<TNative>
 {
-    target: CompilationTarget;
+    target: CompilationTarget | null;
+    runtime?: NativeRuntime;
     optimize?: boolean;
     debug: boolean;
     outputPath?: string | undefined;
-    loader: ExtensionLoader<Kind>;
+    loader: ExtensionLoader<TNative>;
     /** Generate script mode (main function) */
     isScript?: boolean;
     /** Entry point function name (default: 'main') */
     entryPoint?: string;
     phases: PhaseName[];
+    /** the full phase list of the compilation when `phases` was cut down (a resumed module runs only the phases it still lacks) */
+    allPhases?: PhaseName[];
     source: string;
-    operators?: OperatorRegistry<Kind>
-    compiledModules?: Map<string, PipelineRunResult<{ program: Program, exports: Record<string, Type<Kind>>, ir?: unknown }>>;
+    operators?: OperatorRegistry<TNative>
+    compiledModules?: Map<string, PipelineRunResult<CompiledModuleInfo<TNative>>>;
 }

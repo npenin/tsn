@@ -10,7 +10,6 @@ import type { PipelineContext } from '../../../../pipeline/types.js';
 export class ExpressionStatementEmitPlugin
     extends LLVMEmitPlugin<Located & ExpressionStatement>
 {
-    readonly pluginTypes = ['emit'] as const;
     can_emit(expression: LocatedASTNode, context: PipelineContext<any>): expression is Located & ExpressionStatement
     {
         return context.currentPhase == 'emit' && 'statementKind' in expression && expression.statementKind === 'expression';

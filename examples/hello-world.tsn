@@ -1,0 +1,10 @@
+import { puts } from 'std:libc';
+
+export function main(): i32
+{
+    puts("Hello world" + "\n");
+    if(true)
+    {
+        return 0 as i32;
+    }
+}

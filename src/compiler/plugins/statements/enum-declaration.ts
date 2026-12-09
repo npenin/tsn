@@ -2,12 +2,13 @@
  * Enum declaration plugin.
  */
 
-import type { Parser, StringCursor } from '../../../parser/parser.js';
-import type { ParseContext } from '../../../pipeline/types.js';
+import type { ParseContext, Parser, StringCursor } from '../../../parser/parser.js';
+
 import { Token } from '../../../parser/helpers/token.js';
 import type { StatementParserPlugin } from '../../../shared/statement-plugin.js';
 import type { Statement } from '../../../parser/statements/index.js';
 import type { ExpressionLite } from '../../../parser/expressions/expression.js';
+import type { SourceSpan } from '../../../parser/types.js';
 import type { Located } from '../../../shared/extensions.js';
 
 export interface EnumDeclaration extends Statement
@@ -21,13 +22,13 @@ export interface EnumMember
 {
     readonly name: string;
     readonly value: number | string | undefined;
+    readonly loc: SourceSpan;
 }
 
 const enumToken = new Token('enum');
 
 export class EnumDeclarationPlugin<TType> implements StatementParserPlugin<Located & EnumDeclaration, TType>
 {
-    readonly pluginTypes = ['parser'] as const;
 
     initializeParser(parser: Parser<TType>): void
     {
@@ -36,12 +37,12 @@ export class EnumDeclarationPlugin<TType> implements StatementParserPlugin<Locat
 
     can_parse(source: StringCursor, context: ParseContext, parser: Parser<TType>, previous?: Located & ExpressionLite): boolean
     {
-        return context.currentMode === 'declaration' && enumToken.can_parse(source, /\s/);
+        return (context.currentMode === 'declaration' || context.currentMode === 'exports') && enumToken.can_parse(source, /\s/);
     }
 
     parse(source: StringCursor, context: ParseContext, parser: Parser<TType>)
     {
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments(context.tokens);
 
         const start = source.getPosition();
         if (!enumToken.parse(source))
@@ -49,7 +50,7 @@ export class EnumDeclarationPlugin<TType> implements StatementParserPlugin<Locat
             return context.reportRecoverableError(`Expected 'enum' keyword`, source.getPosition());
         }
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments(context.tokens);
 
         // Parse enum name
         const name = parser.readIdentifier(source);
@@ -57,7 +58,7 @@ export class EnumDeclarationPlugin<TType> implements StatementParserPlugin<Locat
         {
             return context.reportRecoverableError(`Expected enum name`, source.getPosition());
         }
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments(context.tokens);
 
         // Parse body
         if (!source.read('{'))
@@ -70,23 +71,24 @@ export class EnumDeclarationPlugin<TType> implements StatementParserPlugin<Locat
 
         while (!source.eof && source.char !== '}')
         {
-            source.skipWhitespace();
+            source.skipWhitespaceAndComments(context.tokens);
 
             if (source.char === '}') break;
 
             // Parse member name
+            const memberStart = source.getPosition();
             const memberName = parser.readIdentifier(source);
             if (!memberName)
             {
                 return context.reportRecoverableError(`Expected enum member name`, source.getPosition());
             }
-            source.skipWhitespace();
+            source.skipWhitespaceAndComments(context.tokens);
 
             // Check for explicit value
             let value: number | string | undefined;
             if (source.read('='))
             {
-                source.skipWhitespace();
+                source.skipWhitespaceAndComments(context.tokens);
 
                 // Parse value (number or string)
                 if (source.char === '"' || source.char === "'")
@@ -122,15 +124,15 @@ export class EnumDeclarationPlugin<TType> implements StatementParserPlugin<Locat
                     value = Number.parseInt(numMatch[0]!, 10);
                     nextValue = value + 1;
                 }
-
-                source.skipWhitespace();
             }
             else
             {
                 value = nextValue++;
             }
 
-            members.push({ name: memberName, value });
+            const memberEnd = source.getPosition();
+            members.push({ name: memberName, value, loc: { start: memberStart, end: memberEnd } });
+            source.skipWhitespaceAndComments(context.tokens);
 
             // Expect comma or closing brace
             if (source.char === ',')
@@ -138,7 +140,7 @@ export class EnumDeclarationPlugin<TType> implements StatementParserPlugin<Locat
                 source.offset++;
             }
 
-            source.skipWhitespace();
+            source.skipWhitespaceAndComments(context.tokens);
         }
 
         if (!source.read('}'))

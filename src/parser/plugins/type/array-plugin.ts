@@ -9,12 +9,12 @@
 
 import { formatType } from "../../../compiler/semantic/plugins/type-inference/_type-match.js";
 import { ArrayClassType, type Type } from "../../../compiler/semantic/plugins/type-inference/_types.js";
-import type { ParseContext } from "../../../pipeline/types.js";
-import type { Located } from "../../../shared/extensions.js";
+
+import type { Located, MaybeLocated } from "../../../shared/extensions.js";
 import type { PostfixPlugin } from "../../../shared/parser-plugin.js";
 import type { ExpressionLite } from "../../expressions/expression.js";
 import { Token } from "../../helpers/token.js";
-import type { Parser, StringCursor } from "../../parser.js";
+import type { ParseContext, Parser, StringCursor } from "../../parser.js";
 import { type TypeExpression } from "../../types.js";
 
 const openBracketToken = new Token('[');
@@ -22,7 +22,6 @@ const closeBracketToken = new Token(']');
 
 export class ArrayTypePlugin<NativeKind> implements PostfixPlugin<Type<NativeKind>, Type<NativeKind>>
 {
-    readonly pluginTypes = ['parser'] as const;
     readonly precedence = 100; // High precedence for postfix
 
     can_parse(source: StringCursor, context: ParseContext, parser: Parser<Type<NativeKind>>, previous?: Type<NativeKind> | undefined): boolean
@@ -31,7 +30,13 @@ export class ArrayTypePlugin<NativeKind> implements PostfixPlugin<Type<NativeKin
         if (context.currentMode !== 'type') return false;
         if (!previous) return false;
 
-        return openBracketToken.can_parse(source);
+        if (!openBracketToken.can_parse(source))
+            return false;
+
+        const view = source.freeze();
+        view.offset++;
+        return closeBracketToken.can_parse(view);
+
     }
 
     parse(source: StringCursor, context: ParseContext, parser: Parser<Type<NativeKind>>, previous?: Located & (Type<NativeKind>) | undefined)
@@ -39,17 +44,17 @@ export class ArrayTypePlugin<NativeKind> implements PostfixPlugin<Type<NativeKin
         if (!previous)
             context.reportUnrecoverableError(`Array type requires a base type`);
 
-        const baseType = previous as unknown as Partial<Located> & (Type<NativeKind>);
+        const baseType = previous as unknown as MaybeLocated & (Type<NativeKind>);
         const start = source.getPosition();
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments(context.tokens);
 
         if (!openBracketToken.parse(source))
         {
             context.reportUnrecoverableError(`Expected '[' for array type`, source.getPosition());
         }
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments(context.tokens);
         if (!closeBracketToken.parse(source))
         {
             context.reportUnrecoverableError(`Expected ']' to close array type`);
@@ -58,10 +63,17 @@ export class ArrayTypePlugin<NativeKind> implements PostfixPlugin<Type<NativeKin
         return context.pass({
             kind: 'typeRef',
             base: ArrayClassType,
-            name: 'name' in baseType ? baseType.name + '[]' : formatType(baseType) + '[]',
+            name: (baseType as { name?: string }).name !== undefined ? (baseType as { name?: string }).name + '[]' : formatType(baseType) + '[]',
             typeArgs: [baseType],
             loc: { start: baseType.loc?.start ?? start, end: source.getPosition() }
         } satisfies Located & Type<NativeKind>);
+    }
+
+    describeMatch(source: StringCursor, context: ParseContext, parser: Parser<Type<NativeKind>>, previous?: Located & Type<NativeKind>): string
+    {
+        const previousName = previous ? (previous as { name?: string }).name : undefined;
+        const base = previous ? (typeof previousName === 'string' ? `'${previousName}'` : formatType(previous)) : '<no previous type>';
+        return `matched '${openBracketToken.value}' after type ${base}: parses array type suffix (${openBracketToken.value}${closeBracketToken.value}) in mode '${context.currentMode}'`;
     }
 
     readonly isPostfix = true;

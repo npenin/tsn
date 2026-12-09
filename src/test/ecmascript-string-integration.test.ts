@@ -14,7 +14,6 @@ import { BaseExtension, MathExtension, LogicExtension, CoreStatementsExtension, 
 import { Parser } from '../parser/parser.js';
 import { compileToLLVM as sharedCompileToLLVM } from '../shared/compile-to-llvm.js';
 import { type LLVMIRModule, type LLVMIRType } from '../llvm-adapter/llvm-ir-ast.js';
-import type { PhaseName } from '../pipeline/index.js';
 
 // ============================================================================
 // Setup
@@ -25,7 +24,6 @@ let options: Partial<CompilationOptions<LLVMIRType>>;
 
 before(() =>
 {
-    const phases: PhaseName[] = ['parse', 'resolveImport', 'inferType', 'llvm-string-usage', 'emit', 'llvm-serialize'];
     loader = new ExtensionLoader(undefined);
     // Register all extensions
     for (const ext of [BaseExtension, MathExtension, LogicExtension, CoreStatementsExtension, TypeScriptExtension, LLVMExtension as Extension<LLVMIRType>])
@@ -35,7 +33,6 @@ before(() =>
 
     const parser = new Parser<LLVMIRType>(options = {
         target: CompilationTarget.LLVM_IR,
-        phases,
         loader,
     });
     loader.registerPlugin(parser);
@@ -77,10 +74,11 @@ function main(): i32 {
 `;
 
         const llvm = compileToLLVM(source);
-        assert(llvm.includes('ecmascript-base/string.ts'),
-            'Should import/link ECMAScript string support from string.ts');
-        assert(llvm.includes('declare i32 @file_'),
-            'Should declare external symbol for imported string.ts module');
+        // string.ts / uint8array.ts are compiled as modules; their class layouts show up in the IR
+        assert(llvm.includes('%class.ECMAScriptString = type'),
+            'Should declare the ECMAScriptString class from string.ts');
+        assert(llvm.includes('%class.Uint8Array = type'),
+            'Should declare the Uint8Array class from uint8array.ts');
     });
 
     it('should resolve the lazily injected string module during llvm type inference', () =>
@@ -94,10 +92,10 @@ function main(): i32 {
 
         const llvm = compileToLLVM(source);
 
-        assert(llvm.includes('ecmascript-base/string.ts'),
+        assert(llvm.includes('%class.ECMAScriptString = type'),
             'Should register the lazily injected string module for LLVM type inference');
-        assert(llvm.includes('@__ecmascript_string_literal'),
-            'Should reference the string helper from the registered module');
+        assert(llvm.includes('bitcast i8* ') && llvm.includes('to %class.ECMAScriptString*'),
+            'Should allocate the string as an ECMAScriptString object');
     });
 
     it('should not inject hardcoded C string support declarations', () =>
@@ -127,11 +125,11 @@ function main(): i32 {
 
         const llvm = compileToLLVM(source);
 
-        // Helper is referenced by generated code but not defined inline in this module
-        assert(llvm.includes('call i64 @__ecmascript_string_literal'),
-            'Should call __ecmascript_string_literal helper');
-        assert(!llvm.includes('define i64 @__ecmascript_string_literal'),
-            'Should not define __ecmascript_string_literal inline');
+        // literals are built inline as ECMAScriptString objects: no literal helper any more
+        assert(!llvm.includes('__ecmascript_string_literal'),
+            'Should not use the removed __ecmascript_string_literal helper');
+        assert(llvm.includes('to %class.ECMAScriptString*'),
+            'Should build an ECMAScriptString object inline');
     });
 
     it('should generate global string data for literals', () =>
@@ -146,8 +144,8 @@ function main(): i32 {
         const llvm = compileToLLVM(source);
 
         // Check for global string data
-        assert(llvm.includes('@str_data'), 'Should create global string data');
-        assert(llvm.includes('constant [11 x i8]'), 'Should be a private constant');
+        assert(llvm.includes('@ecmascript_string_data'), 'Should create global string data');
+        assert(llvm.includes('constant [11 x i8]'), 'Should be a constant');
         assert(llvm.includes('c"hello world"'), 'Should contain the string literal');
     });
 
@@ -162,9 +160,9 @@ function main(): i32 {
 
         const llvm = compileToLLVM(source);
 
-        // Check for helper function call
-        assert(llvm.includes('call i64 @__ecmascript_string_literal'),
-            'Should call __ecmascript_string_literal helper');
+        // Check that the object is built inline: data copied with memcpy, then length stored
+        assert(llvm.includes('@memcpy'), 'Should copy the literal bytes into a buffer');
+        assert(llvm.includes('to %class.ECMAScriptString*'), 'Should build an ECMAScriptString object');
     });
 
     it('should handle multiple string literals', () =>
@@ -180,8 +178,8 @@ function main(): i32 {
         const llvm = compileToLLVM(source);
 
         //  Check that both strings are created
-        const helperCalls = (llvm.match(/@__ecmascript_string_literal/g) || []).length;
-        assert(helperCalls >= 2, 'Should have at least 2 string literal helper calls');
+        const objects = (llvm.match(/to %class\.ECMAScriptString\*/g) || []).length;
+        assert(objects >= 2, 'Should build at least 2 ECMAScriptString objects');
 
         // Check for both string data
         assert(llvm.includes('c"Hello"'), 'Should contain "Hello" literal');
@@ -200,8 +198,7 @@ function main(): i32 {
         const llvm = compileToLLVM(source);
 
         // Check that empty string is handled (zero-length constant)
-        assert(llvm.includes('[0 x i8]') || llvm.includes('c""'),
-            'Should handle empty string literal');
+        assert(llvm.includes('store i32 0, i32*'), 'Should store a zero length');
     });
 
     it('should handle strings with special characters', () =>
@@ -216,7 +213,7 @@ function main(): i32 {
         const llvm = compileToLLVM(source);
 
         // The LLVM IR should contain the string data (escaped in LLVM format)
-        assert(llvm.includes('@str_data'), 'Should create global string data');
+        assert(llvm.includes('@ecmascript_string_data'), 'Should create global string data');
         assert(llvm.includes('define i32 @main'), 'Should generate main function');
     });
 
@@ -264,11 +261,11 @@ function main(): i32 {
 
         const llvm = compileToLLVM(source);
 
-        // Verify helper call has correct signature shape
-        assert(llvm.includes('call i64 @__ecmascript_string_literal(%1'),
-            'Helper call should pass i8* string data');
-        assert(llvm.includes(', i32 1)'),
-            'Helper call should pass i32 length');
+        // Verify the copy has the right shape: i8* destination/source and i32 length
+        assert(/call i8\* @memcpy\(i8\* %\d+, i8\* %\d+, i32 1\)/.test(llvm),
+            'memcpy should copy i32 1 byte of i8* data');
+        assert(llvm.includes('store i32 1, i32*'),
+            'Should store the i32 length');
     });
 
     it('should integrate strings into variable declarations', () =>
@@ -284,7 +281,7 @@ function main(): i32 {
 
         // Should compile without errors
         assert(llvm.includes('define i32 @main'), 'Should generate main function');
-        assert(llvm.includes('@__ecmascript_string_literal'), 'Should use string helper');
+        assert(llvm.includes('%class.ECMAScriptString'), 'Should use the ECMAScriptString type');
         // assert(llvm.includes('%class.string'), 'Should use ECMAScriptString type');
     });
 });

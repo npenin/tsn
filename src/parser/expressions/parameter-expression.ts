@@ -17,7 +17,7 @@ export class ParameterExpression<T> extends Expression
     /**
      * The name/identifier of the parameter.
      */
-    public readonly name: string;
+    public name: string;
 
     /**
      * Creates a new ParameterExpression instance.

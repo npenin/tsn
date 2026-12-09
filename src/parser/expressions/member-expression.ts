@@ -21,7 +21,7 @@ export class MemberExpression<T = any, TMember extends keyof T = any, U extends 
      * @param {TypedExpression<TMember>} member - The member expression.
      * @param {boolean} optional - Indicates whether the member is optional.
      */
-    constructor(public readonly source: TypedExpression<T>, public readonly member: TypedExpression<TMember>, public optional: boolean)
+    constructor(public readonly source: TypedExpression<T>, public readonly member: TypedExpression<TMember>, public optional: boolean, public readonly computed = false)
     {
         super();
     }

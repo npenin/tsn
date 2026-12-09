@@ -1,0 +1,416 @@
+///<reference path="../../../llvm.d.ts" />
+
+'use native';
+
+import { Uint8Array } from './uint8array.js';
+import { ECMAScriptString } from './string.js';
+import { NumberRuntime } from './number-string.js';
+import { Math } from './number.js';
+import { Error } from './error.js';
+import { ECMAScriptArray } from './ecmascript-array.js';
+import { JSObject } from './js-object.js';
+import { ObjectRuntime } from './object-runtime.js';
+import { Value } from './value.js';
+
+// The two walkers of a value at run time: the text `console.log` prints (Node's `util.inspect`, default options) and
+// `JSON.stringify`. Both rely on the tags of `Value` and, for arrays, on the element kind in the header.
+
+function repeat(text: string, count: number): string
+{
+    let result: string = "";
+    for (let i = 0; i < count; i++)
+        result = result + text;
+    return result;
+}
+
+function byteString(byte: u32): string
+{
+    const buffer = new Uint8Array(1 as u32);
+    buffer.set(0 as u32, byte as u8);
+    return new ECMAScriptString(buffer, 1 as u32) as unknown as string;
+}
+
+/** the bytes of `text` from `from` up to `to` */
+function span(text: string, from: u32, to: u32): string
+{
+    const bytes = (text as unknown as ECMAScriptString).buffer;
+    const buffer = new Uint8Array((to - from) as u32);
+    let characters = 0 as u32;
+    for (let i = from; i < to; i++)
+    {
+        const byte = bytes[i] as u32;
+        buffer.set((i - from) as u32, byte as u8);
+        if (byte < 128 || byte >= 192)
+            characters++;
+    }
+    return new ECMAScriptString(buffer, characters) as unknown as string;
+}
+
+/** `text` between `quote`s, with the escapes both JavaScript and JSON use */
+function quoted(text: string, quote: u32): string
+{
+    const bytes = (text as unknown as ECMAScriptString).buffer;
+    let result: string = byteString(quote);
+    let plain = 0 as u32;
+    for (let i = 0 as u32; i < bytes.length; i++)
+    {
+        const byte = bytes[i] as u32;
+        let escape: string = "";
+        if (byte === quote)
+            escape = "\\" + byteString(quote);
+        else if (byte === 92)
+            escape = "\\\\";
+        else if (byte === 10)
+            escape = "\\n";
+        else if (byte === 9)
+            escape = "\\t";
+        else if (byte === 13)
+            escape = "\\r";
+        else if (byte === 8)
+            escape = "\\b";
+        else if (byte === 12)
+            escape = "\\f";
+        else if (byte < 32)
+            escape = "\\u00" + byteString((48 + byte / 16) as u32) + byteString((byte % 16 < 10 ? 48 + byte % 16 : 87 + byte % 16) as u32);
+        else
+            continue;
+        result = result + span(text, plain, i as u32) + escape;
+        plain = (i + 1) as u32;
+    }
+    return result + span(text, plain, bytes.length as u32) + byteString(quote);
+}
+
+function hasByte(text: string, byte: u32): boolean
+{
+    const bytes = (text as unknown as ECMAScriptString).buffer;
+    for (let i = 0 as u32; i < bytes.length; i++)
+        if ((bytes[i] as u32) === byte)
+            return true;
+    return false;
+}
+
+/** a property name Node prints without quotes */
+function isIdentifier(text: string): boolean
+{
+    const bytes = (text as unknown as ECMAScriptString).buffer;
+    for (let i = 0 as u32; i < bytes.length; i++)
+    {
+        const byte = bytes[i] as u32;
+        const letter = byte >= 65 && byte <= 90 || byte >= 97 && byte <= 122 || byte === 95;
+        if (!letter && !(i > 0 && byte >= 48 && byte <= 57))
+            return false;
+    }
+    return bytes.length > 0;
+}
+
+/** the fields of a `Map` and of a `Set` (collections.tsn) */
+class MapSlots
+{
+    keys: ECMAScriptArray<JSValue>;
+    values: ECMAScriptArray<JSValue>;
+    kind: number;
+    size: number;
+    keyShape: number;
+    valueShape: number;
+}
+
+class SetSlots
+{
+    values: ECMAScriptArray<JSValue>;
+    kind: number;
+    size: number;
+    shape: number;
+}
+
+export class Inspector
+{
+    /** the objects being printed, outermost first */
+    private open: ptr[] = [];
+
+    static inspect(value: any): string
+    {
+        return new Inspector().format(value as Value, 0, 0);
+    }
+
+    private format(value: Value, depth: number, indent: number): string
+    {
+        const tag = Value.tagOf(value);
+        if (tag === 3)
+        {
+            const text = Value.toPointer(value) as string;
+            return quoted(text, (hasByte(text, 39 as u32) && !hasByte(text, 34 as u32) ? 34 : 39) as u32);
+        }
+        if (tag === 2)
+            return NumberRuntime.toString(Value.toNumber(value)) as unknown as string;
+        if (tag === 5)
+            return "[Function (anonymous)]";
+        if (tag === 6)
+            return "[object]";
+        if (tag !== 4 && tag !== 8 && tag !== 10 && tag !== 11)
+            return Value.toString(value);
+
+        const pointer = Value.toPointer(value);
+        for (let i = 0; i < this.open.length; i++)
+            if (this.open[i] === pointer)
+                return "[Circular]";
+        // what is written before the braces: `Map(2) `, `Point `
+        let prefix: string = "";
+        let type: string = tag === 8 ? "Array" : "Object";
+        if (tag === 4)
+        {
+            const className = (pointer as JSObject).inheritedClassName();
+            if (className)
+            {
+                type = ObjectRuntime.fromKey(className) as unknown as string;
+                prefix = type + " ";
+            }
+        }
+        else if (tag === 10)
+        {
+            const map = pointer as MapSlots;
+            type = "Map";
+            prefix = "Map(" + NumberRuntime.toString(map.size) + ") ";
+        }
+        else if (tag === 11)
+        {
+            const set = pointer as SetSlots;
+            type = "Set";
+            prefix = "Set(" + NumberRuntime.toString(set.size) + ") ";
+        }
+        if (depth > 2)
+            return "[" + type + "]";
+
+        this.open.push(pointer);
+        const entries: string[] = [];
+        let numeric = tag === 8;
+        if (tag === 8)
+        {
+            const items = pointer as ECMAScriptArray<JSValue>;
+            for (let i = 0; i < items.length; i++)
+            {
+                const element = Value.element(items, i);
+                if (Value.tagOf(element) !== 2)
+                    numeric = false;
+                if (i < 100)
+                    entries.push(this.format(element, depth + 1, indent + 2));
+            }
+            if (items.length > 100)
+                entries.push("... " + NumberRuntime.toString(items.length - 100) + " more items");
+        }
+        else if (tag === 10)
+        {
+            const map = pointer as MapSlots;
+            Value.stampArray(map.keys as ptr, map.keyShape);
+            Value.stampArray(map.values as ptr, map.valueShape);
+            for (let i = 0; i < map.size && i < 100; i++)
+                entries.push(this.format(Value.element(map.keys, i), depth + 1, indent + 2) + " => " + this.format(Value.element(map.values, i), depth + 1, indent + 2));
+            if (map.size > 100)
+                entries.push("... " + NumberRuntime.toString(map.size - 100) + " more items");
+        }
+        else if (tag === 11)
+        {
+            const set = pointer as SetSlots;
+            Value.stampArray(set.values as ptr, set.shape);
+            for (let i = 0; i < set.size && i < 100; i++)
+                entries.push(this.format(Value.element(set.values, i), depth + 1, indent + 2));
+            if (set.size > 100)
+                entries.push("... " + NumberRuntime.toString(set.size - 100) + " more items");
+        }
+        else
+        {
+            const object = pointer as JSObject;
+            const names = object.ownKeyList();
+            for (let i = 0; i < names.length; i++)
+            {
+                const name = ObjectRuntime.fromKey(names[i]) as unknown as string;
+                const label: string = isIdentifier(name) ? name : quoted(name, 39 as u32);
+                entries.push(label + ": " + this.format(object.get(names[i]) as Value, depth + 1, indent + 2));
+            }
+        }
+        this.open.pop();
+        return this.layout(entries, tag === 8, numeric, indent, prefix);
+    }
+
+    /** on one line when it fits, else one entry per line; many short array entries are set in columns (as Node does) */
+    private layout(entries: string[], isArray: boolean, numeric: boolean, indent: number, prefix: string): string
+    {
+        const start: string = prefix + (isArray ? "[" : "{");
+        const end: string = isArray ? "]" : "}";
+        if (entries.length === 0)
+            return start + end;
+        let lines = entries;
+        if (isArray && entries.length > 6)
+            lines = this.columns(entries, numeric, indent);
+        let total = lines.length;
+        let multiline = false;
+        for (let i = 0; i < lines.length; i++)
+        {
+            total += lines[i]!.length;
+            if (hasByte(lines[i]!, 10 as u32))
+                multiline = true;
+        }
+        // Node's rule: the entries, the separators, the braces and a margin of 10 fit in 80 columns
+        if (!multiline && lines.length === entries.length && total + lines.length + indent + 11 + (prefix.length as number) <= 80)
+        {
+            let joined: string = lines[0]!;
+            for (let i = 1; i < lines.length; i++)
+                joined = joined + ", " + lines[i]!;
+            return start + " " + joined + " " + end;
+        }
+        const margin: string = "\n" + repeat(" ", indent + 2);
+        let body: string = margin + lines[0]!;
+        for (let i = 1; i < lines.length; i++)
+            body = body + "," + margin + lines[i]!;
+        return start + body + "\n" + repeat(" ", indent) + end;
+    }
+
+    private columns(entries: string[], numeric: boolean, indent: number): string[]
+    {
+        // (typed `number`: these divisions are not integer ones)
+        let count: number = entries.length as number;
+        // the "more items" line stays on its own
+        if (count > 100)
+            count = 100;
+        // lengths include the `, ` after an entry
+        let total: number = 0;
+        let longest: number = 0;
+        for (let i = 0; i < count; i++)
+        {
+            const length: number = (entries[i]!.length as number) + 2;
+            total += length;
+            if (length > longest)
+                longest = length;
+        }
+        if (longest * 3 + indent >= 80 || !(total / longest > 5 || longest <= 6))
+            return entries;
+        const bias = Math.sqrt(longest - total / count);
+        const room = longest - 3 - bias;
+        const base = room < 1 ? 1 : room;
+        let columns = Math.floor(Math.sqrt(2.5 * base * count) / base + 0.5);
+        const fit = Math.floor((80 - indent) / longest);
+        if (fit < columns)
+            columns = fit;
+        if (columns > 12)
+            columns = 12;
+        if (columns <= 1)
+            return entries;
+        const widths: number[] = [];
+        for (let column = 0; column < columns; column++)
+        {
+            let width = 0;
+            for (let i = column; i < count; i += columns)
+                if (entries[i]!.length > width)
+                    width = entries[i]!.length;
+            widths.push(width + 2);
+        }
+        const rows: string[] = [];
+        for (let first = 0; first < count; first += columns)
+        {
+            const last = first + columns < count ? first + columns : count;
+            let row: string = "";
+            for (let i = first; i < last; i++)
+            {
+                const cell: string = i < last - 1 ? entries[i]! + ", " : entries[i]!;
+                const missing = widths[i - first]! - entries[i]!.length - 2;
+                // numbers line up on the right, anything else on the left
+                if (numeric)
+                    row = row + repeat(" ", missing) + cell;
+                else
+                    row = i < last - 1 ? row + cell + repeat(" ", missing) : row + cell;
+            }
+            rows.push(row);
+        }
+        for (let i = count; i < entries.length; i++)
+            rows.push(entries[i]!);
+        return rows;
+    }
+}
+
+export class JsonWriter
+{
+    private open: ptr[] = [];
+    private step: string;
+
+    constructor(step: string)
+    {
+        this.step = step;
+    }
+
+    /** `JSON.stringify(value, undefined, space)`: undefined for what JSON has no text for */
+    static write(value: any, space: any): string
+    {
+        let step: string = "";
+        const kind = Value.tagOf(space as Value);
+        if (kind === 2)
+        {
+            const width = Value.toNumber(space as Value);
+            step = repeat(" ", width > 10 ? 10 : width);
+        }
+        else if (kind === 3)
+            step = Value.toPointer(space as Value) as string;
+        return new JsonWriter(step).format(value as Value, "");
+    }
+
+    private format(value: Value, indent: string): string
+    {
+        const tag = Value.tagOf(value);
+        if (tag === 0 || tag === 5)
+            return undefined;
+        if (tag === 9)
+            return "null";
+        if (tag === 1)
+            return Value.toString(value);
+        if (tag === 2)
+        {
+            const number = Value.toNumber(value);
+            // NaN and the infinities have no JSON text
+            return number - number === 0 ? NumberRuntime.toString(number) as unknown as string : "null";
+        }
+        if (tag === 3)
+            return quoted(Value.toPointer(value) as string, 34 as u32);
+        if (tag !== 4 && tag !== 8)
+            return "{}";
+
+        const pointer = Value.toPointer(value);
+        for (let i = 0; i < this.open.length; i++)
+            if (this.open[i] === pointer)
+                throw new Error("Converting circular structure to JSON");
+        this.open.push(pointer);
+        const inner: string = indent + this.step;
+        const entries: string[] = [];
+        if (tag === 8)
+        {
+            const items = pointer as ECMAScriptArray<JSValue>;
+            for (let i = 0; i < items.length; i++)
+            {
+                const text = this.format(Value.element(items, i), inner);
+                const shown: string = text === undefined ? "null" : text;
+                entries.push(shown);
+            }
+        }
+        else
+        {
+            const object = pointer as JSObject;
+            const names = object.ownKeyList();
+            for (let i = 0; i < names.length; i++)
+            {
+                const text = this.format(object.get(names[i]) as Value, inner);
+                if (text !== undefined)
+                {
+                    const name = ObjectRuntime.fromKey(names[i]) as unknown as string;
+                    entries.push(quoted(name, 34 as u32) + (this.step.length > 0 ? ": " : ":") + text);
+                }
+            }
+        }
+        this.open.pop();
+        const start: string = tag === 8 ? "[" : "{";
+        const end: string = tag === 8 ? "]" : "}";
+        if (entries.length === 0)
+            return start + end;
+        const broken = this.step.length > 0;
+        let body: string = broken ? "\n" + inner + entries[0]! : entries[0]!;
+        for (let i = 1; i < entries.length; i++)
+            body = body + (broken ? ",\n" + inner : ",") + entries[i]!;
+        return start + body + (broken ? "\n" + indent : "") + end;
+    }
+}

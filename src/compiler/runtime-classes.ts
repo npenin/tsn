@@ -1,0 +1,134 @@
+/**
+ * Runtime classes are configuration, not compiler knowledge: the extension that provides the language runtime
+ * says which class implements what (`Array`, ...) and which module defines it. The backend only asks this registry.
+ */
+
+const runtimeModules = new Map<string, string>();
+
+/** The module (absolute path of its source) that defines the functions named `<className>.*` */
+export function registerRuntimeModule(className: string, modulePath: string): void
+{
+    runtimeModules.set(className, modulePath);
+}
+
+export function runtimeModulePath(className: string): string | undefined
+{
+    return runtimeModules.get(className);
+}
+
+let arrayClass = 'ECMAScriptArray';
+
+/** The class (a runtime module registered with `registerRuntimeModule`) that is the object behind every `T[]` */
+export function configureArrayClass(className: string): void
+{
+    arrayClass = className;
+}
+
+export function arrayClassName(): string
+{
+    return arrayClass;
+}
+
+/** Name of the LLVM struct of the array class */
+export function arrayStructName(): string
+{
+    return `class.${arrayClass}`;
+}
+
+/** An import that programs get without writing it (a host global such as `process`, or the array class) */
+export interface ImplicitImport
+{
+    /** besides mentions of `name`: syntax the compiler rewrites into code that uses it */
+    triggeredBy?: (node: unknown) => boolean;
+    name: string;
+    /** the name the module exports it under, when it differs from `name` (`WeakMap` is the runtime `Map`) */
+    exportName?: string;
+    from: string;
+    /** `used`: only a program that mentions `name`. `always`: every program (the compiler needs the class for its own values). */
+    when: 'used' | 'always';
+}
+
+const implicitImports: ImplicitImport[] = [];
+
+export function registerImplicitImport(implicit: ImplicitImport): void
+{
+    implicitImports.push(implicit);
+}
+
+export function implicitImportList(): readonly ImplicitImport[]
+{
+    return implicitImports;
+}
+
+/**
+ * Extra constants some runtime classes take as trailing constructor arguments, computed from the type arguments of the `new` expression
+ * (`new Map<string, V>()` tells the class its keys compare by content). `slotCode` says how a slot holding a type is to be read at run time,
+ * -1 when that is not known. The backend does not know which classes or what the numbers mean.
+ */
+export type HiddenConstructorArguments = (typeArguments: readonly unknown[], slotCode: (type: unknown) => number, dataElement?: unknown) => number[];
+
+const hiddenConstructorArguments = new Map<string, HiddenConstructorArguments>();
+
+export function registerHiddenConstructorArguments(className: string, compute: HiddenConstructorArguments): void
+{
+    hiddenConstructorArguments.set(className, compute);
+}
+
+export function hiddenConstructorArgumentsOf(className: string): HiddenConstructorArguments | undefined
+{
+    return hiddenConstructorArguments.get(className) ?? hiddenConstructorArguments.get(templateOf(className));
+}
+
+const boxTags = new Map<string, number>();
+
+/**
+ * Instances of the class keep an identity of their own once they are `any`: the runtime (`value.tsn`) reads this tag to know what it holds.
+ * Tags 10 to 14 are free for this.
+ */
+export function registerBoxTag(className: string, tag: number): void
+{
+    boxTags.set(`class.${className}`, tag);
+}
+
+/** the class a clone (`Set$String`) was made from: it is told apart from it by a type argument only */
+export function templateOf(name: string | undefined): string
+{
+    if (name === undefined)
+        return '';
+    const at = name.indexOf('$');
+    return at < 0 ? name : name.slice(0, at);
+}
+
+export function boxTagOfStruct(structName: string): number | undefined
+{
+    return boxTags.get(structName) ?? boxTags.get(templateOf(structName));
+}
+
+const pairArgumentAliases = new Map<string, string>();
+
+/** Like `registerSingleArgumentAlias`, for a static method whose only parameter is `...rest`: a call with exactly two values calls the twin taking both. */
+export function registerPairArgumentAlias(method: string, alias: string): void
+{
+    pairArgumentAliases.set(method, alias);
+}
+
+export function pairArgumentAliasOf(method: string): string | undefined
+{
+    return pairArgumentAliases.get(method);
+}
+
+const singleArgumentAliases = new Map<string, string>();
+
+/**
+ * A method taking `...rest` that has a twin taking one value (`Array.push(...items)` and `push1(item)`): a call with exactly one argument that is not a spread
+ * calls the twin, which saves the array the rest parameter would be. The names are the emitted ones (`Class.method`).
+ */
+export function registerSingleArgumentAlias(method: string, alias: string): void
+{
+    singleArgumentAliases.set(method, alias);
+}
+
+export function singleArgumentAliasOf(method: string): string | undefined
+{
+    return singleArgumentAliases.get(method);
+}

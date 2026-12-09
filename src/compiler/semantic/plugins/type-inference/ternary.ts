@@ -9,9 +9,12 @@ import { extendWalker } from '../../../../pipeline/types.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
 import type { Type } from './_types.js';
-import { applyFacts } from './_narrowing.js';
+import { applyFacts, factsOf, widen } from './_narrowing.js';
+import { isAssignableTo, isImplicitlyConvertible, typesEqual, unionOf } from './_type-match.js';
+import { insertImplicitCast } from './_implicit-casts.js';
 
 export class TypeInferenceTernaryExpressionWalkerPlugin
+
     extends extendWalker<'inferType', TypeInferenceContext<any>, LocatedASTNode, Located & TernaryExpression, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, TypeInferenceAnalyzer<any>>('inferType',
         function (expression: LocatedASTNode): expression is Located & TernaryExpression
         {
@@ -21,40 +24,119 @@ export class TypeInferenceTernaryExpressionWalkerPlugin
         function (
             expression: Located & TernaryExpression,
             context: TypeInferenceContext<any>,
-            walker
+            walker: TypeInferenceAnalyzer<any>
         )
         {
-            augmentResults(context, walker.inferType(expression.first as ExpressionLite as LocatedASTNode, context, walker));
+            const condition = walker.inferType(expression.first as ExpressionLite as LocatedASTNode, context, walker);
+            augmentResults(context, condition);
+            // an operator may hand back a new node (it owns the type, and the narrowing it carries)
+            if (condition.success && condition.output)
+                expression.first = condition.output as any;
 
-            const facts = context.takeUpcomingFact();
+            const facts = factsOf(context.getType(expression.first));
 
+            // the scope is keyed by the branch node that opened it: inference may replace the branch afterwards
+            const secondBranch = expression.second as LocatedASTNode;
+            const thirdBranch = expression.third as LocatedASTNode;
             if (facts.length)
-                applyFacts(context, expression.second as LocatedASTNode, facts, 'whenTrue');
-            augmentResults(context, walker.inferType(expression.second as ExpressionLite as LocatedASTNode, context, walker));
+                applyFacts(context, secondBranch, facts, 'whenTrue');
+            try
+            {
+                const second = walker.inferType(expression.second as ExpressionLite as LocatedASTNode, context, walker);
+                augmentResults(context, second);
+                if (second.output)
+                    expression.second = second.output as any;
+            }
+            finally
+            {
+                if (facts.length)
+                    context.exitScope(secondBranch);
+            }
             if (facts.length)
-                context.exitScope(expression.second as LocatedASTNode);
-
-            if (facts.length)
-                applyFacts(context, expression.third as LocatedASTNode, facts, 'whenFalse');
-            augmentResults(context, walker.inferType(expression.third as ExpressionLite as LocatedASTNode, context, walker));
-            if (facts.length)
-                context.exitScope(expression.third as LocatedASTNode);
-
+                applyFacts(context, thirdBranch, facts, 'whenFalse');
+            try
+            {
+                const third = walker.inferType(expression.third as ExpressionLite as LocatedASTNode, context, walker);
+                augmentResults(context, third);
+                if (third.output)
+                    expression.third = third.output as any;
+            }
+            finally
+            {
+                if (facts.length)
+                    context.exitScope(thirdBranch);
+            }
             let inferredType: Type<any> | undefined;
 
-            const secondType = context.getType(expression.second);
-            const thirdType = context.getType(expression.third);
-            // if (secondType && thirdType && JSON.stringify(secondType) === JSON.stringify(thirdType))
-            // {
-            //     inferredType = secondType;
-            // }
-            // else
-            inferredType = secondType ?? thirdType;
+            // widen(): a ternary branch might itself be a narrowing
+            // expression (e.g. `cond ? x instanceof Foo : false`) — the
+            // ternary's OWN type should be the real value type (boolean),
+            // not a leaked NarrowType from one of its branches.
+            for (const branch of [expression.second, expression.third] as Located[])
+                if (!context.getType(branch as ExpressionLite))
+                    return context.reportRecoverableError('Could not determine the type of a ternary branch', branch.loc) as never;
+            const secondType = widen(context.resolveGeneric!(context.getType(expression.second)!))!;
+            const thirdType = widen(context.resolveGeneric!(context.getType(expression.third)!))!;
+            if (!typesEqual(secondType, thirdType))
+            {
+                // `c ? 1 : x` with a `number` x is a `number`: taking the literal's type would convert `x` to what holds a `1`
+                const literalOf = (literal: Type<any>, other: Type<any>): boolean => literal.kind === 'literal' && other.kind !== 'literal' && typesEqual(literal.parent, other);
+                if (literalOf(secondType, thirdType))
+                    inferredType = thirdType;
+                else if (literalOf(thirdType, secondType))
+                    inferredType = secondType;
+                // `c ? undefined : x` may be absent: a number or a boolean has no way to say so but the union (the other types
+                // are pointers, which can be null)
+                else if (isAbsent(secondType) && isPrimitiveValue(thirdType) || isAbsent(thirdType) && isPrimitiveValue(secondType))
+                    inferredType = unionOf([secondType, thirdType]);
+                // `c ? "a" : "b"` is `"a" | "b"`
+                else if (secondType.kind === 'literal' && thirdType.kind === 'literal' && typesEqual(secondType.parent, thirdType.parent))
+                    inferredType = unionOf([secondType, thirdType]);
+                else if (isAssignableTo(thirdType, secondType))
+                    inferredType = unionOf([thirdType, secondType])
+                else if (isImplicitlyConvertible(thirdType, secondType))
+                    inferredType = secondType;
+                else if (isImplicitlyConvertible(secondType, thirdType))
+                    inferredType = thirdType;
+                else
+                    inferredType = unionOf([secondType, thirdType]);
+            }
+            else
+                // if (secondType && thirdType && JSON.stringify(secondType) === JSON.stringify(thirdType))
+                // {
+                //     inferredType = secondType;
+                // }
+                // else
+                inferredType = secondType ?? thirdType;
 
             if (inferredType)
+            {
+                expression.second = insertImplicitCast(
+                    expression.second,
+                    secondType,
+                    inferredType,
+                    context,
+                ) as never;
+                expression.third = insertImplicitCast(
+                    expression.third,
+                    thirdType,
+                    inferredType,
+                    context,
+                ) as never;
                 context.setType(expression, inferredType);
+            }
             return context;
         })
 {
 
+}
+function isAbsent(type: Type<any>): boolean
+{
+    return type.kind === 'primitive' && (type.name === 'undefined' || type.name === 'null');
+}
+
+function isPrimitiveValue(type: Type<any>): boolean
+{
+    const plain = type.kind === 'literal' ? type.parent : type;
+    return plain.kind === 'primitive' && (plain.name === 'number' || plain.name === 'boolean');
 }

@@ -7,15 +7,22 @@
  */
 
 
-import { asExpression, asStatement, type Parser, type StringCursor } from '../../../parser/parser.js';
-import type { ParseContext, PipelineRunResult } from '../../../pipeline/types.js';
+import { ConstantExpression } from '../../../parser/expressions/constant-expression.js';
+import { CallExpression } from '../../../parser/expressions/call-expression.js';
+import { asExpression, asStatement, ParseContext, type Parser, type StringCursor } from '../../../parser/parser.js';
+import type { NoPhaseSupport, PipelineContext, PipelineRunResult } from '../../../pipeline/types.js';
 import type { ExpressionLite } from '../../../parser/expressions/expression.js';
 import { Token } from '../../../parser/helpers/token.js';
-import type { StatementParserPlugin } from '../../../shared/statement-plugin.js';
-import type { ForStatement, TraditionalForStatement, ForInStatement, ForOfStatement, Statement } from '../../../parser/statements/index.js';
+import type { ForStatement, TraditionalForStatement, ForInStatement, ForOfStatement, Statement, VariableDeclaration } from '../../../parser/statements/index.js';
 import type { Located } from '../../../shared/extensions.js';
-import type { SourcePosition, SourceSpan } from '../../../parser/types.js';
+import type { SourcePosition } from '../../../parser/types.js';
+import { augmentResults } from '../../../pipeline/runner.js';
+import type { ParserWalkerPlugin } from '../../../shared/parser-plugin.js';
 
+import { expandDestructuring } from '../../../parser/helpers/destructuring.js';
+import { ParameterExpression } from '../../../parser/expressions/parameter-expression.js';
+
+let forOfCounter = 0;
 const forToken = new Token('for');
 const openParen = new Token('(');
 const closeParen = new Token(')');
@@ -25,55 +32,84 @@ const ofToken = new Token('of');
 const constToken = new Token('const');
 const letToken = new Token('let');
 
-export class ForStatementPlugin<TType> implements StatementParserPlugin<ForStatement, TType>
+export class ForStatementPlugin<TNative> implements ParserWalkerPlugin<Located & ForStatement, TNative>
 {
-    readonly pluginTypes = ['parser'] as const;
 
-    initializeParser(parser: Parser<TType>): void
+    can_walk(node: ExpressionLite | Statement): node is Located & ForStatement
+    {
+        return 'statementKind' in node && node.statementKind === 'for';
+    }
+
+    walk(statement: ForStatement, context: PipelineContext<any>, composer: NoPhaseSupport<ExpressionLite | Statement>): PipelineRunResult<any>
+    {
+        switch (statement.loopType)
+        {
+            case 'for-of':
+                augmentResults(context, composer.walk(statement.iterable, context, composer));
+                break;
+            case 'for-in':
+                augmentResults(context, composer.walk(statement.object, context, composer));
+                break;
+            case 'traditional':
+            default:
+                if (statement.initializer)
+                    augmentResults(context, composer.walk(statement.initializer, context, composer));
+                if (statement.condition)
+                    augmentResults(context, composer.walk(statement.condition, context, composer));
+                if (statement.increment)
+                    augmentResults(context, composer.walk(statement.increment, context, composer));
+                break;
+        }
+        return augmentResults(context, composer.walk(statement.body, context, composer));
+    }
+
+    initializeParser(parser: Parser<TNative>): void
     {
         forToken.registerKeyword(parser);
         openParen.registerKeyword(parser);
         closeParen.registerKeyword(parser);
         forInstructionSplit.registerKeyword(parser);
-        inToken.registerKeyword(parser);
-        ofToken.registerKeyword(parser);
-        constToken.registerKeyword(parser);
-        letToken.registerKeyword(parser);
+        // inToken.registerKeyword(parser);
+        // ofToken.registerKeyword(parser);
+        // constToken.registerKeyword(parser);
+        // letToken.registerKeyword(parser);
     }
 
-    can_parse(source: StringCursor, context: ParseContext, parser: Parser<TType>, previous?: ExpressionLite): boolean
+    can_parse(source: StringCursor, context: ParseContext, parser: Parser<TNative>, previous?: ExpressionLite): boolean
     {
         if (context.currentMode !== 'statements') return false;
         return forToken.can_parse(source, /\s|\(/);
     }
 
-    parse(source: StringCursor, context: ParseContext, parser: Parser<TType>)
+    parse(source: StringCursor, context: ParseContext, parser: Parser<TNative>)
     {
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments(context.tokens);
 
         const start = source.getPosition();
         if (!forToken.parse(source))
         {
             return context.reportRecoverableError(`Expected 'for'`, source.getPosition());
         }
+        context.tokens.push({ start: start.offset, end: source.offset, type: 'keyword' })
 
-        source.skipWhitespace();
+
+        source.skipWhitespaceAndComments(context.tokens);
 
         if (!openParen.parse(source))
         {
             return context.reportRecoverableError(`Expected '(' after 'for'`, source.getPosition());
         }
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments(context.tokens);
 
         // Look ahead to determine loop type
         const checkpoint = source.offset;
-        const isForInOrOf = this.isForInOrOfPattern(source);
+        const isForInOrOf = this.isForInOrOfPattern(source, context, parser);
         source.offset = checkpoint; // Reset
 
         if (isForInOrOf)
         {
-            return context.pass(this.parseForInOrOf(source, context, parser, start));
+            return context.pass(this.parseForInOrOf(source, context, parser, start, isForInOrOf));
         }
         else
         {
@@ -81,7 +117,7 @@ export class ForStatementPlugin<TType> implements StatementParserPlugin<ForState
         }
     }
 
-    private isForInOrOfPattern(source: StringCursor): boolean
+    private isForInOrOfPattern(source: StringCursor, context: ParseContext, parser: Parser<TNative>): false | VariableDeclaration<TNative>
     {
         // Check if starts with 'const' or 'let'
         if (!constToken.can_parse(source) && !letToken.can_parse(source))
@@ -89,44 +125,40 @@ export class ForStatementPlugin<TType> implements StatementParserPlugin<ForState
             return false;
         }
 
-        // Skip past the const/let keyword
-        const keyword = source.read(constToken.value) || source.read(letToken.value);
-        if (!keyword) return false;
+        source.skipWhitespaceAndComments(context.tokens);
 
-        source.skipWhitespace();
-
+        const varMatch = parser.parse(source, context, parser);
         // Get variable name using exec
-        const varMatch = source.exec(/\w+/);
-        if (!varMatch) return false;
+        if (!varMatch?.success) return false;
 
-        source.skipWhitespace();
+        if (!varMatch.output || !('statementKind' in varMatch.output) || varMatch.output.statementKind !== 'variable-declaration')
+            return false;
+
+        source.skipWhitespaceAndComments(context.tokens);
 
         // Check for 'in' or 'of'
-        return inToken.can_parse(source) || ofToken.can_parse(source);
+        return inToken.can_parse(source) || ofToken.can_parse(source) ? varMatch.output as VariableDeclaration<TNative> : false;
     }
 
-    private parseForInOrOf(source: StringCursor, context: ParseContext, parser: Parser<TType>, start: SourcePosition): PipelineRunResult<Partial<Located> & (ForInStatement | ForOfStatement)>
+    private parseForInOrOf(source: StringCursor, context: ParseContext, parser: Parser<TNative>, start: SourcePosition, varDecl: VariableDeclaration<TNative>): PipelineRunResult<(ForInStatement | ForOfStatement)>
     {
-        // Parse variable declaration (const/let identifier)
-        let varName: string;
+        source.skipWhitespaceAndComments(context.tokens);
 
-        source.skipWhitespace();
-        if (!constToken.parse(source) && !letToken.parse(source))
-        {
-            return context.reportRecoverableError(`Expected 'const' or 'let' in for-in/for-of`, source.getPosition());
-        }
+        // const varMatch = parser.parseStatement(source, context);
+        // augmentResults(context, varMatch);
+        // if (!varMatch.success)
+        //     return context;
 
-        source.skipWhitespace();
+        // const varDecl = varMatch.output as VariableDeclaration<TNative>;
+        if (varDecl.declaredType || varDecl.initializer)
+            return context.reportUnrecoverableError('Unexpected a variable type declaration or variable initialization', source.getPosition());
 
-        // Extract variable name using exec
-        const varMatch = source.exec(/\w+/);
-        if (!varMatch)
-        {
-            return context.reportRecoverableError(`Expected variable name in for-in/for-of`, source.getPosition());
-        }
+        source.offset = varDecl.loc!.end.offset;
 
-        varName = varMatch[0];
-        source.skipWhitespace();
+        const varName = varDecl.name;
+
+        // varName = varMatch[0];
+        source.skipWhitespaceAndComments(context.tokens);
 
         // Check for 'in' or 'of'
         const isForIn = inToken.parse(source);
@@ -137,7 +169,7 @@ export class ForStatementPlugin<TType> implements StatementParserPlugin<ForState
             return context.reportRecoverableError(`Expected 'in' or 'of' in for loop`, source.getPosition());
         }
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments(context.tokens);
 
         // Parse the iterable/object expression
         const expression = parser.parseExpression(source, context);
@@ -146,53 +178,69 @@ export class ForStatementPlugin<TType> implements StatementParserPlugin<ForState
             return context.reportRecoverableError(`Expected expression after '${isForIn ? 'in' : 'of'}' in for loop`, source.getPosition());
         }
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments(context.tokens);
 
         if (!closeParen.parse(source))
         {
             return context.reportRecoverableError(`Expected ')'`, source.getPosition());
         }
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments(context.tokens);
 
         // Parse body
-        const body = asStatement(parser.parseStatement(source, context), context);
+        const body = asStatement(parser.parseStatement(source, context, 1), context);
         if (!body.success || !body.output)
             return context.reportRecoverableError(`Expected statement after 'for in/of'`, source.getPosition());
 
-        if (isForIn)
+        // `for (k in o)` walks the own keys of `o`: `for (k of Object.keys(o))`
+        const loc = expression.output.loc!;
+        const iterable = isForIn
+            ? Object.assign(new CallExpression(
+                Object.assign(new ParameterExpression('Object'), { loc }) as never,
+                Object.assign(new ConstantExpression('keys'), { loc }) as never,
+                [expression.output] as never, false), { loc })
+            : expression.output;
         {
-            return context.pass({
-                statementKind: 'for',
-                loopType: 'for-in',
-                variable: varName,
-                object: expression.output,
-                body: body.output,
-                loc: { start, end: source.getPosition() }
-            });
-        }
-        else
-        {
+            let loopVariable: typeof varName | string = varName;
+            let loopBody: Located & Statement = body.output as Located & Statement;
+            if (typeof varName !== 'string')
+            {
+                // `for (const [k, v] of xs) body` -> `for (const $f of xs) { const [k, v] = $f; body }`
+                const temporary = `$f${forOfCounter++}`;
+                const declarations = expandDestructuring({
+                    statementKind: 'variable-declaration',
+                    name: varName,
+                    mutable: varDecl.mutable,
+                    optional: false,
+                    exported: false,
+                    declaredType: undefined,
+                    initializer: Object.assign(new ParameterExpression(temporary), { loc: varDecl.loc }),
+                    loc: varDecl.loc,
+                } as unknown as Located & VariableDeclaration<TNative>);
+                loopVariable = temporary;
+                loopBody = { statementKind: 'block', statements: [...declarations, ...(loopBody.statementKind === 'block' ? (loopBody as unknown as { statements: Statement[] }).statements : [loopBody])], loc: loopBody.loc } as unknown as Located & Statement;
+            }
             return context.pass({
                 statementKind: 'for',
                 loopType: 'for-of',
-                variable: varName,
-                iterable: expression.output,
-                body: body.output,
+                variable: loopVariable,
+                mutable: varDecl.mutable,
+                iterable,
+                body: loopBody,
                 loc: { start, end: source.getPosition() }
             });
         }
     }
 
-    private parseTraditionalFor(source: StringCursor, context: ParseContext, parser: Parser<TType>, start: SourcePosition): PipelineRunResult<Located & TraditionalForStatement>
+    private parseTraditionalFor(source: StringCursor, context: ParseContext, parser: Parser<TNative>, start: SourcePosition): PipelineRunResult<Located & TraditionalForStatement>
     {
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments(context.tokens);
 
         // Parse initializer
-        let initializer: Partial<Located> & Statement | undefined;
+        let initializer: Statement | undefined;
         if (!forInstructionSplit.can_parse(source))
         {
-            const initializerResult = asStatement(parser.parseStatement(source, context), context);
+            const initializerResult = asStatement(parser.parseStatement(source, context, 1), context);
             if (!initializerResult.success || !initializerResult.output)
                 return context.reportRecoverableError(`Expected initializer statement in for loop`, source.getPosition());
             initializer = initializerResult.output;
@@ -200,7 +248,7 @@ export class ForStatementPlugin<TType> implements StatementParserPlugin<ForState
         else if (!forInstructionSplit.parse(source))
             return context.reportRecoverableError(`Expected ';' after for initializer`, source.getPosition());
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments(context.tokens);
 
         // Parse condition
         let condition: Located & ExpressionLite | undefined;
@@ -210,14 +258,14 @@ export class ForStatementPlugin<TType> implements StatementParserPlugin<ForState
             if (!conditionResult.success || !conditionResult.output)
                 return context.reportRecoverableError(`Expected condition expression in for loop`, source.getPosition());
             condition = conditionResult.output;
-            source.skipWhitespace();
+            source.skipWhitespaceAndComments(context.tokens);
             if (!forInstructionSplit.parse(source))
                 return context.reportRecoverableError(`Expected ';' after for condition`, source.getPosition());
         }
         else if (!forInstructionSplit.parse(source))
             return context.reportRecoverableError(`Expected ';' after for condition`, source.getPosition());
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments(context.tokens);
 
         // Parse increment
         let increment: Located & ExpressionLite | undefined;
@@ -227,7 +275,7 @@ export class ForStatementPlugin<TType> implements StatementParserPlugin<ForState
             if (!incrementResult.success || !incrementResult.output)
                 return context.reportRecoverableError(`Expected increment expression in for loop`, source.getPosition());
             increment = incrementResult.output;
-            source.skipWhitespace();
+            source.skipWhitespaceAndComments(context.tokens);
             if (!closeParen.parse(source))
             {
                 return context.reportRecoverableError(`Expected ')' but found '${source.char}'`, source.getPosition());
@@ -236,10 +284,10 @@ export class ForStatementPlugin<TType> implements StatementParserPlugin<ForState
         else if (!closeParen.parse(source))
             return context.reportRecoverableError(`Expected ')' after for increment`, source.getPosition());
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments(context.tokens);
 
         // Parse body
-        const body = asStatement(parser.parseStatement(source, context), context);
+        const body = asStatement(parser.parseStatement(source, context, 1), context);
         if (!body.success || !body.output)
             return context.reportRecoverableError(`Expected statement after 'for'`, source.getPosition());
 

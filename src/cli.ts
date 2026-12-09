@@ -17,6 +17,7 @@ import
     CoreStatementsExtension,
     TypeScriptExtension,
     createLLVMExtension,
+    JavaScriptExtension,
     type ExtensionPreset
 } from './extensions/index.js';
 
@@ -28,16 +29,26 @@ import
     type Extension,
     ExtensionLoader,
     ImportResolverAnalyzer,
+    type NativeRuntime,
 } from './compiler/index.js';
+import { boxSignatures } from './compiler/llvm/box-storage.js';
+import { DynamicExtensionLoader } from './shared/extension-loader-node.js';
+
 
 import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { spawn } from 'node:child_process';
+import { collectorFiles, useCollectorAllocator } from './shared/gc.js';
+import { compileCached } from './shared/object-cache.js';
+import { findJSValueMixes } from './compiler/llvm/jsvalue-check.js';
 import { buildImportGraph, formatAnalysisError, llvmSerialize, Parser, renderImportTree } from './index.js';
 import type { LLVMIRModule, LLVMIRType } from './llvm-adapter/llvm-ir-ast.js';
 import type { PipelineRunResult } from './pipeline/types.js';
+import { libraryLinkFlags } from './ffi/library-modules.js';
+import type { JavaScriptOutput } from './compiler/javascript/source-map.js';
+import type { CompiledModuleInfo } from './compiler/semantic/plugins/resolve-import/root.js';
 // import { llvmSerialize, type LLVMIRModule, type LLVMIRType } from './llvm-adapter/llvm-ir-ast.js';
 // import type { LLVMOutput } from './compiler/llvm/index.js';
 
@@ -51,7 +62,16 @@ interface CLIOptions
     source?: string;
     output?: string;
     target: CompilationTarget;
+    /** what the output runs on (`--arch`); without it the LLVM backend writes IR (`-r` builds for this machine) */
+    arch?: TargetArch;
+    runtime?: NativeRuntime;
     optimize?: boolean;
+    /** native output: use the garbage collector (the default with the libc runtime) */
+    gc?: boolean;
+    /** reuse the object files of the runtime modules from earlier builds (the default) */
+    cache?: boolean;
+    /** list where a JSValue and a `ptr` meet without a conversion */
+    checkValues?: boolean;
     debug?: boolean;
     extensions: string[];
     run?: boolean;
@@ -60,6 +80,11 @@ interface CLIOptions
     importTree?: boolean;
     loader?: ExtensionLoader<any>
 }
+
+/** `any` runs anywhere: WebAssembly for the LLVM backend, JavaScript as it is */
+type TargetArch = 'any' | 'x64' | 'arm64';
+
+const architectures: TargetArch[] = ['any', 'x64', 'arm64'];
 
 function parseArgs(args: string[]): CLIOptions
 {
@@ -92,6 +117,37 @@ function parseArgs(args: string[]): CLIOptions
                 console.error(`Available: ${Object.values(CompilationTarget).join(', ')}`);
                 process.exit(1);
             }
+        } else if (arg === '--arch')
+        {
+            const arch = args[++i] as TargetArch;
+            if (architectures.includes(arch))
+                options.arch = arch;
+            else
+            {
+                console.error(`Unknown architecture: ${arch}`);
+                console.error(`Available: ${architectures.join(', ')}`);
+                process.exit(1);
+            }
+        } else if (arg === '--runtime')
+        {
+            const runtime = args[++i];
+            if (runtime === 'libc' || runtime === 'musl')
+                options.runtime = runtime;
+            else
+            {
+                console.error(`Unknown runtime: ${runtime}`);
+                console.error('Available: libc, musl');
+                process.exit(1);
+            }
+        } else if (arg === '--no-gc')
+        {
+            options.gc = false;
+        } else if (arg === '--check-values')
+        {
+            options.checkValues = true;
+        } else if (arg === '--no-cache')
+        {
+            options.cache = false;
         } else if (arg === '-O' || arg === '--optimize')
         {
             options.optimize = true;
@@ -136,7 +192,23 @@ function parseArgs(args: string[]): CLIOptions
         }
     }
 
+    const unsupported = unsupportedArch(options);
+    if (unsupported)
+    {
+        console.error(unsupported);
+        process.exit(1);
+    }
+
     return options;
+}
+
+function unsupportedArch(options: CLIOptions): string | undefined
+{
+    if (options.target === CompilationTarget.JavaScript && options.arch && options.arch !== 'any')
+        return `${options.target} only supports --arch any`;
+    if (options.target === CompilationTarget.LLVM_IR && options.arch === 'any' && options.run)
+        return '-r cannot run WebAssembly (--arch any): build it and load it from a host';
+    return undefined;
 }
 
 function printHelp(): void
@@ -148,8 +220,13 @@ Usage: compiler [options] <input>
 
 Options:
   -o, --output <file>     Output file path
-  -t, --target <target>   Compilation target (web, x64, arm64, llvm-ir)
-  -O, --optimize          Enable optimizations
+  -t, --target <target>   Backend extension (compiler/llvm, compiler/javascript)
+      --arch <arch>       What the output runs on (any, x64, arm64)
+      --runtime <runtime> Native runtime for executable targets (libc, musl)
+  -O, --optimize          Optimize native output (whole program, link time)
+      --no-gc             Native output without the garbage collector (nothing is ever freed)
+      --no-cache          Recompile the runtime modules instead of reusing their object files
+      --check-values      List where a JSValue and a ptr meet without a conversion
   -g, --debug             Include debug information
   -p, --preset <preset>   Extension preset (none, minimal, basic, full)
   -e, --extension <path>  Load additional extension from path
@@ -159,10 +236,15 @@ Options:
   -h, --help              Show this help message
 
 Targets:
-  web      - WebAssembly for browser
-  x64      - Native x86_64 executable
-  arm64    - Native ARM64 executable
-  llvm-ir  - LLVM IR (default)
+  compiler/llvm        - LLVM backend (default)
+  compiler/javascript  - JavaScript modules and .d.ts declarations
+
+Architectures:
+  (none)   - compiler/llvm writes LLVM IR; -r builds and runs for this machine
+  any      - compiler/llvm: WebAssembly (wasm64; the C functions it uses are imports from "env")
+             compiler/javascript: the only value
+  x64      - compiler/llvm: native x86_64 executable
+  arm64    - compiler/llvm: native ARM64 executable
 
 Extension Presets:
   none     - No extensions (parser recognizes nothing)
@@ -172,7 +254,9 @@ Extension Presets:
 
 Examples:
   compiler input.src -o output
-  compiler input.src -t web -o output.wasm
+  compiler input.src --arch arm64 -o program
+  compiler input.src --arch any -o program.wasm
+  compiler input.src -t compiler/javascript -o output.js
   compiler input.src -p minimal -e ./my-extension.js
   compiler input.src -e ./my-extension.js -r
 `);
@@ -182,14 +266,7 @@ Examples:
 // Extension Presets
 // ============================================================================
 
-function isLLVMTarget(target: CompilationTarget): boolean
-{
-    return target === CompilationTarget.LLVM_IR
-        || target === CompilationTarget.X64
-        || target === CompilationTarget.ARM64;
-}
-
-function loadExtensionPreset(preset: ExtensionPreset, target: CompilationTarget, loader: ExtensionLoader<any>): void
+function loadExtensionPreset(preset: ExtensionPreset, loader: ExtensionLoader<any>): void
 {
     switch (preset)
     {
@@ -215,11 +292,6 @@ function loadExtensionPreset(preset: ExtensionPreset, target: CompilationTarget,
             loader.registerExtension(TypeScriptExtension);
             break;
     }
-
-    if (preset !== 'none' && isLLVMTarget(target))
-    {
-        loader.registerExtension(createLLVMExtension(preset));
-    }
 }
 
 // ============================================================================
@@ -231,10 +303,10 @@ async function runPipeline(source: string, options: CLIOptions): Promise<void>
     console.log('Starting compilation...');
     console.log(`Target: ${options.target}`);
     console.log(`Extension preset: ${options.preset}`);
-    const loader = new ExtensionLoader();
+    const loader = new DynamicExtensionLoader();
 
     // Load extension preset
-    loadExtensionPreset(options.preset, options.target, loader);
+    loadExtensionPreset(options.preset, loader);
 
     options.loader = loader;
 
@@ -270,6 +342,14 @@ async function runPipeline(source: string, options: CLIOptions): Promise<void>
         }
     }
 
+    const results = await loader.loadExtension(options.target);
+    if (results.success)
+    {
+        console.log(`Loaded extension: ${results.path}`);
+    } else
+    {
+        console.error(`Failed to load extension: ${results.error}`);
+    }
 
     // Create compiler instance
     const compiler = new Compiler({
@@ -298,7 +378,22 @@ async function runPipeline(source: string, options: CLIOptions): Promise<void>
     }
 
     // Check for errors
-    if (!result.success)
+    // a module that failed is left out of the output: the entry module can succeed without it
+    const failed = [...compiler.options.compiledModules ?? []].filter(([, module]) => !module.success);
+    const reported = new Set(result.diagnostics);
+    for (const [modulePath, module] of failed)
+    {
+        console.error(`Failed to compile ${path.relative(process.cwd(), modulePath)}`);
+        for (const diagnostic of module.diagnostics)
+            if (!reported.has(diagnostic))
+            {
+                reported.add(diagnostic);
+                console.error(formatAnalysisError(diagnostic, compiler.options));
+            }
+    }
+
+    // Check for errors
+    if (!result.success || failed.length)
     {
         process.exit(1);
     }
@@ -308,27 +403,89 @@ async function runPipeline(source: string, options: CLIOptions): Promise<void>
     // Handle output based on target
     const compiledModules = compiler.options.compiledModules;
 
+    // parameters and results of the program's functions are held boxed: one pass over all the modules, before any is written
+    if (options.target === CompilationTarget.LLVM_IR)
+    {
+        const root = path.resolve(options.source!);
+        const program = [{ source: root, ir: result.output!.ir as LLVMIRModule }];
+        for (const [modulePath, module] of compiledModules ?? [])
+            if (path.resolve(modulePath) !== root && module.success && module.output?.ir)
+                program.push({ source: modulePath, ir: module.output.ir as LLVMIRModule });
+        boxSignatures(program);
+        if (options.checkValues)
+            for (const { source, ir } of program)
+                for (const mix of findJSValueMixes(ir))
+                    console.log(`JSValue mix: ${path.relative(process.cwd(), source)} ${mix.in}: ${mix.what}${mix.of ? ` of ${mix.of}` : ''} expects ${mix.expected}`);
+    }
+
     switch (options.target)
     {
         case CompilationTarget.LLVM_IR:
-            if (options.run)
-            {
+            if (options.run || options.arch)
                 await handleNativeOutput(result.output!.ir! as LLVMIRModule, options, compiledModules as Map<string, PipelineRunResult<{ ir: LLVMIRModule }>>);
-            }
             else
-            {
                 await handleLLVMOutput(result.output!.ir as LLVMIRModule, options, compiledModules as Map<string, PipelineRunResult<{ ir: LLVMIRModule }>>);
-
-            }
             break;
-        case CompilationTarget.X64:
-        case CompilationTarget.ARM64:
-            await handleNativeOutput(result.output!.ir as LLVMIRModule, options, compiledModules as Map<string, PipelineRunResult<{ ir: LLVMIRModule }>>);
-            break;
-        case CompilationTarget.Web:
-            await handleWebOutput(result.output!.ir as LLVMIRModule, options);
+        case CompilationTarget.JavaScript:
+            await handleJavaScriptOutput(
+                result.output!.generated as JavaScriptOutput,
+                options,
+                compiledModules as Map<string, PipelineRunResult<CompiledModuleInfo<unknown>>> ?? new Map()
+            );
             break;
     }
+}
+
+async function handleJavaScriptOutput(output: JavaScriptOutput, options: CLIOptions, modules: Map<string, PipelineRunResult<CompiledModuleInfo<unknown>>>): Promise<void>
+{
+    const sourcePath = path.resolve(options.source!);
+    const rootOutput = options.output ?? path.join(path.dirname(sourcePath), `${path.parse(sourcePath).name}.js`);
+    await writeJavaScriptOutput(rootOutput, output);
+
+    const sourceDirectory = path.dirname(sourcePath);
+    for (const [modulePath, module] of modules)
+    {
+        if (path.resolve(modulePath) === sourcePath || !module.success || !module.output?.generated)
+            continue;
+        const relative = path.relative(sourceDirectory, modulePath);
+        const moduleOutput = path.join(path.dirname(rootOutput), path.parse(relative).dir, `${path.parse(relative).name}.js`);
+        await writeJavaScriptOutput(moduleOutput, module.output.generated as JavaScriptOutput);
+    }
+}
+
+async function writeJavaScriptOutput(outputPath: string, output: JavaScriptOutput): Promise<void>
+{
+    await fs.mkdir(path.dirname(outputPath), { recursive: true });
+    const sourceMapPath = `${outputPath}.map`;
+    const code = `${output.code}${output.code.endsWith('\n') ? '' : '\n'}//# sourceMappingURL=${path.basename(sourceMapPath)}`;
+    await fs.writeFile(outputPath, code);
+    await fs.writeFile(sourceMapPath, serializeJavaScriptSourceMap(output.sourceMap, outputPath));
+    const declarationPath = outputPath.replace(/\.(?:mjs|cjs|js)$/i, '') + '.d.ts';
+    const declarationMapPath = `${declarationPath}.map`;
+    const declaration = `${output.declaration}${output.declaration.endsWith('\n') ? '' : '\n'}//# sourceMappingURL=${path.basename(declarationMapPath)}`;
+    await fs.writeFile(declarationPath, declaration);
+    await fs.writeFile(declarationMapPath, serializeJavaScriptSourceMap(output.declarationMap, declarationPath));
+    console.log(`Generated: ${outputPath}`);
+    console.log(`Generated: ${sourceMapPath}`);
+    console.log(`Generated: ${declarationPath}`);
+    console.log(`Generated: ${declarationMapPath}`);
+}
+
+function serializeJavaScriptSourceMap(sourceMap: JavaScriptOutput['sourceMap'], outputPath: string): string
+{
+    const sources = sourceMap.sources.map(source =>
+    {
+        const sourcePath = path.isAbsolute(source) ? source : path.resolve(source);
+        return path.relative(path.dirname(outputPath), sourcePath).split(path.sep).join('/') || path.basename(sourcePath);
+    });
+    return JSON.stringify({
+        version: sourceMap.version,
+        file: path.basename(outputPath),
+        sourceRoot: '',
+        sources,
+        names: sourceMap.names,
+        mappings: sourceMap.mappings,
+    });
 }
 
 async function handleLLVMOutput(ir: LLVMIRModule, options: CLIOptions, modules: Map<string, PipelineRunResult<{ ir: LLVMIRModule }>>): Promise<void>
@@ -346,7 +503,7 @@ async function handleLLVMOutput(ir: LLVMIRModule, options: CLIOptions, modules: 
     if (modules.size > 0)
     {
         const outputDir = path.dirname(outputPath);
-        const modulePaths = writeModuleOutputs(modules, options.loader!, outputDir);
+        const modulePaths = writeModuleOutputs(modules, options.loader!, outputDir, options.source);
         for (const modulePath of modulePaths)
         {
             console.log(`Generated module: ${modulePath}`);
@@ -356,9 +513,8 @@ async function handleLLVMOutput(ir: LLVMIRModule, options: CLIOptions, modules: 
 
 async function handleNativeOutput(ir: LLVMIRModule, options: CLIOptions, modules: Map<string, PipelineRunResult<{ ir: LLVMIRModule }>>): Promise<void>
 {
-    const llFile = 'out.ll';
-    const objFile = 'out.o';
-    const exeFile = options.output ?? 'a.out';
+    const wasm = options.arch === 'any';
+    const exeFile = options.output ?? (wasm ? 'out.wasm' : 'a.out');
 
     // Write IR
     const serialized = llvmSerialize(ir, options.loader!);
@@ -367,35 +523,145 @@ async function handleNativeOutput(ir: LLVMIRModule, options: CLIOptions, modules
         console.error(`Serialization failed: ${serialized.diagnostics.map(x => formatAnalysisError(x)).join(', ')}`);
         return;
     }
-    await fs.writeFile(llFile, serialized.output!);
+
+    const targetArch = options.arch === 'x64' || options.arch === 'arm64' ? options.arch : os.arch();
+    const cross = !wasm && targetArch !== os.arch();
+    const arch = targetArch === 'arm64' ? 'arm64' : 'x86_64';
+    // (`-arch` on macOS: a bare `--target` finds no SDK for the other architecture)
+    const crossFlags = (triple: string): string => !cross ? '' : os.platform() === 'darwin' ? ` -arch ${arch}` : ` --target=${triple}`;
+    const runtime = options.runtime ?? 'libc';
+    if (wasm && (options.runtime || libraryLinkFlags(modules.keys()).length > 0))
+        throw new Error('WebAssembly output links no C runtime or library: its C functions are imports from "env".');
+    if (runtime === 'musl' && os.platform() !== 'linux')
+        throw new Error('The musl runtime is supported only when linking on a Linux host.');
+    // (64 bit: a slot is a 64 bit word kept in a pointer, and the layouts count 8 byte pointers)
+    const triple = wasm ? 'wasm64-unknown-unknown'
+        : runtime === 'musl'
+        ? `${arch}-unknown-linux-musl`
+        : os.platform() === 'darwin'
+            ? `${arch}-apple-macos`
+            : `${arch}-unknown-linux-gnu`;
+
+    // Intermediates are private to this invocation: concurrent builds may share a working directory
+    const buildDir = await fs.mkdtemp(path.join(os.tmpdir(), 'tsn-build-'));
+    const llFile = path.join(buildDir, 'out.ll');
+    const objFile = path.join(buildDir, 'out.o');
+    // bdwgc is not built for musl yet
+    const collector = !wasm && options.gc !== false && runtime !== 'musl' ? collectorFiles(targetArch) : undefined;
+    const allocating = (llvm: string): string => collector ? useCollectorAllocator(llvm) : llvm;
+    await fs.writeFile(llFile, allocating(serialized.output!));
 
     // Write imported modules
-    const moduleLlFiles = writeModuleOutputs(modules, options.loader!, process.cwd());
+    const modulePathOfFile = new Map<string, string>();
+    const moduleLlFiles = writeModuleOutputs(modules, options.loader!, buildDir, options.source, modulePathOfFile);
+    if (collector)
+        for (const moduleLl of moduleLlFiles)
+            await fs.writeFile(moduleLl, allocating(await fs.readFile(moduleLl, 'utf8')));
 
-    // Detect architecture
-    const arch = os.arch() === 'arm64' ? 'arm64' : 'x86_64';
-    const triple = os.platform() === 'darwin'
-        ? `${arch}-apple-macos`
-        : `${arch}-unknown-linux-gnu`;
+    // Mach-O runs the module initialisers in link order (priorities only count inside one object): dependencies first, root module last
+    const rootPath = options.source ? path.resolve(options.source) : undefined;
+    const moduleOrder: string[] = [];
+    const visitedModules = new Set<string>();
+    const visitModule = (modulePath: string): void =>
+    {
+        if (visitedModules.has(modulePath))
+            return;
+        visitedModules.add(modulePath);
+        const imports = (modules.get(modulePath)?.output as { imports?: unknown } | undefined)?.imports as Record<string, { resolvedPath: string; imports: { typeOnly?: boolean }[] }> | undefined;
+        for (const info of Object.values(imports ?? {}))
+            if (info.imports.length === 0 || info.imports.some(specifier => !specifier.typeOnly))
+                visitModule(info.resolvedPath);
+        moduleOrder.push(modulePath);
+    };
+    // runtime modules the program never imports by name (the string runtime, ...) go first
+    for (const modulePath of modulePathOfFile.values())
+        if (path.resolve(modulePath) !== rootPath && /\/ecmascript-base\//.test(modulePath))
+            visitModule(modulePath);
+    for (const modulePath of modulePathOfFile.values())
+        visitModule(modulePath);
 
-    // Compile with llc
+    // `-O`: every module becomes bitcode and the link optimizes the whole program, so calls into the runtime (boxing, ...)
+    // are inlined across modules. `musl-gcc` cannot link bitcode, so there each module is only optimized on its own.
+    // (whole-program LTO miscompiles the self-hosted compiler today, see SELF_HOST_DONE.md: it is opt-in with TSN_LTO=1)
+    const lto = !!options.optimize && runtime !== 'musl' && process.env.TSN_LTO === '1';
+    const clangApart = !!options.optimize && !lto && runtime !== 'musl';
+    const compileTool = lto || clangApart ? 'clang' : 'llc';
+    const compileOptions = lto || clangApart
+        ? `-c -O2 ${lto ? '-flto ' : ''}-Wno-override-module --target=${triple}`
+        : `${options.optimize ? '-O2 ' : ''}-filetype=obj -mtriple=${triple}`;
+    // The link merges the modules into one: their initialisers then run by priority, which counts in compile order, not in dependency order.
+    // Renumber them by rank in the link order (the root module, compiled apart, comes last).
+    if (lto || wasm)
+    {
+        const rankOfFile = new Map<string, number>();
+        for (const moduleLl of moduleLlFiles)
+            rankOfFile.set(moduleLl, Math.max(0, moduleOrder.indexOf(modulePathOfFile.get(moduleLl)!)));
+        const renumber = async (file: string, rank: number): Promise<void> =>
+        {
+            const text = await fs.readFile(file, 'utf8');
+            const priorities = [...text.matchAll(/\{ i32 (\d+), void \(\)\* @/g)].map(match => Number(match[1]));
+            if (priorities.length === 0)
+                return;
+            const first = Math.min(...priorities);
+            await fs.writeFile(file, text.replace(/\{ i32 (\d+), void \(\)\* @/g, (_, priority) => `{ i32 ${rank * 1000 + Number(priority) - first}, void ()* @`));
+        };
+        for (const [moduleLl, rank] of rankOfFile)
+            await renumber(moduleLl, rank + 1);
+        await renumber(llFile, moduleOrder.length + 2);
+    }
+    const compileObject = (source: string, object: string): Promise<number> =>
+        runCommand(`${compileTool} ${compileOptions} "${source}" -o "${object}"`);
+
     console.log('Compiling to object file...');
-    await runCommand(`llc -filetype=obj -mtriple=${triple} ${llFile} -o ${objFile}`);
+    await compileObject(llFile, objFile);
 
     const moduleObjFiles: string[] = [];
     for (const moduleLl of moduleLlFiles)
     {
         const moduleObj = moduleLl.replace(/\.ll$/i, '.o');
         moduleObjFiles.push(moduleObj);
-        await runCommand(`llc -filetype=obj -mtriple=${triple} ${moduleLl} -o ${moduleObj}`);
+        // only the runtime is cached: the program's own modules change from build to build
+        if (options.cache !== false && /\/ecmascript-base\//.test(modulePathOfFile.get(moduleLl)!))
+            await compileCached({ tool: compileTool, options: compileOptions, inputs: [moduleLl], output: moduleObj, compile: () => compileObject(moduleLl, moduleObj) });
+        else
+            await compileObject(moduleLl, moduleObj);
     }
 
     // Link with clang
     console.log('Linking...');
-    const allObjects = [objFile, ...moduleObjFiles].join(' ');
-    await runCommand(`clang ${allObjects} -o ${exeFile}`);
+    const objectOfModule = new Map<string, string>();
+    for (let i = 0; i < moduleObjFiles.length; i++)
+        objectOfModule.set(modulePathOfFile.get(moduleLlFiles[i]!)!, moduleObjFiles[i]!);
+    const orderedObjects = moduleOrder.map(modulePath => objectOfModule.get(modulePath)).filter((object): object is string => object !== undefined);
+    const allObjects = [...orderedObjects, objFile].map(object => `"${object}"`).join(' ');
+    const linker = runtime === 'musl' ? 'musl-gcc' : `clang${crossFlags(triple)}`;
+    let collecting = '';
+    if (collector)
+    {
+        const shim = path.join(buildDir, 'gc-shim.o');
+        const shimOptions = `-c -O2${crossFlags(triple)}`;
+        const compileShim = (): Promise<number> => runCommand(`clang ${shimOptions} -I"${collector.include}" "${collector.shim}" -o "${shim}"`);
+        if (options.cache !== false)
+        {
+            const headers = (await fs.readdir(collector.include, { recursive: true })).filter(name => name.endsWith('.h')).sort();
+            await compileCached({ tool: 'clang', options: shimOptions, inputs: [collector.shim, ...headers.map(name => path.join(collector.include, name))], output: shim, compile: compileShim });
+        }
+        else
+            await compileShim();
+        collecting = ` "${shim}" "${collector.library}"`;
+    }
+    // the libraries the program imports (`lib:name`)
+    const libraries = libraryLinkFlags(modules.keys()).map(flags => ` ${flags}`).join('');
+    if (wasm)
+        await runCommand(`wasm-ld -mwasm64 --no-entry --export=main --export-memory --allow-undefined ${allObjects} -o ${exeFile}`);
+    else
+        await runCommand(`${linker} ${lto ? '-O2 -flto ' : ''}${allObjects}${collecting}${libraries} -o ${exeFile}`);
 
-    console.log(`Generated executable: ${exeFile}`);
+    // Reached only on success: a failed build leaves its intermediates for inspection
+    if (process.env.TSN_KEEP !== '1')
+        await fs.rm(buildDir, { recursive: true, force: true });
+
+    console.log(`Generated ${wasm ? 'WebAssembly' : 'executable'}: ${exeFile}`);
 
     // Run if requested
     if (options.run)
@@ -406,19 +672,30 @@ async function handleNativeOutput(ir: LLVMIRModule, options: CLIOptions, modules
     }
 }
 
-function writeModuleOutputs(modules: Map<string, PipelineRunResult<{ ir: LLVMIRModule }>>, loader: ExtensionLoader<LLVMIRType>, outputDir: string): string[]
+function writeModuleOutputs(
+    modules: Map<string, PipelineRunResult<{ ir: LLVMIRModule }>>,
+    loader: ExtensionLoader<LLVMIRType>,
+    outputDir: string,
+    rootModulePath?: string,
+    modulePathOfFile?: Map<string, string>,
+): string[]
 {
     const outputs: string[] = [];
+    const resolvedRootPath = rootModulePath ? path.resolve(rootModulePath) : undefined;
     for (const [modulePath, module] of modules)
     {
+        if (resolvedRootPath && path.resolve(modulePath) === resolvedRootPath)
+            continue;
         if (!module.success)
             continue;
         if (!module.output?.ir)
             continue;
         const relative = path.relative(process.cwd(), modulePath);
-        const safeName = relative.replace(/[\\/]/g, '_').replace(/\.[^/.]+$/, '');
+        const parsedRelative = path.parse(relative);
+        const safeName = path.join(parsedRelative.dir, parsedRelative.name).split(path.sep).join('_');
         const moduleOutputPath = path.join(outputDir, `${safeName}.ll`);
         outputs.push(moduleOutputPath);
+        modulePathOfFile?.set(moduleOutputPath, modulePath);
         const serialized = llvmSerialize(module.output.ir, loader);
         if (!serialized.success)
         {
@@ -428,33 +705,6 @@ function writeModuleOutputs(modules: Map<string, PipelineRunResult<{ ir: LLVMIRM
         fsSync.writeFileSync(moduleOutputPath, serialized.output!);
     }
     return outputs;
-}
-
-async function handleWebOutput(wat: LLVMIRModule, options: CLIOptions): Promise<void>
-{
-    const watFile = options.output?.replace('.wasm', '.wat') ?? 'out.wat';
-    const wasmFile = options.output ?? 'out.wasm';
-
-    const watResult = llvmSerialize(wat, options.loader!);
-    if (!watResult.success)
-    {
-        console.error(`Serialization failed: ${watResult.diagnostics.map(x => formatAnalysisError(x)).join(', ')}`);
-        return;
-    }
-
-    // Write WAT
-    await fs.writeFile(watFile, watResult.output!);
-    console.log(`Generated WAT: ${watFile}`);
-
-    // Try to compile to WASM using wat2wasm if available
-    try
-    {
-        await runCommand(`wat2wasm ${watFile} -o ${wasmFile}`);
-        console.log(`Generated WASM: ${wasmFile}`);
-    } catch
-    {
-        console.log('Note: wat2wasm not found. Install wabt to generate binary WASM.');
-    }
 }
 
 function runCommand(cmd: string): Promise<number>
@@ -526,7 +776,11 @@ main().catch(err =>
 {
     if (err instanceof Error)
     {
-        console.error('Fatal error:', err.stack ?? err.message);
+        // an internal error wraps what failed: its message says where, the cause says what in the compiler
+        if (err.cause instanceof Error)
+            console.error('Fatal error:', `${err.message}\n\nCaused by: ${err.cause.stack ?? err.cause.message}`);
+        else
+            console.error('Fatal error:', err.stack ?? err.message);
     } else
     {
         console.error('Fatal error:', err);

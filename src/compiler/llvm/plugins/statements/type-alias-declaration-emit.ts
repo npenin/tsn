@@ -11,7 +11,6 @@ import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 export class TypeAliasDeclarationEmitPlugin
     extends LLVMEmitPlugin<Located & TypeAliasDeclaration<LLVMIRType>>
 {
-    readonly pluginTypes = ['emit'] as const;
     can_emit(expression: LocatedASTNode): expression is Located & TypeAliasDeclaration<LLVMIRType>
     {
         return 'statementKind' in expression && expression.statementKind === 'type-alias-declaration';

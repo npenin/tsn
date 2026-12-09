@@ -3,6 +3,7 @@ import assert from 'node:assert';
 import
 {
     DefaultPipelineContext,
+    PluginRegistry,
     PipelineRunner,
     type PipelineContext,
     type PipelineRunResult,
@@ -102,12 +103,42 @@ class ParseConflictPlugin
 }
 describe('PipelineRunner', () =>
 {
+    it('prefers a higher-precedence plugin and keeps equal precedence ambiguous', () =>
+    {
+        const context = new DefaultPipelineContext('parse');
+        const createPlugin = (precedence = 0) => ({
+            precedence,
+            can_parse: () => true,
+            parse: (_input: unknown, parseContext: PipelineContext<'parse'>) => parseContext.pass('parsed'),
+        });
+
+        const fallback = createPlugin(-1);
+        const specific = createPlugin();
+        const registry = new PluginRegistry('parse');
+        registry.registerPlugin(fallback as any);
+        registry.registerPlugin(specific as any);
+
+        const result = registry.walker('input', context as any, {} as any);
+
+        assert.strictEqual(result.success, true);
+        assert.strictEqual(result.output, specific);
+
+        const tieRegistry = new PluginRegistry('parse');
+        tieRegistry.registerPlugin(createPlugin() as any);
+        tieRegistry.registerPlugin(createPlugin() as any);
+
+        const tiedResult = tieRegistry.walker('input', context as any, {} as any);
+
+        assert.strictEqual(tiedResult.success, false);
+        assert.ok(tiedResult.diagnostics.some(diagnostic => diagnostic.message.includes('Multiple plugins matched')));
+    });
+
     it('always executes parse first when omitted from config', async () =>
     {
         const runner = new PipelineRunner({
             phases: ['parse', 'emit'],
             loader: new ExtensionLoader(),
-            target: CompilationTarget.Web,
+            target: CompilationTarget.JavaScript,
             debug: true,
             source: 'pipeline-runner-test'
         });
@@ -127,7 +158,7 @@ describe('PipelineRunner', () =>
         const runner = new PipelineRunner({
             phases: ['parse', 'inferType', 'emit'],
             plugins: [new ParseCsvPlugin(), new NormalizePlugin(), new EmitJoinPlugin()] as any,
-            target: CompilationTarget.Web,
+            target: CompilationTarget.JavaScript,
             debug: true,
             loader: new ExtensionLoader(),
             source: 'pipeline-runner-test'
@@ -145,7 +176,7 @@ describe('PipelineRunner', () =>
         const runner = new PipelineRunner({
             phases: ['parse', 'emit'],
             plugins: [new ParseCsvPlugin()] as any,
-            target: CompilationTarget.Web,
+            target: CompilationTarget.JavaScript,
             debug: true,
             loader: new ExtensionLoader(),
             source: 'pipeline-runner-test'
@@ -163,7 +194,7 @@ describe('PipelineRunner', () =>
         const runner = new PipelineRunner({
             phases: ['parse', 'emit'],
             plugins: [new ParseCsvPlugin(), new ParseConflictPlugin(), new EmitJoinPlugin()] as any,
-            target: CompilationTarget.Web,
+            target: CompilationTarget.JavaScript,
             debug: true,
             loader: new ExtensionLoader(),
             source: 'pipeline-runner-test'

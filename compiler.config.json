@@ -5,8 +5,7 @@
         "compiler/math",
         "compiler/logic",
         "compiler/core-statements",
-        "compiler/typescript",
-        "compiler/llvm"
+        "compiler/typescript"
     ],
     "searchPaths": [
         "compiler/base",
@@ -16,8 +15,8 @@
     ],
     "loadBuiltins": true,
     "compiler": {
-        "target": "llvm-ir",
+        "target": "compiler/llvm",
         "optimize": false,
-        "debug": true
+        "debug": false
     }
 }

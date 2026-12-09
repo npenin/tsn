@@ -25,4 +25,4 @@ export enum BinaryOperator
     Unknown = 'x'
 }
 
-Object.entries(BinaryOperator).forEach(e => (BinaryOperator as any)[e[1]] = e[0]);
+// (TS numeric enums have reverse mappings; string enums like this one never did, so nothing is added at run time)

@@ -7,16 +7,20 @@
  */
 
 import { isType, type InfixOperator, type IntersectionType, type Type } from "../../../compiler/semantic/plugins/type-inference/_types.js";
+import type { PipelineContext } from "../../../pipeline/index.js";
+import type { ExpressionLite } from "../../expressions/index.js";
 
-export const operator: InfixOperator<any> = {
+export const intersectionOperator: InfixOperator<any, ExpressionLite> = {
     kind: 'function',
     operator: '&',
+    tokenType: 'operator',
+    follow: /\s/,
     parsingModes: ['type'],
     associativity: 'left',
     associative: true,
     commutative: true,
     distributive: true,
-    params: [{
+    parameters: [{
         name: 'left',
         type: { kind: 'typeRef', name: 'T1' }
     }, {
@@ -30,24 +34,24 @@ export const operator: InfixOperator<any> = {
             { kind: 'typeRef', name: 'T2' }
         ],
     },
-    combine<T>(left: T, right: T): T
+    parse<T>(_context: PipelineContext<'parse'>, left: T, right: T): T
     {
         if (!isType(left) || !isType(right))
             throw new Error('left or right are not types');
         if (left.kind === 'intersection')
             if (right.kind === 'intersection')
-                return { kind: 'intersection', members: [...left.members, right.members] } as T
+                return { kind: 'intersection', members: [...left.members, ...right.members] } as T
             else
                 return { kind: 'intersection', members: [...left.members, right] } as T
         else if (right.kind === 'intersection')
-            return { kind: 'intersection', members: [left, right.members] } as T
+            return { kind: 'intersection', members: [left, ...right.members] } as T
         else
             return { kind: 'intersection', members: [left, right] } as T
     },
     precedence: 30,
     type: 'infix',
     assignable: true,
-    typeParams: [{ name: 'T1' }, { name: 'T2' }]
+    typeParams: [{ kind: 'typeParam', name: 'T1' }, { kind: 'typeParam', name: 'T2' }]
 }
 
 // export class TypeIntersectionPlugin<NativeKind> extends InfixPlugin<TypeExpression<Type<NativeKind>>, Type<NativeKind>>

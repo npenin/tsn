@@ -1,0 +1,154 @@
+///<reference path="../../../llvm.d.ts" />
+
+'use native';
+
+// `Object.keys / values / entries` over the property table of a JSObject (own properties, insertion order).
+// Results are arrays of pointer-sized slots, like the collections runtime: keys are ECMAScriptString pointers,
+// entries are 2-slot arrays. Property slots are boxed values: `values` / `entries` keep the boxes (for `any` elements),
+// `typedValues` / `typedEntries` unbox them into the slots a typed array holds.
+
+import { strlen, calloc } from 'std:libc';
+import { Uint8Array } from './uint8array.js';
+import { ECMAScriptString } from './string.js';
+import { JSObject } from './js-object.js';
+import { Value } from './value.js';
+import { ECMAScriptArray } from './ecmascript-array.js';
+
+export class ObjectRuntime
+{
+    static fromKey(key: ptr): ECMAScriptString
+    {
+        const length = strlen(key) as u32;
+        const bytes = new Uint8Array(length);
+        for (let i = 0 as u32; i < length; i++)
+            bytes.set(i, key[i] as u8);
+        return new ECMAScriptString(bytes, 0 as u32);
+    }
+
+    // `Object.values(x)` where `x` was narrowed to an object may get an array (its elements, under their indices)
+    // or a native object such as a `Map` (nothing), as in JavaScript.
+    private static recordOf(object: JSObject): JSObject
+    {
+        if (!object || object.isPlain())
+            return object;
+        const record = JSObject.create(undefined as JSObject);
+        if (object.header === (8 as u32))
+        {
+            const items = object as ptr as ECMAScriptArray<JSValue>;
+            const length = items.length as number;
+            // (the box itself is what a property slot holds: read back through a view of the cell as values)
+            const cell: Value[] = [];
+            cell.push(undefined as Value);
+            const slot = cell as ptr as JSValue[];
+            for (let i = 0; i < length; i++)
+            {
+                cell[0] = Value.element(items, i);
+                JSObject.define(record, ObjectRuntime.indexKey(i), slot[0]);
+            }
+        }
+        return record;
+    }
+
+    /** an array index as a property name (a C string) */
+    private static indexKey(index: number): ptr
+    {
+        const key = calloc(24, 1);
+        let digits = 1 as u32;
+        let rest = index as u32;
+        while (rest >= (10 as u32))
+        {
+            rest = rest / (10 as u32);
+            digits++;
+        }
+        rest = index as u32;
+        for (let at = digits; at > (0 as u32); at--)
+        {
+            key[at - (1 as u32)] = ((48 as u32) + rest % (10 as u32)) as u8;
+            rest = rest / (10 as u32);
+        }
+        return key;
+    }
+
+    /** `Object.keys` / `values` / `entries` as functions, on any value */
+    static keysOf(value: Value): JSValue[]
+    {
+        return ObjectRuntime.keys(Value.toObject(value) as JSObject);
+    }
+
+    static valuesOf(value: Value): JSValue[]
+    {
+        return ObjectRuntime.values(Value.toObject(value) as JSObject);
+    }
+
+    static entriesOf(value: Value): JSValue[]
+    {
+        return ObjectRuntime.entries(Value.toObject(value) as JSObject);
+    }
+
+    static keys(object: JSObject): JSValue[]
+    {
+        const result: JSValue[] = [];
+        object = ObjectRuntime.recordOf(object);
+        if (!object)
+            return result;
+        const names = object.ownKeyList();
+        for (let i = 0; i < names.length; i++)
+            result.push(ObjectRuntime.fromKey(names[i]) as JSValue);
+        return result;
+    }
+
+    static values(object: JSObject): JSValue[]
+    {
+        const result: JSValue[] = [];
+        object = ObjectRuntime.recordOf(object);
+        if (!object)
+            return result;
+        if (object.onKeys)
+        {
+            const names = object.ownKeyList();
+            for (let i = 0; i < names.length; i++)
+                result.push(object.get(names[i]));
+            return result;
+        }
+        for (let i = 0; i < object.count; i++)
+            result.push(object.slots[i]);
+        return result;
+    }
+
+    static entries(object: JSObject): JSValue[]
+    {
+        const result: JSValue[] = [];
+        object = ObjectRuntime.recordOf(object);
+        if (!object)
+            return result;
+        const names = object.ownKeyList();
+        for (let i = 0; i < names.length; i++)
+        {
+            const pair: JSValue[] = [];
+            pair.push(ObjectRuntime.fromKey(names[i]) as JSValue);
+            pair.push(object.onKeys ? object.get(names[i]) : object.slots[i]);
+            result.push(pair as JSValue);
+        }
+        return result;
+    }
+
+    static typedValues(object: JSObject): JSValue[]
+    {
+        const boxes = ObjectRuntime.values(object);
+        const result: JSValue[] = [];
+        for (let i = 0; i < boxes.length; i++)
+            result.push(Value.toSlot(boxes[i] as Value));
+        return result;
+    }
+
+    static typedEntries(object: JSObject): JSValue[]
+    {
+        const result = ObjectRuntime.entries(object);
+        for (let i = 0; i < result.length; i++)
+        {
+            const pair = result[i] as JSValue[];
+            pair[1] = Value.toSlot(pair[1] as Value);
+        }
+        return result;
+    }
+}

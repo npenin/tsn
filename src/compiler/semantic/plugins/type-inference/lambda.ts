@@ -21,7 +21,7 @@ export class TypeInferenceLambdaExpressionWalkerPlugin
         function (
             expression: Located & LambdaExpression,
             context: TypeInferenceContext<any>,
-            walker
+            walker: TypeInferenceAnalyzer<any>
         )
         {
             if ('body' in expression)

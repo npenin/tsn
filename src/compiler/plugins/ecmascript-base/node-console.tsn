@@ -1,0 +1,57 @@
+///<reference path="../../../llvm.d.ts" />
+
+// The `console` global (subset) written in the language itself: `log` / `info` / `debug` print to stdout, `error` / `warn` to stderr.
+// Arguments are converted like `String(x)` and joined with a space.
+import { Uint8Array } from './uint8array.js';
+import { ECMAScriptString } from './string.js';
+import { Value } from './value.js';
+import { Inspector } from './inspect.js';
+import { JSObject } from './js-object.js';
+import { puts, write, strlen } from 'std:libc';
+
+class Console
+{
+    private join(args: any[]): string
+    {
+        let line: string = "";
+        for (let i = 0; i < args.length; i++)
+        {
+            if (i > 0)
+                line = line + " ";
+            // a string is printed as it is, anything else the way Node inspects it
+            const value = args[i];
+            const part: string = typeof value === "string" ? value : Inspector.inspect(value);
+            line = line + part;
+        }
+        return line;
+    }
+
+    log(...args: any[]): void
+    {
+        puts(this.join(args));
+    }
+
+    info(...args: any[]): void
+    {
+        puts(this.join(args));
+    }
+
+    debug(...args: any[]): void
+    {
+        puts(this.join(args));
+    }
+
+    error(...args: any[]): void
+    {
+        const line: string = this.join(args) + "\n";
+        write(2 as i32, line, strlen(line));
+    }
+
+    warn(...args: any[]): void
+    {
+        const line: string = this.join(args) + "\n";
+        write(2 as i32, line, strlen(line));
+    }
+}
+
+export const console = new Console();

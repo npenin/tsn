@@ -12,5 +12,8 @@ export * from './new-expression.js'
 export * from './parameter-expression.js'
 export * from './unary-expression.js'
 export * from './ternary-expression.js'
+export * from './tagged-template-expression.js'
 export * from './ternary-operator.js'
 export * from './unary-operator.js'
+
+export * from './spread-expression.js'

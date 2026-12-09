@@ -1,0 +1,498 @@
+import type { LLVMCodeGenContext } from '../../codeGenContext.js';
+import { utf8Bytes } from '../../../../shared/utf8.js';
+import { llvmTypesEqual } from '../type-inference/_type-match.js';
+import { boxingEnabled, boxValue, declareValueTypeIfUsed, ensureValueType, isValuePointer, valuePointer } from '../value-emit.js';
+import { slotType, cast } from '../slots.js';
+import { i32Type, i64Type, i8Type, llvmVoidType, type LLVMIRBasicBlock, type LLVMIRFunction, type LLVMIRModule, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import type { ClassType } from '../../../semantic/plugins/type-inference/_types.js';
+import { lookupRegisteredClass } from '../../../semantic/plugins/type-inference/_inheritance.js';
+import { concreteForSlot, convertArgument, convertResult, isSlotType } from '../erasure.js';
+import { ensureArrayType } from '../parser/array-emit.js';
+import { ensureFunctionDeclared } from './vtable.js';
+import { emitECMAScriptStringLiteral } from '../parser/string-emit.js';
+import { ConstantExpression } from '../../../../parser/expressions/constant-expression.js';
+import { callClosure, closurePointer, emitMethodClosure } from './closure.js';
+import { emitECMAScriptStringToCString } from '../operators/ecmascript-string-cstring.js';
+import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
+import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
+import { aliasNamed, getActiveSemanticVariableType, getSemanticType, resolveLLVMTypeReference } from '../type-inference/inferred-type.js';
+import { isBytePointer, isPointer } from '../../../../llvm-adapter/llvm-ir-ast.js';
+
+/**
+ * Plain (non-native) classes are ECMAScript objects: every instance is a `JSObject`
+ * (`ecmascript-base/js-object.tsn`) with a prototype chain and a property table.
+ *
+ * Per class `Foo` the module defines:
+ *   @Foo.prototype / Foo.__proto()  lazily created prototype object (methods; proto = base class prototype)
+ *   @Foo.ctor      / Foo.__ctor()   lazily created constructor object (static properties)
+ *   Foo.constructor(this, ...)      the constructor body
+ *   Foo.method(this, ...)           each method (also the `__get_x` / `__set_x` accessor halves)
+ * Instances are `JSObject.create(Foo.__proto())`. Property reads go through the chain at run time;
+ * values are stored as pointer-sized slots and converted to / from the static type at each access.
+ */
+
+export const jsObjectStruct = { kind: 'struct' as const, name: 'class.JSObject', fields: new Map<string, LLVMIRType>() };
+export const jsObjectPointer: LLVMIRType = { kind: 'ptr', to: jsObjectStruct };
+const bytePointer: LLVMIRType = { kind: 'ptr', to: i8Type };
+
+export function isPlainClass(cls: ClassType<any> | undefined): cls is ClassType<any>
+{
+    return cls?.native === false;
+}
+
+/** The `JSObject` runtime is usable in this module: its struct and entry points are declared. */
+export function ensureJSObjectRuntime(context: LLVMCodeGenContext): void
+{
+    if (!context.module.globals.some(global => global.name === 'class.JSObject'))
+    {
+        for (const module of context.options.compiledModules?.values() ?? [])
+        {
+            const struct = (module.output?.ir as LLVMIRModule | undefined)?.globals.find(global => global.name === 'class.JSObject' && global.type.kind === 'struct');
+            if (struct)
+            {
+                context.module.globals.push(struct);
+                break;
+            }
+        }
+    }
+    ensureArrayType(context);
+    context.registerClassFields('JSObject', ['header', 'proto', 'keys', 'slots', 'count', 'className'].map(name => ({ name, type: i32Type })));
+    for (const name of ['create', 'get', 'set', 'getCached', 'setCached', 'instanceOf', 'functionProps', 'nameClass'])
+        ensureFunctionDeclared(context, `JSObject.${name}`);
+}
+
+const keyGlobals = new WeakMap<LLVMIRModule, Map<string, string>>();
+
+/** `"name"` as a C string constant (one global per distinct name per module, so equal names share a pointer) */
+export function emitKey(context: LLVMCodeGenContext, name: string): LLVMIRValue
+{
+    let names = keyGlobals.get(context.module);
+    if (!names)
+        keyGlobals.set(context.module, names = new Map());
+    const text = `${name}\0`;
+    const arrayType = { kind: 'array' as const, elementType: i8Type, count: utf8Bytes(text).length };
+    let globalName = names.get(name);
+    if (!globalName)
+    {
+        globalName = `jskey_${names.size}`;
+        names.set(name, globalName);
+        context.module.globals.push({ kind: 'global', name: globalName, type: arrayType, value: { kind: 'const-string', value: text, type: arrayType }, isConst: true, linkage: 'internal' });
+    }
+    const result = context.nextSSA();
+    context.currentBlock!.instructions.push({
+        kind: 'gep', result, type: arrayType,
+        ptr: { kind: 'var', name: `@${globalName}`, type: { kind: 'ptr', to: arrayType } },
+        indices: [{ kind: 'const-int', value: 0, type: i32Type }, { kind: 'const-int', value: 0, type: i32Type }],
+    });
+    return { kind: 'ssa', name: result, type: bytePointer };
+}
+
+const cacheGlobals = new WeakMap<LLVMIRModule, number>();
+
+/**
+ * A block of 32 zeroed bytes private to one place of the program that reads or writes a property by a fixed name: what the runtime
+ * (`JSObject.getCached` / `setCached`) remembers there about the shapes it saw. A pointer to it, as a `ptr`.
+ */
+export function emitSiteCache(context: LLVMCodeGenContext): LLVMIRValue
+{
+    const count = cacheGlobals.get(context.module) ?? 0;
+    cacheGlobals.set(context.module, count + 1);
+    const globalName = `jscache_${count}`;
+    const arrayType = { kind: 'array' as const, elementType: i64Type, count: 4 };
+    context.module.globals.push({ kind: 'global', name: globalName, type: arrayType, linkage: 'internal' });
+    const result = context.nextSSA();
+    context.currentBlock!.instructions.push({
+        kind: 'gep', result, type: arrayType,
+        ptr: { kind: 'var', name: `@${globalName}`, type: { kind: 'ptr', to: arrayType } },
+        indices: [{ kind: 'const-int', value: 0, type: i32Type }, { kind: 'const-int', value: 0, type: i32Type }],
+    });
+    return { kind: 'ssa', name: result, type: { kind: 'ptr', to: i64Type } };
+}
+
+export function call(context: LLVMCodeGenContext, name: string, args: LLVMIRValue[], returnType?: LLVMIRType): LLVMIRValue | undefined
+{
+    let fn = ensureFunctionDeclared(context, name);
+    if (!fn && name.startsWith('JSObject.'))
+    {
+        ensureJSObjectRuntime(context);
+        fn = ensureFunctionDeclared(context, name);
+        if (!fn)
+            throw new Error(`The JSObject runtime is not available in ${context.options.source} (${name})`);
+    }
+    const type = fn?.returnType ?? returnType ?? llvmVoidType;
+    const result = type.kind === 'void' ? undefined : context.nextSSA();
+    context.currentBlock!.instructions.push({
+        kind: 'call', ...(result ? { result } : {}),
+        func: { kind: 'var', name, type: { kind: 'function', returnType: type, parameters: fn?.parameters ?? args.map((arg, i) => ({ name: `arg${i}`, type: arg.type })) } },
+        args, type,
+    });
+    return result ? { kind: 'ssa', name: result, type } : undefined;
+}
+
+export function asPointer(context: LLVMCodeGenContext, value: LLVMIRValue, target: LLVMIRType): LLVMIRValue
+{
+    if (isPointer(value.type) && isPointer(target) && llvmTypesEqual(value.type, target))
+        return value;
+    const result = context.nextSSA();
+    context.currentBlock!.instructions.push({ kind: 'cast', op: 'bitcast', result, value, toType: target });
+    return { kind: 'ssa', name: result, type: target };
+}
+
+/** is `node` a function value (a closure)? Its properties live in a bag created on demand. */
+export function isFunctionValue(context: LLVMCodeGenContext, node: unknown): boolean
+{
+    const type = context.getType(node as never) as { kind?: string; native?: { kind?: string; to?: { kind?: string; name?: string } } } | undefined;
+    // the inference lowers a function type to the closure pointer
+    const asPointer = (type as { kind?: string; to?: { kind?: string; name?: string } } | undefined);
+    if (asPointer?.kind === 'ptr' && asPointer.to?.kind === 'struct' && asPointer.to.name === 'class.Closure')
+        return true;
+    return type?.kind === 'function' || type?.kind === 'native' && type.native?.kind === 'ptr' && type.native.to?.kind === 'struct' && type.native.to.name === 'class.Closure';
+}
+
+/** the property bag (a `JSObject`) of a function value */
+export function functionProps(context: LLVMCodeGenContext, closure: LLVMIRValue): LLVMIRValue
+{
+    return call(context, 'JSObject.functionProps', [asPointer(context, closure, bytePointer)], jsObjectPointer)!;
+}
+
+/** `object.name` on a plain class instance: a chain lookup, converted to the static type */
+export function readProperty(context: LLVMCodeGenContext, object: LLVMIRValue, name: string, expected: LLVMIRType): LLVMIRValue
+{
+    const receiver = asPointer(context, object, jsObjectPointer);
+    // (`JSObject` itself, and the modules it needs to compile first, cannot see its cached entry points yet: they read through the plain one)
+    ensureJSObjectRuntime(context);
+    const slot = ensureFunctionDeclared(context, 'JSObject.getCached')
+        ? call(context, 'JSObject.getCached', [receiver, emitKey(context, name), asPointer(context, emitSiteCache(context), bytePointer)])!
+        : call(context, 'JSObject.get', [receiver, emitKey(context, name)])!;
+    return fromPropertySlot(context, slot, expected);
+}
+
+/** `object[key]` with a runtime key (`key` is a C string pointer) */
+export function readPropertyByKey(context: LLVMCodeGenContext, object: LLVMIRValue, key: LLVMIRValue, expected: LLVMIRType): LLVMIRValue
+{
+    const slot = call(context, 'JSObject.get', [asPointer(context, object, jsObjectPointer), key])!;
+    return fromPropertySlot(context, slot, expected);
+}
+
+/**
+ * A property slot always holds a boxed value (`value.tsn`), whatever type it was written with: an `any` reader takes it as is,
+ * a typed reader unboxes it. So the representation never depends on who reads.
+ */
+function fromPropertySlot(context: LLVMCodeGenContext, slot: LLVMIRValue, expected: LLVMIRType): LLVMIRValue
+{
+    if (!boxingEnabled(context))
+        return convertResult(context, slot, expected);
+    ensureValueType(context);
+    const boxed = cast(context, 'bitcast', slot, valuePointer);
+    return isValuePointer(expected) ? boxed : convertResult(context, boxed, expected);
+}
+
+/** `value` as the contents of a property slot: boxed */
+function toPropertySlot(context: LLVMCodeGenContext, value: LLVMIRValue): LLVMIRValue
+{
+    const boxed = boxingEnabled(context) ? boxValue(context, value) : undefined;
+    return boxed ? cast(context, 'bitcast', boxed, slotType) : convertArgument(context, value, slotType);
+}
+
+/** a value typed `object` / `unknown` that is a plain object: a tagged box is unboxed, a raw pointer reinterpreted; undefined for anything else */
+export function asPlainObject(context: LLVMCodeGenContext, value: LLVMIRValue): LLVMIRValue | undefined
+{
+    const type = value.type;
+    if (type.kind === 'ptr' && type.to.kind === 'struct' && type.to.name === 'class.JSObject')
+        return value;
+    if (isBytePointer(type) || type.kind === 'ptr' && type.to.kind === 'struct' && type.to.name === 'class.Value')
+        return convertResult(context, value, jsObjectPointer);
+    return undefined;
+}
+
+/** `key in object` on a plain object (`key` is a C string pointer): the property is on the object or its prototype chain */
+export function emitHasProperty(context: LLVMCodeGenContext, object: LLVMIRValue, key: LLVMIRValue): LLVMIRValue
+{
+    return call(context, 'JSObject.has', [asPointer(context, object, jsObjectPointer), key])!;
+}
+
+/** `delete object[key]` on a plain object (`key` is a C string pointer) */
+export function emitDeleteProperty(context: LLVMCodeGenContext, object: LLVMIRValue, key: LLVMIRValue): LLVMIRValue
+{
+    return call(context, 'JSObject.remove', [asPointer(context, object, jsObjectPointer), key])!;
+}
+
+/** `object[key] = value` with a runtime key (`key` is a C string pointer) */
+export function writePropertyByKey(context: LLVMCodeGenContext, object: LLVMIRValue, key: LLVMIRValue, value: LLVMIRValue, semantic: Type<any> | undefined): void
+{
+    call(context, 'JSObject.set', [asPointer(context, object, jsObjectPointer), key, slotValueOf(context, value, semantic)]);
+}
+
+/** a value going into a property slot: the `undefined` literal is the null slot (an integer -1 would read back as a pointer) */
+function slotValueOf(context: LLVMCodeGenContext, value: LLVMIRValue, semantic: Type<any> | undefined): LLVMIRValue
+{
+    if ((value as { undefinedLiteral?: boolean }).undefinedLiteral && !(value as { nullLiteral?: boolean }).nullLiteral)
+        return { kind: 'const-null', type: slotType };
+    return toPropertySlot(context, concreteForSlot(context, value, semantic));
+}
+
+/** the C string of a runtime string value used as a property key */
+export function emitDynamicKey(context: LLVMCodeGenContext, key: LLVMIRValue): LLVMIRValue
+{
+    if (isBytePointer(key.type))
+        return key;
+    const converted = emitECMAScriptStringToCString(key, context, key.kind === 'var');
+    if ('error' in converted)
+        throw new Error(converted.error);
+    return converted;
+}
+
+/** `object.name = value` on a plain class instance: defines / overwrites the own property */
+export function writeProperty(context: LLVMCodeGenContext, object: LLVMIRValue, name: string, value: LLVMIRValue, semantic: Type<any> | undefined): void
+{
+    const receiver = asPointer(context, object, jsObjectPointer);
+    ensureJSObjectRuntime(context);
+    if (ensureFunctionDeclared(context, 'JSObject.setCached'))
+        call(context, 'JSObject.setCached', [receiver, emitKey(context, name), slotValueOf(context, value, semantic), asPointer(context, emitSiteCache(context), bytePointer)]);
+    else
+        call(context, 'JSObject.set', [receiver, emitKey(context, name), slotValueOf(context, value, semantic)]);
+}
+
+/**
+ * `receiver.name(args)`: the callable stored under `name` on the object or its prototype chain is a closure; a method closure takes the receiver as
+ * `this`, a function stored in a property (object literal) keeps its own environment (see `callClosure`). `parameters` exclude `this`.
+ */
+export function callMethod(context: LLVMCodeGenContext, receiver: LLVMIRValue, name: string, returnType: LLVMIRType, parameters: { name: string; type: LLVMIRType }[], args: LLVMIRValue[]): LLVMIRValue | undefined
+{
+    const closure = readProperty(context, receiver, name, closurePointer);
+    return callClosure(context, closure, returnType, parameters, args, asPointer(context, receiver, jsObjectPointer));
+}
+
+/** `Foo.__proto()` / `Foo.__ctor()` (declared when the class lives in another module) */
+export function emitSingletonAccessor(context: LLVMCodeGenContext, className: string, which: '__proto' | '__ctor'): LLVMIRValue
+{
+    const name = `${className}.${which}`;
+    if (!ensureFunctionDeclared(context, name))
+        context.module.functions.unshift({ kind: 'function', name, returnType: jsObjectPointer, parameters: [], blocks: [], linkage: 'external' });
+    return call(context, name, [], jsObjectPointer)!;
+}
+
+/** `value instanceof Foo` (false for null) */
+export function emitInstanceOf(context: LLVMCodeGenContext, value: LLVMIRValue, className: string): LLVMIRValue
+{
+    ensureJSObjectRuntime(context);
+    const prototype = emitSingletonAccessor(context, className, '__proto');
+    return call(context, 'JSObject.instanceOf', [asPointer(context, value, jsObjectPointer), prototype])!;
+}
+
+/** `new Foo(...)`: a fresh object whose prototype is `Foo.prototype` (the constructor is called by the caller) */
+export function emitNewObject(context: LLVMCodeGenContext, className: string): LLVMIRValue
+{
+    ensureJSObjectRuntime(context);
+    const prototype = emitSingletonAccessor(context, className, '__proto');
+    return call(context, 'JSObject.create', [prototype])!;
+}
+
+/**
+ * Defines `Foo.__proto()` and `Foo.__ctor()`: lazily created, so no module initialisation order is needed.
+ * `fill` runs once inside the creating branch with the new object, to store methods / static properties.
+ */
+function defineSingleton(
+    context: LLVMCodeGenContext,
+    className: string,
+    which: '__proto' | '__ctor',
+    base: ClassType<any> | undefined,
+    fill: (object: LLVMIRValue) => void,
+    baseConstructor?: () => LLVMIRValue | undefined,
+): void
+{
+    const globalName = `${className}.${which === '__proto' ? 'prototype' : 'ctor'}`;
+    context.module.globals.push({ kind: 'global', name: globalName, type: jsObjectPointer, value: { kind: 'const-null', type: jsObjectPointer } } as never);
+    const name = `${className}.${which}`;
+    const entry: LLVMIRBasicBlock = { kind: 'block', label: `${name}_entry`, instructions: [] };
+    const init: LLVMIRBasicBlock = { kind: 'block', label: context.nextLabel(`${which}_init`), instructions: [] };
+    const done: LLVMIRBasicBlock = { kind: 'block', label: context.nextLabel(`${which}_done`), instructions: [] };
+    const fn: LLVMIRFunction = { kind: 'function', name, returnType: jsObjectPointer, parameters: [], blocks: [entry, init, done] };
+    const earlier = context.module.functions.findIndex(func => func.name === name);
+    if (earlier >= 0)
+        context.module.functions[earlier] = fn;
+    else
+    {
+        declareValueTypeIfUsed(context, fn);
+        context.module.functions.push(fn);
+    }
+
+    const slot: LLVMIRValue = { kind: 'var', name: globalName, type: { kind: 'ptr', to: jsObjectPointer } };
+    const outer = context.currentBlock;
+    try
+    {
+        context.currentBlock = entry;
+        const current = context.nextSSA();
+        entry.instructions.push({ kind: 'load', result: current, type: jsObjectPointer, ptr: slot });
+        const exists = context.nextSSA();
+        entry.instructions.push({ kind: 'icmp', result: exists, type: jsObjectPointer, cond: 'ne', left: { kind: 'ssa', name: current, type: jsObjectPointer }, right: { kind: 'const-null', type: jsObjectPointer } });
+        entry.instructions.push({ kind: 'condbr', condition: { kind: 'ssa', name: exists, type: { kind: 'i1' } }, thenLabel: done.label, elseLabel: init.label });
+
+        context.currentBlock = init;
+        // `extends f(..)`: the parent prototype is the `prototype` of the constructor function the call returns
+        const constructorFunction = which === '__proto' ? baseConstructor?.() : undefined;
+        const parent: LLVMIRValue = constructorFunction
+            ? readProperty(context, functionProps(context, constructorFunction), 'prototype', jsObjectPointer)
+            : base && !(base.name === className) && !(base as { constructorValueBase?: boolean }).constructorValueBase
+                ? emitSingletonAccessor(context, base.name, which)
+                : { kind: 'const-null', type: jsObjectPointer };
+        const object = call(context, 'JSObject.create', [parent])!;
+        init.instructions.push({ kind: 'store', value: object, ptr: slot });
+        if (which === '__proto')
+            call(context, 'JSObject.nameClass', [object, emitKey(context, className)]);
+        fill(object);
+        context.currentBlock!.instructions.push({ kind: 'br', label: done.label });
+
+        context.currentBlock = done;
+        const result = context.nextSSA();
+        done.instructions.push({ kind: 'load', result, type: jsObjectPointer, ptr: slot });
+        done.instructions.push({ kind: 'ret', value: { kind: 'ssa', name: result, type: jsObjectPointer } });
+    }
+    finally
+    {
+        context.currentBlock = outer;
+    }
+}
+
+/** Emits `Foo.__proto()` (method table) and `Foo.__ctor()` (static properties) for a plain class. */
+const stringSemantic: Type<any> = { kind: 'primitive', name: 'string' };
+
+export function emitPlainClassSupport(
+    context: LLVMCodeGenContext,
+    className: string,
+    cls: ClassType<any>,
+    methodNames: string[],
+    staticInitializers: { name: string; emit: () => LLVMIRValue | undefined; semantic: Type<any> | undefined }[],
+    baseConstructor?: () => LLVMIRValue | undefined,
+): void
+{
+    ensureJSObjectRuntime(context);
+    const base = cls.superClass?.kind === 'class' ? cls.superClass : cls.superClass?.name ? lookupRegisteredClass(cls.superClass.name) : undefined;
+
+    defineSingleton(context, className, '__proto', base, prototype =>
+    {
+        for (const method of methodNames)
+        {
+            const fn = context.module.functions.find(func => func.name === `${className}.${method}`);
+            if (!fn)
+                continue;
+            // a closure flagged as a method: called through a property it receives the receiver as `this`
+            const closure = emitMethodClosure(context, { name: fn.name, returnType: fn.returnType, parameters: fn.parameters });
+            call(context, 'JSObject.set', [prototype, emitKey(context, method), toPropertySlot(context, closure)]);
+        }
+        // `x.constructor` is the constructor object (`x.constructor.name` is the class name)
+        call(context, 'JSObject.set', [prototype, emitKey(context, 'constructor'), toPropertySlot(context, emitSingletonAccessor(context, className, '__ctor'))]);
+    }, baseConstructor);
+
+    defineSingleton(context, className, '__ctor', base, constructorObject =>
+    {
+        writeProperty(context, constructorObject, 'name', emitECMAScriptStringLiteral(new ConstantExpression(className), context), stringSemantic);
+        for (const initializer of staticInitializers)
+        {
+            const value = initializer.emit();
+            if (value)
+                writeProperty(context, constructorObject, initializer.name, value, initializer.semantic);
+        }
+    });
+}
+
+/** the plain class a value expression statically has (through `T | undefined`, imports and aliases), if any */
+export function plainClassOf(context: LLVMCodeGenContext, node: unknown): ClassType<any> | undefined
+{
+    const found = classOf(context, node);
+    return isPlainClass(found) ? found : undefined;
+}
+
+/** the class (native or plain) a value expression statically has, if the inference could name it */
+export function classOf(context: LLVMCodeGenContext, node: unknown): ClassType<any> | undefined
+{
+    const typeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext | undefined;
+    if (!typeContext || !node)
+        return undefined;
+    // `new Foo(...)` is a Foo whatever the inference recorded for the expression
+    const instantiated = node as { type?: string; callExpression?: { method?: { name?: unknown; value?: unknown } } };
+    if (instantiated.type === 'instantiate')
+    {
+        const method = instantiated.callExpression?.method;
+        const className = typeof method?.name === 'string' ? method.name : typeof method?.value === 'string' ? method.value : undefined;
+        const created = className ? lookupRegisteredClass(className) : undefined;
+        if (created)
+            return created;
+    }
+    let type = getSemanticType(typeContext, node as never);
+    const name = (node as { name?: unknown }).name;
+    if (!type && typeof name === 'string')
+        type = getActiveSemanticVariableType(typeContext, name);
+    for (let guard = 0; type && guard < 4; guard++)
+    {
+        if (type.kind === 'typeRef')
+        {
+            const registered: Type<any> | undefined = type.name ? lookupRegisteredClass(type.name) : undefined;
+            type = registered ?? (type.name ? aliasNamed(typeContext, type.name) : undefined) ?? resolveLLVMTypeReference(typeContext, type) ?? (type.base as Type<any> | undefined);
+        }
+        else if (type.kind === 'union')
+        {
+            const present = type.members.filter(member => !(member.kind === 'primitive' && (member.name === 'undefined' || member.name === 'null')));
+            type = present.length === 1 ? present[0] : undefined;
+        }
+        else
+            break;
+    }
+    if (type?.kind !== 'class')
+        return undefined;
+    return lookupRegisteredClass(type.name) ?? type;
+}
+
+/**
+ * `x.m()` where `x` is a union of plain classes (`A | B | undefined`) that all declare `m`: the signature of `m`.
+ * The call goes through the prototype chain of whatever object is there (`callMethod`).
+ */
+export function unionPlainMethod(context: LLVMCodeGenContext, node: unknown, name: string): Type<any> | undefined
+{
+    const typeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext | undefined;
+    if (!typeContext || !node)
+        return undefined;
+    const resolveMember = (member: Type<any> | undefined): Type<any> | undefined =>
+    {
+        let type = member;
+        for (let guard = 0; type && guard < 4 && type.kind === 'typeRef'; guard++)
+        {
+            const registered: Type<any> | undefined = type.name ? lookupRegisteredClass(type.name) : undefined;
+            type = registered ?? (type.name ? aliasNamed(typeContext, type.name) : undefined) ?? resolveLLVMTypeReference(typeContext, type) ?? (type.base as Type<any> | undefined);
+        }
+        return type;
+    };
+    let type = resolveMember(getSemanticType(typeContext, node as never));
+    if (type?.kind !== 'union')
+        return undefined;
+    const present = type.members.filter(member => !(member.kind === 'primitive' && (member.name === 'undefined' || member.name === 'null')));
+    let signature: Type<any> | undefined;
+    for (const member of present)
+    {
+        const resolved = resolveMember(member);
+        const cls = resolved?.kind === 'class' ? lookupRegisteredClass(resolved.name) ?? resolved : undefined;
+        if (!cls || !isPlainClass(cls) || cls.instanceType.kind !== 'object')
+            return undefined;
+        const found = cls.instanceType.properties.get(name)?.type;
+        if (found?.kind !== 'function')
+            return undefined;
+        signature ??= found;
+    }
+    type = undefined;
+    return signature;
+}
+
+/** the accessor half (`__get_x` / `__set_x`) call on a plain object: found through the prototype chain */
+export function callAccessor(
+    context: LLVMCodeGenContext,
+    object: LLVMIRValue,
+    half: '__get_' | '__set_',
+    name: string,
+    returnType: LLVMIRType,
+    args: LLVMIRValue[],
+): LLVMIRValue | undefined
+{
+    return callMethod(context, object, `${half}${name}`, returnType, args.map((arg, i) => ({ name: `arg${i}`, type: arg.type })), args);
+}
+
+export { isSlotType };

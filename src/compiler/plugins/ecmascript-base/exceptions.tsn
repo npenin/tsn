@@ -1,0 +1,57 @@
+///<reference path="../../../llvm.d.ts" />
+
+'use native';
+
+import { puts, exit, longjmp } from 'std:libc';
+
+// Runtime behind `throw` / `try` / `catch`.
+//
+// `try` registers a handler (a `jmp_buf` the compiler allocates and `setjmp`s inline, in the function that
+// has the `try`); `throw` stores the thrown value and `longjmp`s to the innermost handler. Handlers form a
+// linked stack. An exception nobody catches stops the program.
+
+export class ExceptionHandler
+{
+    buffer: ptr;
+    next: ExceptionHandler;
+
+    constructor(buffer: ptr, next: ExceptionHandler)
+    {
+        this.buffer = buffer;
+        this.next = next;
+    }
+}
+
+let top: ExceptionHandler;
+let thrown: JSValue;
+
+export class ExceptionRuntime
+{
+    static push(buffer: ptr): void
+    {
+        top = new ExceptionHandler(buffer, top);
+    }
+
+    static pop(): void
+    {
+        top = top.next;
+    }
+
+    static raise(value: JSValue): void
+    {
+        thrown = value;
+        const handler = top;
+        if (!handler)
+        {
+            puts("Uncaught exception");
+            exit(1 as u32);
+        }
+        top = handler.next;
+        longjmp(handler.buffer, 1 as u32);
+    }
+
+    static current(): JSValue
+    {
+        return thrown;
+    }
+}

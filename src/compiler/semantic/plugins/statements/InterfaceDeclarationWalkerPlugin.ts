@@ -16,8 +16,7 @@ export class InterfaceDeclarationWalkerPlugin
     {
         for (const member of [...statement.properties, ...statement.methods])
         {
-            if (member)
-                augmentResults(context, composer.walk(member, context, composer));
+            augmentResults(context, composer.walk(member, context, composer));
         }
         return context;
     }

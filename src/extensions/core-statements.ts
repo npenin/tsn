@@ -16,11 +16,13 @@
 // Statement plugins
 import { VariableDeclarationPlugin } from '../compiler/plugins/statements/variable-declaration.js';
 import { FunctionDeclarationPlugin } from '../compiler/plugins/statements/function-declaration.js';
+import { YieldStatementPlugin } from '../compiler/plugins/statements/yield-statement.js';
+import { LabelledStatementPlugin } from '../compiler/plugins/statements/labelled-statement.js';
 import { ReturnStatementPlugin } from '../compiler/plugins/statements/return-statement.js';
 import { ExpressionStatementPlugin } from '../compiler/plugins/statements/expression-statement.js';
 import { BraceBlockStatementPlugin } from '../compiler/plugins/statements/block-statement.js';
 import type { Extension } from '../shared/extension-loader.js';
-import { AssignmentWalkerPlugin, BlockStatementWalkerPlugin, FunctionDeclarationWalkerPlugin, ReturnStatementWalkerPlugin, VariableDeclarationWalkerPlugin } from '../compiler/semantic/plugins/index.js';
+import { AssignmentWalkerPlugin } from '../compiler/semantic/plugins/index.js';
 import type { NoPhaseSupport } from '../pipeline/types.js';
 import type { Located, LocatedASTNode } from '../shared/extensions.js';
 import type { ExpressionLite } from '../parser/expressions/expression.js';
@@ -49,14 +51,12 @@ export const CoreStatementsExtension: Extension<any> = {
         new FunctionDeclarationPlugin(),
         new ReturnStatementPlugin(),
         new BraceBlockStatementPlugin(),
+        new LabelledStatementPlugin(),
+        new YieldStatementPlugin(),
         // ExpressionStatement should be last (catch-all)
         new ExpressionStatementPlugin(),
 
         new AssignmentWalkerPlugin(),
-        new VariableDeclarationWalkerPlugin(),
-        new FunctionDeclarationWalkerPlugin(),
-        new ReturnStatementWalkerPlugin(),
-        new BlockStatementWalkerPlugin(),
 
     ]
 };

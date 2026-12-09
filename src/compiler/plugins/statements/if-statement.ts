@@ -4,20 +4,34 @@
  */
 
 
-import { asExpression, asFailure, asStatement, type Parser, type StringCursor } from '../../../parser/parser.js';
-import type { ParseContext } from '../../../pipeline/types.js';
+import { asExpression, asFailure, asStatement, ParseContext, type Parser, type StringCursor } from '../../../parser/parser.js';
 import { Token } from '../../../parser/helpers/token.js';
-import type { StatementParserPlugin } from '../../../shared/statement-plugin.js';
-import type { IfStatement } from '../../../parser/statements/index.js';
+import type { IfStatement, Statement } from '../../../parser/statements/index.js';
 import type { ExpressionLite } from '../../../parser/expressions/expression.js';
 import type { Located } from '../../../shared/extensions.js';
+import { augmentResults } from '../../../pipeline/runner.js';
+import type { NoPhaseSupport, PipelineContext, PipelineRunResult } from '../../../pipeline/types.js';
+import type { ParserWalkerPlugin } from '../../../shared/parser-plugin.js';
 
 const ifToken = new Token('if');
 const elseToken = new Token('else');
 
-export class IfStatementPlugin implements StatementParserPlugin<Located & IfStatement>
+export class IfStatementPlugin implements ParserWalkerPlugin<Located & IfStatement>
 {
-    readonly pluginTypes = ['parser'] as const;
+
+    can_walk(node: ExpressionLite | Statement): node is Located & IfStatement
+    {
+        return 'statementKind' in node && node.statementKind === 'if';
+    }
+
+    walk(statement: Located & IfStatement, context: PipelineContext<any>, composer: NoPhaseSupport<ExpressionLite | Statement>): PipelineRunResult
+    {
+        augmentResults(context, composer.walk(statement.condition, context, composer));
+        augmentResults(context, composer.walk(statement.thenBranch, context, composer));
+        if (statement.elseBranch)
+            augmentResults(context, composer.walk(statement.elseBranch, context, composer));
+        return context;
+    }
 
     initializeParser(parser: Parser): void
     {
@@ -34,42 +48,43 @@ export class IfStatementPlugin implements StatementParserPlugin<Located & IfStat
 
     parse(source: StringCursor, context: ParseContext, parser: Parser, previous?: ExpressionLite)
     {
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments(context.tokens);
         const start = source.getPosition();
 
         ifToken.parse(source);
+        context.tokens.push({ start: start.offset, end: source.offset, type: 'keyword' })
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments(context.tokens);
 
         // Condition (optional parens)
         const hasParens = source.read('(');
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments(context.tokens);
 
         const condition = asExpression(parser.parseExpression(source, context), context);
         if (!condition.success || !condition.output)
             return asFailure(condition);
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments(context.tokens);
         if (hasParens && !source.read(')'))
         {
             return context.reportRecoverableError(`Expected ')' but got '${source.char}'`, source.getPosition());
         }
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments(context.tokens);
 
         // Then branch
-        const thenBranch = asStatement(parser.parseStatement(source, context), context);
+        const thenBranch = asStatement(parser.parseStatement(source, context, 1), context);
         if (!thenBranch.success || !thenBranch.output)
             return asFailure(thenBranch);
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments(context.tokens);
 
         // Optional else
         let elseBranch;
         if (source.read('else'))
         {
-            source.skipWhitespace();
-            elseBranch = asStatement(parser.parseStatement(source, context), context);
+            source.skipWhitespaceAndComments(context.tokens);
+            elseBranch = asStatement(parser.parseStatement(source, context, 1), context);
             if (!elseBranch.success || !elseBranch.output)
                 return asFailure(elseBranch);
         }

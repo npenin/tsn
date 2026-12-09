@@ -3,20 +3,40 @@
  * Parses property declarations in class bodies (only active in 'class-members' mode).
  */
 
-import { asExpression, asFailure, type Parser, type StringCursor } from '../../../parser/parser.js';
-import type { ParseContext } from '../../../pipeline/types.js';
-import type { StatementParserPlugin } from '../../../shared/statement-plugin.js';
+import { asExpression, asFailure, ParseContext, type Parser, type StringCursor } from '../../../parser/parser.js';
+import type { NoPhaseSupport, PipelineContext, PipelineRunResult } from '../../../pipeline/types.js';
+import type { ParserWalkerPlugin } from '../../../shared/parser-plugin.js';
 import type { ExpressionLite } from '../../../parser/expressions/expression.js';
+import type { Statement } from '../../../parser/statements/index.js';
 import type { ClassProperty } from '../../../parser/statements/class-member-types.js';
-import { parseVisibilityModifiers } from './class-member-utils.js';
+import { parseModifiers, readMemberName } from './class-member-utils.js';
 import type { Located } from '../../../shared/extensions.js';
 import type { Type } from '../../semantic/plugins/type-inference/_types.js';
+import { augmentResults } from '../../../pipeline/runner.js';
+import { Token } from '../../../parser/helpers/token.js';
+import { toTokenModifiers } from './variable-declaration.js';
+import { parseBorrowPrefix } from '../../../shared/borrow-syntax.js';
 
-export class ClassPropertyPlugin<TType = string> implements StatementParserPlugin<ClassProperty<Type<TType>>, TType>
+export class ClassPropertyPlugin<TNative = string> implements ParserWalkerPlugin<Located & ClassProperty<Type<TNative>>, TNative>
 {
-    readonly pluginTypes = ['parser'] as const;
+    can_walk(node: ExpressionLite | Statement): node is Located & ClassProperty<Type<TNative>>
+    {
+        return 'statementKind' in node && node.statementKind === 'class-property';
+    }
 
-    can_parse(source: StringCursor, context: ParseContext, parser: Parser<TType>, previous?: ExpressionLite): boolean
+    walk(property: ClassProperty<Type<TNative>>, context: PipelineContext<any>, composer: NoPhaseSupport<ExpressionLite | Statement>): PipelineRunResult
+    {
+        if (property.initializer)
+            augmentResults(context, composer.walk(property.initializer, context, composer));
+        return context;
+    }
+
+    initializeParser(parser: Parser<TNative>): void
+    {
+        parser.registerScopedModifier({ token: new Token('readonly'), modifier: 'Readonly' }, 'class-property');
+    }
+
+    can_parse(source: StringCursor, context: ParseContext, parser: Parser<TNative>, previous?: ExpressionLite): boolean
     {
         // Only parse in class-members mode
         if (context.currentMode !== 'class-members')
@@ -27,78 +47,95 @@ export class ClassPropertyPlugin<TType = string> implements StatementParserPlugi
         // Check if we're at the start of a property by looking for identifier followed by ':'
         const view = source.freeze();
 
-        view.skipWhitespace();
+        view.skipWhitespaceAndComments(context.tokens);
 
-        parseVisibilityModifiers(view);
+        parseModifiers(view, context, { visibility: true, customModifiers: parser.modifiersByScope.get('class-property') });
 
-        view.skipWhitespace();
+        view.skipWhitespaceAndComments(context.tokens);
 
         // Try to read an identifier
-        const identifier = parser.readIdentifier(view);
+        const identifier = readMemberName(parser, view);
         if (!identifier)
         {
             return false;
         }
 
-        view.skipWhitespace();
+        view.skipWhitespaceAndComments(context.tokens);
+
+        view.read('?');
+        view.skipWhitespaceAndComments(context.tokens);
 
         // A property must be followed by ':' (not '(' which would be a method)
-        return view.char === ':';
+        return view.char === ':' || view.char === '=';
     }
 
     parse(
         source: StringCursor,
         context: ParseContext,
-        parser: Parser<TType>,
+        parser: Parser<TNative>,
         previous?: Located & ExpressionLite
     )
     {
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments(context.tokens);
 
         const start = source.getPosition();
         // Parse visibility, static, and readonly modifiers
-        const modifiers = parseVisibilityModifiers(source);
+        const modifiers = parseModifiers(source, context, { visibility: true, customModifiers: parser.modifiersByScope.get('class-property') });
 
-        const name = parser.readIdentifier(source);
+        const name = readMemberName(parser, source);
         if (!name)
         {
             return context.reportRecoverableError(`Expected property name`, source.getPosition());
         }
+        if (modifiers.isReadonly)
+        {
+            const tokenModifiers: string[] = ['declaration'];
+            for (const tokenModifier of toTokenModifiers(modifiers))
+                tokenModifiers.push(tokenModifier);
+            context.tokens.push({ start: source.offset - name.length, end: source.offset, type: 'variable', modifiers: tokenModifiers });
+        }
 
-        const property: Located & ClassProperty<Type<TType>> = {
+        const optional = source.read('?');
+
+        const property: Located & Partial<ClassProperty<Type<TNative>>> & { borrow?: 'shared' | 'exclusive' } = {
             statementKind: 'class-property',
             name,
-            visibility: modifiers.visibility,
-            static: modifiers.isStatic,
-            readonly: modifiers.isReadonly,
+            optional,
+            visibility: modifiers.visibility ?? 'public',
+            static: modifiers.isStatic ?? false,
+            readonly: modifiers.isReadonly ?? false,
             loc: { start, end: source.getPosition() },
         };
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments(context.tokens);
 
         if (source.read(':'))
         {
-            source.skipWhitespace();
-            const typeResult = parser.readType(source, context);
+            source.skipWhitespaceAndComments(context.tokens);
+            // a field holding a borrow: only in `owned` classes
+            const borrowed = parseBorrowPrefix(source, context, parser);
+            if (borrowed)
+                property.borrow = borrowed.exclusive ? 'exclusive' : 'shared';
+            const typeResult = parser.parseType(source, context);
             if (!typeResult.success || !typeResult.output)
                 return typeResult;
             property.type = typeResult.output;
         }
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments(context.tokens);
 
         if (source.read('='))
         {
-            source.skipWhitespace();
+            source.skipWhitespaceAndComments(context.tokens);
             const initializerResult = asExpression(parser.parseExpression(source, context), context);
             if (!initializerResult.success || !initializerResult.output)
-                return asFailure<ClassProperty<TType>>(initializerResult);
+                return asFailure<ClassProperty<TNative>>(initializerResult);
             property.initializer = initializerResult.output;
         }
         // Try to read end of statement (semicolon or newline), but don't require it
         parser.tryReadEndOfStatement(source);
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments(context.tokens);
 
         return context.pass(property);
     }

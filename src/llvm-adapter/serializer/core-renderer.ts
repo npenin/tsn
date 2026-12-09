@@ -1,14 +1,11 @@
 import { PhaseHolder, type PipelineContext, type PipelineRunResult } from '../../pipeline/types.js';
+import { llvmStringBody } from '../../shared/utf8.js';
 import type {
-    LLVMIRBasicBlock,
-    LLVMIRFunction,
-    LLVMIRGlobal,
-    LLVMIRInstruction,
-    LLVMIRModule,
     LLVMIRType,
-    LLVMIRValue,
+    LLVMIRValue
 } from '../llvm-ir-ast.js';
-import type { LLVMNodeRenderer, LLVMRenderPlugin, LLVMAstNode } from './types.js';
+import type { LLVMAstNode } from './types.js';
+import { isPointer } from '../llvm-ir-ast.js';
 
 export interface RenderContext
     extends PipelineContext<'llvm-serialize'>
@@ -28,18 +25,30 @@ export class LLVMNodeRenderEngine extends PhaseHolder<LLVMIRType, 'llvm-serializ
 
     renderType(type: LLVMIRType): string
     {
-        if (type.kind === 'cstring')
+        if (type.kind === 'cstring' || type.kind === 'jsvalue')
             return 'i8*';
         if (type.kind === 'ptr')
             return this.renderType(type.to) + '*';
         if (type.kind === 'array')
             return `[${type.count} x ${this.renderType(type.elementType)}]`;
         if (type.kind === 'struct')
-            return type.name || `{ ${type.fields?.map(field => this.renderType(field)).join(', ') || ''} }`;
+            return type.name
+                ? (type.name.startsWith('%') ? type.name : `%${type.name}`)
+                : `{ ${(type.fields ? [...type.fields.values()] : []).map(field => this.renderType(field)).join(', ') || ''} }`;
         if (type.kind === 'type')
             return `{ ${type.fields?.map(field => this.renderType(field)).join(', ') || ''} }`;
         if (type.kind === 'function')
-            return `${this.renderType(type.returnType)} (${type.params.map(param => this.renderType(param.type)).join(', ')})`;
+            return `${this.renderType(type.returnType)} (${type.parameters.map(param => this.renderType(param.type)).join(', ')})`;
+        if (type.kind === 'u8')
+            return 'i8';
+        if (type.kind === 'u16')
+            return 'i16';
+        if (type.kind === 'u32')
+            return 'i32';
+        if (type.kind === 'u64')
+            return 'i64';
+        if (type.kind === 'u128')
+            return 'i128';
         return type.kind;
     }
 
@@ -48,11 +57,29 @@ export class LLVMNodeRenderEngine extends PhaseHolder<LLVMIRType, 'llvm-serializ
         switch (value.kind)
         {
             case 'const-string':
-                return `c"${value.value.replaceAll(/\\/g, '\\\\').replaceAll(/"/g, '\\"')}"`;
+                return `c"${llvmStringBody(value.value)}"`;
             case 'const-int':
-                return String(value.value);
+                // a number or boolean kept in a global slot, encoded as `slots.ts` does at run time
+                const slotOf = (value as { slotOf?: LLVMIRValue }).slotOf;
+                if (slotOf)
+                    return slotOf.kind === 'const-int'
+                        ? `inttoptr (i64 ${6 + Number(slotOf.value)} to i8*)`
+                        : `inttoptr (i64 add (i64 bitcast (double ${this.renderValue(slotOf)} to i64), i64 562949953421312) to i8*)`;
+                return isPointer(value.type) || value.type.kind === 'cstring'
+                    ? 'null'
+                    : String(value.value);
             case 'const-float':
-                return String(value.value);
+                if (Number.isNaN(value.value))
+                    return '0x7FF8000000000000';
+                if (!Number.isFinite(value.value))
+                    return value.value > 0 ? '0x7FF0000000000000' : '0xFFF0000000000000';
+                // LLVM does not read `1e+21`: write the bits
+                if (String(value.value).includes('e'))
+                    return doubleBits(value.value);
+                // (`String(-0)` is "0")
+                if (value.value === 0 && 1 / value.value < 0)
+                    return '-0.0';
+                return Number.isInteger(value.value) ? String(value.value) + '.0' : String(value.value);
             case 'const-bool':
                 return value.value ? 'true' : 'false';
             case 'const-null':
@@ -89,7 +116,7 @@ export class LLVMNodeRenderEngine extends PhaseHolder<LLVMIRType, 'llvm-serializ
         //         }
         //     case 'function':
         //         {
-        //             const params = node.params.map(p => `${this.renderType(p.type)} %${p.name}`).join(', ');
+        //             const params = node.parameters.map(p => `${this.renderType(p.type)} %${p.name}`).join(', ');
         //             if (node.blocks.length === 0)
         //                 return context.pass(`declare ${this.renderType(node.returnType)} @${node.name}(${params});\n`);
 
@@ -247,4 +274,45 @@ export class LLVMNodeRenderEngine extends PhaseHolder<LLVMIRType, 'llvm-serializ
         // }
         // }
     }
+}
+
+/**
+ * The IEEE 754 bits of a finite, non zero double as LLVM writes them (`0x` and 16 hex digits), found by arithmetic: typed array
+ * views and `bigint` are not available to the self-compiled compiler.
+ */
+export function doubleBits(value: number): string
+{
+    let magnitude: number = value < 0 ? -value : value;
+    // magnitude = fraction * 2^exponent with 1 <= fraction < 2; the smallest exponent also holds the subnormal numbers
+    let exponent: number = 0;
+    while (magnitude >= 2)
+    {
+        magnitude = magnitude / 2;
+        exponent++;
+    }
+    while (magnitude < 1 && exponent > -1022)
+    {
+        magnitude = magnitude * 2;
+        exponent--;
+    }
+    const normal = magnitude >= 1;
+    const biased: number = normal ? exponent + 1023 : 0;
+    let mantissa: number = (normal ? magnitude - 1 : magnitude) * 4503599627370496;
+    const digits = '0123456789ABCDEF';
+    let low = '';
+    // the 52 bits of the mantissa are the last 13 digits
+    for (let i = 0; i < 13; i++)
+    {
+        const digit: number = mantissa % 16;
+        low = digits.charAt(digit) + low;
+        mantissa = (mantissa - digit) / 16;
+    }
+    let high: number = (value < 0 ? 2048 : 0) + biased;
+    for (let i = 0; i < 3; i++)
+    {
+        const digit: number = high % 16;
+        low = digits.charAt(digit) + low;
+        high = (high - digit) / 16;
+    }
+    return '0x' + low;
 }

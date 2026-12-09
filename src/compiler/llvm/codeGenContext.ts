@@ -3,19 +3,18 @@
  * Manages state during LLVM IR code generation.
  */
 
-import { type LLVMIRModule, type LLVMIRFunction, type LLVMIRBasicBlock, type LLVMIRInstruction, type LLVMIRType, type LLVMIRParameter, type LLVMIRStructType } from '../../llvm-adapter/llvm-ir-ast.js';
+import type { DropEntry } from './plugins/ownership/drops.js';
+import { type LLVMIRModule, type LLVMIRFunction, type LLVMIRBasicBlock, type LLVMIRInstruction, type LLVMIRType, type LLVMIRParameter, type LLVMIRStructType, type LLVMIRValue } from '../../llvm-adapter/llvm-ir-ast.js';
 import { CompilationTarget, type CompilationOptions } from '../types.js';
 import { nextSSA } from '../../llvm-adapter/ssa.js';
 import { CodeGenContextImpl } from '../CodeGenContextImpl.js';
 import type { ExpressionLite } from '../../parser/expressions/expression.js';
 import { type TypeExpression, type Scope, type VariableInfo } from '../../parser/types.js';
-import type { Statement } from '../../parser/statements/index.js';
-import type { ParseContext, PhaseName, PipelineContext, PipelineRunResult } from '../../pipeline/types.js';
+import type { PhaseName, PipelineContext, PipelineRunResult } from '../../pipeline/types.js';
 import type { LLVMOutput, LLVMTypeInferenceContext } from './emit-plugin.js';
 import type { ScopeInit } from '../../pipeline/context.js';
-import type { TypeInferenceContext } from '../semantic/plugins/type-inference.js';
-import type { Type } from '../semantic/plugins/type-inference/_types.js';
-import type { Located } from '../../shared/extensions.js';
+import type { LocatedASTNode } from '../../shared/extensions.js';
+import type { ParseContext } from '../../parser/parser.js';
 
 /**
  * Implementation of the LLVM code generation context.
@@ -45,6 +44,7 @@ export class LLVMCodeGenContext extends CodeGenContextImpl<LLVMIRBasicBlock, LLV
                         internalType: typeDecl,
                     };
                 case 'ptr':
+                case 'jsvalue':
                 case 'function':
                 case 'array':
                 case 'void':
@@ -90,21 +90,36 @@ export class LLVMCodeGenContext extends CodeGenContextImpl<LLVMIRBasicBlock, LLV
             kind: 'function',
             name: entryPoint,
             returnType: arg1,
-            params: parameters,
+            parameters: parameters,
             blocks: [{
                 kind: 'block',
                 label: `${entryPoint}_entry`,
                 instructions: []
             }]
         };
+        // a call emitted before this definition (same-module function declared later) left a `declare`: replace it
+        const stale = this.module.functions.findIndex(existing => existing.name === entryPoint && existing.blocks.length === 0);
+        if (stale >= 0)
+            this.module.functions.splice(stale, 1);
         this.module.functions.push(func);
         return func;
     }
+    /** names of the variables of the function being emitted that closures capture (they get heap storage) */
+    heapVariables: Set<string> | undefined;
+    /** the function running this module's non-constant initializers before `main` (created on first use) */
+    moduleInitBlock: LLVMIRBasicBlock | undefined;
+    /** the `try` blocks being emitted (innermost last): `hasHandler` ones must pop their handler on `return` */
+    tryStack: { hasHandler: boolean; finallyBody?: unknown; loopDepth: number }[] = [];
+    /** Return type of the function whose body is being emitted (return statements convert to it). */
+    currentReturnType: LLVMIRType | undefined;
     pluginTypes = ['codegen', 'emit'] as any;
     private labelCounter = 0;
     private readonly importMappings: Map<string, string> = new Map();  // local name -> mangled name
     private readonly classFieldMap: Map<string, Map<string, number>> = new Map();  // className -> fieldName -> fieldIndex
     private readonly scopeBlocks: Map<Scope<LLVMIRType>, LLVMIRBasicBlock> = new Map();  // Track the IR block associated with each scope
+    private readonly loopLabels: Array<{ breakLabel: string; continueLabel: string; breakDepth: number; continueDepth: number; label: string | undefined }> = [];
+    /** per block of the function being emitted (innermost last): the owned locals to release when leaving it */
+    dropScopes: DropEntry[][] = [];
     // public currentModule: string = '';  // Track current module for name mangling
 
     constructor(public currentBlock: LLVMIRBasicBlock | null, options: CompilationOptions<LLVMIRType>, public readonly module: LLVMIRModule, scopes: ScopeInit<LLVMIRType>, executedPhases: { [key in PhaseName]?: PipelineContext<key> })
@@ -116,10 +131,16 @@ export class LLVMCodeGenContext extends CodeGenContextImpl<LLVMIRBasicBlock, LLV
         this.sourceFileName = (executedPhases.parse! as ParseContext).sourceFileName!;
     }
 
-    enterScope(statement: Located & Statement): Scope<LLVMIRType>
+    /**
+     * While positive, entering a scope that was already emitted opens a new block instead of the old one (a `finally` block is emitted
+     * once per way out of its `try`: the instructions of the earlier emissions must not pile up in the blocks inside it).
+     */
+    freshScopeBlocks = 0;
+
+    enterScope(statement: LocatedASTNode): Scope<LLVMIRType>
     {
         const scope = super.enterScope(statement);
-        if (this.scopeBlocks.has(scope))
+        if (this.scopeBlocks.has(scope) && this.freshScopeBlocks === 0)
             this.currentBlock = this.scopeBlocks.get(scope)!;
         else
         {
@@ -134,7 +155,7 @@ export class LLVMCodeGenContext extends CodeGenContextImpl<LLVMIRBasicBlock, LLV
         return scope;
     }
 
-    exitScope(statement: Located & Statement): Scope<LLVMIRType>
+    exitScope(statement: LocatedASTNode): Scope<LLVMIRType>
     {
         const exitedScope = super.exitScope(statement);
         if (this.currentBlock)
@@ -143,32 +164,115 @@ export class LLVMCodeGenContext extends CodeGenContextImpl<LLVMIRBasicBlock, LLV
         return exitedScope;
     }
 
+    getScopeBlock(statement: LocatedASTNode): LLVMIRBasicBlock | undefined
+    {
+        const scope = this.scopeMap.get(statement);
+        return scope ? this.scopeBlocks.get(scope) : undefined;
+    }
+
+    pushLoopLabels(breakLabel: string, continueLabel: string, label?: string): void
+    {
+        // a `switch` reuses the enclosing loop's continue label: `continue` leaves everything down to that loop
+        const outer = this.currentLoopLabels;
+        const breakDepth = this.dropScopes.length;
+        this.loopLabels.push({ breakLabel, continueLabel, label, breakDepth, continueDepth: outer?.continueLabel === continueLabel ? outer.continueDepth : breakDepth });
+    }
+
+    /** how many loops (and switches) are being emitted: a `try` records it to know which ones `break` / `continue` leave */
+    get loopDepth(): number
+    {
+        return this.loopLabels.length;
+    }
+
+    popLoopLabels(): void
+    {
+        this.loopLabels.pop();
+    }
+
+    /** the loop a `break` / `continue` leaves: the innermost one, or the one carrying `label`. `depth` counts the loops down to it. */
+    findLoop(label?: string): { breakLabel: string; continueLabel: string; breakDepth: number; continueDepth: number; depth: number } | undefined
+    {
+        let index = this.loopLabels.length - 1;
+        // (a loop: the dialect's arrays have no `findLastIndex`)
+        while (label !== undefined && index >= 0 && this.loopLabels[index]!.label !== label)
+            index--;
+        return index < 0 ? undefined : { ...this.loopLabels[index]!, depth: index + 1 };
+    }
+
+    get currentLoopLabels(): { breakLabel: string; continueLabel: string; breakDepth: number; continueDepth: number } | undefined
+    {
+        return this.loopLabels.at(-1);
+    }
+
     target: CompilationTarget = CompilationTarget.LLVM_IR;
 
     registerVariable(variable: Omit<VariableInfo<LLVMIRType> & { ssa?: string; }, 'lifetime' | 'ownership' | 'borrowCount' | 'mutableBorrowed'>): void
     {
-        super.registerVariable(variable);
+        const ssa = variable.isExternal ? variable.ssa : variable.ssa ?? this.nextSSA();
+        super.registerVariable(ssa ? { ...variable, ssa } : variable);
 
-        if (variable.isExternal)
+        if (variable.isExternal || variable.isGlobal)
         {
             return;
         }
 
-        // Allocate
-        variable.ssa ??= this.nextSSA();
+        if ((variable as { isCell?: boolean }).isCell)
+            return; // `ssa` already names a pointer to heap storage shared with a closure
+
         if (!variable.isParameter)
         {
-            this.currentBlock!.instructions.push({
-                kind: 'alloca',
-                result: variable.ssa,
-                type: variable.type.kind === 'native' ? variable.type.native : { kind: 'opaque' }
-            });
+            const type: LLVMIRType = variable.type.kind === 'native' ? variable.type.native : { kind: 'opaque' };
+            if (this.heapVariables?.has(String(variable.name)))
+            {
+                // captured by a closure: the storage must outlive the frame, so it lives on the heap
+                // named (not numbered) so it can be defined after the already reserved `ssa` number
+                const raw = `cell_${ssa}`;
+                if (!this.module.functions.some(func => func.name === 'calloc'))
+                    this.module.functions.push({ kind: 'function', name: 'calloc', returnType: { kind: 'ptr', to: { kind: 'i8' } }, parameters: [{ name: 'arg0', type: { kind: 'i32' } }, { name: 'arg1', type: { kind: 'i32' } }], blocks: [], linkage: 'external' });
+                this.currentBlock!.instructions.push({
+                    kind: 'call', result: raw,
+                    func: { kind: 'var', name: 'calloc', type: { kind: 'function', returnType: { kind: 'ptr', to: { kind: 'i8' } }, parameters: [{ name: 'arg0', type: { kind: 'i32' } }, { name: 'arg1', type: { kind: 'i32' } }] } },
+                    args: [{ kind: 'const-int', value: 1, type: { kind: 'i32' } }, { kind: 'const-int', value: 16, type: { kind: 'i32' } }],
+                    type: { kind: 'ptr', to: { kind: 'i8' } },
+                });
+                this.currentBlock!.instructions.push({
+                    kind: 'cast', op: 'bitcast', result: ssa!,
+                    value: { kind: 'ssa', name: raw, type: { kind: 'ptr', to: { kind: 'i8' } } },
+                    toType: { kind: 'ptr', to: type },
+                    variableStorage: true,
+                } as LLVMIRInstruction);
+                (this.currentScope.variables.get(variable.name) as { isCell?: boolean } | undefined)!.isCell = true;
+                return;
+            }
+            this.currentBlock!.instructions.push({ kind: 'alloca', result: ssa!, type });
         }
     }
 
     getTargetType(type: TypeExpression<LLVMIRType>)
     {
         return type.internalType;
+    }
+
+    /** top-level variables are globals (a module, or a file that defines its own entry point) rather than locals of a generated `main` */
+    moduleMode = false;
+    /** expression nodes whose value is already computed (optional chaining evaluates its source once) */
+    precomputed = new Map<object, import('../../llvm-adapter/llvm-ir-ast.js').LLVMIRValue>();
+    /** Scope of the program being emitted; variables declared directly in it are globals in module (non-script) mode. */
+    programScope?: Scope<LLVMIRType>;
+
+    get isModuleLevel(): boolean
+    {
+        return this.moduleMode && this.programScope !== undefined && this.currentScope === this.programScope;
+    }
+
+    /** Pointer value to a variable's storage (`@name` for globals, `%ssa` for stack slots). */
+    variablePointer(name: string, type: LLVMIRType): LLVMIRValue
+    {
+        const variable = this.lookupVariable(name) as (VariableInfo<LLVMIRType> & { ssa?: string }) | undefined;
+        const ptrType: LLVMIRType = { kind: 'ptr', to: type };
+        if (variable?.isGlobal)
+            return { kind: 'var', name: variable.ssa ?? name, type: ptrType };
+        return { kind: 'ssa', name: variable?.ssa ?? name, type: ptrType };
     }
 
     getVariableSSA(name: string): string | undefined
@@ -262,7 +366,7 @@ export class LLVMCodeGenContext extends CodeGenContextImpl<LLVMIRBasicBlock, LLV
      */
     saveVariableState(): Map<string, string>
     {
-        return new Map(this.currentScope.variables.entries().map(([name, info]) => [name, (info as VariableInfo<LLVMIRType> & { ssa?: string }).ssa!]));
+        return new Map(this.currentScope.variables.entries().map(([name, info]) => [String(name), (info as VariableInfo<LLVMIRType> & { ssa?: string }).ssa!]));
     }
 
     /**
@@ -294,7 +398,7 @@ export class LLVMCodeGenContext extends CodeGenContextImpl<LLVMIRBasicBlock, LLV
      */
     getFieldIndex(className: LLVMIRStructType, fieldName: string): number
     {
-        const normalizedName = className.name.replace(/^%?class\./, '').replace(/^%?/, '');
+        const normalizedName = String(className.name).replace(/^%?class\./, '').replace(/^%?/, '');
         const fieldMap = this.classFieldMap.get(normalizedName) ?? this.classFieldMap.get(className.name) ?? this.classFieldMap.get(`%class.${normalizedName}`);
 
         if (fieldMap?.has(fieldName))
@@ -302,10 +406,12 @@ export class LLVMCodeGenContext extends CodeGenContextImpl<LLVMIRBasicBlock, LLV
             return fieldMap.get(fieldName)!;
         }
 
-        const namedFieldIndex = className.fields.findIndex(field => typeof field === 'object' && field !== null && 'name' in field && field.name === fieldName);
-        if (namedFieldIndex >= 0)
+        let index = 0;
+        for (const [name] of className.fields)
         {
-            return namedFieldIndex;
+            if (name === fieldName)
+                return index;
+            index++;
         }
 
         return -1;

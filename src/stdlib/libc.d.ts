@@ -41,6 +41,7 @@ declare module 'std:libc' {
     // String operations
     export function strlen(s: string): u32;
     export function strlen(s: ptr): u32;
+    export function strcmp(a: ptr, b: ptr): i32;
     export function memcpy(dest: ptr, src: ptr, n: u32): ptr;
     export function strcpy(dest: ptr, src: string): ptr;
     export function strcat(dest: ptr, src: string): ptr;
@@ -49,6 +50,7 @@ declare module 'std:libc' {
     // Process control
     export function exit(status: u32): void;
     export function abort(): void;
+    export function longjmp(env: ptr, value: u32): void;
 
     // Math
     export function sqrt(x: f64): f64;

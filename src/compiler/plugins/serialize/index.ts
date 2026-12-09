@@ -5,6 +5,7 @@ import type { Located, LocatedASTNode } from "../../../shared/extensions.js";
 import type { SerializePlugin } from "./_shared.js";
 import { NarrowKeyConstantPlugin } from "./constant.js";
 import { NarrowKeyIdentifierPlugin } from "./identifier.js";
+import { NarrowKeyMemberPlugin } from "./member.js";
 
 
 export class ProgramSerializePlugin<TNative> extends PhaseHolder<
@@ -15,7 +16,7 @@ export class ProgramSerializePlugin<TNative> extends PhaseHolder<
     Program,
     string[],
     string[],
-    Partial<Located> & ExpressionLite>
+    ExpressionLite>
     implements SerializePlugin<LocatedASTNode>
 {
     /**
@@ -26,6 +27,7 @@ export class ProgramSerializePlugin<TNative> extends PhaseHolder<
         super('serialize');
         this.pluginOverrideRegistry.registerPlugin(new NarrowKeyConstantPlugin());
         this.pluginOverrideRegistry.registerPlugin(new NarrowKeyIdentifierPlugin());
+        this.pluginOverrideRegistry.registerPlugin(new NarrowKeyMemberPlugin() as never);
     }
 
     readonly phaseRoot = 'serialize';
@@ -54,12 +56,13 @@ export class ProgramSerializePlugin<TNative> extends PhaseHolder<
     }
 }
 
-export const serializer = new ProgramSerializePlugin();
+export const serializer: ProgramSerializePlugin<any> = new ProgramSerializePlugin<any>();
 
-export function narrowKeyOf(expr: ExpressionLite)
+export function narrowKeyOf(expr: ExpressionLite): string | undefined
 {
     const result = serializer.serialize(expr, new DefaultPipelineContext('serialize'), serializer);
-    if (result.success)
-        return result.output?.join('');
+    const output = result.output;
+    if (result.success && output)
+        return output.join('');
     return undefined;
 }

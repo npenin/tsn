@@ -1,0 +1,25 @@
+///<reference path="../../../llvm.d.ts" />
+
+// js-object first: this module is a plain (prototype based) class and needs the JSObject runtime emitted before it.
+import { JSObject } from './js-object';
+
+// The standard `Error`. A plain class: instances are JSObjects, `new Error("x")` / `e.message` work like any class.
+export class Error
+{
+    message: string;
+
+    constructor(message: string = "")
+    {
+        this.message = message;
+    }
+
+    // V8's stack capture: there are no stack traces here, so the target is left as it is
+    static captureStackTrace(target: any): void
+    {
+    }
+
+    toString(): string
+    {
+        return this.message;
+    }
+}

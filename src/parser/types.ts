@@ -5,8 +5,7 @@
 
 import type { NarrowingFact } from "../compiler/semantic/plugins/type-inference/_narrowing.js";
 import type { Type } from "../compiler/semantic/plugins/type-inference/_types.js";
-import { f32Type, f64Type, i128Type, i16Type, i1Type, i32Type, i64Type, i8Type, u128Type, u16Type, u32Type, u64Type, u8Type } from "../llvm-adapter/llvm-ir-ast.js";
-import type { Expression, ExpressionLite } from "./expressions/expression.js";
+import type { ExpressionLite } from "./expressions/expression.js";
 
 
 // ============================================================================
@@ -96,7 +95,7 @@ export interface Lifetime<Kind = string>
 export interface Scope<Kind = string>
 {
     readonly types: Map<string, TypeInfo<Kind>>;
-    readonly variables: Map<string, VariableInfo<Kind>>;
+    readonly variables: Map<PropertyKey, VariableInfo<Kind>>;
     facts: NarrowingFact<Kind>[]
 }
 
@@ -111,7 +110,7 @@ export interface TypeInfo<Kind>
  */
 export interface VariableInfo<TNative = string>
 {
-    readonly name: string;
+    readonly name: PropertyKey;
     type: Type<TNative>;
     readonly mutable: boolean;
     readonly lifetime: Lifetime<TNative>;
@@ -121,6 +120,8 @@ export interface VariableInfo<TNative = string>
     /** Whether this is an external symbol (from imports or system libs) */
     isExternal?: boolean;
     isParameter?: boolean;
+    /** Module-level variable stored in an LLVM global (`@name`) instead of a stack slot */
+    isGlobal?: boolean;
     exported: boolean;
 }
 

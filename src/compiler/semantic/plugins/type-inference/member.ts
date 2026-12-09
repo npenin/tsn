@@ -1,3 +1,5 @@
+import { chainHasOptional } from '../../../llvm/plugins/parser/optional-chain.js';
+import { narrowKeyOf } from '../../../plugins/serialize/index.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
 import type { MemberExpression } from '../../../../parser/expressions/member-expression.js';
@@ -7,11 +9,57 @@ import type { Statement } from '../../../../parser/statements/index.js';
 import { extendWalker, type PipelineRunResult } from '../../../../pipeline/types.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
-import { anyType, numberType, unknownType, type ClassType, type Type, type TypeReference } from './_types.js';
-import type { ConstantExpression } from '@akala/core/expressions';
-import { isAssignableTo, isImplicitlyConvertible } from './_type-match.js';
+import { anyType, numberType, stringType, unknownType, type ClassType, type Type, type TypeReference, undefinedType } from './_types.js';
+import { isAssignableTo, isImplicitlyConvertible, substituteTypeParams } from './_type-match.js';
+import { bindAliasParam, isTypeParamName, lookupObjectConstraint, lookupTypeAliasParams } from './_inheritance.js';
+import { declareFromAnyModule } from './_declare.js';
 import type { SourceSpan } from '../../../../parser/types.js';
-import { StringClassType } from './_types.js'
+import { ArrayClassType, StringClassType, RegExpClassType } from './_types.js'
+import type { ConstantExpression } from '../../../../parser/expressions/index.js';
+import { ParameterExpression } from '../../../../parser/expressions/index.js';
+import { resolveIndexedAccess } from './interface.js';
+import { exportOfModule } from './_declare.js';
+
+/** a name this module does not import (a type reached through another module's signature): built from the module that declares it */
+function declaredElsewhere(context: TypeInferenceContext<any>, name: string): Type<any> | undefined
+{
+    return declareFromAnyModule(context as never, name);
+}
+
+/** the value type an index signature gives a member: a mapped type over `can_${P}` only covers the names that start with `can_` */
+function indexedValue(signature: { valueType: Type<any>; keyPrefix?: string } | undefined, member: string | number | symbol | Symbol): Type<any> | undefined
+{
+    if (!signature)
+        return undefined;
+    if (signature.keyPrefix !== undefined)
+    {
+        if (typeof member !== 'string')
+            return undefined;
+        if (!(member as string).startsWith(signature.keyPrefix))
+            return undefined;
+    }
+    return signature.valueType;
+}
+
+/** what `p[i]` reads from a raw pointer: the pointee, a byte being unsigned (`ptr` is `i8*`) so it widens without a sign */
+function pointeeType(pointee: { kind: string }): Type<any>
+{
+    if (pointee.kind === 'struct' || pointee.kind === 'ptr' || pointee.kind === 'jsvalue')
+        return anyType;
+    return { kind: 'native', native: { kind: pointee.kind === 'i8' ? 'u8' : pointee.kind } } as Type<any>;
+}
+
+/** whether indexing reads a character: a string, or one that may be absent (`s?.[0]` on `string | undefined`) */
+function isStringSource(type: Type<any>): boolean
+{
+    if (type.kind === 'union')
+    {
+        const present = type.members.filter(member => !(member.kind === 'primitive' && (member.name === 'undefined' || member.name === 'null')));
+        return present.length > 0 && present.every(isStringSource);
+    }
+    return type.kind === 'primitive' && type.name === 'string' || type.kind === 'class' && type.name === 'String'
+        || type.kind === 'literal' && type.parent.kind === 'primitive' && type.parent.name === 'string';
+}
 
 export class TypeInferenceMemberExpressionWalkerPlugin
     extends extendWalker<'inferType', TypeInferenceContext<Type<any>>, LocatedASTNode, Located & MemberExpression<any, any, any>, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, TypeInferenceAnalyzer<any>>('inferType',
@@ -22,18 +70,41 @@ export class TypeInferenceMemberExpressionWalkerPlugin
         function (
             expression: Located & MemberExpression<any, any, any>,
             context: TypeInferenceContext<Type<any>>,
-            walker
+            walker: TypeInferenceAnalyzer<any>
         ): PipelineRunResult<Located & MemberExpression<any, any, any>>
         {
             let previous = expression.source as ExpressionLite as Located & ExpressionLite | undefined;
-            if (previous)
+            // `ns.name` on a namespace import: the aliased import `ns.name`
+            const namespaced = namespaceMember(expression.source as ExpressionLite, expression.member as ExpressionLite, context);
+            if (namespaced)
+            {
+                const node = Object.assign(new ParameterExpression(namespaced), { loc: expression.loc });
+                const result = walker.inferType(node as LocatedASTNode, context, walker);
+                augmentResults(context, result);
+                return context.pass((result.output ?? node) as any) as any;
+            }
+            // `Array.isArray` as a value: `Array` is no name of the global types (that would change how `Array<T>` reads)
+            const builtIn = expression.source as { type?: string; name?: unknown } | undefined;
+            const isArrayStatic = builtIn?.type === ExpressionType.ParameterExpression && builtIn.name === 'Array' && !context.lookupVariable('Array');
+            if (isArrayStatic)
+                context.setType(expression.source as ExpressionLite, ArrayClassType as never);
+            if (previous && !isArrayStatic)
             {
                 const sourceResult = walker.inferType(expression.source as ExpressionLite as LocatedASTNode, context, walker)
                 augmentResults(context, sourceResult);
                 if (sourceResult.success)
+                {
                     previous = (sourceResult.output ?? expression.source) as Located & ExpressionLite | undefined;
+                    // an operator with a `replace` (`(x as T)`) hands back a new node: it owns the type
+                    if (previous && previous !== (expression.source as unknown))
+                        (expression as { source: unknown }).source = previous;
+                }
             }
-            augmentResults(context, walker.inferType(expression.member as ExpressionLite as LocatedASTNode, context, walker, previous));
+            const memberResult = walker.inferType(expression.member as ExpressionLite as LocatedASTNode, context, walker, previous);
+            augmentResults(context, memberResult);
+            // an index such as `(i + 1) as u32` may be replaced by a new node: keep it and read its type
+            if (memberResult.success && memberResult.output && memberResult.output !== (expression.member as unknown))
+                (expression as { member: unknown }).member = memberResult.output;
 
             if (!expression.source)
                 return context.reportUnrecoverableError('no source is defined', expression.loc);
@@ -45,7 +116,35 @@ export class TypeInferenceMemberExpressionWalkerPlugin
             switch (expression.member.type)
             {
                 case ExpressionType.ConstantExpression: {
-                    const expMemberType = TypeInferenceMemberExpressionWalkerPlugin.getMember(sourceType, (expression.member as ConstantExpression<string>).value, context, expression.loc);
+                    // `s[0]` on a string
+                    if (typeof (expression.member as ConstantExpression<unknown>).value === 'number' && isStringSource(sourceType))
+                    {
+                        context.setType(expression, stringType);
+                        break;
+                    }
+                    // `t[0]` on a tuple: the type of that element
+                    if (typeof (expression.member as ConstantExpression<unknown>).value === 'number' && sourceType.kind === 'tuple')
+                    {
+                        const element = sourceType.elements[(expression.member as ConstantExpression<number>).value];
+                        if (!element)
+                            return context.reportRecoverableError('Tuple index out of range', expression.loc);
+                        context.setType(expression, element.type as Type<any>);
+                        break;
+                    }
+                    const sourceNameValue = (expression.source as { name?: unknown }).name;
+                    const sourceName = typeof sourceNameValue === 'string' ? sourceNameValue : undefined;
+                    const className = sourceType.kind === 'class' || sourceType.kind === 'typeRef'
+                        ? sourceType.name
+                        : undefined;
+                    const isStaticAccess = sourceName !== undefined
+                        && (sourceName === className || sourceName === `#${className}`);
+                    const expMemberType = memberTypeOf(
+                        sourceType,
+                        (expression.member as ConstantExpression<string>).value,
+                        context,
+                        expression.loc,
+                        isStaticAccess,
+                    );
                     if (expMemberType)
                         context.setType(expression, expMemberType)
                     else
@@ -53,12 +152,72 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                 }
                     break;
                 default:
-                    if (sourceType.kind == 'typeRef')
-                        sourceType = context.resolveGeneric!(sourceType.base!, ...(sourceType.typeArgs ?? []));
+                    // `s[i]` on a string is the one-character string
+                    if (isStringSource(sourceType))
+                    {
+                        context.setType(expression, stringType);
+                        break;
+                    }
+                    // `o[key]` with a runtime key on an object type: the index signature's value, else `any`
+                    if (sourceType.kind === 'object')
+                    {
+                        context.setType(expression, (sourceType.kind === 'object' ? sourceType.indexSignature?.valueType : undefined) ?? anyType);
+                        break;
+                    }
+                    // a named alias / interface (`Mods`) without a base: the type registered under that name
+                    if (sourceType.kind === 'typeRef' && !sourceType.base && sourceType.name)
+                    {
+                        // a name this module does not import (a type reached through another module's signature): read from the module that declares it
+                        const named = context.lookupVariable(sourceType.name)?.type ?? declaredElsewhere(context, sourceType.name);
+                        if (named && named.kind !== 'typeRef')
+                        {
+                            const typeArgs = sourceType.typeArgs;
+                            // `Record<string, V>`: the generic alias applied to its arguments
+                            sourceType = named.kind === 'generic' && typeArgs?.length && named.base
+                                ? substituteTypeParams(named.base, new Map(named.typeParams.map((param, i) => [(param as { name: string }).name, typeArgs[i] ?? anyType] as const)))
+                                : named;
+                        }
+                    }
+                    if (sourceType.kind === 'object')
+                    {
+                        context.setType(expression, sourceType.indexSignature?.valueType ?? anyType);
+                        break;
+                    }
+                    // `Array<T>` named without a base (result of `filter` / `map`): the element type
+                    if (sourceType.kind === 'typeRef' && !sourceType.base && sourceType.name === 'Array' && sourceType.typeArgs?.length === 1)
+                    {
+                        context.setType(expression, sourceType.typeArgs[0]!);
+                        break;
+                    }
+                    // a specialized array class (`Array<number>` from a generic method) remembers its element type
+                    if (sourceType.kind === 'class' && sourceType.name === 'Array' && sourceType.appliedTypeArgs?.length === 1)
+                    {
+                        context.setType(expression, sourceType.appliedTypeArgs[0]!);
+                        break;
+                    }
+                    if (sourceType.kind == 'typeRef' && sourceType.base)
+                    {
+                        // an application of a generic alias to an object type (`Record<string, V>`, as the return type of a function without annotation): the object with its parameters bound
+                        const applied = (sourceType.typeArgs?.length ? sourceType.typeArgs : (sourceType as { typeParams?: Type<any>[] }).typeParams) as Type<any>[] | undefined;
+                        const genericBase = sourceType.base;
+                        if (genericBase?.kind === 'generic' && genericBase.base?.kind === 'object' && applied?.length)
+                            sourceType = substituteTypeParams(genericBase.base, new Map(genericBase.typeParams.map((param, i) => [(param as { name: string }).name, applied[i] ?? anyType] as const)));
+                    }
+                    if (sourceType.kind == 'typeRef' && sourceType.base)
+                    {
+                        const typeArgs = sourceType.typeArgs;
+                        sourceType = resolveGenericOf(context, sourceType.base!, typeArgs);
+                        // the specialization of `Array` remembers its element type
+                        if (sourceType.kind === 'class' && sourceType.name === 'Array' && (sourceType.appliedTypeArgs?.length ?? typeArgs?.length) === 1)
+                        {
+                            context.setType(expression, sourceType.appliedTypeArgs?.[0] ?? typeArgs![0]!);
+                            break;
+                        }
+                    }
 
                     if (sourceType.kind === 'class')
                     {
-                        let current = sourceType;
+                        let current: ClassType<any> = sourceType as ClassType<any>;
                         const memberType = context.getType(expression.member)!;
                         do
                         {
@@ -67,6 +226,7 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                             if (current.instanceType.indexSignature)
                             {
                                 if (isAssignableTo(current.instanceType.indexSignature.keyType, memberType) ||
+                                    isAssignableTo(memberType, current.instanceType.indexSignature.keyType) ||
                                     isImplicitlyConvertible(current.instanceType.indexSignature.keyType, memberType)
                                 )
                                 {
@@ -85,30 +245,192 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                         }
                         while (true);
                     }
+                    // an object with an index signature (`Record<string, V>`, `{ [k: string]: V }`): its value type
+                    else if (sourceType.kind === 'object')
+                        context.setType(expression, sourceType.indexSignature?.valueType ?? anyType);
+                    else if (sourceType.kind === 'native'
+                        && typeof sourceType.native === 'object'
+                        && sourceType.native !== null
+                        && 'to' in sourceType.native)
+                    {
+                        context.setType(expression, pointeeType((sourceType.native as { to: { kind: string } }).to));
+                    }
+                    else if (sourceType.kind === 'primitive' && (sourceType.name === 'any' || sourceType.name === 'unknown')
+                        || sourceType.kind === 'typeParam' || sourceType.kind === 'typeRef' || sourceType.kind === 'intersection' || sourceType.kind === 'union')
+                        // nothing is known statically about an index into this: anything goes
+                        context.setType(expression, anyType);
                     else
-                        context.reportUnrecoverableError('Cannot set type', expression.loc);
+                        context.reportUnrecoverableError(`Cannot set type (indexing a ${sourceType.kind})`, expression.loc);
                     break;
+            }
+            // `a?.length` may be `undefined`: a number or a boolean can only say so if its type does (it is then held boxed)
+            const read = chainHasOptional(expression) ? context.getType(expression) : undefined;
+            if (read?.kind === 'primitive' && (read.name === 'number' || read.name === 'boolean'))
+                context.setType(expression, { kind: 'union', members: [read, undefinedType] } as Type<any>);
+            // `if (a.b.kind === 'x') a.b.name`: a member path that a check narrowed has the narrowed type (facts are registered under the path)
+            const narrowKey = narrowKeyOf(expression as unknown as ExpressionLite);
+            if (typeof narrowKey === 'string' && narrowKey.includes('.'))
+            {
+                const narrowed = context.lookupVariable(narrowKey)?.type;
+                if (narrowed)
+                    context.setType(expression, narrowed);
             }
             return context;
         })
 {
-    public static getMember(sourceType: Type<any> | undefined, member: string | number | Symbol, context: TypeInferenceContext<Type<any>>, loc: SourceSpan): Type<any> | undefined
+    /** the type of `member` in `type` (objects, classes, aliases, intersections, unions of those), or undefined; reports nothing */
+    /**
+     * The type a narrowing key stands for: a variable (`a`) or a member path (`a.b.c`, each segment looked up quietly in the type of the one before).
+     * Facts are keyed by such paths, and `a.b.kind === 'x'` narrows `a.b`.
+     */
+    public static lookupKeyType(key: string, context: TypeInferenceContext<any>): Type<any> | undefined
+    {
+        const direct = context.lookupVariable(key)?.type;
+        if (direct)
+            return direct;
+        const parts = key.split('.');
+        let current: Type<any> | undefined = context.lookupVariable(parts[0]!)?.type;
+        for (const part of parts.slice(1))
+        {
+            if (!current)
+                return undefined;
+            current = TypeInferenceMemberExpressionWalkerPlugin.findMemberQuietly(current, part, context, 0);
+        }
+        return current;
+    }
+
+    public static findMemberQuietly(type: Type<any>, member: string | number | symbol | Symbol, context: TypeInferenceContext<any>, depth: number, explicitOnly = false): Type<any> | undefined
+    {
+        if (depth > 8)
+            return undefined;
+        switch (type.kind)
+        {
+            case 'object':
+                return type.properties.get(member as string)?.type ?? (explicitOnly ? undefined : indexedValue(type.indexSignature, member));
+            case 'class':
+            {
+                let current: ClassType<any> | undefined = type as ClassType<any>;
+                while (current)
+                {
+                    const found = current.instanceType.properties.get(member as string);
+                    if (found)
+                        return found.type;
+                    const parent = current.superClass as Type<any> | undefined;
+                    current = parent && parent.kind === 'class' ? parent as ClassType<any> : undefined;
+                }
+                return undefined;
+            }
+            case 'typeRef': {
+                let resolved: Type<any> | undefined = type.base ?? (type.modulePath
+                    ? context.modules.get(type.modulePath)?.output?.exports[type.name!]
+                    : type.name ? context.lookupVariable(type.name)?.type : undefined);
+                // `Result<Node>`: a generic interface applied to its arguments has its members with the parameters bound
+                if (resolved && type.typeArgs?.length)
+                {
+                    const ownerName = type.name ?? (type.base?.kind === 'typeRef' ? type.base.name : undefined);
+                    const params = ownerName ? lookupTypeAliasParams(ownerName) : undefined;
+                    const declared = resolved.kind === 'typeRef' && !resolved.base && resolved.name ? context.lookupVariable(resolved.name)?.type : resolved;
+                    if (params?.length && declared?.kind === 'object')
+                    {
+                        const env = new Map<string, Type<any>>();
+                        params.forEach((param, i) => { if (type.typeArgs![i]) bindAliasParam(env, param, type.typeArgs![i]!); });
+                        resolved = substituteTypeParams(declared, env);
+                    }
+                }
+                const found = resolved && resolved !== type ? TypeInferenceMemberExpressionWalkerPlugin.findMemberQuietly(resolved, member, context, depth + 1, explicitOnly) : undefined;
+                // `BinaryExpression<X>` with the class known by name only: its `right: T` is an `X`
+                if (found && type.typeArgs?.length && (found.kind === 'typeParam' || found.kind === 'typeRef' && !found.base && !found.typeArgs?.length))
+                {
+                    let owner: Type<any> | undefined = resolved;
+                    for (let i = 0; i < 8 && owner?.kind === 'typeRef'; i++)
+                    {
+                        const reference: any = owner;
+                        // (an imported class is known as a reference into its module)
+                        const exported: Type<any> | undefined = reference.modulePath ? context.modules.get(reference.modulePath)?.output?.exports[reference.name] : undefined;
+                        owner = reference.base ?? exported ?? (reference.name ? context.lookupVariable(reference.name)?.type : undefined);
+                    }
+                    const params = owner?.kind === 'class' ? (owner as ClassType<any>).typeParams : undefined;
+                    if (params)
+                        for (let i = 0; i < params.length; i++)
+                            if ((params[i] as { name?: string }).name === (found as { name?: string }).name && type.typeArgs[i])
+                                return type.typeArgs[i];
+                }
+                return found;
+            }
+            case 'intersection':
+            case 'union':
+                // a member an intersection part declares wins over the index signature of another part (`{ [phase in K]?: Fn } & { parsingModes: string[] }`)
+                for (const part of type.members)
+                {
+                    const found = TypeInferenceMemberExpressionWalkerPlugin.findMemberQuietly(part, member, context, depth + 1, explicitOnly || type.kind === 'intersection');
+                    if (found)
+                        return found;
+                }
+                if (type.kind === 'intersection' && !explicitOnly)
+                    for (const part of type.members)
+                    {
+                        const found = TypeInferenceMemberExpressionWalkerPlugin.findMemberQuietly(part, member, context, depth + 1);
+                        if (found)
+                            return found;
+                    }
+                return undefined;
+            default:
+                return undefined;
+        }
+    }
+
+    public static getMember(
+        sourceType: Type<any> | undefined,
+        member: string | number | Symbol,
+        context: TypeInferenceContext<Type<any>>,
+        loc: SourceSpan,
+        isStaticAccess = false,
+    ): Type<any> | undefined
     {
         if (!sourceType)
             return undefined;
+        // `Ctx['tokens']`: the declared type of that property
+        if (sourceType.kind === 'typeRef' && (sourceType as { indexedAccess?: unknown }).indexedAccess)
+        {
+            const target = resolveIndexedAccess(context, sourceType);
+            if (target)
+                return TypeInferenceMemberExpressionWalkerPlugin.getMember(target, member, context, loc, isStaticAccess);
+        }
+        // every value has `toString(): string` (a generic `T` or an `any` is dispatched on its tag at runtime)
+        if (member === 'toString' && (sourceType.kind === 'typeParam'
+            || sourceType.kind === 'typeRef' && !sourceType.base && !sourceType.typeArgs?.length && isTypeParamName(sourceType.name)
+            || sourceType.kind === 'primitive' && (sourceType.name === 'any' || sourceType.name === 'unknown' || sourceType.name === 'number' || sourceType.name === 'boolean')))
+            return { kind: 'function', parameters: [], returnType: stringType };
         let result: Type<any> | undefined;
         switch (sourceType.kind)
         {
             case 'object':
-                result = sourceType.properties.get(member)?.type;
+                result = sourceType.properties.get(member)?.type ?? indexedValue(sourceType.indexSignature, member);
                 break;
 
+            case 'native':
+                // `p[0]`: a constant index reads the pointee like a computed one
+                if (typeof member === 'number' && 'to' in sourceType.native)
+                    return pointeeType((sourceType.native as unknown as { to: { kind: string } }).to);
+                if (sourceType.native.kind === 'struct')
+                {
+                    result = sourceType.native.fields.get(member)?.type;
+                    if (!result)
+                    {
+                        context.reportRecoverableError(`cannot access ${String(member)} on native type (native types have a fixed layout)`, loc);
+                        return undefined as unknown as Type<any>;
+                    }
+                }
+                break;
             case 'function':
                 break;
             case 'primitive':
                 switch (sourceType.name)
                 {
                     case 'string':
+                        return TypeInferenceMemberExpressionWalkerPlugin.getMember(StringClassType, member, context, loc);
+                    case 'regex':
+                        return TypeInferenceMemberExpressionWalkerPlugin.getMember(RegExpClassType, member, context, loc);
                     case 'number':
                     case 'bigint':
                     case 'boolean':
@@ -117,10 +439,12 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                     case 'undefined':
                     case 'void':
                     case 'null':
-                    case 'never':
                     case 'unknown':
-                        context.reportRecoverableError(`cannot access ${member} on ${sourceType.name}`, loc);
-                        break;
+                        // `'kind' in x` narrowing is not modelled: a property of an unknown value is `any`
+                        return anyType;
+                    case 'never':
+                        // a conditional type (`Extract<Union, {..}>`) that could not be evaluated folds to `never`: nothing is known about its members
+                        return anyType;
                     case 'any':
                         return anyType;
                 }
@@ -131,6 +455,13 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                     let currentType: ClassType<any> | TypeReference<any> | undefined = sourceType;
                     do
                     {
+                        if (isStaticAccess)
+                        {
+                            const staticMember = currentType.staticType.properties.get(member);
+                            if (staticMember)
+                                return staticMember.type;
+                        }
+
                         // if (currentType.instanceType.kind === 'typeRef')
                         //     throw new Error('Not Implemented')
                         const memberType = currentType.instanceType.properties.get(member);
@@ -140,8 +471,14 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                         if (currentType.instanceType.indexSignature)
                             switch (typeof member)
                             {
+                                // `o[key]` with a key only known at run time: the index signature of a string-keyed class answers
+                                case 'undefined':
+                                    if (isAssignableTo(currentType.instanceType.indexSignature.keyType, stringType))
+                                        return currentType.instanceType.indexSignature!.valueType;
+                                    break;
                                 case 'string':
-                                    if (isAssignableTo(currentType.instanceType.indexSignature.keyType, StringClassType.instanceType))
+                                    if (isAssignableTo(currentType.instanceType.indexSignature.keyType, StringClassType.instanceType)
+                                        || isAssignableTo(currentType.instanceType.indexSignature.keyType, stringType))
                                         return currentType.instanceType.indexSignature!.valueType;
                                     break;
                                 case 'number':
@@ -156,46 +493,192 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                         currentType = currentType.superClass;
                         if (currentType?.kind === 'typeRef')
                         {
-                            currentType = context.resolveGeneric!(currentType.base!, ...(currentType.typeArgs ?? [])) as any;
+                            currentType = resolveGenericOf(context, currentType.base!, currentType.typeArgs) as any;
                         }
                     }
                     while (currentType?.kind === 'class');
+                    // every object inherits `toString()` (Object.prototype)
+                    if (member === 'toString')
+                        return { kind: 'function', parameters: [], returnType: stringType };
+                    if (member === 'constructor')
+                        return { kind: 'object', properties: new Map([['name', { type: stringType, optional: false, readonly: true }]]), callSignatures: [], indexSignature: undefined } as Type<any>;
                     context.reportRecoverableError(`cannot access ${member} on ${sourceType?.name ?? 'unknown'}`, loc);
                     return undefined as unknown as Type<any>;
                 }
             case 'union': {
-                const membersMember = sourceType.members.map(t => TypeInferenceMemberExpressionWalkerPlugin.getMember(t, member, context, loc));
+                // non-strict null semantics: `x.y` on `T | undefined` is `T`'s member (what `map.get(k).y` relies on)
+                const present = sourceType.members.filter(t => !(t.kind === 'primitive' && (t.name === 'undefined' || t.name === 'null')));
+                if (present.length === 1 && present.length < sourceType.members.length)
+                    return TypeInferenceMemberExpressionWalkerPlugin.getMember(present[0], member, context, loc, isStaticAccess);
+                // absent members (`undefined` / `null`) have no members to read: they would read as `any` and spoil the union (`a?.kind`)
+                const memberCandidates = present.length ? present : sourceType.members;
+                const membersMember: (Type<any> | undefined)[] = [];
+                for (const candidateType of memberCandidates)
+                    membersMember.push(TypeInferenceMemberExpressionWalkerPlugin.getMember(candidateType, member, context, loc));
                 if (!context.success)
                     return undefined;
                 return { kind: 'union', members: membersMember as Type<any>[] }
             }
             case 'literal':
-            case 'typeParam':
-            case 'generic':
-            case 'intersection':
-            case 'tuple':
-            case 'enum':
-                throw new Error('Not implemented ' + sourceType.kind);
-            case 'typeRef': {
-                if (sourceType.base)
-                    return TypeInferenceMemberExpressionWalkerPlugin.getMember(context.resolveGeneric!(sourceType.base!, ...(sourceType.typeArgs ?? [])), member, context, loc);
-
-                const classType = context.lookupVariable(sourceType.name)?.type;
-                if (classType?.kind !== 'class')
+                // `'abc'.length`, `/a/.test(x)`: members come from the primitive the literal widens to
+                return TypeInferenceMemberExpressionWalkerPlugin.getMember(sourceType.parent as Type<any>, member, context, loc, isStaticAccess);
+            case 'intersection': {
+                // `result[0]` on `string[] & { index: number }`: the element comes from the array part
+                if (typeof member === 'number')
                 {
-                    context.reportUnrecoverableError('No typeRef base specified', loc);
-                    return unknownType;
+                    const arrayPart = sourceType.members.find(part => part.kind === 'typeRef' && part.base?.kind === 'class');
+                    if (arrayPart)
+                        return TypeInferenceMemberExpressionWalkerPlugin.getMember(arrayPart as Type<any>, member, context, loc, isStaticAccess);
+                }
+                // the first part that declares it (parts are looked up quietly: most of them will not)
+                const found = TypeInferenceMemberExpressionWalkerPlugin.findMemberQuietly(sourceType, member, context, 0);
+                return found ?? anyType;
+            }
+            case 'typeParam':
+                // `T`: nothing is known about its members
+                return anyType;
+            case 'tuple':
+            {
+                // `pair[0]`: the element at that position; `pair.length`
+                const tupleElements = (sourceType as { elements: { type: Type<any> }[] }).elements;
+                if (typeof member === 'number')
+                    return tupleElements[member]?.type ?? anyType;
+                if (member === 'length')
+                    return numberType;
+                return anyType;
+            }
+            case 'generic':
+                // a generic type named without arguments (`PipelineRunResult` for `PipelineRunResult<T = ..>`): its parameters stay unbound
+                return TypeInferenceMemberExpressionWalkerPlugin.getMember(sourceType.base as Type<any>, member, context, loc, isStaticAccess);
+            case 'enum': {
+                const value = sourceType.members.get(String(member));
+                if (value !== undefined)
+                    return { kind: 'literal', parent: typeof value === 'string' ? stringType : numberType, value };
+                break;
+            }
+            case 'typeParam':
+            {
+                // a parameter constrained to an object type (renamed with the object suffix): its members are the constraint's
+                const bound = lookupObjectConstraint(sourceType.name) as Type<any> | undefined;
+                if (bound)
+                    return TypeInferenceMemberExpressionWalkerPlugin.getMember(bound, member, context, loc, isStaticAccess);
+                return anyType;
+            }
+            case 'typeRef': {
+                const boundByName = !sourceType.base ? lookupObjectConstraint(sourceType.name) as Type<any> | undefined : undefined;
+                if (boundByName)
+                    return TypeInferenceMemberExpressionWalkerPlugin.getMember(boundByName, member, context, loc, isStaticAccess);
+                if (sourceType.base)
+                {
+                    const resolvedType = resolveGenericOf(context, sourceType.base!, sourceType.typeArgs);
+                    return TypeInferenceMemberExpressionWalkerPlugin.getMember(resolvedType, member, context, loc, isStaticAccess);
                 }
 
-                return TypeInferenceMemberExpressionWalkerPlugin.getMember(classType, member, context, loc);
+                let classType: Type<any> | undefined = sourceType.name === 'Array' ? ArrayClassType : context.lookupVariable(sourceType.name!)?.type ?? declaredElsewhere(context, sourceType.name!);
+                if (classType?.kind !== 'class')
+                {
+                    if (classType?.kind === 'typeRef')
+                    {
+                        if (classType.modulePath)
+                        {
+                            // the exports of a module that is still running (an import cycle) are built from its program
+                            let classType2 = exportOfModule(context as never, classType.modulePath!, classType.name!);
+                            if (!classType2)
+                            {
+                                context.reportUnrecoverableError(`${classType.modulePath} does not export ${classType.name}`);
+                                return unknownType;
+                            }
+                            if (classType2)
+                            {
+                                if (classType.typeArgs?.length)
+                                    classType = context.resolveGenericOf!(classType2, classType.typeArgs!);
+                                else
+                                    classType = classType2;
+
+                            }
+                        }
+                    }
+                    if (classType?.kind === 'typeRef' && classType.base?.kind === 'class')
+                        classType = classType.base;
+                    // an alias bound to an interface / object type (`type A = B<X>`): the reference with a base resolves its members
+                    else if (classType?.kind === 'typeRef' && classType.base)
+                        return TypeInferenceMemberExpressionWalkerPlugin.getMember(classType, member, context, loc, isStaticAccess);
+                    if (classType?.kind === 'intersection' || classType?.kind === 'union')
+                        return TypeInferenceMemberExpressionWalkerPlugin.getMember(classType, member, context, loc, isStaticAccess);
+                    // `type A = B<X>`: an alias that is itself a reference to another declaration (an interface, a generic class)
+                    if (classType?.kind === 'typeRef' && !classType.base && classType.name && classType.name !== sourceType.name)
+                        return TypeInferenceMemberExpressionWalkerPlugin.getMember(classType, member, context, loc, isStaticAccess);
+                    if (classType?.kind !== 'class' && classType?.kind !== 'enum' && classType?.kind !== 'object')
+                    {
+                        // a type parameter (`T`) or an alias that was not resolved: its members are not known statically
+                        return anyType;
+                    }
+                }
+
+                // `Array<number>` named without a base: bind the class's type parameters to the reference's arguments
+                if (classType?.kind === 'class' && classType.typeParams?.length && sourceType.typeArgs?.length)
+                    classType = context.resolveGenericOf!(classType, sourceType.typeArgs);
+                // a generic interface applied to its arguments (`MatchingOperator<K, InfixOperator<K>>`): its members with the parameters bound
+                else if (classType?.kind === 'object' && sourceType.typeArgs?.length && sourceType.name)
+                {
+                    const interfaceParams = lookupTypeAliasParams(sourceType.name);
+                    if (interfaceParams?.length)
+                    {
+                        const env = new Map<string, Type<any>>();
+                        interfaceParams.forEach((param, i) => { if (sourceType.typeArgs![i]) bindAliasParam(env, param, sourceType.typeArgs![i]!); });
+                        classType = substituteTypeParams(classType, env);
+                    }
+                }
+
+                return TypeInferenceMemberExpressionWalkerPlugin.getMember(classType, member, context, loc, isStaticAccess);
             }
         }
 
         if (result)
             return result;
-        context.reportRecoverableError('could not determine type', loc);
+        // a function is an object: `f.prototype = x` and other properties live in its property bag (read as `any`)
+        if (sourceType.kind === 'function')
+            return anyType;
+        // a value of a string enum is a string (`op[0]`, `op.length`)
+        if (sourceType.kind === 'enum' && [...sourceType.members.values()].every(value => typeof value === 'string'))
+            return typeof member === 'number'
+                ? stringType
+                : TypeInferenceMemberExpressionWalkerPlugin.getMember(StringClassType, member, context, loc);
+        // `x.constructor` is the constructor object, whose `name` is the class name
+        if (member === 'constructor' && sourceType.kind === 'object')
+            return { kind: 'object', properties: new Map([['name', { type: stringType, optional: false, readonly: true }]]), callSignatures: [], indexSignature: undefined } as Type<any>;
+        // every object has the members of `Object.prototype`
+        if (member === 'toString' && sourceType.kind === 'object')
+            return { kind: 'function', parameters: [], returnType: { kind: 'primitive', name: 'string' } } as Type<any>;
+        // `'type' in node && node.type === ..`: the `in` check narrows in TypeScript, here an object type without the member is read as `any`
+        if (sourceType.kind === 'object')
+            return anyType;
+        context.reportRecoverableError(`could not determine type of ${String(member)} on ${sourceType.kind}${sourceType.kind === 'primitive' ? ' ' + sourceType.name : ''}`, loc);
 
         return unknownType;
     }
 }
 
+/** `ns.name` where `ns` is a namespace import: the name of the aliased import (`ns.name`), else undefined */
+export function namespaceMember(source: ExpressionLite | undefined, member: ExpressionLite, context: TypeInferenceContext<Type<any>>): string | undefined
+{
+    if (!source || source.type !== ExpressionType.ParameterExpression)
+        return undefined;
+    const name = (source as { name?: unknown }).name;
+    if (typeof name !== 'string' || !(context.lookupVariable(name) as { isNamespace?: boolean } | undefined)?.isNamespace)
+        return undefined;
+    const property = member.type === ExpressionType.ConstantExpression ? (member as ConstantExpression<unknown>).value : undefined;
+    return typeof property === 'string' ? `${name}.${property}` : undefined;
+}
+
+/** `getMember` for the walker callback above: the class is not defined yet where that callback is written, so it goes through a function */
+export function memberTypeOf(sourceType: Type<any> | undefined, member: string | number | Symbol, context: TypeInferenceContext<Type<any>>, loc: SourceSpan, isStaticAccess: boolean): Type<any> | undefined
+{
+    return TypeInferenceMemberExpressionWalkerPlugin.getMember(sourceType, member, context, loc, isStaticAccess);
+}
+
+/** `context.resolveGeneric(base, ...typeArgs)` as a call without spread */
+function resolveGenericOf(context: TypeInferenceContext<Type<any>>, base: Type<any>, typeArgs: Type<any>[] | undefined): Type<any>
+{
+    return context.resolveGenericOf!(base, typeArgs ?? []) as Type<any>;
+}

@@ -3,8 +3,7 @@
  */
 
 
-import { type Parser, type StringCursor } from '../../../parser/parser.js';
-import type { ParseContext } from '../../../pipeline/types.js';
+import { ParseContext, type Parser, type StringCursor } from '../../../parser/parser.js';
 import { Token } from '../../../parser/helpers/token.js';
 
 
@@ -43,9 +42,8 @@ export interface MethodSignature<TType> extends ExpressionLite
     readonly returnType: TypeExpression<TType>;
 }
 
-export class InterfaceDeclarationPlugin<TType> implements StatementParserPlugin<InterfaceDeclaration<TType>, TType>
+export class StatementInterfaceDeclarationPlugin<TType> implements StatementParserPlugin<InterfaceDeclaration<TType>, TType>
 {
-    readonly pluginTypes = ['parser'] as const;
 
     initializeParser(parser: Parser<TType>): void
     {
@@ -60,20 +58,20 @@ export class InterfaceDeclarationPlugin<TType> implements StatementParserPlugin<
 
     parse(source: StringCursor, context: ParseContext, parser: Parser<TType>)
     {
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments(context.tokens);
 
         const start = source.getPosition();
         if (!interfaceToken.parse(source))
             return context.reportRecoverableError(`Expected 'interface' keyword`, source.getPosition());
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments(context.tokens);
 
         // Parse interface name
         const name = parser.readIdentifier(source);
         if (!name)
             return context.reportRecoverableError(`Expected interface name`, source.getPosition());
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments(context.tokens);
 
         // Parse body
         if (!source.read('{'))
@@ -84,13 +82,13 @@ export class InterfaceDeclarationPlugin<TType> implements StatementParserPlugin<
 
         while (!source.eof && source.char !== '}')
         {
-            source.skipWhitespace();
+            source.skipWhitespaceAndComments(context.tokens);
 
             if (source.char === '}') break;
             const propsStart = source.getPosition();
             // Parse readonly modifier
             const readonly = source.read('readonly ');
-            if (readonly) source.skipWhitespace();
+            if (readonly) source.skipWhitespaceAndComments(context.tokens);
 
             // Parse member name
             const memberName = parser.readIdentifier(source);
@@ -98,11 +96,11 @@ export class InterfaceDeclarationPlugin<TType> implements StatementParserPlugin<
             {
                 return context.reportRecoverableError(`Expected member name`, source.getPosition());
             }
-            source.skipWhitespace();
+            source.skipWhitespaceAndComments(context.tokens);
 
             // Check for optional marker
             const optional = source.read('?');
-            if (optional) source.skipWhitespace();
+            if (optional) source.skipWhitespaceAndComments(context.tokens);
 
             // Parse colon
             if (!source.read(':'))
@@ -110,14 +108,14 @@ export class InterfaceDeclarationPlugin<TType> implements StatementParserPlugin<
                 return context.reportRecoverableError(`Expected ':' after member name`, source.getPosition());
             }
 
-            source.skipWhitespace();
+            source.skipWhitespaceAndComments(context.tokens);
 
             // Parse type
-            const type = parser.readType(source, context);
+            const type = parser.parseType(source, context);
             if (!type.success || !type.output)
                 return type;
 
-            source.skipWhitespace();
+            source.skipWhitespaceAndComments(context.tokens);
 
             // Check for method signature (function type)
             properties.push({
@@ -132,7 +130,7 @@ export class InterfaceDeclarationPlugin<TType> implements StatementParserPlugin<
             // Expect semicolon or comma
             source.exec(parser.endOfStatement) || alternativeEndOfPropertyStatement.parse(source);
 
-            source.skipWhitespace();
+            source.skipWhitespaceAndComments(context.tokens);
         }
 
         if (!source.read('}'))

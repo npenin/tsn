@@ -8,14 +8,14 @@
 
 
 import type { ExpressionLite } from '../../parser/expressions/expression.js';
-import { asExpression, asFailure, Parser, StringCursor } from '../../parser/parser.js';
-import { f32Type, isValue, voidType, type LLVMIRType } from '../../llvm-adapter/llvm-ir-ast.js';
+import { asExpression, asFailure, ParseContext, Parser, StringCursor } from '../../parser/parser.js';
+import { f32Type, isValue, llvmVoidType, type LLVMIRType } from '../../llvm-adapter/llvm-ir-ast.js';
 import { Token } from '../../parser/helpers/token.js';
 import type { Statement } from '../../parser/statements/index.js';
 import type { StatementPlugin } from '../../shared/statement-plugin.js';
 import type { LLVMCodeGenContext } from '../../compiler/llvm/codeGenContext.js';
 import type { LLVMOutput } from '../../compiler/llvm/index.js';
-import type { NoPhaseSupport, ParseContext, PhaseSupport, PipelineContext, PipelineRunResult } from '../../pipeline/types.js';
+import type { PipelineContext, PipelineRunResult } from '../../pipeline/types.js';
 import type { Located, LocatedASTNode } from '../../shared/extensions.js';
 import { augmentResults } from '../../pipeline/runner.js';
 
@@ -45,13 +45,13 @@ export class RightCommandPlugin implements StatementPlugin<Located & RightStatem
         const start = source.getPosition();
         token.parse(source);
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments(context.tokens);
 
         const angle = asExpression(parser.parseExpression(source, context), context);
         if (!angle.success || !angle.output)
             return asFailure(angle);
 
-        source.skipWhitespace();
+        source.skipWhitespaceAndComments(context.tokens);
         if (!parser.tryReadEndOfStatement(source, context))
             return context;
 
@@ -77,11 +77,9 @@ export class RightCommandPlugin implements StatementPlugin<Located & RightStatem
 
     walk(statement: Located & RightStatement, context: PipelineContext<any>, walker: any): PipelineRunResult<Located & RightStatement>
     {
-        const angleResult = walker.emit(statement.angle, context, walker);
-        if (!angleResult?.success || !angleResult.output)
-            return augmentResults(context.reportRecoverableError('Failed to emit right angle expression'), angleResult);
-
-        return context.pass(statement);
+        // generic traversal (any phase): visit the angle expression, emitting is done in `emit`
+        augmentResults(context, walker.walk(statement.angle, context, walker));
+        return context;
     }
 
     emit(statement: RightStatement, context: LLVMCodeGenContext, walker: any): PipelineRunResult<LLVMOutput>
@@ -97,10 +95,10 @@ export class RightCommandPlugin implements StatementPlugin<Located & RightStatem
 
         context.currentBlock?.instructions.push({
             kind: 'call',
-            type: voidType,
+            type: llvmVoidType,
             func: {
                 kind: 'var', name: 'turtle_right', type: {
-                    kind: 'function', returnType: voidType, params: [
+                    kind: 'function', returnType: llvmVoidType, parameters: [
                         { name: 'angle', type: f32Type }
                     ]
                 }

@@ -48,8 +48,7 @@ export class OwnershipAnalyzer<TType>
     {
         super('ownership')
     }
-    // readonly pluginTypes = ['walker', 'semantic'] as const;
-    // readonly phases = ['ownership'] as const;
+    //     // readonly phases = ['ownership'] as const;
     // readonly phase = SemanticPhase.Ownership;
     readonly priority = 100;
 

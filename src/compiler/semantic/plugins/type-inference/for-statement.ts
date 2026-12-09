@@ -1,3 +1,5 @@
+import { templateOf } from '../../../runtime-classes.js';
+import { resolveTypeReference } from './_implicit-casts.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 
 import type { ForStatement, Statement } from '../../../../parser/statements/index.js';
@@ -7,8 +9,10 @@ import { i64Type, type LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.j
 import { extendWalker } from '../../../../pipeline/types.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
-import { stringType, undefinedType, unknownType, type Type, type UnionType } from './_types.js';
-import { excludeFromUnion } from './_narrowing.js';
+import { memberTypeOf } from './member.js';
+import { ArrayClassType, type ClassType, stringType, undefinedType, unknownType, type Type, type UnionType } from './_types.js';
+import { excludeFromUnion, isAssignableTo, isImplicitlyConvertible, typesEqual } from './_type-match.js';
+import { CallExpression, ConstantExpression, type ParameterExpression } from '../../../../parser/expressions/index.js';
 
 export class TypeInferenceForStatementWalkerPlugin
     extends extendWalker<'inferType', TypeInferenceContext<any>, LocatedASTNode, Located & ForStatement, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, TypeInferenceAnalyzer<any>>
@@ -17,7 +21,6 @@ export class TypeInferenceForStatementWalkerPlugin
             return 'statementKind' in expression && expression.statementKind === 'for';
         },
             function (
-                this: TypeInferenceForStatementWalkerPlugin,
                 statement: Located & (ForStatement),
                 context: TypeInferenceContext<any>,
                 walker: TypeInferenceAnalyzer<any>
@@ -36,12 +39,30 @@ export class TypeInferenceForStatementWalkerPlugin
                             context.enterScope(statement);
                             try
                             {
-                                context.registerVariable({
-                                    name: statement.variable,
-                                    type: keyType,
-                                    mutable: true,
-                                    exported: false,
-                                });
+                                if (typeof statement.variable === 'string')
+                                    context.registerVariable({
+                                        name: statement.variable,
+                                        type: keyType,
+                                        mutable: true,
+                                        exported: false,
+                                    });
+                                else
+                                {
+                                    if ((statement.variable as { newType?: string }).newType === '[')
+                                    {
+                                        if (typesEqual(ArrayClassType, keyType) || isAssignableTo(ArrayClassType, keyType) || isImplicitlyConvertible(ArrayClassType, keyType))
+                                        {
+                                            for (const element of (statement.variable as unknown as { init: { source?: unknown }[] }).init)
+                                                context.registerVariable({
+                                                    name: (element!.source as ParameterExpression<any>).name,
+                                                    type: keyType,
+                                                    mutable: false,
+                                                    exported: false,
+                                                });
+                                        }
+
+                                    }
+                                }
                                 augmentResults(context, walker.inferType(statement.body, context, walker));
                             } finally
                             {
@@ -51,23 +72,98 @@ export class TypeInferenceForStatementWalkerPlugin
                         }
                     case 'for-of':
                         {
-                            augmentResults(context, walker.inferType(statement.iterable, context, walker));
-                            const iterableType = context.resolveGeneric!(context.getType(statement.iterable)!);
+                            const iterableResult = walker.inferType(statement.iterable, context, walker);
+                            augmentResults(context, iterableResult);
+                            // operators with a `replace` (`a ?? b`) hand back a new node: it owns the type
+                            if (iterableResult.output && iterableResult.output !== (statement.iterable as unknown))
+                                (statement as { iterable: unknown }).iterable = iterableResult.output;
+                            let rawIterableType = context.getType(statement.iterable);
+                            // `for (const [k, v] of map)` / `for (const x of set)`: iterating a collection is iterating `entries()` / `values()`
+                            // (a collection that may be absent is a collection: `names: Set<string> | undefined`, narrowed or not)
+                            const members = rawIterableType?.kind === 'union' ? rawIterableType.members.filter(member => !(member.kind === 'primitive' && (member.name === 'undefined' || member.name === 'null'))) : [];
+                            const held = members.length === 1 ? members[0] : rawIterableType;
+                            const collectionName = templateOf(held?.kind === 'class' ? held.name
+                                : held?.kind === 'typeRef' ? (held.base?.kind === 'class' ? held.base.name : held.name)
+                                    : '');
+                            if (collectionName === 'Map' || collectionName === 'Set')
+                            {
+                                const loc = (statement.iterable as unknown as Located).loc;
+                                const call = Object.assign(new CallExpression(statement.iterable as never, Object.assign(new ConstantExpression(collectionName === 'Map' ? 'entries' : 'values'), { loc }) as never, [], false), { loc });
+                                const converted = walker.inferType(call as unknown as LocatedASTNode, context, walker);
+                                augmentResults(context, converted);
+                                (statement as { iterable: unknown }).iterable = converted.output ?? call;
+                                rawIterableType = context.getType(statement.iterable);
+                            }
+                            // non-strict null semantics: iterating `T | undefined` iterates `T`
+                            if (rawIterableType?.kind === 'union')
+                            {
+                                const present = rawIterableType.members.filter(member => !(member.kind === 'primitive' && (member.name === 'undefined' || member.name === 'null')));
+                                if (present.length === 1)
+                                    rawIterableType = present[0];
+                            }
+                            // `Iterable<T>` is an `Array<T>` (arrays, Sets and Maps are native)
+                            if (rawIterableType?.kind === 'typeRef' && rawIterableType.base?.kind === 'generic' && rawIterableType.base.name === 'Iterable')
+                                rawIterableType = { kind: 'typeRef', name: 'Array', typeArgs: rawIterableType.typeArgs ?? [] } as Type<any>;
+                            if (!rawIterableType)
+                                return context.reportRecoverableError('unable to determine the type of the iterated expression', (statement.iterable as unknown as Located).loc);
+                            let iterableType = context.resolveGeneric!(rawIterableType);
+                            // `Gen<number>` naming a plain generic class: the class, whose `__iterator()` says what it yields
+                            if (iterableType.kind === 'typeRef' && iterableType.typeArgs?.length && !iterableType.modulePath)
+                            {
+                                const resolved = resolveTypeReference(iterableType, context);
+                                if (resolved?.kind === 'class' && resolved.native === false)
+                                    iterableType = resolved;
+                            }
 
-                            let elementType = iterableType.kind === 'class' ? iterableType.instanceType.indexSignature ? excludeFromUnion(iterableType.instanceType.indexSignature.valueType, undefinedType) : { kind: 'union', members: Array.from(iterableType.instanceType.properties.values().map(s => s.type)) } as UnionType<any> : unknownType;
+                            // a specialized array class (`Iterable<number>` resolves to one) remembers its element type
+                            const appliedElement = iterableType.kind === 'class' && iterableType.name === 'Array' ? iterableType.appliedTypeArgs?.[0] as Type<any> | undefined : undefined;
+                            // an object with `__iterator()` (the `Symbol.iterator` of the dialect): its elements are what `next()` yields as `value`
+                            let protocolElement = iterableType.kind === 'class' && iterableType.native === false ? protocolElementType(iterableType, context, (statement.iterable as unknown as Located).loc) : undefined;
+                            // `Gen<number>`: `value: T` is a number
+                            const typeArgs = rawIterableType.kind === 'typeRef' ? rawIterableType.typeArgs : iterableType.kind === 'class' ? iterableType.appliedTypeArgs : undefined;
+                            const origin = iterableType.kind === 'class' ? iterableType.genericOrigin ?? iterableType : undefined;
+                            if (protocolElement && typeArgs?.length && origin?.typeParams?.length)
+                            {
+                                // (a plain class stores `T` boxed: its parameter is then named `T$box`, and its uses `T` or `~T`)
+                                const written = (protocolElement.kind === 'typeRef' || protocolElement.kind === 'typeParam' ? protocolElement.name ?? '' : '').replace(/^~/, '');
+                                const position = origin.typeParams.findIndex(param => param.name.replace(/^~|\$box$/g, '') === written);
+                                protocolElement = position >= 0 ? (typeArgs as Type<any>[])[position] ?? unknownType : protocolElement;
+                            }
+                            let elementType = protocolElement ?? appliedElement ?? (iterableType.kind === 'typeRef' && !iterableType.base && iterableType.name === 'Array' && iterableType.typeArgs?.[0] ? iterableType.typeArgs[0] as Type<any> : iterableType.kind === 'class' ? iterableType.instanceType.indexSignature ? excludeFromUnion(iterableType.instanceType.indexSignature.valueType, undefinedType) : { kind: 'union', members: Array.from(iterableType.instanceType.properties.values().map(s => s.type)) } as UnionType<any> : unknownType);
 
                             if (elementType.kind === 'typeRef')
-                                elementType = context.lookupVariable(elementType.name)!.type;
+                                elementType = context.lookupVariable(elementType.name!)?.type ?? elementType;
+
+                            // kept for the generator rewrite, which declares the loop variable itself
+                            (statement as { elementType?: Type<any> }).elementType = elementType;
 
                             context.enterScope(statement);
                             try
                             {
-                                context.registerVariable({
-                                    name: statement.variable,
-                                    type: elementType,
-                                    mutable: true,
-                                    exported: false,
-                                });
+                                if (typeof statement.variable === 'string')
+                                    context.registerVariable({
+                                        name: statement.variable,
+                                        type: elementType,
+                                        mutable: true,
+                                        exported: false,
+                                    });
+                                else
+                                {
+                                    if ((statement.variable as { newType?: string }).newType === '[')
+                                    {
+                                        if (typesEqual(ArrayClassType, elementType) || isAssignableTo(ArrayClassType, elementType) || isImplicitlyConvertible(ArrayClassType, elementType))
+                                        {
+                                            for (const element of (statement.variable as unknown as { init: { source?: unknown }[] }).init)
+                                                context.registerVariable({
+                                                    name: (element!.source as ParameterExpression<any>).name,
+                                                    type: elementType,
+                                                    mutable: false,
+                                                    exported: false,
+                                                });
+                                        }
+
+                                    }
+                                }
                                 augmentResults(context, walker.inferType(statement.body, context, walker));
                             } finally
                             {
@@ -109,4 +205,18 @@ export class TypeInferenceForStatementWalkerPlugin
             }
         )
 {
+}
+
+
+/** the type of `value` in what `next()` returns, for a class whose `__iterator()` hands out an iterator (undefined when the class has no `__iterator`) */
+function protocolElementType(iterable: ClassType<any>, context: TypeInferenceContext<any>, loc: Located['loc']): Type<any> | undefined
+{
+    const factory = iterable.instanceType.kind === 'object' ? iterable.instanceType.properties.get('__iterator')?.type : undefined;
+    if (factory?.kind !== 'function')
+        return undefined;
+    const next = memberTypeOf(factory.returnType, 'next', context, loc, false);
+    if (next?.kind !== 'function')
+        return undefined;
+    const value = memberTypeOf(next.returnType, 'value', context, loc, false);
+    return value ?? unknownType;
 }

@@ -2,8 +2,6 @@
  * Dynamic extension loader for loading compiler extensions from config or CLI.
  */
 
-import fs from 'node:fs/promises';
-import path from 'node:path';
 import type { CompilerExtension, ExtensionMetadata, OptionPlugin } from './extensions.js';
 import { PluginRegistry } from '../pipeline/plugin-registry.js';
 import type { PhaseName, PhasePlugin, PhaseSupport, PipelineContext, PipelinePhaseConfig } from '../index.js';
@@ -55,204 +53,37 @@ export interface ExtensionLoadResult<TType = string>
 /**
  * Loads compiler extensions dynamically from various sources.
  */
+/** Registry of extensions: sync and static, so it can be compiled natively. Dynamic loading lives in `DynamicExtensionLoader` (extension-loader-node.ts). */
 export class ExtensionLoader<TType>
 {
-    private readonly optionPlugins: OptionPlugin<TType>[] = [];
+    // (not `OptionPlugin<TType>[]`: an element typed by a generic interface of the class has no lowering yet)
+    private readonly optionPlugins: { initializeOptions(options: unknown): void }[] = [];
 
     getPlugins<TPhase extends PhaseName, TContext extends PipelineContext<TPhase>, TAnyInput, TAnyOutput, TOutput extends TAnyOutput, TPrevious, TRoot extends PhaseSupport<TPhase, TContext, TAnyInput, TAnyInput, TAnyOutput, TOutput, TPrevious, TRoot>>(phase: TPhase): PluginRegistry<TPhase, TContext, TAnyInput, TAnyOutput, TAnyOutput, TPrevious, TRoot>
     {
         const output = new PluginRegistry<TPhase, TContext, TAnyInput, TAnyOutput, TOutput, TPrevious, TRoot>(phase);
 
-        output.registerPlugins(this.phasedRegistries[phase]?.plugins as any);
-        output.registerPlugins(this.phasedRegistries['walk']?.plugins as any);
+        // (arrays: a `Set` cast `as any` would not be adapted to the `Iterable` of the self-compiled compiler)
+        output.registerPlugins(this.phasedRegistries[phase]?.pluginList() as any);
+        output.registerPlugins(this.phasedRegistries['walk']?.pluginList() as any);
 
         return output;
     }
 
-    initializeOptions(options: CompilationOptions<TType>)
+    initializeOptions(options: Omit<CompilationOptions<TType>, 'source'>)
     {
         Object.assign(this.options, options);
 
-        this.optionPlugins.forEach(p => p.initializeOptions(options));
+        for (let pluginIndex = 0; pluginIndex < this.optionPlugins.length; pluginIndex++)
+            this.optionPlugins[pluginIndex]!.initializeOptions(options);
     }
 
     public readonly loadedExtensions = new Map<string, Extension<TType>>();
-    private readonly searchPaths: string[] = [];
 
     public readonly options: Partial<CompilationOptions<TType>> = {};
 
-    constructor(private readonly baseDir: string = process.cwd())
+    constructor(protected readonly baseDir: string = '')
     {
-        this.searchPaths = [
-            path.join(baseDir, 'extensions'),
-            path.join(baseDir, 'node_modules'),
-            path.join(baseDir, 'plugins'),
-        ];
-    }
-
-    /**
-     * Add a search path for extensions.
-     */
-    addSearchPath(searchPath: string): void
-    {
-        this.searchPaths.push(path.resolve(this.baseDir, searchPath));
-    }
-
-    /**
-     * Load extensions from a configuration file.
-     */
-    async loadFromConfig(configPath: string): Promise<ExtensionLoadResult<TType>[]>
-    {
-        const results: ExtensionLoadResult<TType>[] = [];
-
-        try
-        {
-            const configContent = await fs.readFile(configPath, 'utf-8');
-            const config: ExtensionConfig<TType> = JSON.parse(configContent);
-
-            // Load inline extensions
-            if (config.inlineExtensions)
-            {
-                for (const ext of config.inlineExtensions)
-                {
-                    this.registerExtension(ext);
-                    results.push({
-                        success: true,
-                        extension: ext
-                    });
-                }
-            }
-
-            // Add custom search paths
-            if (config.searchPaths)
-            {
-                for (const sp of config.searchPaths)
-                {
-                    this.addSearchPath(sp);
-                }
-            }
-
-            // Load extensions from paths
-            if (config.extensions)
-            {
-                for (const extPath of config.extensions)
-                {
-                    const result = await this.loadExtension(extPath);
-                    results.push(result);
-                }
-            }
-
-            if (config.compiler)
-                Object.assign(this.options, config.compiler);
-
-        } catch (error)
-        {
-            results.push({
-                success: false,
-                error: `Failed to load config from ${configPath}: ${error}`,
-                path: configPath
-            });
-        }
-
-        return results;
-    }
-
-    /**
-     * Load extensions from CLI arguments.
-     */
-    async loadFromCLI(extensionPaths: string[]): Promise<ExtensionLoadResult<TType>[]>
-    {
-        const results: ExtensionLoadResult<TType>[] = [];
-
-        for (const extPath of extensionPaths)
-        {
-            const result = await this.loadExtension(extPath);
-            results.push(result);
-        }
-
-        return results;
-    }
-
-    /**
-     * Load a single extension from a path.
-     */
-    async loadExtension(extensionPath: string): Promise<ExtensionLoadResult<TType>>
-    {
-        // Try to resolve the extension path
-        const resolvedPath = await this.resolveExtensionPath(extensionPath);
-
-        if (!resolvedPath)
-        {
-            return {
-                success: false,
-                error: `Extension not found: ${extensionPath}`,
-                path: extensionPath
-            };
-        }
-
-        try
-        {
-            // Dynamic import
-            const module = await import(resolvedPath);
-
-            // Look for default export or named exports
-            let extension: Extension<TType> | undefined;
-
-            if (module.default)
-            {
-                extension = this.instantiate(module.default);
-            } else if (module.extension)
-            {
-                extension = this.instantiate(module.extension);
-            } else
-            {
-                // Try to find any exported extension
-                for (const key of Object.keys(module))
-                {
-                    const value = module[key];
-                    if (this.isExtensionImportable(value))
-                    {
-                        extension = this.instantiate(value);
-                        break;
-                    }
-                }
-            }
-
-            if (!extension)
-            {
-                return {
-                    success: false,
-                    error: `No valid extension found in module: ${extensionPath}`,
-                    path: resolvedPath
-                };
-            }
-
-            this.registerExtension(extension);
-
-            return {
-                success: true,
-                extension,
-                path: resolvedPath
-            };
-
-        } catch (error)
-        {
-            return {
-                success: false,
-                error: `Failed to load extension: ${error}`,
-                path: resolvedPath
-            };
-        }
-    }
-    instantiate(value: any): Extension<TType> | undefined
-    {
-        if (this.isExtension(value))
-            return value;
-
-        if (typeof value === 'function')
-        {
-            return new value();
-        }
     }
 
     /**
@@ -292,10 +123,17 @@ export class ExtensionLoader<TType>
     public registerPlugin(plugin: CompilerExtension<TType>): void
     {
         const canPhases: string[] = [];
+        const allNames: string[] = [];
         let obj: object = plugin;
         while (obj)
         {
-            canPhases.push(...Object.getOwnPropertyNames(obj).filter(x => x.startsWith('can_')));
+            const ownNames = Object.getOwnPropertyNames(obj);
+            for (let nameIndex = 0; nameIndex < ownNames.length; nameIndex++)
+            {
+                allNames.push(ownNames[nameIndex]!);
+                if (ownNames[nameIndex]!.startsWith('can_'))
+                    canPhases.push(ownNames[nameIndex]!);
+            }
             obj = Object.getPrototypeOf(obj);
         }
         // const canPhases = Object.getOwnPropertyNames(plugin).filter(x => x.startsWith('can_')).concat(Object.getOwnPropertyNames(Object.getPrototypeOf(plugin)).filter(x => x.startsWith('can_')));
@@ -306,7 +144,9 @@ export class ExtensionLoader<TType>
         for (const canPhase of canPhases)
         {
             const phase = canPhase.substring(4) as PhaseName;
-            if (ExtensionLoader.isPhasePlugin(phase, plugin) || ExtensionLoader.isPhasePlugin('walk', plugin))
+            // (`can_<phase>` is a method: its name is in `canPhases`; reading it back as `any` and asking `typeof` is not available to the native dialect)
+            const isPhasePluginFor = (candidate: string): boolean => allNames.indexOf(`can_${candidate}`) >= 0 && allNames.indexOf(candidate) >= 0;
+            if (isPhasePluginFor(phase) || isPhasePluginFor('walk'))
             {
                 this.phasedRegistries[phase] = this.phasedRegistries[phase] as any ?? new PluginRegistry<PhaseName>(phase);
                 this.phasedRegistries[phase]!.registerPlugin(plugin as any);
@@ -348,6 +188,21 @@ export class ExtensionLoader<TType>
     /**
      * Get all loaded extensions.
      */
+    /** the declaration of a phase by the loaded extensions (the first one that declares requirements wins) */
+    phaseConfig(name: PhaseName): PipelinePhaseConfig<any> | undefined
+    {
+        let found: PipelinePhaseConfig<any> | undefined;
+        for (const extension of this.loadedExtensions.values())
+            for (const phase of extension.phases ?? [])
+                if (phase.name === name)
+                {
+                    found ??= phase;
+                    if (phase.imports)
+                        return phase;
+                }
+        return found;
+    }
+
     getExtensions(): Extension<TType>[]
     {
         return Array.from(this.loadedExtensions.values());
@@ -371,88 +226,8 @@ export class ExtensionLoader<TType>
     //     return this.getExtensions().flatMap(ext => ext.plugins).filter(ExtensionLoader.isCodeGenerator<TType, unknown>);
     // }
 
-    /**
-     * Resolve an extension path.
-     */
-    private async resolveExtensionPath(extensionPath: string): Promise<string | null>
-    {
-        // Check if it's an absolute path
-        if (path.isAbsolute(extensionPath))
-        {
-            if (await this.fileExists(extensionPath))
-            {
-                return extensionPath;
-            }
-            return null;
-        }
-
-        // Try to import as a package export directly (e.g., "compiler/full")
-        if (extensionPath.includes('/') && !extensionPath.startsWith('.'))
-        {
-            try
-            {
-                // If it's a package export, just return it as-is
-                // and let the import statement handle it
-                return extensionPath;
-            } catch
-            {
-                // Fall through to other resolution methods
-            }
-        }
-
-        // Check if it's a relative path from base dir
-        const relativePath = path.resolve(this.baseDir, extensionPath);
-        if (await this.fileExists(relativePath))
-        {
-            return relativePath;
-        }
-
-        // Search in search paths
-        for (const searchPath of this.searchPaths)
-        {
-            const fullPath = path.join(searchPath, extensionPath);
-            if (await this.fileExists(fullPath))
-            {
-                return fullPath;
-            }
-
-            // Try with .js extension
-            if (await this.fileExists(fullPath + '.js'))
-            {
-                return fullPath + '.js';
-            }
-
-            // Try as a package (index.js)
-            const indexPath = path.join(fullPath, 'index.js');
-            if (await this.fileExists(indexPath))
-            {
-                return indexPath;
-            }
-        }
-
-        return null;
-    }
-
-    private async fileExists(filePath: string): Promise<boolean>
-    {
-        try
-        {
-            await fs.access(filePath);
-            return true;
-        } catch
-        {
-            return false;
-        }
-    }
-
-    private isExtension(value: any): value is Extension<TType>
+    protected isExtension(value: any): value is Extension<TType>
     {
         return value && Array.isArray(value.plugins) || typeof value == 'function';
     }
-
-    private isExtensionImportable(value: any): boolean
-    {
-        return this.isExtension(value) || typeof value == 'function';
-    }
-
 }

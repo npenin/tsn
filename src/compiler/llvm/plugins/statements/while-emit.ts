@@ -3,12 +3,12 @@ import type { Expression } from '../../../../parser/expressions/expression.js';
 import type { Parser } from '../../../../parser/parser.js';
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
 import type { Statement, WhileStatement } from '../../../../parser/statements/index.js';
+import { emitTruthiness } from '../../truthiness.js';
 import { isValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 
 export class WhileStatementEmitPlugin extends LLVMEmitPlugin<Located & WhileStatement>
 {
-    readonly pluginTypes = ['emit'] as const;
     private labelCounter = 0;
 
     can_emit(expression: LocatedASTNode): expression is Located & WhileStatement
@@ -35,17 +35,27 @@ export class WhileStatementEmitPlugin extends LLVMEmitPlugin<Located & WhileStat
         if (!isValue(condValue.output))
             return context.reportRecoverableError('While condition did not produce a valid value');
 
+        const whileCondition = emitTruthiness(condValue.output, context);
+        if (!whileCondition)
+            return context.reportRecoverableError('While condition cannot be converted to a boolean');
         block.instructions.push({
             kind: 'condbr',
-            condition: condValue.output,
+            condition: whileCondition,
             thenLabel: bodyLabel,
             elseLabel: endLabel
         });
         block.instructions.push({ kind: 'label', text: bodyLabel });
+        context.pushLoopLabels(endLabel, condLabel, (statement as { label?: string }).label);
         const bodyResult = walker.emit(statement.body, context, walker);
+        context.popLoopLabels();
         if (!bodyResult.success)
             return bodyResult;
-        block.instructions.push({ kind: 'br', label: condLabel });
+        const bodyScopeBlock = context.getScopeBlock(statement.body);
+        if (bodyScopeBlock && bodyScopeBlock !== block)
+            block.instructions.push(...bodyScopeBlock.instructions);
+        const bodyTerminator = block.instructions.at(-1);
+        if (bodyTerminator?.kind !== 'ret' && bodyTerminator?.kind !== 'br' && bodyTerminator?.kind !== 'condbr')
+            block.instructions.push({ kind: 'br', label: condLabel });
         block.instructions.push({ kind: 'label', text: endLabel });
         return context;
     }

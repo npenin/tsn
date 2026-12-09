@@ -1,17 +1,33 @@
+import { adoptDeclaredTypeArguments } from './_contextual.js';
+import { TypeInferenceMemberExpressionWalkerPlugin } from './member.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
 import type { BinaryExpression } from '../../../../parser/expressions/binary-expression.js';
 import type { TypeInferenceContext } from '../type-inference.js';
 import type { TypeInferenceAnalyzer } from '../type-inference.js';
-import { i1Type, isLLVMType, type LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import { extendWalker, type PipelineRunResult } from '../../../../pipeline/types.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
-import type { FunctionType, Operator, Type } from './_types.js';
-import type { TypeExpression } from '../../../../parser/types.js';
+import type { Operator, Type } from './_types.js';
 import { narrowKeyOf } from '../../../plugins/serialize/index.js';
-import { applyFacts, type NarrowingFact } from './_narrowing.js';
-// import { MandatoryType } from '../../../plugins/ecmascript/mandatory-chaining.js';
+
+/** the narrowing key of an operand; `typeof x` is `typeof:` + the key of `x` (compared with a string literal it narrows `x`) */
+function narrowKeyOfOperand(operand: ExpressionLite): string | undefined
+{
+    const unary = operand as ExpressionLite & { operator?: string; operand?: ExpressionLite };
+    if (unary.type === ExpressionType.UnaryExpression && unary.operator === 'typeof' && unary.operand)
+    {
+        const inner = narrowKeyOf(unary.operand);
+        return inner ? `typeof:${inner}` : undefined;
+    }
+    return narrowKeyOf(operand);
+}
+import { resolveDeclared, resolveNamed } from './interface.js';
+import { applyFacts, factsOf, wrapNarrow, widen, type NarrowingFact } from './_narrowing.js';
+import { unionOf } from './_type-match.js';
+import { contextualizeLambdas, contextualizeObjectLiteral, insertImplicitCast } from './_implicit-casts.js';
+import { NumberRuntimeMarker, numberRuntimeType } from '../../../plugins/ecmascript-base/number-runtime.js';
+import { ecmascriptStringType } from '../../../plugins/ecmascript-base/string.operators.js';
 
 export class TypeInferenceBinaryExpressionWalkerPlugin
     extends extendWalker<'inferType', TypeInferenceContext<any>, LocatedASTNode, Located & BinaryExpression<Located & ExpressionLite>, LocatedASTNode, LocatedASTNode, Located & ExpressionLite, TypeInferenceAnalyzer<any>>
@@ -21,93 +37,261 @@ export class TypeInferenceBinaryExpressionWalkerPlugin
                 return 'type' in expression && expression.type === ExpressionType.BinaryExpression;
             },
             function (
-                this: TypeInferenceBinaryExpressionWalkerPlugin,
-                expression: Partial<Located> & (BinaryExpression<Partial<Located> & ExpressionLite>) & { overloads?: Operator<any>[] },
+                expression: Located & (BinaryExpression<Located & ExpressionLite>) & { overloads?: Operator<any, ExpressionLite>[] },
                 context: TypeInferenceContext<any>,
                 walker: TypeInferenceAnalyzer<any>
-            ): PipelineRunResult<LocatedASTNode> 
+            ): PipelineRunResult<LocatedASTNode>
             {
                 let left = walker.inferType(expression.left, context, walker);
                 augmentResults(context, left);
                 if (left.success && left.output)
                     expression.left = left.output as Located & ExpressionLite;
 
-                const leftFacts = context.takeUpcomingFact();
+                const leftType = context.getType(expression.left);
+                const leftFacts = factsOf(leftType);
 
-                const candidateOperators = expression.overloads ?? context.operators.getAllForSymbol(expression.operator);
-                const shortCircuit = candidateOperators.find(
-                    (op): op is Operator<any> & { type: 'infix'; shortCircuit: 'whenTrue' | 'whenFalse' } =>
+                // Single lookup, reused for both the shortCircuit check and
+                // the overload resolution below — expression.overloads (when
+                // set) doesn't change between the two, and neither does
+                // context.operators.getAllForSymbol for a fixed symbol.
+                const operators = expression.overloads ?? context.operators.getAllForSymbol(expression.operator);
+
+                const shortCircuit = operators.find(
+                    (op): op is Operator<any, ExpressionLite> & { type: 'infix'; shortCircuit: 'whenTrue' | 'whenFalse' } =>
                         op.type === 'infix' && !!op.shortCircuit
                 )?.shortCircuit;
 
-                let rightFacts: ReturnType<typeof context.takeUpcomingFact> = [];
+                let rightFacts: NarrowingFact<any>[] = [];
 
-                if (expression.overloads?.every(op => op.type === 'infix' && !op.commutative && op.params[1]?.parsingMode === 'type'))
+                if (operators.length && operators.every(op => op.type === 'infix' && !op.commutative && op.parameters[1]?.parsingMode === 'type'))
+                {
                     context.setType(expression.right, expression.right as unknown as Type<any>);
+                    // `{ .. } as T` / `{ .. } satisfies T`: the literal keeps the representations T declares for its properties
+                    if (expression.operator === 'as' || expression.operator === 'satisfies')
+                        contextualizeObjectLiteral(expression.left, expression.right as unknown as Type<any>, context);
+                }
                 else
                 {
+                    const scopeNode = expression.right;
                     if (shortCircuit && leftFacts.length)
-                        applyFacts(context, expression.right, leftFacts, shortCircuit);
+                        applyFacts(context, scopeNode, leftFacts, shortCircuit);
+                    try
+                    {
+                        if (expression.operator === '=')
+                            contextualizeLambdas(expression.right, context.getType(expression.left), context);
+                        let right = walker.inferType(expression.right, context, walker);
+                        augmentResults(context, right);
+                        if (right.success && right.output)
+                            expression.right = right.output as Located & ExpressionLite;
 
-                    let right = walker.inferType(expression.right, context, walker);
-                    augmentResults(context, right);
-                    if (right.success && right.output)
-                        expression.right = right.output as Partial<Located> & ExpressionLite;
-
-                    rightFacts = context.takeUpcomingFact();
-
-                    if (shortCircuit && leftFacts.length)
-                        context.exitScope(expression.right);
+                        rightFacts = factsOf(context.getType(expression.right));
+                        // `cache = new Map()`, `seen ??= new Set()`: the variable's declared type arguments
+                        if ((expression.right as { type?: string }).type === ExpressionType.Instantiate)
+                        {
+                            const assigned = (expression.left as unknown as { name?: unknown }).name;
+                            contextualizeObjectLiteral(expression.right, typeof assigned === 'string' ? context.lookupVariable(assigned)?.type : context.getType(expression.left), context);
+                        }
+                        if (expression.operator === '=')
+                        {
+                            adoptDeclaredTypeArguments(context, expression.right, context.getType(expression.left));
+                            // `x = { list: [1, "a"] }` with an `any` x: the literal is built holding boxes, like in a declaration.
+                            // (the declared type of a variable: `let x: any = null` is narrowed to what was assigned last)
+                            const name = (expression.left as unknown as { name?: unknown }).name;
+                            const target = typeof name === 'string' ? context.lookupVariable(name)?.type : context.getType(expression.left);
+                            if (target?.kind === 'primitive' && (target.name === 'any' || target.name === 'unknown'))
+                                contextualizeObjectLiteral(expression.right, target, context);
+                        }
+                    }
+                    finally
+                    {
+                        if (shortCircuit && leftFacts.length)
+                            context.exitScope(scopeNode);
+                    }
                 }
 
                 if (!context.success)
                     return context;
 
-                const operators = expression.overloads ?? context.operators.getAllForSymbol(expression.operator);
+                // const operators = expression.overloads ?? context.operators.getAllForSymbol(expression.operator);
                 if (!operators.length)
                     return context.reportRecoverableError(`The operator ${expression.operator} is not defined`);
 
-                let inferredType = context.findOverload!(expression, operators, expression.left, expression.right) as Operator<any>;
+                let inferredType = context.findOverloadOf!(expression, operators, [expression.left, expression.right]) as Operator<any, ExpressionLite>;
 
-                inferredType = context.resolveGeneric!(inferredType, expression.left, expression.right);
+                inferredType = context.resolveGenericOf!(inferredType, [expression.left, expression.right]);
+                // `'a' + n` with a number operand: stringify it first (`NumberRuntime.toString(n)`)
+                const leftParam = inferredType.parameters[0]?.type;
+                const rightPlain = widen(context.getType(expression.right));
+                if (expression.operator === '+' && rightPlain?.kind === 'primitive' && rightPlain.name === 'number'
+                    && ((leftParam?.kind === 'primitive' && leftParam.name === 'string') || (leftParam?.kind === 'class' && leftParam.name === 'String')))
+                {
+                    const rightLoc = (expression.right as unknown as Located).loc;
+                    const marker = { type: ExpressionType.ConstantExpression, value: NumberRuntimeMarker, loc: rightLoc } as unknown as Located & ExpressionLite;
+                    context.setType(marker, numberRuntimeType as Type<any>);
+                    const call = {
+                        type: ExpressionType.CallExpression, source: marker, optional: false, loc: rightLoc,
+                        method: { type: ExpressionType.ConstantExpression, value: 'toString', loc: rightLoc },
+                        arguments: [expression.right],
+                    } as unknown as Located & ExpressionLite;
+                    context.setType(call, ecmascriptStringType as Type<any>);
+                    expression.right = call as never;
+                }
+                expression.left = insertImplicitCast(
+                    expression.left,
+                    context.getType(expression.left),
+                    inferredType.parameters[0]?.type,
+                    context,
+                ) as never;
+                expression.right = insertImplicitCast(
+                    expression.right,
+                    context.getType(expression.right),
+                    inferredType.parameters[1]?.type,
+                    context,
+                ) as never;
 
-                if (inferredType?.returnType)
-                    context.setType(expression, inferredType.returnType);
-
-                let ownFact: NarrowingFact<Type<any>> | undefined;
+                let ownFacts: NarrowingFact<any>[] = [];
                 if (inferredType.narrow)
                 {
-                    const leftKey = narrowKeyOf(expression.left);
-                    const rightKey = narrowKeyOf(expression.right);
-                    ownFact = inferredType.narrow(context.getType(expression.left)!, context.getType(expression.right)!, leftKey, rightKey);
+                    const leftKey = narrowKeyOfOperand(expression.left);
+                    const rightKey = narrowKeyOfOperand(expression.right);
+                    const narrowHook = inferredType.narrow as unknown as (leftType: Type<any>, rightType: Type<any> | undefined, leftKey: PropertyKey | undefined, rightKey: PropertyKey | undefined,
+                        lookup: (key: string) => Type<any> | undefined, resolve: (t: Type<any>) => Type<any> | undefined) => Type<any> | undefined;
+                    const ownNarrowType = narrowHook(
+                        widen(leftType)!,
+                        widen(context.getType(expression.right)),
+                        leftKey, rightKey,
+                        key => TypeInferenceMemberExpressionWalkerPlugin.lookupKeyType(key, context),
+                        t => resolveDeclared(context, t),
+                    );
+                    ownFacts = factsOf(ownNarrowType);
                 }
 
-                for (const fact of [...leftFacts, ...rightFacts, ...(ownFact ? [ownFact] : [])])
-                    context.addUpcomingFact(fact);
+                const allFacts = [...combineShortCircuitFacts(leftFacts, rightFacts, shortCircuit, key => TypeInferenceMemberExpressionWalkerPlugin.lookupKeyType(key, context)), ...ownFacts];
 
                 if (inferredType.replace)
                 {
-                    const newExp = inferredType.replace(context, expression.left, expression.right) as LocatedASTNode;
+                    const replaceHook = inferredType.replace as unknown as (context: unknown, left: unknown, right: unknown) => unknown;
+                    const newExp = replaceHook(context, expression.left, expression.right) as LocatedASTNode;
+                    // an operand the operator wrapped in a conversion (`"x" + 1` -> `concat("x", String(1))`) is typed like any call
+                    const replacedArguments = (newExp as { arguments?: unknown[] }).arguments;
+                    // (`1 + "x"` -> `concat(String(1), "x")`: the left one too)
+                    const operands: unknown[] = [expression.left, expression.right];
+                    for (let index = 0; index < 2; index++)
+                    {
+                        const operand = operands[index];
+                        if (replacedArguments && replacedArguments[index] && replacedArguments[index] !== operand)
+                        {
+                            const converted = walker.inferType(replacedArguments[index] as LocatedASTNode, context, walker);
+                            augmentResults(context, converted);
+                            replacedArguments[index] = converted.output ?? replacedArguments[index];
+                        }
+                    }
                     if (!context.getType(newExp))
-                        context.setType(newExp, inferredType.returnType ?? inferredType);
+                        context.setType(newExp, wrapNarrow(inferredType.returnType ?? inferredType, allFacts) ?? inferredType.returnType);
+                    // a tree walked again by another inference context types this call from here
+                    (newExp as { synthesizedType?: unknown }).synthesizedType = context.getType(newExp);
                     return context.pass(newExp);
                 }
                 else
-                    context.setType(expression, inferredType.returnType);
+                {
+                    // `x && f(x)` / `x || y` with an operand that is not a boolean: the value of one of the operands (what `x && f(x)` holds when `x` is falsy is its absence)
+                    const valueType = (expression.operator === '&&' || expression.operator === '||') ? logicalValueType(expression.operator, context.getType(expression.left), context.getType(expression.right)) : undefined;
+                    context.setType(expression, wrapNarrow(valueType ?? inferredType.returnType, allFacts) ?? valueType ?? inferredType.returnType);
+                }
 
                 return context;
             })
 {
+}
 
-    // static isComparisonOperator(operator: string): boolean
-    // {
-    //     return ['==', '!=', '<', '<=', '>', '>=', 'instanceof'].includes(operator);
-    // }
+/**
+ * Facts of `a && b` / `a || b`. `b` was inferred under the facts of `a`, so on the side where both ran
+ * (true for `&&`, false for `||`) the right fact is the narrower one. On the other side either operand may
+ * have decided the result: a key both operands narrow is the UNION of their narrowed types (`t.kind === 'p' || t.kind === 'c'`
+ * makes `t` a `P | C`); a key only one narrows is not narrowed there (its declared type).
+ */
+function combineShortCircuitFacts(left: NarrowingFact<any>[], right: NarrowingFact<any>[], shortCircuit: 'whenTrue' | 'whenFalse' | undefined,
+    declared: (key: string) => Type<any> | undefined): NarrowingFact<any>[]
+{
+    if (!shortCircuit || !left.length || !right.length)
+    {
+        const everything: NarrowingFact<any>[] = [];
+        for (const fact of left)
+            everything.push(fact);
+        for (const fact of right)
+            everything.push(fact);
+        return everything;
+    }
+    const both = shortCircuit;                                  // side where both operands ran
+    const either: 'whenTrue' | 'whenFalse' = both === 'whenTrue' ? 'whenFalse' : 'whenTrue';
+    const result = new Map<PropertyKey, NarrowingFact<any>>();
+    const rightByKey = new Map<PropertyKey, NarrowingFact<any>>();
+    for (const fact of right)
+        rightByKey.set(fact.key, fact);
+    for (const fact of left)
+    {
+        const other = rightByKey.get(fact.key);
+        if (!other)
+        {
+            const declaredType = typeof fact.key === 'string' ? declared(fact.key) : undefined;
+            result.set(fact.key, declaredType ? withSide(fact, either, declaredType) : fact);
+            continue;
+        }
+        result.set(fact.key, withSide(other, either, unionOf([sideOf(fact, either), sideOf(other, either)])));
+    }
+    for (const fact of right)
+        if (!result.has(fact.key))
+        {
+            const declaredType = typeof fact.key === 'string' ? declared(fact.key) : undefined;
+            result.set(fact.key, declaredType ? withSide(fact, either, declaredType) : fact);
+        }
+    return result.values() as unknown as NarrowingFact<any>[];
+}
 
-    // static isLogicalOperator(operator: string): boolean
-    // {
-    //     return ['&&', '||'].includes(operator);
-    // }
+/** a copy of the fact with one side replaced (no computed property keys in the natively compiled dialect) */
+function withSide(fact: NarrowingFact<any>, side: 'whenTrue' | 'whenFalse', type: Type<any>): NarrowingFact<any>
+{
+    const copy = { ...fact } as NarrowingFact<any>;
+    if (side === 'whenTrue')
+        copy.whenTrue = type;
+    else
+        copy.whenFalse = type;
+    return copy;
+}
 
-    static readonly operators: Operator<any>[] = []
+function sideOf(fact: NarrowingFact<any>, side: 'whenTrue' | 'whenFalse'): Type<any>
+{
+    return (side === 'whenTrue' ? fact.whenTrue : fact.whenFalse) as Type<any>;
+}
+
+/** a type that only ever holds `true` / `false` (comparisons, `!x`, the boolean type itself), possibly carrying narrowing facts */
+function isBooleanish(type: Type<any> | undefined): boolean
+{
+    if (!type)
+        return true;
+    switch (type.kind)
+    {
+        case 'primitive': return type.name === 'boolean';
+        case 'literal': return isBooleanish(type.parent as Type<any>);
+        case 'narrow': return isBooleanish(type.of as Type<any>);
+        case 'predicate': return true;
+        case 'native': return (type.native as { kind?: string }).kind === 'i1';
+        default: return false;
+    }
+}
+
+/**
+ * The type of `a && b` / `a || b` when the operands are not booleans: `a && b` is `b` or a falsy `a` (absent), `a || b` is a truthy `a` or `b`.
+ * Undefined when both are booleans (the result is then the boolean the operator is declared with).
+ */
+function logicalValueType(operator: string, left: Type<any> | undefined, right: Type<any> | undefined): Type<any> | undefined
+{
+    const leftPlain = widen(left), rightPlain = widen(right);
+    if (!leftPlain || !rightPlain || isBooleanish(leftPlain) && isBooleanish(rightPlain))
+        return undefined;
+    const absent = { kind: 'primitive', name: 'undefined', tokenType: 'constant' } as Type<any>;
+    const present = (type: Type<any>): Type<any> => type.kind === 'union'
+        ? unionOf(type.members.filter(member => !(member.kind === 'primitive' && (member.name === 'undefined' || member.name === 'null'))))
+        : type;
+    return operator === '&&' ? unionOf([rightPlain, absent]) : unionOf([present(leftPlain), rightPlain]);
 }

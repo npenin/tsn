@@ -53,8 +53,9 @@ node dist/cli.js hello-world.tsn -t compiler/javascript --arch any
 <div class="card"><h3>Everything is a plugin</h3><p>With no plugins loaded the parser recognises nothing. Statements, type rules and code generation are registered by extension bundles, so a dialect is a configuration file.</p></div>
 <div class="card"><h3>Operators are data</h3><p>An operator is a declaration with a function type and parse metadata, not a class. Adding <code>**</code> means adding an object to an array.</p></div>
 <div class="card"><h3>Two worlds</h3><p>Native code has strong types and no object header. ECMAScript code behaves like a JavaScript engine, with NaN-boxed values and a collector. Both live in one program.</p></div>
-<div class="card"><h3>Ownership where you ask for it</h3><p><code>owned</code> functions and classes free their objects and are checked for moves and borrows. Code that is not <code>owned</code> is unaffected.</p></div>
+<div class="card"><h3>Ownership where you ask for it <span class="from">from Rust</span></h3><p>Moves, borrows and deterministic drops, as in Rust, but opt-in. <code>owned</code> functions and classes free their objects and are checked for moves and borrows. Code that is not <code>owned</code> is unaffected.</p></div>
 <div class="card"><h3>A type-agnostic core</h3><p>The backend knows no <code>Array</code>, <code>Map</code> or <code>string</code>. They are classes written in the dialect and registered by an extension.</p></div>
+<div class="card"><h3>Generics, two ways <span class="from">Java + C#</span></h3><p>Members that do not depend on <code>T</code> are erased and shared, as in Java. Members that do are specialised per type, as in C#.</p></div>
 <div class="card"><h3>Editor support</h3><p>A language service provides live diagnostics, packaged as a VS Code extension.</p></div>
 </div></div></section>
 

@@ -44,8 +44,8 @@ export class Stepper
 <h2 id="modules">Modules and name mangling</h2>
 <p>Two modules can export a function of the same name. In the LLVM target an exported function gets the symbol <code>&lt;module file name&gt;_&lt;name&gt;</code>, so they link without collision. The JavaScript output keeps the source names.</p>
 
-<h2 id="ownership">Ownership</h2>
-<p>Mark a function or class <code>owned</code> and the compiler inserts the releases and checks moves and borrows. Nothing else changes.</p>
+<h2 id="ownership">Ownership <span class="from">borrowed from Rust</span></h2>
+<p>The model is Rust's: every value has one owner, ownership can be <em>moved</em>, and a value can be <em>borrowed</em> (exclusively or read-only) without giving it up. The compiler rejects use after move and conflicting borrows. Unlike Rust it is opt-in. Mark a function or class <code>owned</code> and the compiler inserts the releases and checks moves and borrows. Nothing else changes.</p>
 <pre><code>
 owned native class Buffer
 {

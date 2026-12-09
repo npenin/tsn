@@ -33,8 +33,8 @@
 <p>One rule: <strong>the stored form of a value must not depend on the static type of whoever reads it.</strong> Types are erased and can be wrong, so a typed fast path is only valid where nothing else can reach the storage: locals, registers, <code>native</code> classes. An <code>any</code> value is NaN-boxed, and the box, not a header on the string, says what it is.</p>
 <p>By default native programs link the Boehm collector (bdwgc, built once from a submodule). <code>--no-gc</code> drops it, and <code>owned</code> code frees deterministically.</p>
 
-<h2 id="generics">Generics</h2>
-<p>Members that do not depend on <code>T</code> are erased and shared. Members that do depend on it are specialised per type, in the style of C#. Map and Set specialisation is under revision toward that mode.</p>
+<h2 id="generics">Generics <span class="from">Java + C#</span></h2>
+<p>TSN takes both classic approaches and applies each where it fits. Members that do not depend on <code>T</code> use <strong>erasure</strong>, an idea <span class="from">borrowed from Java</span>: one shared copy of the code. Members that do depend on it use <strong>specialisation</strong>, an idea <span class="from">borrowed from C#</span>: one copy per concrete type. Map and Set specialisation is under revision toward that mode.</p>
 
 <h2 id="facets">Facets <span class="tag plan">design only</span></h2>
 <p>A facet is a unit of data and behaviour that a host class is composed from, with no hierarchy and no hand-written forwarding. A bat and a bird both have <code>Flies</code>, a platypus and a bird both have <code>LaysEggs</code>. A facet declares what it requires of its host, so it can be checked alone.</p>

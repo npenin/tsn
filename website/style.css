@@ -71,3 +71,5 @@ th{color:var(--mute);font-weight:600;font-size:.8rem;text-transform:uppercase;le
 .note{border-left:3px solid var(--accent2);background:var(--bg2);padding:10px 16px;border-radius:0 8px 8px 0;margin:16px 0;color:var(--mute)}
 footer{border-top:1px solid var(--line);padding:32px 0;color:var(--mute);font-size:.88rem}
 .tk{color:var(--k)}.ts{color:var(--s)}.tn{color:var(--n)}.tc{color:var(--c);font-style:italic}.tt{color:var(--t)}
+.from{display:inline-block;font:600 .72rem var(--mono);padding:2px 9px;border-radius:99px;background:color-mix(in srgb,var(--accent2) 16%,transparent);color:var(--accent2);border:1px solid var(--accent2);vertical-align:middle;margin-left:6px;letter-spacing:.02em}
+h3 .from{margin-left:8px}

@@ -305,3 +305,7 @@ by themselves; with `T` a `u32` they are not (raw in the slot, as today). The `p
 (plain number literals, no `as u32`).
 Found, not fixed: indexing a variable declared `Array<i32>` / `ECMAScriptArray<i32>` reads the element as `T` (`ints[2] === (30 as i32)` fails to find an overload):
 `member.ts` is right for the typeRef shape it handles, but the node never reaches it (the bare class is used, its type arguments lost). `array-slots-self-describing.test.ts` is `todo` for this.
+
+**Literals (2026-12-09):** `const a: u32[] = [1, 2, 300]`, `[]` and `u8[]` build a `TypedArray` in place (`emitTypedArrayLiteral`, `array-emit.ts`: `length`, `data` of `n * stride`,
+elements stored raw; plain number literals are converted to the element type). The class is found by `lookupRegisteredClass(<clone name>)`. Tested for a typed variable only
+(`pointer-typed.test.ts`): a literal passed as an argument, returned, or held by a property is not tested yet. 1127 tests, 0 fail, 7 todo.

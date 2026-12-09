@@ -3,8 +3,11 @@ import { f64Type, i1Type } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
 import type { NewExpression } from '../../../../parser/expressions/new-expression.js';
 import type { ASTNode, Located, LocatedASTNode } from '../../../../shared/extensions.js';
+import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
+import { templateOf } from '../../../runtime-classes.js';
 import { i8Type, i32Type, isValue, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import { lowerSemanticType, getSemanticType } from '../type-inference/inferred-type.js';
+import { lookupRegisteredClass } from '../../../semantic/plugins/type-inference/_inheritance.js';
 import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
 import { LLVMEmitPlugin, type CompilerResult, type ILLVMEmitPlugin } from '../../emit-plugin.js';
 import { coerceNumeric } from '../../numeric-coerce.js';
@@ -305,6 +308,65 @@ export class ArrayEmitPlugin extends LLVMEmitPlugin<Located & NewExpression<any>
             && node.newType === '[';
     }
 
+    /** `[1, 2]` where a `TypedArray<T>` is declared: built in place (`length`, then `data` of `length * stride` bytes holding the elements raw), `undefined` when it is not one */
+    private emitTypedArrayLiteral(expression: Located & NewExpression<any>, semanticType: Type<any> | undefined, context: LLVMCodeGenContext, walker: ILLVMEmitPlugin, typeContext: LLVMTypeInferenceContext): CompilerResult | undefined
+    {
+        const named = semanticType as { kind?: string; name?: string; base?: { name?: string; cloneTypeArgs?: Type<any>[] }; typeArgs?: Type<any>[]; cloneTypeArgs?: Type<any>[] } | undefined;
+        // (the copy made for the element type, `TypedArray$u32`, is named by reference, or is the class itself)
+        const className = named?.base?.name ?? named?.name;
+        if (!named || !className || templateOf(className) !== 'TypedArray')
+            return undefined;
+        // (a copy named by reference: the class it stands for remembers the element it was made for)
+        const resolved = lookupRegisteredClass(className) as { cloneTypeArgs?: Type<any>[] } | undefined;
+        const elementArgument = named.typeArgs?.[0] ?? named.cloneTypeArgs?.[0] ?? named.base?.cloneTypeArgs?.[0] ?? resolved?.cloneTypeArgs?.[0];
+        if (!elementArgument)
+            return undefined;
+        const element = lowerSemanticType(elementArgument, typeContext);
+        const lowered = lowerSemanticType(semanticType as never, typeContext);
+        if (element?.kind !== 'native' || lowered?.kind !== 'native' || lowered.native.kind !== 'ptr' || lowered.native.to.kind !== 'struct')
+            return undefined;
+        const structType = lowered.native.to;
+        const width = strideOf(element.native);
+        if (width === undefined)
+            return undefined;
+        const values: LLVMIRValue[] = [];
+        for (const entry of expression.init)
+        {
+            const emitted = walker.emit(entry.source as unknown as LocatedASTNode, context, walker);
+            if (!emitted.success || !emitted.output || !isValue(emitted.output))
+                return emitted.success ? context.reportRecoverableError('Array element did not produce a value', expression.loc) : emitted;
+            values.push(coerceElement(context, emitted.output, element.native));
+        }
+        const instance = emitCall(context, 'calloc', bytePointer, [
+            { kind: 'const-int', value: 1, type: i32Type },
+            { kind: 'const-int', value: 16, type: i32Type },
+        ]);
+        const typedInstance: LLVMIRValue = { ...instance, type: lowered.native };
+        const data = emitCall(context, 'calloc', bytePointer, [
+            { kind: 'const-int', value: Math.max(values.length, 1), type: i32Type },
+            { kind: 'const-int', value: width, type: i32Type },
+        ]);
+        const fieldPointer = (name: string, type: LLVMIRType): LLVMIRValue =>
+        {
+            const result = context.nextSSA();
+            context.currentBlock!.instructions.push({
+                kind: 'gep', result, type: structType, ptr: typedInstance,
+                indices: [{ kind: 'const-int', value: 0, type: i32Type }, { kind: 'const-int', value: context.getFieldIndex(structType as never, name), type: i32Type }],
+            });
+            return { kind: 'ssa', name: result, type: { kind: 'ptr', to: type } };
+        };
+        context.currentBlock!.instructions.push({ kind: 'store', value: { kind: 'const-int', value: values.length, type: { kind: 'u32' } }, ptr: fieldPointer('length', { kind: 'u32' }) });
+        const typedData = emitCast(context, data, { kind: 'ptr', to: element.native });
+        context.currentBlock!.instructions.push({ kind: 'store', value: typedData, ptr: fieldPointer('data', { kind: 'ptr', to: element.native }) });
+        values.forEach((value, index) =>
+        {
+            const address = context.nextSSA();
+            context.currentBlock!.instructions.push({ kind: 'gep', result: address, type: element.native, ptr: typedData, indices: [{ kind: 'const-int', value: index, type: i32Type }] });
+            context.currentBlock!.instructions.push({ kind: 'store', value, ptr: { kind: 'ssa', name: address, type: { kind: 'ptr', to: element.native } } });
+        });
+        return context.pass(typedInstance);
+    }
+
     emit(expression: Located & NewExpression<any>, context: LLVMCodeGenContext, walker: ILLVMEmitPlugin): CompilerResult
     {
         if (expression.newType !== '[')
@@ -312,6 +374,10 @@ export class ArrayEmitPlugin extends LLVMEmitPlugin<Located & NewExpression<any>
 
         const typeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext | undefined;
         const semanticType = getSemanticType(typeContext!, expression);
+        // a literal stored into a `u32[]` (a `TypedArray<u32>`): the typed array itself, its elements raw
+        const typed = this.emitTypedArrayLiteral(expression, semanticType, context, walker, typeContext!);
+        if (typed)
+            return typed;
         // elements of a union (`["x", 5]`) are untagged slots, whatever the union lowers to elsewhere
         const lowerableElementType = semanticType?.kind === 'typeRef' && semanticType.typeArgs?.[0]
             ? lowerSemanticType(semanticType.typeArgs[0], typeContext!)

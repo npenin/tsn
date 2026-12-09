@@ -131,4 +131,22 @@ export function main(): i32
 `);
         assert.match(output, /a native array has a fixed length: 'push' needs a growable array, ECMAScriptArray<.*u32.*>/);
     });
+
+    it('a literal stored into a native array type is a TypedArray (plain numbers, any width)', () =>
+    {
+        const out = runProgram(`
+import { puts } from 'std:libc';
+export function main(): i32
+{
+    const a: u32[] = [1, 2, 300];
+    const b: u8[] = [255, 7];
+    const c: u32[] = [];
+    if (a.length === (3 as u32) && a[0] === (1 as u32) && a[2] === (300 as u32)) puts('u32');
+    if (b[0] === (255 as u8) && b[1] === (7 as u8) && b.length === (2 as u32)) puts('u8');
+    if (c.length === (0 as u32)) puts('empty');
+    return 0 as i32;
+}
+`);
+        assert.strictEqual(out.trim(), 'u32\nu8\nempty');
+    });
 });

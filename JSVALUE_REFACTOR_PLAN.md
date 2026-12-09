@@ -244,3 +244,9 @@ are not a representation of their own: they follow the reference types.
 **Stage 1 done (2026-12-09):** `storesRaw(type)` (`array-emit.ts`) is the one decision point; `sizeOfElement`, `slotAddress`, `loadElement`, `storeElement` go through it
 (false for every type, so no IR change). 1121 tests pass; native IR equals Node's on all 7 programs (`mm` too, after the generics merge).
 Not yet behind the seam: `capacity * 8` in `ecmascript-array.tsn`, `box-storage.ts`, `loadElementInRange` (reference types only), the runtime readers.
+
+**Order change found after stage 1:** stage 2 (own struct per value type) cannot go before stage 3. Every method of `ECMAScriptArray` (23, `ecmascript-array.tsn`)
+reads `this as ptr as JSValue[]`, so one raw `i32[]` handed to `map`, `join`, `indexOf`... would be read as slots. The raw element copy of the class
+(stage 3) has to exist first, and with it a way for the dialect to say "raw storage of `T`" inside the class (open design question: a typed
+pointer view `T[]` over `data`, as `Uint8Array.over` does for bytes, or ptr helpers per width). Then stage 2 (struct names, tags) and 4 (readers) follow,
+for one type first (`u8` or `i32`), then the rest.

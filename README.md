@@ -2,7 +2,7 @@
 
 A plugin-based compiler for a TypeScript-like language (`.tsn`). It compiles to LLVM IR, then to a native executable (x64, arm64), WebAssembly, or to JavaScript. Every language feature (tokens, operators, statements, type rules, code generation) is a plugin, and the compiler compiles itself: the natively built compiler reproduces the same 391 IR files across two generations.
 
-The site in [`website/`](website/index.html) has the full documentation. This file is its summary.
+The site in [`docs/`](docs/index.html) has the full documentation. This file is its summary.
 
 ## Use it
 
@@ -25,7 +25,7 @@ node dist/cli.js app.tsn --arch any -o out.wasm          # WebAssembly
 node dist/cli.js app.tsn -t compiler/javascript --arch any
 ```
 
-Language notes (details: [language](website/language.html), [use TSN](website/user.html)):
+Language notes (details: [language](docs/language.html), [use TSN](docs/user.html)):
 
 - Native integers are `i32`, `u32`, `u8` and `ptr`; literals often need a cast (`0 as i32`). C functions come from `std:libc`.
 - Memory is collected by default (Boehm GC). Mark code `owned` for Rust-style moves, borrows and deterministic drops, checked by the compiler. This is opt-in and LLVM-only.
@@ -34,7 +34,7 @@ Language notes (details: [language](website/language.html), [use TSN](website/us
 
 ## Build on it
 
-Change the language by adding a plugin or an operator declaration to an extension, not by editing the core. See [build on TSN](website/builder.html) and [internals](website/design.html).
+Change the language by adding a plugin or an operator declaration to an extension, not by editing the core. See [build on TSN](docs/builder.html) and [internals](docs/design.html).
 
 ```bash
 pnpm build
@@ -54,8 +54,8 @@ Further reading in the repo: [`AGENTS.md`](AGENTS.md) and [`agent-guide/`](agent
 
 ## Status
 
-Self-hosting reached a fixed point on 2026-12-09. Ownership, the LLVM and JavaScript backends and basic editor diagnostics work. Facets are a design only. Known gaps: stage 2 takes about 30 minutes and 13.7 GB to build, native output is not byte-identical to Node's, and a few language features are unsupported (`A.prototype`, named recursive function expressions). See [status](website/status.html).
+Self-hosting reached a fixed point on 2026-12-09. Ownership, the LLVM and JavaScript backends and basic editor diagnostics work. Facets are a design only. Known gaps: stage 2 takes about 30 minutes and 13.7 GB to build, native output is not byte-identical to Node's, and a few language features are unsupported (`A.prototype`, named recursive function expressions). See [status](docs/status.html).
 
 ## Website
 
-Static files in `website/`, published to GitHub Pages by `.github/workflows/pages.yml` on pushes to `main`. Preview locally with `python3 -m http.server` inside `website/`.
+Static files in `docs/`, served by GitHub Pages (Settings → Pages → Deploy from a branch → `main`, `/docs`). The older Markdown design notes in the same folder are not part of the site. Preview locally with `python3 -m http.server` inside `docs/`.

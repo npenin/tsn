@@ -91,8 +91,13 @@ export function storesRaw(_type: LLVMIRType): boolean
 const byteSizes: Partial<Record<LLVMIRType['kind'], number>> = { i8: 1, u8: 1, i16: 2, u16: 2, i32: 4, u32: 4, float: 4, i64: 8, u64: 8, double: 8, i1: 1 };
 
 /** Byte size of one array element: one slot, or its own width where `storesRaw`. */
-export function sizeOfElement(type: LLVMIRType): number
+export function sizeOfElement(type: LLVMIRType): number;
+/** with `raw`: the width of the type itself (the stride of a `Pointer<T>`), `undefined` when it is not a scalar */
+export function sizeOfElement(type: LLVMIRType, raw: true): number | undefined;
+export function sizeOfElement(type: LLVMIRType, raw?: boolean): number | undefined
 {
+    if (raw)
+        return type.kind === 'ptr' || type.kind === 'jsvalue' ? slotSize : byteSizes[type.kind];
     return storesRaw(type) ? byteSizes[type.kind] ?? slotSize : slotSize;
 }
 

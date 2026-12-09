@@ -371,7 +371,7 @@ export const PointerClassType = {
         kind: 'object',
         callSignatures: [],
         indexSignature: { keyType: numberType, valueType: { kind: 'typeParam', name: 'T' } },
-        properties: new Map<string, PropertyDescriptor<any>>()
+        properties: new Map<string, PropertyDescriptor<any>>([['stride', { type: { kind: 'native', native: { kind: 'u32' } } as Type<any>, optional: false, readonly: true }]])
     },
     staticType: { kind: 'object', properties: new Map<PropertyKey, any>(), callSignatures: [], indexSignature: undefined }
 } satisfies ClassType<LLVMIRType>;

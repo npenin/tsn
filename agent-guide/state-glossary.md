@@ -34,7 +34,7 @@ Part of the `compiler` agent guide. Start from `AGENTS.md` (the rules and comman
   dependencies first, the root last), with the collector (`useCollectorAllocator`, `src/native/gc-shim.c`, `build/bdwgc-darwin-arm64/libgc.a`).
   Without the collector the process is killed; in another order it crashes at start. Neither is a compiler bug.
 - **Cost:** stage 2 took about 30 minutes and 13.7 GB (built without optimization); stage 1 about 6 minutes. Not investigated.
-- **Native output is not Node's output:** 306 of 391 files differ. Known causes: numbering, and bug 8 below. Not all accounted for.
+- **Native output is not Node's output:** 306 of 391 files differ. Known causes: numbering, and bug 8 below (updated 2026-12-09: 15 files differ since the collections share one copy for reference types). Not all accounted for.
 - Bugs this found, now fixed (each with a test in `src/test/selfhost/`): a parameter left out before `...rest` was never passed
   (`splice(0)` removed part of the list); a cast removed by typing broke a second inference pass; `?.` and `??` on a number or boolean
   that may be absent; fields declared ahead without a type; string `<` `>`; spread of a specialized `Array`; a function-local alias
@@ -64,8 +64,10 @@ Remove an entry when it is fixed, with a test.
    to declare `Node` keeps the name, the next gets `Node__<file>`; see `resolve-import/_qualify-classes.ts`. Not handled: a class reached
    through a re-export, `export { Node } from './b.js'`, nor `import * as ns` then `new ns.Node()`.)
 7. A barrel's `export … from` still compiles and links the imported module. (`import type`, or an import whose names are all type-only, no longer does.)
-8. **The natively built compiler does not clone `Set<T>` / `Map<K, V>`**: its programs get the erased classes, while the Node-built
-   compiler gives them clones (`Set$String`). Compare the two on a program that uses a typed collection.
+8. **The natively built compiler and the Node-built one differ in 15 of 392 IR files of the compiler** (2026-12-09, after the generics change
+   of `Set` / `Map`; was 306). `Map.get` returning an object: the native one types the call `%class.JSObject*` where the function is declared
+   `i8*` (no bitcast). Cause not found; see `JSVALUE_REFACTOR_PLAN.md`, last section. (The old cause, no cloning at all natively, was
+   `value.source === null` in `Monomorphizer.rewrite`: fixed.)
 
 ## 14. Glossary
 

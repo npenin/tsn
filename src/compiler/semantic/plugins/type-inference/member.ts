@@ -599,7 +599,8 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                         }
                     }
                     if (classType?.kind === 'typeRef' && classType.base?.kind === 'class')
-                        classType = classType.base;
+                        // (`type Table = Map<string, V>`: the arguments of the alias bind the class's parameters)
+                        classType = classType.typeArgs?.length && classType.base.typeParams?.length ? context.resolveGenericOf!(classType.base, classType.typeArgs) : classType.base;
                     // an alias bound to an interface / object type (`type A = B<X>`): the reference with a base resolves its members
                     else if (classType?.kind === 'typeRef' && classType.base)
                         return TypeInferenceMemberExpressionWalkerPlugin.getMember(classType, member, context, loc, isStaticAccess);

@@ -11,6 +11,7 @@ import type { Located, LocatedASTNode, MaybeLocated, PhaseSupport, PipelineConte
 import type { TypeInference, TypeInferenceContext } from '../../../semantic/plugins/type-inference.js';
 import { resolvePendingDeclaration } from '../../../semantic/plugins/type-inference/_pending.js';
 import { emitFunctionValue } from '../statements/closure.js';
+import { declareRuntimeFunction } from '../runtime-declare.js';
 import { emitOwnershipUse } from '../ownership/drops.js';
 import { getActiveSemanticVariableType, getSemanticType, lowerSemanticType, resolveLLVMTypeReference } from '../type-inference/inferred-type.js';
 import type { NativeType, Type } from '../../../semantic/plugins/type-inference/_types.js';
@@ -78,6 +79,17 @@ export class IdentifierEmitPlugin implements ILLVMEmitPlugin<Located & Parameter
         return unboxed ? context.pass(unboxed) : result;
     }
 
+    private builtInFunction<T>(expression: ParameterExpression<T>, context: LLVMCodeGenContext): LLVMIRValue | undefined
+    {
+        const typeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext | undefined;
+        if (!typeContext || context.lookupVariable(expression.name))
+            return undefined;
+        const type = getSemanticType(typeContext, expression);
+        const implementation = type?.kind === 'function' ? (type as { implementation?: string }).implementation : undefined;
+        const declared = implementation ? declareRuntimeFunction(context, implementation) : undefined;
+        return declared ? emitFunctionValue(context, implementation!, declared.returnType, declared.parameters) : undefined;
+    }
+
     private emitIdentifier<T>(expression: ParameterExpression<T>, context: LLVMCodeGenContext): CompilerResult
     {
         if ((expression as { type: unknown }).type !== 'param')
@@ -89,6 +101,11 @@ export class IdentifierEmitPlugin implements ILLVMEmitPlugin<Located & Parameter
         {
             return context.pass({ kind: 'const-bool', value: expression.name === 'true', type: i1Type });
         }
+
+        // a built-in used as a function (`xs.filter(Boolean)`): the runtime function its type names
+        const builtIn = this.builtInFunction(expression, context);
+        if (builtIn)
+            return context.pass(builtIn);
         if (expression.name === 'undefined')
             // `undefinedLiteral` lets the `any` boxing tell this sentinel from a real -1
             return context.pass({ kind: 'const-int', value: -1, type: i32Type, undefinedLiteral: true, nullLiteral: !!(expression as { isNull?: boolean }).isNull } as LLVMIRValue);

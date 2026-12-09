@@ -1,7 +1,7 @@
 import { parameters } from './syntax.js';
 import type { ParameterDeclaration } from '../../parser/statements/index.js';
 
-export function typeName(type: unknown): string
+export function printedTypeName(type: unknown): string
 {
     if (!type || typeof type !== 'object' || !('kind' in type))
         return 'unknown';
@@ -16,33 +16,33 @@ export function typeName(type: unknown): string
             return typeof value.value === 'string' ? `'${value.value.replaceAll('\\', '\\\\').replaceAll("'", "\\'")}'` : String(value.value);
         case 'typeRef':
             {
-                const name = value.name ? declarationTypeName(value.name) : value.base ? typeName(value.base) : 'unknown';
+                const name = value.name ? declarationTypeName(value.name) : value.base ? printedTypeName(value.base) : 'unknown';
                 if (name.endsWith('[]') && value.typeArgs?.length === 1)
-                    return `${typeName(value.typeArgs[0])}[]`;
-                return `${name}${value.typeArgs?.length ? `<${value.typeArgs.map(typeName).join(', ')}>` : ''}`;
+                    return `${printedTypeName(value.typeArgs[0])}[]`;
+                return `${name}${value.typeArgs?.length ? `<${value.typeArgs.map(printedTypeName).join(', ')}>` : ''}`;
             }
         case 'union':
         case 'intersection':
-            return value.members?.map(typeName).join(value.kind === 'union' ? ' | ' : ' & ') ?? 'unknown';
+            return value.members?.map(printedTypeName).join(value.kind === 'union' ? ' | ' : ' & ') ?? 'unknown';
         case 'tuple':
-            return `[${value.elements?.map(element => `${element.rest ? '...' : ''}${typeName(element.type)}${element.optional ? '?' : ''}`).join(', ') ?? ''}]`;
+            return `[${value.elements?.map(element => `${element.rest ? '...' : ''}${printedTypeName(element.type)}${element.optional ? '?' : ''}`).join(', ') ?? ''}]`;
         case 'function':
-            return `(${value.parameters?.map(parameter => `${parameter.rest ? '...' : ''}${parameter.name}${parameter.optional ? '?' : ''}: ${typeName(parameter.type)}`).join(', ') ?? ''}) => ${typeName(value.returnType)}`;
+            return `(${value.parameters?.map(parameter => `${parameter.rest ? '...' : ''}${parameter.name}${parameter.optional ? '?' : ''}: ${printedTypeName(parameter.type)}`).join(', ') ?? ''}) => ${printedTypeName(value.returnType)}`;
         case 'generic':
-            return value.name ? declarationTypeName(value.name) : value.base ? typeName(value.base) : 'unknown';
+            return value.name ? declarationTypeName(value.name) : value.base ? printedTypeName(value.base) : 'unknown';
         case 'native':
             return value.name ?? 'number';
         case 'object':
             {
                 const properties = value.properties ? Array.from(value.properties, ([key, property]) =>
-                    `${property.readonly ? 'readonly ' : ''}${String(key)}${property.optional ? '?' : ''}: ${typeName(property.type)};`) : [];
+                    `${property.readonly ? 'readonly ' : ''}${String(key)}${property.optional ? '?' : ''}: ${printedTypeName(property.type)};`) : [];
                 return `{ ${properties.join(' ')} }`;
             }
         case 'class':
         case 'enum':
             return value.name === 'String' ? 'string' : value.name ? declarationTypeName(value.name) : 'unknown';
         case 'conditional':
-            return `${typeName(value.checkType)} extends ${typeName(value.extendsType)} ? ${typeName(value.trueType)} : ${typeName(value.falseType)}`;
+            return `${printedTypeName(value.checkType)} extends ${printedTypeName(value.extendsType)} ? ${printedTypeName(value.trueType)} : ${printedTypeName(value.falseType)}`;
         default:
             return 'unknown';
     }
@@ -57,7 +57,7 @@ export function typeParameters(items: { name: string; constraint?: unknown; defa
 {
     if (!items?.length)
         return '';
-    return `<${items.map(item => `${typeof item.name === 'string' ? declarationTypeName(item.name) : 'T'}${item.constraint ? ` extends ${typeName(item.constraint)}` : ''}${item.default ? ` = ${typeName(item.default)}` : ''}`).join(', ')}>`;
+    return `<${items.map(item => `${typeof item.name === 'string' ? declarationTypeName(item.name) : 'T'}${item.constraint ? ` extends ${printedTypeName(item.constraint)}` : ''}${item.default ? ` = ${printedTypeName(item.default)}` : ''}`).join(', ')}>`;
 }
 
 export function declarationParameters(parameters: readonly ParameterDeclaration<unknown>[]): string
@@ -66,6 +66,6 @@ export function declarationParameters(parameters: readonly ParameterDeclaration<
     {
         const name: string = typeof parameter.name === 'string' ? parameter.name as string : 'arg';
         const optional = parameter.optional || parameter.initializer !== undefined;
-        return `${parameter.rest ? '...' : ''}${name}${optional ? '?' : ''}: ${typeName(parameter.declaredType)}`;
+        return `${parameter.rest ? '...' : ''}${name}${optional ? '?' : ''}: ${printedTypeName(parameter.declaredType)}`;
     }).join(', ');
 }

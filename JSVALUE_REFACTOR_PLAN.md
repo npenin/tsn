@@ -168,5 +168,12 @@ Follows from 1: shared code reads fields at fixed offsets, so the independent fi
 Steps: (a) classify the members of a template; (b) emit the independent ones once, under the template's name; (c) name clones by
 representation (value type, or "reference") instead of by type name; (d) drop the `Map` / `Set` special cases where this replaces them.
 
+**Step (c) studied (2026-12-08), not implemented, needs a decision.** The dialect's templates are duck-typed (like C++): a body may
+use anything the actual `T` has. One copy for all reference types is only valid for members that merely store, pass and return `T`.
+Those compile to a few instructions each (checked on `Box<A>` / `Box<B>` / `Box<string>`: identical but for type names, three copies
+in the binary). C# can share everything else because a body only uses what the constraint of `T` declares. Choices: (1) share only
+the pass-through members; (2) adopt the C# rule (members of `T` only through `extends`, comparison and printing passed at run time);
+(3) keep one copy per type.
+
 **Iteration (user, 2026-12-07):** `for..of` and spread follow the JavaScript semantics, through `Iterable` (`[Symbol.iterator]()`).
 This is how step (d) removes the `Map` / `Set` name checks: `collections.tsn` declares how its classes are walked.

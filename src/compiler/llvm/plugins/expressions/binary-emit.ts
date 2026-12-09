@@ -693,7 +693,11 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
         }
 
         if (!pointer || !targetType)
-            return context.reportRecoverableError('Unsupported assignment target', expression.left.loc);
+        {
+            // (typed here: natively `expression.left` is still the bare `T` of `BinaryExpression<T>` at this point)
+            const target: LocatedASTNode = expression.left as ExpressionLite as LocatedASTNode;
+            return context.reportRecoverableError('Unsupported assignment target', target.loc);
+        }
 
         const assignedValue = this.coerceValue(storedValue ?? rightResult.output, targetType, context);
         if (!assignedValue)

@@ -9,7 +9,7 @@ import { JavaScriptContext, type JavaScriptOutputKind, type JavaScriptPosition }
 import type { JavaScriptDeclarationPlugin, JavaScriptStatementPlugin } from './emit-plugin.js';
 import { emitProgram } from './program.js';
 import type { JavaScriptOutput, SourceCommentToken } from './source-map.js';
-import { typeName } from './type-printer.js';
+import { printedTypeName } from './type-printer.js';
 
 /** Root of the emit phase for JavaScript: writes the program, and hands every other node to the plugin that prints it. */
 export class JavaScriptCodeGenerator extends PhaseHolder<
@@ -75,7 +75,7 @@ export class JavaScriptCodeGenerator extends PhaseHolder<
             return printed;
         // a type written where a value is expected
         if (node && typeof node === 'object' && 'kind' in node && 'name' in node && typeof node.name === 'string')
-            return typeName(node);
+            return printedTypeName(node);
         const kind = node && typeof node === 'object' && 'type' in node ? String(node.type) : typeof node;
         const details = node && typeof node === 'object'
             ? ` (${node.constructor?.name ?? 'Object'}: ${Object.keys(node).join(', ')})`

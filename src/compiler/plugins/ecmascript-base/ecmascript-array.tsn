@@ -3,6 +3,7 @@
 'use native';
 
 import { realloc } from 'std:libc';
+import { Value } from './value.js';
 
 // ECMAScript `Array`, written in the language itself.
 //
@@ -22,6 +23,12 @@ export class ECMAScriptArray<T>
     kind: u32;
     /** how many slots `data` has room for, when `push` made it (0: not known: the compiler builds arrays with room for what they hold, and some code swaps `data`) */
     capacity: u32;
+
+    /** `Array.isArray` */
+    static isArray(value: Value): boolean
+    {
+        return Value.isArray(value);
+    }
 
     describe(kinds: number): void
     {

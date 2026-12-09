@@ -1,3 +1,4 @@
+import { NewExpression } from '../../../../parser/expressions/new-expression.js';
 import { templateOf } from '../../../runtime-classes.js';
 import type { ParamDescriptor } from './_types.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
@@ -495,6 +496,17 @@ export class TypeInferenceCallExpressionWalkerPlugin
                     (expression as { arguments: unknown[] }).arguments = [lambda];
                 }
             }
+            // `xs.flat()` -> `xs.flatMap(v => v)`, an element that is no array being wrapped in one
+            if (previous && expression.method.type === ExpressionType.ConstantExpression && expression.arguments.length === 0
+                && (expression.method as ConstantExpression<string>).value === 'flat')
+            {
+                const array = widen(context.getType(previous as ExpressionLite) ?? unknownType) as Type<any>;
+                if (isArrayLike(array))
+                {
+                    (expression as { method: unknown }).method = Object.assign(Object.create(Object.getPrototypeOf(expression.method)), expression.method, { value: 'flatMap' });
+                    (expression as { arguments: unknown[] }).arguments = [flattenCallback(arrayElementOf(array), expression.loc)];
+                }
+            }
             const methodResult = walker.inferType(expression.method as ExpressionLite as LocatedASTNode, context, walker, previous);
             augmentResults(context, methodResult);
             // a computed name (`o["a" + b](x)`) may be replaced by the operator that typed it (a concatenation is a call)
@@ -791,6 +803,11 @@ export class TypeInferenceCallExpressionWalkerPlugin
                         returnType = { kind: 'typeRef', name: 'Array', typeArgs: [methodName === 'values' ? valueType : { kind: 'tuple', elements: [{ type: stringType }, { type: valueType }] }] } as Type<any>;
                 }
 
+                // `xs.filter(Array.isArray)`: the entries kept are the arrays among the elements
+                const predicate = expression.arguments[0] ? context.getType(expression.arguments[0] as ExpressionLite) as { arrayGuard?: boolean } | undefined : undefined;
+                if (methodName === 'filter' && predicate?.arrayGuard)
+                    returnType = guardedElements(returnType);
+
                 context.setType(expression, returnType);
             }
 
@@ -962,6 +979,53 @@ function specializeGenericCall(fn: FunctionType<any>, expression: CallExpression
     return specializeFunction(fn, fn.typeParams.map(param => bindings.get(param.name) ?? (param.constraint ?? unknownType)));
 }
 
+
+/** the array `type` without the elements an `Array.isArray` passed as the filter rejects */
+function guardedElements(type: Type<any>): Type<any>
+{
+    const element = isArrayLike(type) ? arrayElementOf(type) : undefined;
+    const members = element?.kind === 'union' ? element.members : element ? [element] : [];
+    const arrays = members.filter(isArrayLike);
+    if (!arrays.length || arrays.length === members.length)
+        return type;
+    return { kind: 'typeRef', name: 'Array', base: ArrayClassType, typeArgs: [arrays.length === 1 ? arrays[0]! : { kind: 'union', members: arrays }] } as Type<any>;
+}
+
+/** `(value) => Array.isArray(value)` */
+function arrayGuardFunction(loc: unknown): unknown
+{
+    const at = <T extends object>(node: T): T => Object.assign(node, { loc });
+    const call = at(new CallExpression(at(new ParameterExpression('Array')) as never, at(new ConstantExpression('isArray')) as never,
+        [at(new ParameterExpression('$value')) as never] as never, false));
+    return {
+        type: 'function-declaration', name: 'anonymous<' + crypto.randomUUID() + '>', isAsync: false, returnType: undefined,
+        parameters: [{ name: '$value', type: 'parameter-declaration', declaredType: undefined, mutable: true, optional: false, exported: false, rest: false, initializer: undefined, loc }],
+        body: { statementKind: 'block', loc, statements: [{ statementKind: 'return', loc, value: call }] },
+        exported: false, generic: undefined, loc, arrayGuard: true,
+    };
+}
+
+/** what `flat` maps each element with: the element itself when it is an array, else an array of it */
+function flattenCallback(element: Type<any> | undefined, loc: unknown): unknown
+{
+    const at = <T extends object>(node: T): T => Object.assign(node, { loc });
+    const members = element?.kind === 'union' ? element.members : element ? [element] : [];
+    const arrays = members.filter(isArrayLike).length;
+    const value = () => at(new ParameterExpression('$v')) as never;
+    const wrapped = () => at(Object.assign(new NewExpression(at(new MemberExpression(value(), at(new ConstantExpression(0)) as never, false)) as never), { newType: '[' })) as never;
+    // (an element that may or may not be an array is told at run time)
+    const unknown = !element || element.kind === 'primitive' && (element.name === 'any' || element.name === 'unknown');
+    const result = arrays && arrays === members.length ? value()
+        : !arrays && !unknown ? wrapped()
+            : at(new TernaryExpression(at(new CallExpression(at(new ParameterExpression('Array')) as never, at(new ConstantExpression('isArray')) as never, [value()] as never, false)) as ExpressionLite,
+                TernaryOperator.Question, value(), wrapped()));
+    return {
+        type: 'function-declaration', name: 'anonymous<' + crypto.randomUUID() + '>', isAsync: false, returnType: undefined,
+        parameters: [{ name: '$v', type: 'parameter-declaration', declaredType: undefined, mutable: true, optional: false, exported: false, rest: false, initializer: undefined, loc }],
+        body: { statementKind: 'block', loc, statements: [{ statementKind: 'return', loc, value: result }] },
+        exported: false, generic: undefined, loc,
+    };
+}
 
 /** the declared signature of the function a call targets (before generic specialization), if it can be told early */
 function calleeSignature(expression: CallExpression<any, any>, context: TypeInferenceContext<any>, previous: (Located & ExpressionLite) | undefined): FunctionType<any> | undefined

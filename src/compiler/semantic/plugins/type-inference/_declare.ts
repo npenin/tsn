@@ -254,7 +254,9 @@ function declareClass(program: Program, declaration: ClassDeclaration<any>, dept
         constructors: [],
         instanceType: { kind: 'object', properties, callSignatures: [], indexSignature: undefined },
         staticType: { kind: 'object', properties: staticProperties, callSignatures: [], indexSignature: undefined },
-        ownMethods: new Set<string>(declaration.methods.filter(method => !method.static).map(method => method.name)),
+        // (the methods accessors become are named too: a module of an import cycle calls them before the class is inferred)
+        ownMethods: new Set<string>([...declaration.methods.filter(method => !method.static).map(method => method.name),
+            ...(declaration.accessors ?? []).filter(accessor => !accessor.static).map(accessor => `__${accessor.kind}_${accessor.name}`)]),
         staticFields: new Set(declaration.properties.filter(property => property.static).map(property => property.name)),
     };
     let programShells = shells.get(program);

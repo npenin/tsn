@@ -6,7 +6,7 @@ import type { LLVMTypeInferenceAnalyzer } from '../type-inference.js';
 import { i64Type, type LLVMIRType } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import { extendWalker } from '../../../../pipeline/types.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
-import { type Located, type LocatedASTNode } from '../../../../index.js';
+import type { Located, LocatedASTNode } from '../../../../index.js';
 import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
 import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
 import { getInferredLLVMType, getSemanticVariableType, lowerSemanticType } from './inferred-type.js';

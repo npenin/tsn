@@ -69,6 +69,22 @@ export class ObjectRuntime
         return key;
     }
 
+    /** `Object.keys` / `values` / `entries` as functions, on any value */
+    static keysOf(value: Value): JSValue[]
+    {
+        return ObjectRuntime.keys(Value.toObject(value) as JSObject);
+    }
+
+    static valuesOf(value: Value): JSValue[]
+    {
+        return ObjectRuntime.values(Value.toObject(value) as JSObject);
+    }
+
+    static entriesOf(value: Value): JSValue[]
+    {
+        return ObjectRuntime.entries(Value.toObject(value) as JSObject);
+    }
+
     static keys(object: JSObject): JSValue[]
     {
         const result: JSValue[] = [];

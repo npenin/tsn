@@ -21,6 +21,11 @@ const mentionsClosure = (type: LLVMIRType | undefined): boolean =>
 /** a module whose functions only take or return function values (no lambda, no call through one) still needs the struct it points to */
 export function declareClosureTypeIfReferenced(module: LLVMIRModule): void
 {
+    // a class naming the struct before anything defined it left an opaque placeholder, which would declare it twice (the
+    // serializer declares what stays undefined)
+    const placeholder = module.globals.findIndex(global => global.name === `%${closureStruct.name}`);
+    if (placeholder >= 0)
+        module.globals.splice(placeholder, 1);
     if (module.globals.some(global => global.name === closureStruct.name))
         return;
     // a struct with a function-valued field (`JSObject` holds the hooks of exotic objects) names the closure struct too

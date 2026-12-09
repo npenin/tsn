@@ -5,7 +5,7 @@ import type { PipelineRunResult } from '../../../../pipeline/types.js';
 import type { JavaScriptContext } from '../../context.js';
 import type { JavaScriptCodeGenerator } from '../../code-generator.js';
 
-export class ExpressionStatementPlugin extends JavaScriptStatementPlugin<Located & ExpressionStatement>
+export class JavaScriptExpressionStatementPlugin extends JavaScriptStatementPlugin<Located & ExpressionStatement>
 {
     matches(node: LocatedASTNode): node is Located & ExpressionStatement
     {

@@ -39,7 +39,7 @@ function declareFromClassDeclaration(context: LLVMCodeGenContext, name: string):
     const dot = name.indexOf('.');
     const className = name.substring(0, dot);
     const memberName = name.substring(dot + 1);
-    const modulePath = dot > 0 ? classModulePath(className) : undefined;
+    const modulePath = dot > 0 ? classModulePath(className) ?? runtimeModulePath(className) : undefined;
     const program = modulePath ? context.options.compiledModules?.get(modulePath)?.output?.program : undefined;
     if (!program)
         return undefined;
@@ -49,10 +49,13 @@ function declareFromClassDeclaration(context: LLVMCodeGenContext, name: string):
         const declaration = (statement.statementKind === 'export-declaration' && statement.declaration ? statement.declaration : statement) as {
             statementKind?: string; name?: string; modifiers?: { isNative?: boolean };
             constructor?: FunctionLike; methods?: (FunctionLike & { name: string; static?: boolean })[];
+            accessors?: { name: string; kind: 'get' | 'set'; type: unknown; static?: boolean }[];
         };
-        if (declaration.statementKind !== 'class-declaration' || declaration.name !== className || declaration.modifiers?.isNative)
+        if (declaration.statementKind !== 'class-declaration' || declaration.name !== className)
             continue;
-        const member = memberName === 'constructor' ? declaration.constructor : declaration.methods?.find(method => method.name === memberName);
+        const getter = memberName.startsWith('__get_') ? declaration.accessors?.find(accessor => accessor.kind === 'get' && accessor.name === memberName.slice('__get_'.length)) : undefined;
+        const member = (getter ? { parameters: [], returnType: getter.type, static: getter.static }
+            : memberName === 'constructor' ? declaration.constructor : declaration.methods?.find(method => method.name === memberName)) as (FunctionLike & { static?: boolean }) | undefined;
         if (!member)
             return undefined;
         const parameters: { name: string; type: LLVMIRType }[] = [];
@@ -71,8 +74,10 @@ function declareFromClassDeclaration(context: LLVMCodeGenContext, name: string):
                 return undefined;
             returnType = lowered.native;
         }
-        const isStatic = memberName !== 'constructor' && (member as { static?: boolean }).static;
-        const thisParameter = isStatic ? [] : [{ name: 'this', type: { kind: 'ptr', to: { kind: 'struct', name: 'class.JSObject', fields: new Map<string, LLVMIRType>() } } as LLVMIRType }];
+        const isStatic = memberName !== 'constructor' && member.static;
+        // a native instance is its own struct, any other object is a `JSObject`
+        const receiver = declaration.modifiers?.isNative ? `class.${className}` : 'class.JSObject';
+        const thisParameter = isStatic ? [] : [{ name: 'this', type: { kind: 'ptr', to: { kind: 'struct', name: receiver, fields: new Map<string, LLVMIRType>() } } as LLVMIRType }];
         return { kind: 'function', name, returnType, parameters: [...thisParameter, ...parameters], blocks: [], linkage: 'external' } as LLVMIRFunction;
     }
     return undefined;

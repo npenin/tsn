@@ -82,7 +82,12 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                 augmentResults(context, result);
                 return context.pass((result.output ?? node) as any) as any;
             }
-            if (previous)
+            // `Array.isArray` as a value: `Array` is no name of the global types (that would change how `Array<T>` reads)
+            const builtIn = expression.source as { type?: string; name?: unknown } | undefined;
+            const isArrayStatic = builtIn?.type === ExpressionType.ParameterExpression && builtIn.name === 'Array' && !context.lookupVariable('Array');
+            if (isArrayStatic)
+                context.setType(expression.source as ExpressionLite, ArrayClassType as never);
+            if (previous && !isArrayStatic)
             {
                 const sourceResult = walker.inferType(expression.source as ExpressionLite as LocatedASTNode, context, walker)
                 augmentResults(context, sourceResult);

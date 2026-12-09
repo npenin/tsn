@@ -103,8 +103,7 @@ export function splitTemplate(declaration: Node): Node | undefined
     declaration.methods = own(methods);
     declaration.accessors = own(accessors);
     // a constructor that was written calls the base's, for its field initializers (one that is not written is forwarded)
-    // (without a constructor of its own, `declaration.constructor` is at most `Object`, which has no body)
-    const written = declaration.constructor as unknown as Node | undefined;
+    const written = Object.hasOwnProperty.call(declaration, 'constructor') ? declaration.constructor as unknown as Node | undefined : undefined;
     const body = written?.body as Node | undefined;
     if (body && shared(properties).some(property => property.initializer))
     {

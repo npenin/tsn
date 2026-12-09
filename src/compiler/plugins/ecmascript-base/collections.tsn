@@ -17,7 +17,7 @@ import { SlotTable } from './js-object.js';
 // `kind` tells how keys are compared: 1 = string content, anything else = identity (pointer / number bits).
 // A missing key reads as the null slot (so a `Map<string, number>` miss reads as 0).
 
-export class Map<K, V>
+export native class Map<K, V>
 {
     keySlots: JSValue[];
     valueSlots: JSValue[];
@@ -73,7 +73,7 @@ export class Map<K, V>
         return 0 - 1;
     }
 
-    get(key: K): V
+    get(key: K): V | undefined
     {
         const index = this.find(key);
         if (index < 0)
@@ -129,29 +129,37 @@ export class Map<K, V>
             this.index.invalidate();
     }
 
+    // (`size` is read each time: what the callback adds is visited too)
+    forEach(callback: (value: V, key: K, map: Map<K, V>) => void): void
+    {
+        for (let i = 0; i < this.size; i++)
+            callback(this.valueSlots[i] as V, this.keySlots[i] as K, this);
+    }
+
     toString(): string
     {
         return "[object Map]";
     }
 
-    keys(): JSValue[]
+    // (the slots as they are: a string stays tagged, as in `Set.values`)
+    keys(): K[]
     {
         const result: JSValue[] = [];
         for (let i = 0; i < this.size; i++)
             result.push(this.keySlots[i]);
-        return result;
+        return result as ptr as K[];
     }
 
-    values(): JSValue[]
+    values(): V[]
     {
         const result: JSValue[] = [];
         for (let i = 0; i < this.size; i++)
             result.push(this.valueSlots[i]);
-        return result;
+        return result as ptr as V[];
     }
 
     // each entry is a tuple = an array of two slots
-    entries(): JSValue[]
+    entries(): [K, V][]
     {
         const result: JSValue[] = [];
         for (let i = 0; i < this.size; i++)
@@ -161,7 +169,7 @@ export class Map<K, V>
             pair.push(this.valueSlots[i]);
             result.push(pair as JSValue);
         }
-        return result;
+        return result as ptr as [K, V][];
     }
 }
 
@@ -442,6 +450,13 @@ export native class Set<T>
         this.size = 0;
         if (this.index)
             this.index.invalidate();
+    }
+
+    // as in `Map`
+    forEach(callback: (value: T, again: T, set: Set<T>) => void): void
+    {
+        for (let i = 0; i < this.size; i++)
+            callback(this.slots[i] as T, this.slots[i] as T, this);
     }
 
     values(): T[]

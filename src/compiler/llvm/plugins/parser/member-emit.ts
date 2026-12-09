@@ -1,3 +1,4 @@
+import { hiddenConstructorArgumentsOf, templateOf } from '../../../runtime-classes.js';
 import { emitPresence, guardedByChain } from './optional-chain.js';
 import type { FunctionType } from '../../../semantic/plugins/type-inference/_types.js';
 import { LLVMEmitPlugin, type CompilerResult, type IEmitPlugin, type ILLVMEmitPlugin, type LLVMOutput, type LLVMTypeInferenceContext } from '../../emit-plugin.js';
@@ -7,7 +8,7 @@ import { ParameterExpression } from '../../../../parser/expressions/parameter-ex
 import { ConstantExpression } from '../../../../parser/expressions/constant-expression.js';
 import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
 import type { LLVMCodeGenContext } from '../../codeGenContext.js';
-import { f64Type, i32Type, isValue, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { f64Type, i32Type, isValue, type LLVMIRModule, type LLVMIRStructType, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { ASTNode, Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import type { ASTNoPhaseSupport, PipelineContext } from '../../../../pipeline/types.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
@@ -15,6 +16,7 @@ import type { ExpressionLite } from '../../../../parser/expressions/index.js';
 import { functionProps, isFunctionValue, classOf, callMethod, callAccessor, emitDynamicKey, asPlainObject, asPointer, emitSingletonAccessor, plainClassOf, readProperty, readPropertyByKey, emitKey } from '../statements/plain-class.js';
 import { undefinedFor, convertResult, isTypeParameter, isBoxedTypeParameter } from '../erasure.js';
 import { boxingEnabled, callBoxRuntime, callValueFunction, dynamicMembersEnabled, isValuePointer, valuePointer } from '../value-emit.js';
+import { declareRuntimeFunction } from '../runtime-declare.js';
 import { erasedSlotType, getActiveSemanticVariableType, getSemanticType, lowerSemanticType } from '../type-inference/inferred-type.js';
 import { ensureFunctionDeclared, emitMethodCallOn } from '../statements/vtable.js';
 import { isBoxedTypeParamName, lookupRegisteredClass } from '../../../semantic/plugins/type-inference/_inheritance.js';
@@ -25,6 +27,41 @@ import { cast, fromSlot, slotType } from '../slots.js';
 import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
 import { emitArrayFieldPointer, isLLVMArrayType, loadElement, loadElementInRange } from './array-emit.js';
 import { pointeeOf, isPointer } from '../../../../llvm-adapter/llvm-ir-ast.js';
+
+/**
+ * A clone of a runtime collection met in a module that did not make it (`other.items.size`, a `Map<string, Node>` field of an imported
+ * class): its struct is unknown here. Every clone is laid out as the erased class, so that layout is declared under the clone's name.
+ */
+function collectionLayout(context: LLVMCodeGenContext, struct: LLVMIRStructType): LLVMIRStructType | undefined
+{
+    const name: string = String(struct.name).replace(/^%?class\./, '');
+    const template: string = templateOf(name);
+    if (template === name || !hiddenConstructorArgumentsOf(name) || context.module!.globals.some(global => global.name === `class.${name}`))
+        return undefined;
+    const knownModules = context.options.compiledModules;
+    if (!knownModules)
+        return undefined;
+    for (const knownModule of knownModules.values())
+    {
+        const knownIR = knownModule.output?.ir as LLVMIRModule | undefined;
+        if (!knownIR)
+            continue;
+        for (const global of knownIR.globals)
+            if (global.name === `class.${template}` && global.type.kind === 'struct')
+            {
+                const known = global.type as LLVMIRStructType;
+                const layout: LLVMIRStructType = { kind: 'struct', name: `class.${name}`, fields: known.fields };
+                context.module!.globals = context.module!.globals.filter(existing => existing.name !== `%class.${name}`);
+                context.module!.globals.push({ kind: 'global', name: `class.${name}`, type: layout });
+                const fields: { name: string; type: LLVMIRType }[] = [];
+                for (const field of known.fields.keys())
+                    fields.push({ name: field, type: known.fields.get(field)! });
+                context.registerClassFields(name, fields);
+                return layout;
+            }
+    }
+    return undefined;
+}
 
 export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<any, any, any>>
 {
@@ -99,8 +136,15 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
         const source = expression.source as { type?: string; name?: unknown };
         if (source.type !== 'param' || typeof source.name !== 'string')
             return undefined;
-        const cls = lookupRegisteredClass(String(source.name).replace(/^#/, ''));
         const fieldName = String((expression.member as ConstantExpression<unknown>).value);
+        // a static method of a built-in is the runtime function its type names
+        const own = this.builtInMethod(expression, context);
+        if (own)
+            return this.emitStaticMethodValue(expression, context, source.name, fieldName, own);
+        // a built-in class is not registered: its type is what the name was inferred as
+        const typeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext | undefined;
+        const inferred = typeContext ? getSemanticType(typeContext, expression.source as ASTNode as LocatedASTNode) : undefined;
+        const cls = lookupRegisteredClass(String(source.name).replace(/^#/, '')) ?? (inferred?.kind === 'class' ? inferred : undefined);
         const descriptor = cls?.staticType.kind === 'object' ? cls.staticType.properties.get(fieldName) : undefined;
         if (!cls || !descriptor || cls.accessors?.get(fieldName)?.static)
             return undefined;
@@ -120,6 +164,14 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
         return context.pass({ kind: 'ssa', name: result, type });
     }
 
+    /** the signature of `Name.method` when `Name` is a built-in whose method names its runtime function */
+    private builtInMethod(expression: Located & MemberExpression<any, any, any>, context: LLVMCodeGenContext): FunctionType<any> | undefined
+    {
+        const typeContext = context.executedPhases.llvmInferType as LLVMTypeInferenceContext | undefined;
+        const type = typeContext ? getSemanticType(typeContext, expression as ASTNode as LocatedASTNode) : undefined;
+        return type?.kind === 'function' && (type as { implementation?: string }).implementation ? type : undefined;
+    }
+
     /** `const f = C.method`: a closure around the static method, like a named function used as a value */
     private emitStaticMethodValue(expression: Located & MemberExpression<any, any, any>, context: LLVMCodeGenContext, className: string, method: string, signature: FunctionType<any>): CompilerResult
     {
@@ -133,7 +185,11 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
         const parameters = signature.parameters.map(parameter => ({ name: String(parameter.name), type: lower(parameter.type) }));
         if (!returnType || parameters.some(parameter => !parameter.type))
             return context.reportRecoverableError(`Unable to take '${className}.${method}' as a value`, expression.loc);
-        return context.pass(emitFunctionValue(context, `${className}.${method}`, returnType, parameters as { name: string; type: LLVMIRType }[]));
+        // a built-in static method names the runtime function that implements it
+        const implementation = (signature as { implementation?: string }).implementation;
+        if (implementation && !declareRuntimeFunction(context, implementation))
+            return context.reportRecoverableError(`Runtime function ${implementation} is not available`, expression.loc);
+        return context.pass(emitFunctionValue(context, implementation ?? `${className}.${method}`, returnType, parameters as { name: string; type: LLVMIRType }[]));
     }
 
     /**
@@ -578,7 +634,7 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
             return context.pass(convertResult(context, value, context.getType(expression)));
         }
 
-        const structType = sourceType.to;
+        const structType = collectionLayout(context, sourceType.to) ?? sourceType.to;
         // `result.index` on what `exec` returned: the array is a `RegExpExecArray` (regexp.tsn), whose extra field the array struct does not name
         if (memberName === 'index' && String(structType.name).replace(/^%?class\./, '') === 'ECMAScriptArray')
         {

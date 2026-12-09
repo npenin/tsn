@@ -10,6 +10,7 @@ import { ExpressionType } from '../../../../parser/expressions/expression-type.j
 import { baseClassName } from './_inheritance.js';
 import { hiddenConstructorArgumentsOf } from '../../../runtime-classes.js';
 import { splitTemplate } from './_split-template.js';
+import { checkConstraints } from './_constraint-check.js';
 import { cloneWith, isObject, needsMonomorphization, some, type MethodTemplate, type Node } from './_monomorphize.js';
 
 /** what reading templates needs from the compilation */
@@ -51,6 +52,8 @@ export interface ModuleTemplates
     /** the class templates this module imports, by local name */
     imported: Map<string, ClassTemplate>;
     host: TemplateHost | undefined;
+    /** the uses of a type parameter its constraint does not allow, in the generic classes declared here */
+    errors: string[];
 }
 
 type Statement = Node & { statementKind?: string; declaration?: Node; exports?: { name: string; alias?: string }[]; from?: string; imports?: ImportSpecifierNode[] };
@@ -116,6 +119,48 @@ function loadTemplates(module: ModuleTemplates, specifier: string): ModuleTempla
     return loaded && templatesOf(loaded.program, loaded.path, module.host);
 }
 
+/** the members of the class or interface `name` of `module`, declared or imported there, inherited ones included */
+function membersOf(module: ModuleTemplates, name: string, visited = new Set<unknown>()): Set<string> | undefined
+{
+    const statements = (module.program.statements ?? []) as Statement[];
+    const declaration = statements.map(unwrap).find(candidate => candidate.name === name);
+    if (!declaration)
+    {
+        for (const { from, imports } of importsOf(statements))
+        {
+            const specifier = imports.find(candidate => (candidate.alias ?? candidate.name) === name);
+            const source = specifier && loadTemplates(module, from);
+            if (source)
+                return membersOf(source, specifier.name, visited);
+        }
+        return undefined;
+    }
+    if (visited.has(declaration))
+        return new Set();
+    visited.add(declaration);
+    const lists = ['members', 'properties', 'methods', 'accessors'].map(key => declaration[key]).filter(Array.isArray) as Node[][];
+    if (!lists.length)
+        return undefined;
+    const names = new Set(lists.flat().map(member => member.name as string));
+    // (the fields a constructor declares with its parameters; a class without one finds `Object` there)
+    const parameters = (declaration.constructor as unknown as Node | undefined)?.parameters;
+    if (Array.isArray(parameters))
+        for (const parameter of parameters as Node[])
+            if (parameter.propertyModifiers)
+                names.add(parameter.name as string);
+    for (const parent of [declaration.extends, ...(Array.isArray(declaration.extends) ? declaration.extends : [])])
+    {
+        const parentName = isObject(parent) && !Array.isArray(parent) ? parent.name : undefined;
+        if (typeof parentName !== 'string')
+            continue;
+        const inherited = membersOf(module, parentName, visited);
+        if (!inherited)
+            return undefined;
+        inherited.forEach(member => names.add(member));
+    }
+    return names;
+}
+
 const cache = new WeakMap<object, ModuleTemplates>();
 
 /** puts before each generic native class the base holding what does not depend on its type parameters (`_split-template.ts`) */
@@ -147,11 +192,18 @@ export function templatesOf(program: { statements?: unknown[] }, path: string, h
     let module = cache.get(program);
     if (module)
         return module;
-    module = { path, program, host, classes: new Map(), methods: new Map(), imported: new Map() };
+    module = { path, program, host, classes: new Map(), methods: new Map(), imported: new Map(), errors: [] };
     cache.set(program, module);
 
     const statements = (program.statements ?? []) as Statement[];
     const listed = listedExports(statements);
+    // (before the split, which moves members away; a `'use native'` file keeps its generic classes erased)
+    for (const declaration of statements.map(unwrap))
+    {
+        const modifiers = declaration.modifiers as { isNative?: boolean; nativeByDirective?: boolean } | undefined;
+        if (declaration.statementKind === 'class-declaration' && modifiers?.isNative && !modifiers.nativeByDirective && Array.isArray(declaration.types))
+            module.errors.push(...checkConstraints(declaration, name => membersOf(module!, name)));
+    }
     shareIndependentMembers(statements, listed);
     const classes = statements.map(unwrap).filter(declaration => declaration.statementKind === 'class-declaration' && typeof declaration.name === 'string');
     const generic = new Map<string, { declaration: Node; shared: boolean }>();

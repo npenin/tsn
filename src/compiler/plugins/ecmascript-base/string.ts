@@ -272,6 +272,44 @@ export class ECMAScriptString
     }
 
     /** `if (s)`: neither absent nor empty */
+    /** `String.fromCharCode` */
+    static fromCharCode(code: number): ECMAScriptString
+    {
+        const cp = code as u32;
+        let size = 1 as u32;
+        if (cp >= 128) { size = 2 as u32; }
+        if (cp >= 2048) { size = 3 as u32; }
+        if (cp >= 65536) { size = 4 as u32; }
+        const buffer = new Uint8Array(size);
+        if (size === 1)
+        {
+            buffer[0 as u32] = cp as number as u8;
+        }
+        else
+        {
+            // continuation bytes, filled from the end
+            let rest = cp;
+            let at = size;
+            while (at > 1)
+            {
+                at--;
+                buffer[at] = (128 + rest % 64) as u8;
+                rest = (rest / 64) as u32;
+            }
+            let lead = 192;
+            if (size === 3) { lead = 224; }
+            if (size === 4) { lead = 240; }
+            buffer[0 as u32] = (lead + rest) as u8;
+        }
+        return new ECMAScriptString(buffer, 1 as u32);
+    }
+
+    /** `String.fromCodePoint` */
+    static fromCodePoint(code: number): ECMAScriptString
+    {
+        return ECMAScriptString.fromCharCode(code);
+    }
+
     static __truthy(value: ECMAScriptString): boolean
     {
         return value !== undefined && value.length > 0;

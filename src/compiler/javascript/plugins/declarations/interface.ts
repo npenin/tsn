@@ -2,7 +2,7 @@ import { JavaScriptDeclarationPlugin } from '../../emit-plugin.js';
 import { sourceMapEntryAt, sourceMapEntriesForText } from '../../source-map.js';
 import { leadingComments, indentComment } from '../../comments.js';
 import { declarationMemberName } from '../../syntax.js';
-import { typeName, typeParameters, declarationTypeName, declarationParameters } from '../../type-printer.js';
+import { printedTypeName, typeParameters, declarationTypeName, declarationParameters } from '../../type-printer.js';
 import type { InterfaceDeclaration, Statement } from '../../../../parser/statements/index.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import type { PipelineRunResult } from '../../../../pipeline/types.js';
@@ -157,11 +157,11 @@ export class InterfaceDeclarationPlugin extends JavaScriptDeclarationPlugin<Loca
         const members = [
             ...declaration.properties.map(property => ({
                 loc: property.loc,
-                text: `${property.readonly ? 'readonly ' : ''}${declarationMemberName(property.name)}${property.optional ? '?' : ''}: ${typeName(property.type)};`,
+                text: `${property.readonly ? 'readonly ' : ''}${declarationMemberName(property.name)}${property.optional ? '?' : ''}: ${printedTypeName(property.type)};`,
             })),
             ...declaration.methods.map(method => ({
                 loc: method.loc,
-                text: `${declarationMemberName(method.name)}${typeParameters(method.generic)}(${declarationParameters(method.parameters)}): ${typeName(method.returnType)};`,
+                text: `${declarationMemberName(method.name)}${typeParameters(method.generic)}(${declarationParameters(method.parameters)}): ${printedTypeName(method.returnType)};`,
             })),
         ].sort((left, right) => (left.loc?.start.offset ?? 0) - (right.loc?.start.offset ?? 0));
         const lines: string[] = [];
@@ -174,7 +174,7 @@ export class InterfaceDeclarationPlugin extends JavaScriptDeclarationPlugin<Loca
             lines.push(`    ${member.text}`);
             previousEnd = member.loc?.end.offset ?? start;
         }
-        return context.pass(`export interface ${declaration.name}${typeParameters(declaration.types)}${declaration.extends.length ? ` extends ${declaration.extends.map(typeName).join(', ')}` : ''} {\n${lines.join('\n')}\n}`);
+        return context.pass(`export interface ${declaration.name}${typeParameters(declaration.types)}${declaration.extends.length ? ` extends ${declaration.extends.map(printedTypeName).join(', ')}` : ''} {\n${lines.join('\n')}\n}`);
     }
 
     sourceMappings(statement: Statement, node: Statement, text: string, line: number, context: JavaScriptContext): SourceMapEntry[] | undefined

@@ -86,7 +86,10 @@ export function collectionAsArray<Kind>(
         const present = type.members.filter(member => !(member.kind === 'primitive' && (member.name === 'undefined' || member.name === 'null')));
         return present.length === 1 ? present[0] : type;
     };
-    const source = withoutAbsent(sourceType);
+    let source = withoutAbsent(sourceType);
+    // a clone named without its class (`Map$String$Number` in a parameter's type): the class holds the type arguments
+    if (source?.kind === 'typeRef' && !source.base && !source.typeArgs?.length && source.name && templateOf(source.name) !== source.name)
+        source = resolveTypeReference(source, context);
     const collection = templateOf(source?.kind === 'class' ? source.name : source?.kind === 'typeRef' ? (source.base?.kind === 'class' ? source.base.name : source.name) : '');
     if (collection !== 'Set' && collection !== 'Map')
         return undefined;

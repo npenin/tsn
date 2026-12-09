@@ -1,7 +1,7 @@
 import { JavaScriptDeclarationPlugin } from '../../emit-plugin.js';
 import { leadingComments, indentComment } from '../../comments.js';
 import { declarationMemberName } from '../../syntax.js';
-import { typeName, typeParameters, declarationParameters } from '../../type-printer.js';
+import { printedTypeName, typeParameters, declarationParameters } from '../../type-printer.js';
 import type { ClassDeclaration } from '../../../../parser/statements/index.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import type { PipelineRunResult } from '../../../../pipeline/types.js';
@@ -26,12 +26,12 @@ export class ClassDeclarationPlugin extends JavaScriptDeclarationPlugin<Located 
                 return [];
             const modifiers = parameter.propertyModifiers;
             const visibility = modifiers.visibility && modifiers.visibility !== 'public' ? `${modifiers.visibility} ` : '';
-            return [`${visibility}${modifiers.isReadonly ? 'readonly ' : ''}${declarationMemberName(parameter.name)}: ${typeName(parameter.declaredType)};`];
+            return [`${visibility}${modifiers.isReadonly ? 'readonly ' : ''}${declarationMemberName(parameter.name)}: ${printedTypeName(parameter.declaredType)};`];
         }) ?? [];
         const members = [
             ...declaration.properties.map(property => ({
                 loc: property.loc,
-                text: `${property.readonly ? 'readonly ' : ''}${declarationMemberName(property.name)}${property.optional ? '?' : ''}: ${typeName(property.type)};`,
+                text: `${property.readonly ? 'readonly ' : ''}${declarationMemberName(property.name)}${property.optional ? '?' : ''}: ${printedTypeName(property.type)};`,
             })),
             ...(declaration.constructor ? [{
                 loc: declaration.constructor.loc,
@@ -40,12 +40,12 @@ export class ClassDeclarationPlugin extends JavaScriptDeclarationPlugin<Located 
             ...declaration.accessors.map(accessor => ({
                 loc: accessor.loc,
                 text: accessor.kind === 'get'
-                    ? `${accessor.visibility !== 'public' ? `${accessor.visibility} ` : ''}${accessor.static ? 'static ' : ''}get ${declarationMemberName(accessor.name)}(): ${typeName(accessor.returnType ?? accessor.type)};`
+                    ? `${accessor.visibility !== 'public' ? `${accessor.visibility} ` : ''}${accessor.static ? 'static ' : ''}get ${declarationMemberName(accessor.name)}(): ${printedTypeName(accessor.returnType ?? accessor.type)};`
                     : `${accessor.visibility !== 'public' ? `${accessor.visibility} ` : ''}${accessor.static ? 'static ' : ''}set ${declarationMemberName(accessor.name)}(${declarationParameters(accessor.parameters ?? [])});`,
             })),
             ...declaration.methods.map(method => ({
                 loc: method.loc,
-                text: `${declarationMemberName(method.name)}${typeParameters(method.generic)}(${declarationParameters(method.parameters)}): ${typeName(method.returnType)};`,
+                text: `${declarationMemberName(method.name)}${typeParameters(method.generic)}(${declarationParameters(method.parameters)}): ${printedTypeName(method.returnType)};`,
             })),
         ].sort((left, right) => (left.loc?.start.offset ?? Number.MAX_SAFE_INTEGER) - (right.loc?.start.offset ?? Number.MAX_SAFE_INTEGER));
         const lines = parameterProperties.map(member => `    ${member}`);

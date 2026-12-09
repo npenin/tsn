@@ -255,7 +255,8 @@ export const ArrayClassType = {
 ArrayClassType.staticType.properties.set('isArray', {
     optional: false,
     readonly: true,
-    type: { kind: 'function', parameters: [{ name: 'value', optional: false, rest: false, type: anyType }], returnType: booleanType },
+    // (used as a value, it is this runtime function; `arrayGuard`: what it accepts is an array)
+    type: { kind: 'function', parameters: [{ name: 'value', optional: false, rest: false, type: anyType }], returnType: booleanType, implementation: 'ECMAScriptArray.isArray', arrayGuard: true } as FunctionType<any>,
 });
 ArrayClassType.constructors.push({
     kind: 'function',
@@ -680,6 +681,11 @@ const arrayOf = (element: Type<PrimitiveKind>): Type<PrimitiveKind> =>
  * `Map<K, V>` / `Set<T>`. Backed by the type-erased runtime in `collections.tsn`; the constructor takes
  * a hidden `kind` argument (1 = string keys) that the compiler fills in from the key type.
  */
+function parameterOf(name: string, type: any)
+{
+    return { name, optional: false, rest: false, type };
+}
+
 export const MapClassType: ClassType<PrimitiveKind> = {
     kind: 'class',
     name: 'Map',
@@ -699,6 +705,7 @@ for (const [name, descriptor] of Object.entries({
     has: method([['key', typeParamRef('K')]], booleanType),
     delete: method([['key', typeParamRef('K')]], booleanType),
     clear: method([], voidType),
+    forEach: method([['callback', { kind: 'function', parameters: [parameterOf('value', typeParamRef('V')), parameterOf('key', typeParamRef('K')), parameterOf('map', selfRef('Map', MapClassType, ['K', 'V']))], returnType: voidType }]], voidType),
     keys: method([], arrayOf(typeParamRef('K'))),
     values: method([], arrayOf(typeParamRef('V'))),
     entries: method([], arrayOf({ kind: 'tuple', elements: [{ type: typeParamRef('K') }, { type: typeParamRef('V') }] })),
@@ -745,6 +752,7 @@ for (const [name, descriptor] of Object.entries({
     delete: method([['value', typeParamRef('T')]], booleanType),
     clear: method([], voidType),
     values: method([], arrayOf(typeParamRef('T'))),
+    forEach: method([['callback', { kind: 'function', parameters: [parameterOf('value', typeParamRef('T')), parameterOf('again', typeParamRef('T')), parameterOf('set', selfRef('Set', SetClassType, ['T']))], returnType: voidType }]], voidType),
     union: method([['other', selfRef('Set', SetClassType, ['T'])]], selfRef('Set', SetClassType, ['T'])),
 }))
     (SetClassType.instanceType as ObjectType<PrimitiveKind>).properties.set(name, descriptor);
@@ -788,8 +796,9 @@ RegExpClassType.constructors.push({
 
 const stringArrayType: Type<PrimitiveKind> = { kind: 'typeRef', name: 'string[]', base: ArrayClassType as Type<PrimitiveKind>, typeArgs: [stringType] };
 const unknownArrayType: Type<PrimitiveKind> = { kind: 'typeRef', name: 'unknown[]', base: ArrayClassType as Type<PrimitiveKind>, typeArgs: [unknownType] };
-const objectFunction = (returnType: Type<PrimitiveKind>): PropertyDescriptor<PrimitiveKind> => ({
-    type: { kind: 'function', parameters: [{ name: 'o', type: anyType, optional: false, rest: false }], returnType },
+const objectFunction = (returnType: Type<PrimitiveKind>, implementation?: string): PropertyDescriptor<PrimitiveKind> => ({
+    // (`implementation`: the runtime function the method is when used as a value)
+    type: { kind: 'function', parameters: [{ name: 'o', type: anyType, optional: false, rest: false }], returnType, implementation } as FunctionType<PrimitiveKind>,
     optional: false,
     readonly: true
 });
@@ -798,8 +807,8 @@ const objectFunction = (returnType: Type<PrimitiveKind>): PropertyDescriptor<Pri
 export const ObjectGlobalType: ObjectType<PrimitiveKind> = {
     kind: 'object',
     properties: new Map([
-        ['keys', objectFunction(stringArrayType)],
-        ['values', objectFunction(unknownArrayType)],
+        ['keys', objectFunction(stringArrayType, 'ObjectRuntime.keysOf')],
+        ['values', objectFunction(unknownArrayType, 'ObjectRuntime.valuesOf')],
         ['assign', {
             type: {
                 kind: 'function',
@@ -817,7 +826,7 @@ export const ObjectGlobalType: ObjectType<PrimitiveKind> = {
         ['getOwnPropertyNames', objectFunction(stringArrayType)],
         ['create', objectFunction(anyType)],
         ['getPrototypeOf', objectFunction(anyType)],
-        ['entries', objectFunction({ kind: 'typeRef', name: 'unknown[][]', base: ArrayClassType as Type<PrimitiveKind>, typeArgs: [unknownArrayType] })],
+        ['entries', objectFunction({ kind: 'typeRef', name: 'unknown[][]', base: ArrayClassType as Type<PrimitiveKind>, typeArgs: [unknownArrayType] }, 'ObjectRuntime.entriesOf')],
     ]),
     callSignatures: [],
     indexSignature: undefined
@@ -827,7 +836,7 @@ export const ObjectGlobalType: ObjectType<PrimitiveKind> = {
 export const StringGlobalType: ObjectType<PrimitiveKind> = {
     kind: 'object',
     properties: new Map(['fromCharCode', 'fromCodePoint'].map(name => [name, {
-        type: { kind: 'function', parameters: [{ name: 'code', type: numberType, optional: false, rest: false }], returnType: stringType },
+        type: { kind: 'function', parameters: [{ name: 'code', type: numberType, optional: false, rest: false }], returnType: stringType, implementation: `ECMAScriptString.${name}` } as FunctionType<PrimitiveKind>,
         optional: false,
         readonly: true,
     }] as const)),
@@ -934,6 +943,7 @@ export const BuiltInTypes = {
     Set: SetClassType,
     Object: ObjectGlobalType,
     String: StringGlobalType,
+    Boolean: { kind: 'function', parameters: [{ name: 'value', optional: false, rest: false, type: anyType }], returnType: booleanType, implementation: 'ECMAScriptBoolean.from' } as FunctionType<PrimitiveKind>,
     parseInt: parseIntType,
     parseFloat: parseTextType,
     /** what `Number(text)` on a string is rewritten into */

@@ -43,6 +43,13 @@ export function rewriteCallAndBind(expression: any, context: TypeInferenceContex
     if ((operation !== 'call' && operation !== 'bind') || !target)
         return;
     const isMember = target['type'] === ExpressionType.MemberExpression && typeof target['member']?.value === 'string';
+    // `Object.hasOwnProperty.call(o, key)` is `Object.hasOwn(o, key)`
+    if (operation === 'call' && isMember && target['member'].value === 'hasOwnProperty' && target['source']?.name === 'Object' && expression.arguments.length === 2)
+    {
+        expression.source = target['source'];
+        expression.method = Object.assign(new ConstantExpression('hasOwn'), { loc: expression.loc });
+        return;
+    }
     if (pathOf(target) === undefined && target['type'] !== 'function-declaration')
         return;
 

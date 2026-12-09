@@ -15,7 +15,7 @@ type ExportStatement = Located & {
     exports?: { name: string; alias?: string; typeOnly?: boolean }[];
 };
 
-export class ExportDeclarationPlugin extends JavaScriptDeclarationPlugin<ExportStatement>
+export class JavaScriptExportDeclarationPlugin extends JavaScriptDeclarationPlugin<ExportStatement>
 {
     matches(node: LocatedASTNode): node is ExportStatement
     {

@@ -85,6 +85,9 @@ function typeKey(type: unknown, params: Set<string>): string | undefined
         {
             if (typeof type.name !== 'string' || type.base || params.has(type.name) || /\$(box|obj)$/.test(type.name))
                 return undefined;
+            // (`T['kind']`, `keyof T` and such are not names a clone can be called after)
+            if (!/^[\w$.]+$/.test(type.name))
+                return undefined;
             const args = (type.typeArgs as unknown[] | undefined) ?? [];
             const keys = args.map(arg => typeKey(arg, params));
             return keys.some(key => key === undefined) ? undefined : keys.length ? `${type.name}$${keys.join('$')}` : type.name;
@@ -236,6 +239,7 @@ export class Monomorphizer
         this.host = host;
         const own = templatesOf(program, path, host);
         this.params = declaredTypeParams(program);
+        this.errors.push(...own.errors);
 
         for (const template of own.classes.values())
             this.adopt(template);

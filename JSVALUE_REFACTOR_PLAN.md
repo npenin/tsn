@@ -267,3 +267,16 @@ Supersedes the stages above (the raw copy of `ECMAScriptArray`, `RawSlots`, `sto
   (hash buckets `u32[]`, `cachedAnswers`, `SlotTable`) is rewritten with a typed array of the final size or an explicit `ECMAScriptArray<JSNative<..>>`;
   (4) `any` readers (`Value.element`, json, inspect) read a typed array by its own tag; (5) delete `kind`, `stampArray`, `array-kinds.ts`.
 - Open: how `TypedArray<T>` is allocated when its length is not known at creation (`[]` followed by pushes today): a type error, or `new TypedArray<i32>(n)` only.
+
+### Findings before building `TypedArray<T>` (2026-12-09)
+
+- The sites that need native arrays are few: `u32[]` buckets (`collections.tsn:181`, `js-object.tsn:44,75`), `cachedAnswers: u32[]`, `zeroedNumbers`, the `ptr[]`
+  caches (`zeroedSlots`, `cachedShapes`..), and one test (`array-slots-self-describing.test.ts`). All are fixed-size blocks made with `calloc` and reached
+  through the `SlotTable` cast; none needs `push`. They are what `TypedArray<T>` is for.
+- `T[]` is built by the parser (`parser/plugins/type/array-plugin.ts`, `type-definition/array-plugin.ts`, `json-plugin.ts`) as a `typeRef` to `ArrayClassType`; a legacy
+  `TypedArrayClassType` (`_types.ts:359`, a subclass of `Array`) is declared but unused. Redirecting `T[]` for native `T` belongs where the element type is resolved
+  (semantic), not in the parser, and needs `new.ts` / literal inference (`[]` and `[a, b]` with a native element) to follow.
+- `Uint8Array` (`uint8array.tsn`) reads bytes with `this.data[index]` on a `ptr`, which is a byte pointer; indexing is special-cased by struct name in
+  `member-emit.ts:535,580` and `binary-emit.ts:582`. There is **no typed pointer** in the dialect, so a generic `TypedArray<T>` cannot yet say "element `index` of
+  `data`, `T` wide".
+- `JSNative` today is only the wrapper of native objects (`value.tsn`), not a generic `JSNative<T>`: `ECMAScriptArray<JSNative<i32>>` needs it designed too.

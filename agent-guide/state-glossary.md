@@ -24,6 +24,30 @@ Part of the `compiler` agent guide. Start from `AGENTS.md` (the rules and comman
 
 ---
 
+## 13a. Self-hosting status (2026-12-09, branch `shapes`, commit `718ce95`)
+
+- **Fixed point reached.** The natively built compiler (stage 1) compiles the whole compiler to 391 IR files. A compiler built from
+  that IR (stage 2) compiles it again to **the same 391 files** (0 differences). Test suite: 1116 tests, 0 failures, 6 todo.
+- Driver: `tmp-selfhost-drv2/self.tsn` (untracked; arguments: input, output directory). Node equivalent: `node tmp-selfhost-drv2/self.mjs <input> <outDir>`.
+  Stage 1: `node dist/cli.js tmp-selfhost-drv2/self.tsn -c compiler.config.json --arch arm64 -o <exe>`.
+- **Stage 2 has no command.** It was linked by hand: the IR files in dependency order (Mach-O runs module initializers in link order:
+  dependencies first, the root last), with the collector (`useCollectorAllocator`, `src/native/gc-shim.c`, `build/bdwgc-darwin-arm64/libgc.a`).
+  Without the collector the process is killed; in another order it crashes at start. Neither is a compiler bug.
+- **Cost:** stage 2 took about 30 minutes and 13.7 GB (built without optimization); stage 1 about 6 minutes. Not investigated.
+- **Native output is not Node's output:** 306 of 391 files differ. Known causes: numbering, and bug 8 below. Not all accounted for.
+- Bugs this found, now fixed (each with a test in `src/test/selfhost/`): a parameter left out before `...rest` was never passed
+  (`splice(0)` removed part of the list); a cast removed by typing broke a second inference pass; `?.` and `??` on a number or boolean
+  that may be absent; fields declared ahead without a type; string `<` `>`; spread of a specialized `Array`; a function-local alias
+  hiding an exported interface; the event loop installed when `async.tsn` was only read for a type.
+- Still open, not in 13b: the **same name in two modules** for functions and classes (the user wants it fixed properly, not worked around);
+  `a?.b` on a number is boxed even when the source can never be absent; errors of a module imported only for types are not reported
+  any more; `import.ts` inference turns load exceptions into warnings; `async` only at module top level; `A.prototype` is unsupported;
+  a named recursive function expression cannot be typed; typing runtime modules twice fails in `uint8array.tsn`; some compiler files
+  fail to compile alone (module order); no timeout on a test: one compile hung for hours (0% CPU, cause unknown), run
+  `node --test --test-timeout=300000` to be safe.
+
+---
+
 ## 13b. Open compiler bugs (LLVM backend, found 2026-12-07, not fixed)
 
 Remove an entry when it is fixed, with a test.
@@ -39,7 +63,7 @@ Remove an entry when it is fixed, with a test.
 6. Two modules cannot declare exported functions with the same name: "duplicate symbol" at link time. (Classes can: the first module
    to declare `Node` keeps the name, the next gets `Node__<file>`; see `resolve-import/_qualify-classes.ts`. Not handled: a class reached
    through a re-export, `export { Node } from './b.js'`, nor `import * as ns` then `new ns.Node()`.)
-7. `import type` (and a barrel's `export … from`) still compiles and links the imported module.
+7. A barrel's `export … from` still compiles and links the imported module. (`import type`, or an import whose names are all type-only, no longer does.)
 8. **The natively built compiler does not clone `Set<T>` / `Map<K, V>`**: its programs get the erased classes, while the Node-built
    compiler gives them clones (`Set$String`). Compare the two on a program that uses a typed collection.
 

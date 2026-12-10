@@ -12,7 +12,7 @@ import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
 import { anyType, numberType, stringType, unknownType, type ClassType, type Type, type TypeReference, undefinedType } from './_types.js';
 import { formatType, isAssignableTo, isImplicitlyConvertible, substituteTypeParams } from './_type-match.js';
-import { bindAliasParam, isTypeParamName, lookupObjectConstraint, lookupTypeAliasParams } from './_inheritance.js';
+import { bindAliasParam, isTypeParamName, lookupObjectConstraint, lookupRegisteredClass, lookupTypeAliasParams } from './_inheritance.js';
 import { declareFromAnyModule } from './_declare.js';
 import type { SourceSpan } from '../../../../parser/types.js';
 import { ArrayClassType, BuiltInTypes, StringClassType, RegExpClassType } from './_types.js'
@@ -540,6 +540,16 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                         }
                     }
                     while (currentType?.kind === 'class');
+                    // a built-in typing surface (`Map`, `Set` written as a type: `_types.ts`) stands for the runtime class of that name:
+                    // runtime code reaches the members the surface does not list
+                    const runtimeClass = !isStaticAccess && typeof member === 'string' ? lookupRegisteredClass(sourceType.name) : undefined;
+                    if (runtimeClass && runtimeClass !== sourceType && runtimeClass.native === true)
+                        for (let current: Type<any> | undefined = runtimeClass; current?.kind === 'class'; current = current.superClass as Type<any> | undefined)
+                        {
+                            const found = current.instanceType.kind === 'object' ? current.instanceType.properties.get(member) : undefined;
+                            if (found)
+                                return found.type;
+                        }
                     // every object inherits `toString()` (Object.prototype)
                     if (member === 'toString')
                         return { kind: 'function', parameters: [], returnType: stringType };

@@ -729,6 +729,8 @@ for (const [name, descriptor] of Object.entries({
     keys: method([], arrayOf(typeParamRef('K'))),
     values: method([], arrayOf(typeParamRef('V'))),
     entries: method([], arrayOf({ kind: 'tuple', elements: [{ type: typeParamRef('K') }, { type: typeParamRef('V') }] })),
+    // `[Symbol.iterator]()`: what `for..of` walks (collections.tsn hands out its entries)
+    __iterator: method([], arrayOf({ kind: 'tuple', elements: [{ type: typeParamRef('K') }, { type: typeParamRef('V') }] })),
 }))
     (MapClassType.instanceType as ObjectType<PrimitiveKind>).properties.set(name, descriptor);
 
@@ -774,6 +776,8 @@ for (const [name, descriptor] of Object.entries({
     values: method([], arrayOf(typeParamRef('T'))),
     forEach: method([['callback', { kind: 'function', parameters: [parameterOf('value', typeParamRef('T')), parameterOf('again', typeParamRef('T')), parameterOf('set', selfRef('Set', SetClassType, ['T']))], returnType: voidType }]], voidType),
     union: method([['other', selfRef('Set', SetClassType, ['T'])]], selfRef('Set', SetClassType, ['T'])),
+    // `[Symbol.iterator]()`: what `for..of` walks (collections.tsn hands out its values)
+    __iterator: method([], arrayOf(typeParamRef('T'))),
 }))
     (SetClassType.instanceType as ObjectType<PrimitiveKind>).properties.set(name, descriptor);
 

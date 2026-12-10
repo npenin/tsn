@@ -233,9 +233,9 @@ export function main(): i32
         assert.strictEqual(out.trim(), 'u8 store\nu8 load\nu16\nnumber\ncast');
     });
 
-    it('any other index is a compile error, a JSValue index included', () =>
+    it('any other index is a compile error: a signed integer (cast it to unsigned), a string, a JSValue', () =>
     {
-        for (const index of ['k', 'seen(1)'])
+        for (const index of ['signed', 'k', 'seen(1)'])
         {
             const output = compileFails(`
 function seen(v: any): any { return v; }
@@ -243,6 +243,7 @@ export function main(): i32
 {
     const big = new TypedArray<u32>(3 as u32);
     const k: string = "1";
+    const signed = 1 as i32;
     const s = big[${index}];
     return 0 as i32;
 }

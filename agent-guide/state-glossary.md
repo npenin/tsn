@@ -50,11 +50,10 @@ Remove an entry when it is fixed, with a test.
    `BinaryExpression<ExpressionLite>` after the `if` chain in `emitAssignment`), depending on module order. Workaround: an explicit type.
 2. A barrel (an `index` module that only re-exports: `export { x } from './m.js'`) still compiles and links the imported module, even when nothing it exports is used. (`import type`, or an
    import whose names are all type-only, no longer does.) A limitation until tree shaking is implemented.
-3. **The natively built compiler no longer compiles the compiler since `incremental-build` was merged** (2026-12-10, merge `36a24eb`).
-   It throws "The ECMAScriptString-to-cstring conversion received an unexpected LLVM value type" while emitting
-   `semantic/plugins/type-inference/_templates.ts` and writes no file; the Node-built compiler compiles it. Cause not found. On the commit
-   before the merge (`7cb45e5`) the two compilers wrote the same IR for all 393 files (the last 3 differences came from the function
-   renaming reading a module function where a local of the same name was meant: fixed, test in `same-name-functions.test.ts`).
+3. Fixed (2026-12-10): after the `incremental-build` merge (`36a24eb`) the natively built compiler threw while compiling the compiler.
+   Cause: calls on a shared `Map` reached through a ternary, a `Map | undefined`, or an alias (`type ModuleCounters = Map<string, number>`)
+   skipped the boxing, so `nextInModule` repeated labels. Fixed in `ternary.ts` and LLVM `type-inference/call.ts`, tests in
+   `shared-collection-receivers.test.ts`. The Node- and native-built compilers now write the same IR for all 396 files.
 4. Classes through a re-export (`export { Node } from './b.js'`), and `import * as ns` then `new ns.Node()`, are not handled by the
    same-name renaming (`resolve-import/_qualify-classes.ts`); neither are exported functions reached that way.
 

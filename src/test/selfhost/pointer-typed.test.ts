@@ -58,11 +58,11 @@ export function main(): i32
 {
     const small = new TypedArray<u8>(5 as u32);
     small.fill(200 as u8);
-    small.data[4] = 7 as u8;
+    small[4] = 7 as u8;
     const wide = new TypedArray<i32>(3 as u32);
-    wide.data[2] = -9 as i32;
-    if (small.length === (5 as u32) && small.data[0] === (200 as u8) && small.data[4] === (7 as u8)) puts('u8');
-    if (wide.length === (3 as u32) && wide.data[2] === (-9 as i32) && wide.data[0] === (0 as i32)) puts('i32');
+    wide[2] = -9 as i32;
+    if (small.length === (5 as u32) && small[0] === (200 as u8) && small[4] === (7 as u8)) puts('u8');
+    if (wide.length === (3 as u32) && wide[2] === (-9 as i32) && wide[0] === (0 as i32)) puts('i32');
     return 0 as i32;
 }
 `);
@@ -250,5 +250,40 @@ export function main(): i32
 `);
             assert.match(output, /a native array is indexed by u8, u16, u32 or number/);
         }
+    });
+
+    it('an index outside the array reads and writes nothing: the program says so and ends', () =>
+    {
+        const ends = (body: string): string =>
+        {
+            try
+            {
+                runProgram(`
+import { puts } from 'std:libc';
+function index(v: u32): u32 { return v; }
+export function main(): i32
+{
+    const a: u32[] = [1, 2, 3];
+    ${body}
+    puts('after');
+    return 0 as i32;
+}
+`);
+            }
+            catch (error)
+            {
+                return (error as Error).message;
+            }
+            assert.fail('the program should have ended');
+        };
+        const read = ends(`if (a[index(2 as u32)] === (3 as u32)) puts('in range'); const x = a[index(5 as u32)];`);
+        assert.match(read, /in range\s+TypedArray: index 5 out of range \(length 3\)/);
+        assert.doesNotMatch(read, /after/);
+        const write = ends(`a[index(3 as u32)] = 9 as u32;`);
+        assert.match(write, /TypedArray: index 3 out of range \(length 3\)/);
+        assert.doesNotMatch(write, /after/);
+        // a negative number is outside too (compared as unsigned)
+        const negative = ends(`const n: number = -1; a[n] = 9 as u32;`);
+        assert.match(negative, /TypedArray: index \d+ out of range \(length 3\)/);
     });
 });

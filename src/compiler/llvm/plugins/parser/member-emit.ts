@@ -535,7 +535,7 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
             else if (isTypedArrayStruct(pointee) && context.getType(expression)?.kind !== undefined)
             {
                 elementType = context.getType(expression)!;
-                dataPointer = typedArrayData(context, sourceResult.output, pointee, elementType);
+                dataPointer = typedArrayData(context, sourceResult.output, pointee, elementType, indexValue);
             }
             else if (pointee.kind === 'struct' && pointee.name === 'class.Uint8Array')
             {

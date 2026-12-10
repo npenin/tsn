@@ -75,8 +75,7 @@ class PropertyIndex
 
     private static freeBuckets(buckets: u32[]): void
     {
-        free(buckets.data as ptr);
-        free(buckets as ptr);
+        buckets.release();
     }
 
     private fill(keys: ptr[], count: u32): void
@@ -94,10 +93,8 @@ class PropertyIndex
         {
             this.capacity = capacity;
             // allocated at once: `push` would allocate for every bucket. A zeroed slot is a free bucket.
-            const table = this.buckets;
-            free(table.data as ptr);
-            table.data = calloc(capacity, table.data.stride) as Pointer<u32>;
-            table.length = capacity;
+            this.buckets.release();
+            this.buckets = new TypedArray<u32>(capacity);
         }
         for (let i = 0 as u32; i < count; i++)
             this.place(keys[i], i);

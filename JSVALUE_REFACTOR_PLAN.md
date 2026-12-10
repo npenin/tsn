@@ -320,3 +320,11 @@ by `u8`, `u16`, `u32` or `number` only (`isNativeIndex`, `member.ts`); a `number
 is a compile error: `a native array is indexed by u8, u16, u32 or number, not <type>`. Fixed with it: an unsigned index was read as signed by the `getelementptr`
 (`250 as u8` from a variable read element -6); `unsignedIndex` (`array-emit.ts`) widens it with zeros, on reads (`member-emit.ts`) and writes (`binary-emit.ts`).
 `Pointer<T>` keeps any integer index (signed offsets are legitimate there). Tests: three more in `pointer-typed.test.ts`.
+
+**Signed indexes, `Pointer<T>` kept out of sight, bounds checks (user decisions, 2026-12-10):** a signed index on a `TypedArray` is a compile error; it goes through an
+explicit cast to an unsigned type (test in `pointer-typed.test.ts`). `Pointer<T>` is avoided as much as possible: memory holding `T`s is a `TypedArray<T>`, which checks every
+index. Done: every indexed read and write of a `TypedArray` compares the index to `length` first (`checkTypedArrayIndex`, `array-emit.ts`; unsigned compare on 64 bits, so a
+negative `number` is outside too). Outside the range nothing is read or written and `TypedArrayRange.outOfRange` (`typed-array.tsn`) prints
+`TypedArray: index <i> out of range (length <n>)` and exits with 1, like an uncaught `IndexOutOfRangeException` in C# (user's choice). The runtime's hash tables no longer touch
+`data`: they `release()` the old table and make a new `TypedArray<u32>`. `Pointer<T>` is now used only by `TypedArray` itself (`private data`). Open: `private` is not enforced
+by the compiler (`a.data` from outside still compiles); a negative index shows as its unsigned value in the message; `Pointer<T>` still takes signed indexes (only `TypedArray` uses it).

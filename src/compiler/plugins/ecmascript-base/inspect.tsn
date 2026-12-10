@@ -10,8 +10,7 @@ import { Error } from './error.js';
 import { ECMAScriptArray } from './ecmascript-array.js';
 import { JSObject } from './js-object.js';
 import { ObjectRuntime } from './object-runtime.js';
-import { Value } from './value.js';
-import { Collection, CollectionWalk, WalkStep } from './collections.js';
+import { Value, NativeMembers } from './value.js';
 
 // The two walkers of a value at run time: the text `console.log` prints (Node's `util.inspect`, default options) and
 // `JSON.stringify`. Both rely on the tags of `Value` and, for arrays, on the element kind in the header.
@@ -128,7 +127,8 @@ export class Inspector
             return "[Function (anonymous)]";
         if (tag === 6)
             return "[object]";
-        if (tag !== 4 && tag !== 8 && tag !== 10 && tag !== 11)
+        // (a native object is walked when its class registered its members)
+        if (tag !== 4 && tag !== 8 && !Value.membersOf(value))
             return Value.toString(value);
 
         const pointer = Value.toPointer(value);
@@ -147,15 +147,12 @@ export class Inspector
                 prefix = type + " ";
             }
         }
-        else if (tag === 10)
+        // a native object whose class registered its members: `Map(2) `, `Set(1) `
+        const members: NativeMembers = Value.membersOf(value);
+        if (members && members.hasProperty("size"))
         {
-            type = "Map";
-            prefix = "Map(" + NumberRuntime.toString((pointer as Collection).size) + ") ";
-        }
-        else if (tag === 11)
-        {
-            type = "Set";
-            prefix = "Set(" + NumberRuntime.toString((pointer as Collection).size) + ") ";
+            type = members.name;
+            prefix = type + "(" + Value.toString(members.read(value, "size") as Value) + ") ";
         }
         if (depth > 2)
             return "[" + type + "]";
@@ -177,22 +174,23 @@ export class Inspector
             if (items.length > 100)
                 entries.push("... " + NumberRuntime.toString(items.length - 100) + " more items");
         }
-        else if (tag === 10 || tag === 11)
+        else if (members && members.hasMethod("__iterator"))
         {
-            // (the collection hands out its entries as values: its layout is its own business)
-            const walk: CollectionWalk = (pointer as Collection).walk();
-            let count = 0;
-            let step: WalkStep = walk.next();
-            while (!step.done)
+            // what `for..of` walks, as values: a map's entries are `[key, value]` arrays, printed `key => value`
+            const items = Value.toPointer(members.call(value, "__iterator", []) as Value) as ECMAScriptArray<JSValue>;
+            for (let i = 0; i < items.length && i < 100; i++)
             {
-                if (count < 100)
-                    entries.push(tag === 10 ? this.format(step.key, depth + 1, indent + 2) + " => " + this.format(step.value, depth + 1, indent + 2)
-                        : this.format(step.value, depth + 1, indent + 2));
-                count++;
-                step = walk.next();
+                const item = Value.element(items, i);
+                if (tag === 10)
+                {
+                    const pair = Value.toPointer(item) as ECMAScriptArray<JSValue>;
+                    entries.push(this.format(Value.element(pair, 0), depth + 1, indent + 2) + " => " + this.format(Value.element(pair, 1), depth + 1, indent + 2));
+                }
+                else
+                    entries.push(this.format(item, depth + 1, indent + 2));
             }
-            if (count > 100)
-                entries.push("... " + NumberRuntime.toString(count - 100) + " more items");
+            if (items.length > 100)
+                entries.push("... " + NumberRuntime.toString(items.length - 100) + " more items");
         }
         else
         {

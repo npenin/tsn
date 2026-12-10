@@ -59,4 +59,34 @@ export function main(): i32
 `);
         assert.strictEqual(out.trim(), 'x!\nyz!\nw!\nx,yz,w');
     });
+
+    // the union parser of the self-hosted compiler builds `members: [left, right]` this way: stamped as opaque pointers, its objects read through
+    // a JSValue were wrapped as native ones and had no properties (`x!` on a union was not narrowed natively)
+    it('reads the plain objects of a literal of a union type seen as any', () =>
+    {
+        const out = runProgram(`
+import { puts } from 'std:libc';
+interface Prim { kind: 'primitive'; name: string }
+interface Ref { kind: 'typeRef'; name: string }
+interface Uni { kind: 'union'; members: Ty[] }
+type Ty = Prim | Ref | Uni;
+function isTy(value: unknown): value is Ty { return typeof value === 'object' && value !== null && 'kind' in value; }
+function join<T>(left: T, right: T): T
+{
+    if (!isTy(left) || !isTy(right))
+        throw new Error('not types');
+    return { kind: 'union', members: [left, right] } as T;
+}
+export function main(): i32
+{
+    const a: Ty = { kind: 'typeRef', name: 'T' };
+    const b: Ty = { kind: 'primitive', name: 'never' };
+    const seen: any = join<Ty>(a, b);
+    puts(String(seen.members[0].kind));
+    puts(String(seen.members[1].name));
+    return 0 as i32;
+}
+`);
+        assert.strictEqual(out.trim(), 'typeRef\nnever');
+    });
 });

@@ -89,6 +89,11 @@ collection and an `any` collection are different things; or give kind 2 collecti
   the inline `push`). Always build `tmp-selfhost-drv2/self.tsn` and run it on `tmp-selfhost-drv2/gt.tsn`.
 - A closure operand in `||` boxes, which can make a runtime module compile another in the middle of itself.
 - Runtime class names are global: a runtime class must not use a name a program could (`Shape`).
+- (2026-12-10) A literal of a union element type (`members: [left, right]` in `union-plugin.ts`) was always stamped `opaqueSlots` (9). Read through
+  a JSValue, `Value.element` then wrapped its plain objects as native ones (`JSNative`), and `AnyMembers.read` found no property on them: in the
+  natively built compiler `withoutAbsent` saw no `kind`, so `x!` on a union was not narrowed. Now the stamp is written only when an element is a
+  bare word (`slotSpeaksForItself`, array-kinds.ts). Still open: an array of an ECMAScript class (`[new ParameterExpression(..)]`) lowers to a
+  struct pointer and is stamped 9 too (`slotKind`), so its objects are wrapped the same way when read as `any`.
 
 ## Step 4: done (2026-12-06)
 

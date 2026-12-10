@@ -38,6 +38,20 @@ export function arrayKindsOf(code: number): number
 /** slots of different types, stored raw: the runtime shows each as an opaque pointer */
 export const opaqueSlots: number = SlotKind.pointer;
 
+/**
+ * Whether `toSlot` (slots.ts) makes a value of this type a slot that says what it is: a box, a plain object, a function or an array (their header),
+ * a string or a boolean (tagged), a number (boxed). A native integer, a raw pointer or a native object is a bare word: a literal of mixed elements
+ * holding one is opaque.
+ */
+export function slotSpeaksForItself(type: LLVMIRType): boolean
+{
+    if (type.kind === 'i1' || type.kind === 'jsvalue')
+        return true;
+    const kind = slotKind(type);
+    return kind === SlotKind.boxed && type.kind === 'ptr' || kind === SlotKind.double || kind === SlotKind.string || kind === SlotKind.object
+        || kind === SlotKind.array || kind === SlotKind.closure;
+}
+
 export function slotKind(type: LLVMIRType): number
 {
     switch (type.kind)

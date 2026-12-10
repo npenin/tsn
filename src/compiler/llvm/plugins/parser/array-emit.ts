@@ -14,7 +14,7 @@ import { coerceNumeric } from '../../numeric-coerce.js';
 import { cast, fromSlot, slotSize, slotType, toSlot } from '../slots.js';
 import { declareRuntimeFunction } from '../runtime-declare.js';
 import { boxValue, boxingEnabled, isValuePointer, valuePointer } from '../value-emit.js';
-import { arrayKindsOf, opaqueSlots, slotKind } from '../../array-kinds.js';
+import { arrayKindsOf, opaqueSlots, slotKind, slotSpeaksForItself } from '../../array-kinds.js';
 import { arrayStructName } from '../../../runtime-classes.js';
 import { arrayHeader } from '../../object-header.js';
 import { arrayElementOf } from '../../../semantic/plugins/type-inference/_types.js';
@@ -459,10 +459,11 @@ export class ArrayEmitPlugin extends LLVMEmitPlugin<Located & NewExpression<any>
             ptr: lengthField,
         });
         // (an empty literal is described where it becomes `any`, once its element type matters)
-        // (mixed raw slots say nothing about themselves: seen as `any` they read as opaque pointers, which nothing follows)
-        const kinds = mixedElements ? opaqueSlots : !expression.init.length ? 0 : arrayKindsOf(slotKind(loweredElementType));
+        const kinds = mixedElements || !expression.init.length ? 0 : arrayKindsOf(slotKind(loweredElementType));
         if (kinds)
             context.currentBlock!.instructions.push({ kind: 'store', value: { kind: 'const-int', value: kinds, type: i32Type }, ptr: emitFieldPointer(context, typedInstance, 2, i32Type) });
+        // mixed slots that say what they are (boxes, plain objects, strings, numbers) are read as they are, seen as `any`
+        let opaque = false;
 
         for (let index = 0; index < expression.init.length; index++)
         {
@@ -492,9 +493,14 @@ export class ArrayEmitPlugin extends LLVMEmitPlugin<Located & NewExpression<any>
             // a slot read as a value tells `null` from `undefined`
             if (mixedElements && absent.nullLiteral && boxingEnabled(context))
                 tupleElement = boxValue(context, tupleElement) ?? tupleElement;
+            if (mixedElements && !slotSpeaksForItself(tupleElement.type))
+                opaque = true;
             const item = mixedElements ? toSlot(context, tupleElement) ?? tupleElement : coerceElement(context, itemResult.output, loweredElementType);
             storeElement(context, data, { kind: 'const-int', value: index, type: i32Type }, item);
         }
+        // (one bare word among them, and the slots say nothing about themselves: seen as `any` they read as opaque pointers, which nothing follows)
+        if (opaque)
+            context.currentBlock!.instructions.push({ kind: 'store', value: { kind: 'const-int', value: opaqueSlots, type: i32Type }, ptr: emitFieldPointer(context, typedInstance, 2, i32Type) });
 
         return context.pass(typedInstance);
     }

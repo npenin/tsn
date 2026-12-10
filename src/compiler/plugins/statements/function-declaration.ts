@@ -1,3 +1,4 @@
+import { nextInModule } from '../../../pipeline/module-counters.js';
 /**
  * Function Declaration Plugin
  * Parses: fn name(params) -> Type { ... }
@@ -361,7 +362,6 @@ export class FunctionDeclarationPlugin<TNative> implements ParserWalkerPlugin<Lo
 
 
 /** `([a, b]) => ...` / `({ x }) => ...`: the parameter gets a temporary name and the body starts with the destructuring of it */
-let destructuredParameterCounter = 0;
 
 export function prependParameterDestructuring(parameters: ParameterDeclaration<any>[], body: Located & BlockStatement): void
 {
@@ -369,7 +369,7 @@ export function prependParameterDestructuring(parameters: ParameterDeclaration<a
     {
         if (typeof param.name === 'string' || !param.name)
             continue;
-        const temporary = `$p${destructuredParameterCounter++}`;
+        const temporary = `$p${nextInModule("destructured-parameter")}`;
         const pattern = param.name;
         (param as { name: unknown }).name = temporary;
         body.statements.unshift(...expandDestructuring({

@@ -77,6 +77,7 @@ node dist/cli.js file.tsn --arch arm64 -o myexe             # native, or x64 (ne
 node dist/cli.js file.tsn --arch any -o out.wasm            # WebAssembly (needs llc + wasm-ld)
 node dist/cli.js file.tsn -r                                # build + run
 node dist/cli.js file.tsn --import-tree                     # print import graph, exit 1 on cycles
+node dist/cli.js --batch jobs.jsonl                        # many programs, runtime compiled once (5.4)
 ```
 
 CLI flags (from `src/cli.ts`):
@@ -91,6 +92,7 @@ CLI flags (from `src/cli.ts`):
 - `-c, --config <file>`
 - `-r, --run`
 - `--import-tree`
+- `--batch <file>`: compile many programs in one process, the runtime compiled once; `--log <file>` per program (see `agent-guide/architecture.md` 5.4)
 - `-h`
 
 > ⚠️ **The default preset is `none`.** The help text says `full`, but that is wrong. In practice the CLI still works because it **automatically loads `./compiler.config.json` from the current working directory**. That file loads the extensions `compiler/base`, `compiler/math`, `compiler/logic`, `compiler/core-statements`, `compiler/typescript` and `compiler/llvm`, which are package self-references resolved through the `exports` map in `package.json` → `dist/extensions/*.js`. **Run the CLI from the repository root**, or pass `-c` or `-p full`.
@@ -101,7 +103,7 @@ CLI flags (from `src/cli.ts`):
 
 | File | Sections | Read it when you… |
 |---|---|---|
-| `architecture.md` | 3 directory map, 4 phases and plugins, 5 end-to-end flow | need to find a file, or write or debug a plugin |
+| `architecture.md` | 3 directory map, 4 phases and plugins, 5 end-to-end flow (5.4 batch compiles, 5.5 module cache) | need to find a file, write or debug a plugin, or add global state or counters |
 | `parser-operators.md` | 6 parser, 7 operators | touch parsing, tokens, or operator declarations and precedence |
 | `types.md` | 8 type inference and narrowing, 13b two kinds of class | touch `inferType`, narrowing, or classes |
 | `llvm-backend.md` | 9 lowering, emit, serialize, native output | touch code generation or the string runtime |

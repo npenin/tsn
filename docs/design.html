@@ -7,7 +7,7 @@
 <header class="site"><div class="wrap"><a class="logo" href="index.html">ts<b>n</b></a>
 <nav><a href="index.html">Home</a><a href="user.html" class="u">Use TSN</a><a href="language.html" class="u">Language</a><a href="builder.html" class="b">Build on TSN</a><a href="design.html" class="b">Internals</a><a href="status.html">Status</a>
 <a href="https://github.com/npenin/tsn">GitHub</a>
-<a class="star" href="https://github.com/npenin/tsn" aria-label="Star TSN on GitHub">&#9733; Star <span id="stars" hidden></span></a></nav></div></header>
+<span class="ghbtn"><a class="github-button" href="https://github.com/npenin/tsn" data-color-scheme="no-preference: light; light: light; dark: dark;" data-show-count="true" aria-label="Star npenin/tsn on GitHub">Star</a></span></nav></div></header>
 
 <div class="wrap doc"><div class="toc"><a href="#phases">Phases and plugins</a><a href="#worlds">Two worlds</a><a href="#values">Values and memory</a><a href="#generics">Generics</a><a href="#facets">Facets</a><a href="#port">Porting C</a></div>
 <article><span class="who b">For builders</span><h1>Design</h1>
@@ -52,4 +52,5 @@ facet Flies requires { weight: number } {
 <p>A second goal is moving an existing C code base to TSN. Each C file is replaced by a <code>.tsn</code> file that exports the same C symbols with the same struct layouts, so the rest stays C and builds after every swap. The port uses <code>owned</code> classes and never calls <code>malloc</code> or <code>free</code>. It stays in the native world, with no JS runtime, because C callers need C layouts and small boards cannot afford one. Targets are native, WebAssembly and Android.</p>
 </article></div>
 <footer><div class="wrap">TSN compiler &middot; written in TypeScript, self-hosting &middot; <a href="https://github.com/npenin/tsn">source</a></div></footer>
-<script src="site.js"></script></body></html>
+<script src="site.js"></script>
+<script async defer src="https://buttons.github.io/buttons.js"></script></body></html>

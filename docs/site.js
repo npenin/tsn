@@ -31,8 +31,3 @@ document.querySelectorAll('nav a').forEach(a => {
   if (a.getAttribute('href') === location.pathname.split('/').pop() || (a.getAttribute('href') === 'index.html' && !location.pathname.split('/').pop())) a.classList.add('on');
 });
 
-// Star count: public API, shown only if the request succeeds (hidden for a private repo or when offline).
-fetch('https://api.github.com/repos/npenin/tsn').then(r => r.ok ? r.json() : null).then(d => {
-  const el = document.getElementById('stars');
-  if (d && typeof d.stargazers_count === 'number' && el) { el.textContent = d.stargazers_count; el.hidden = false; }
-}).catch(() => {});

@@ -206,7 +206,7 @@ registerHiddenConstructorArguments('Set', (written, slotCode, dataElement) =>
     const types = written.length || dataElement === undefined ? written : [dataElement];
     return [keyKind(types, slotCode), slotCode(types[0])];
 });
-// (keep in sync with value.tsn and inspect.tsn)
+// (keep in sync with value.tsn and the constructors of collections.tsn)
 registerSingleArgumentAlias(`${arrayStructName().replace(/^class\./, '')}.push`, `${arrayStructName().replace(/^class\./, '')}.push1`);
 // `a + b` on strings: no array for the two values
 registerPairArgumentAlias('ECMAScriptString.concat', 'ECMAScriptString.concat2');

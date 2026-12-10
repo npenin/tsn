@@ -199,10 +199,15 @@ are not a representation of their own: they follow the reference types.
   `Monomorphizer.rewrite` because `value.source === null` is false there (a `null` field reads `undefined`). Now `!value.source`.
   The Node-built and the natively built compiler give the same IR on programs using `Set<number>`, `Set<string>`, `Map<string, Foo>`,
   `Map<number, boolean>`, an alias to `Map`, `Box<number>` / `Box<string>`.
-- **(b) not done for `Set` / `Map`.** Splitting them (`splitTemplate`) puts a shared base class under them: the struct then starts with a
-  vtable word, and `inspect.tsn` reads the layout at fixed offsets (`console.log(set)` printed garbage). Only `clear` and `toString` do not
-  depend on `T`, so there is little to share. The exemption `hiddenConstructorArgumentsOf` in `_templates.ts` stays; to lift it,
-  `inspect.tsn` has to read the layout after the vtable word. Splitting other generic classes works as before.
+- **(b) for `Set` / `Map`: a written base (2026-12-10).** Both extend `Collection` (collections.tsn), which holds the fields that do not
+  depend on `T` (entry slots, `kind`, `size`, shapes) and `walk()`: an iterator (`CollectionWalk.next()` → `WalkStep { done, key, value }`)
+  handing out the entries as `any` values, read through the shapes. `console.log` (inspect.tsn) and the members of `any` (any-members.tsn)
+  see a collection as `Collection` and no longer copy its layout (`MapSlots` / `SetSlots` / `AnyMap` / `AnySet` are gone). A `Set` has an
+  empty `keySlots` and `keyShape` -2 (no keys). The exemption in `_templates.ts` is gone: a class that extends something is not split.
+  Typing `x as Map<..>` goes to the core's `MapClassType` (`_types.ts`), not to the runtime class, even inside collections.tsn: that is why
+  runtime code goes through `Collection`. Fixed on the way: a base class whose subclasses are `export class .. extends` had no vtable word
+  while its subclasses had one (`computeVirtualSlots` in `class.ts` did not look inside export declarations). Left: `clear` and `index` stay in
+  `Map` / `Set`; moving them to `Collection` declares `%class.KeyIndex` twice in the IR (`type opaque` after its definition).
 - **(d) partly.** Cloning no longer depends on a collection name; the `templateOf(...) === 'Map' / 'Set'` checks in `new.ts`, `call.ts`,
   `instantiate.ts`, `for-statement.ts`, `_implicit-casts.ts`, `string-usage.ts` and the registrations in `extensions/llvm.ts` are still there
   (they handle typed copies and `for..of`, not the cloning). Not touched.

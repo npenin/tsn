@@ -11,6 +11,7 @@ import { ECMAScriptArray } from './ecmascript-array.js';
 import { JSObject } from './js-object.js';
 import { ObjectRuntime } from './object-runtime.js';
 import { Value } from './value.js';
+import { Collection, CollectionWalk, WalkStep } from './collections.js';
 
 // The two walkers of a value at run time: the text `console.log` prints (Node's `util.inspect`, default options) and
 // `JSON.stringify`. Both rely on the tags of `Value` and, for arrays, on the element kind in the header.
@@ -103,25 +104,6 @@ function isIdentifier(text: string): boolean
     return bytes.length > 0;
 }
 
-/** the fields of a `Map` and of a `Set` (collections.tsn) */
-class MapSlots
-{
-    keys: ECMAScriptArray<JSValue>;
-    values: ECMAScriptArray<JSValue>;
-    kind: number;
-    size: number;
-    keyShape: number;
-    valueShape: number;
-}
-
-class SetSlots
-{
-    values: ECMAScriptArray<JSValue>;
-    kind: number;
-    size: number;
-    shape: number;
-}
-
 export class Inspector
 {
     /** the objects being printed, outermost first */
@@ -167,15 +149,13 @@ export class Inspector
         }
         else if (tag === 10)
         {
-            const map = pointer as MapSlots;
             type = "Map";
-            prefix = "Map(" + NumberRuntime.toString(map.size) + ") ";
+            prefix = "Map(" + NumberRuntime.toString((pointer as Collection).size) + ") ";
         }
         else if (tag === 11)
         {
-            const set = pointer as SetSlots;
             type = "Set";
-            prefix = "Set(" + NumberRuntime.toString(set.size) + ") ";
+            prefix = "Set(" + NumberRuntime.toString((pointer as Collection).size) + ") ";
         }
         if (depth > 2)
             return "[" + type + "]";
@@ -197,24 +177,22 @@ export class Inspector
             if (items.length > 100)
                 entries.push("... " + NumberRuntime.toString(items.length - 100) + " more items");
         }
-        else if (tag === 10)
+        else if (tag === 10 || tag === 11)
         {
-            const map = pointer as MapSlots;
-            Value.stampArray(map.keys as ptr, map.keyShape);
-            Value.stampArray(map.values as ptr, map.valueShape);
-            for (let i = 0; i < map.size && i < 100; i++)
-                entries.push(this.format(Value.element(map.keys, i), depth + 1, indent + 2) + " => " + this.format(Value.element(map.values, i), depth + 1, indent + 2));
-            if (map.size > 100)
-                entries.push("... " + NumberRuntime.toString(map.size - 100) + " more items");
-        }
-        else if (tag === 11)
-        {
-            const set = pointer as SetSlots;
-            Value.stampArray(set.values as ptr, set.shape);
-            for (let i = 0; i < set.size && i < 100; i++)
-                entries.push(this.format(Value.element(set.values, i), depth + 1, indent + 2));
-            if (set.size > 100)
-                entries.push("... " + NumberRuntime.toString(set.size - 100) + " more items");
+            // (the collection hands out its entries as values: its layout is its own business)
+            const walk: CollectionWalk = (pointer as Collection).walk();
+            let count = 0;
+            let step: WalkStep = walk.next();
+            while (!step.done)
+            {
+                if (count < 100)
+                    entries.push(tag === 10 ? this.format(step.key, depth + 1, indent + 2) + " => " + this.format(step.value, depth + 1, indent + 2)
+                        : this.format(step.value, depth + 1, indent + 2));
+                count++;
+                step = walk.next();
+            }
+            if (count > 100)
+                entries.push("... " + NumberRuntime.toString(count - 100) + " more items");
         }
         else
         {

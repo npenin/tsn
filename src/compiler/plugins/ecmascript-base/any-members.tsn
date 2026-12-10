@@ -11,28 +11,10 @@ import { JSObject } from './js-object.js';
 import { ObjectRuntime } from './object-runtime.js';
 import { Value } from './value.js';
 import { FunctionObject } from './js-object.js';
+import { Collection } from './collections.js';
 
 // `x.name` and `x.name(..)` where `x` is `any`: only the value knows what it is. A plain object has its own properties
 // (the compiler calls those itself); everything else gets its built-in members here.
-
-/** the fields of a `Map` and of a `Set` (collections.tsn) */
-class AnyMap
-{
-    keys: ECMAScriptArray<JSValue>;
-    values: ECMAScriptArray<JSValue>;
-    kind: number;
-    size: number;
-    keyShape: number;
-    valueShape: number;
-}
-
-class AnySet
-{
-    values: ECMAScriptArray<JSValue>;
-    kind: number;
-    size: number;
-    shape: number;
-}
 
 function argument(args: any[], index: number): Value
 {
@@ -252,9 +234,9 @@ export class AnyMembers
         if (property === "length")
             return Value.lengthOf(value as Value);
         if (property === "size" && tag === 10)
-            return Value.fromNumber((Value.toPointer(value as Value) as AnyMap).size);
+            return Value.fromNumber((Value.toPointer(value as Value) as Collection).size);
         if (property === "size" && tag === 11)
-            return Value.fromNumber((Value.toPointer(value as Value) as AnySet).size);
+            return Value.fromNumber((Value.toPointer(value as Value) as Collection).size);
         return undefined;
     }
 
@@ -276,9 +258,9 @@ export class AnyMembers
         if (tag === 3)
             return AnyMembers.onString(pointer as ECMAScriptString, method, args);
         if (tag === 10)
-            return AnyMembers.onMap(pointer as AnyMap, method, args);
+            return AnyMembers.onMap(pointer as Collection, method, args);
         if (tag === 11)
-            return AnyMembers.onSet(pointer as AnySet, method, args);
+            return AnyMembers.onSet(pointer as Collection, method, args);
         throw notAFunction(method);
     }
 
@@ -507,60 +489,62 @@ export class AnyMembers
         throw notAFunction(method);
     }
 
-    private static onMap(map: AnyMap, method: string, args: any[]): any
+    private static onMap(map: Collection, method: string, args: any[]): any
     {
-        Value.stampArray(map.keys as ptr, map.keyShape);
-        Value.stampArray(map.values as ptr, map.valueShape);
+        const keys = map.keySlots as ptr as ECMAScriptArray<JSValue>;
+        const values = map.valueSlots as ptr as ECMAScriptArray<JSValue>;
+        Value.stampArray(keys as ptr, map.keyShape);
+        Value.stampArray(values as ptr, map.valueShape);
         const key = argument(args, 0);
         if (method === "get" || method === "has" || method === "delete" || method === "set")
         {
-            const at = indexIn(map.keys, key);
+            const at = indexIn(keys, key);
             if (method === "get")
-                return at < 0 ? undefined : Value.element(map.values, at);
+                return at < 0 ? undefined : Value.element(values, at);
             if (method === "has")
                 return Value.fromBoolean(at >= 0);
             if (method === "delete")
             {
                 if (at < 0)
                     return Value.fromBoolean(false);
-                removeAt(map.keys, at);
-                removeAt(map.values, at);
+                removeAt(keys, at);
+                removeAt(values, at);
                 map.size = map.size - 1;
                 return Value.fromBoolean(true);
             }
             const slot = slotFor(map.valueShape, argument(args, 1));
             if (at < 0)
             {
-                map.keys.push(slotFor(map.keyShape, key));
-                map.values.push(slot);
+                keys.push(slotFor(map.keyShape, key));
+                values.push(slot);
                 map.size = map.size + 1;
             }
             else
-                (map.values as ptr as JSValue[])[at] = slot;
+                (values as ptr as JSValue[])[at] = slot;
             return Value.fromPointer(10, map as ptr);
         }
         if (method === "clear")
         {
             while (map.size > 0)
             {
-                map.keys.pop();
-                map.values.pop();
+                keys.pop();
+                values.pop();
                 map.size = map.size - 1;
             }
             return undefined;
         }
         if (method === "keys")
-            return boxArray(copy(map.keys, 0, map.size));
+            return boxArray(copy(keys, 0, map.size));
         if (method === "values")
-            return boxArray(copy(map.values, 0, map.size));
+            return boxArray(copy(values, 0, map.size));
         if (method === "entries")
         {
             const entries: any[] = [];
             for (let i = 0; i < map.size; i++)
             {
                 const pair: any[] = [];
-                pair.push(Value.element(map.keys, i));
-                pair.push(Value.element(map.values, i));
+                pair.push(Value.element(keys, i));
+                pair.push(Value.element(values, i));
                 entries.push(boxArray(pair));
             }
             return boxArray(entries);
@@ -568,27 +552,28 @@ export class AnyMembers
         throw notAFunction(method);
     }
 
-    private static onSet(set: AnySet, method: string, args: any[]): any
+    private static onSet(set: Collection, method: string, args: any[]): any
     {
-        Value.stampArray(set.values as ptr, set.shape);
+        const values = set.valueSlots as ptr as ECMAScriptArray<JSValue>;
+        Value.stampArray(values as ptr, set.valueShape);
         const wanted = argument(args, 0);
         if (method === "has")
-            return Value.fromBoolean(indexIn(set.values, wanted) >= 0);
+            return Value.fromBoolean(indexIn(values, wanted) >= 0);
         if (method === "add")
         {
-            if (indexIn(set.values, wanted) < 0)
+            if (indexIn(values, wanted) < 0)
             {
-                set.values.push(slotFor(set.shape, wanted));
+                values.push(slotFor(set.valueShape, wanted));
                 set.size = set.size + 1;
             }
             return Value.fromPointer(11, set as ptr);
         }
         if (method === "delete")
         {
-            const at = indexIn(set.values, wanted);
+            const at = indexIn(values, wanted);
             if (at < 0)
                 return Value.fromBoolean(false);
-            removeAt(set.values, at);
+            removeAt(values, at);
             set.size = set.size - 1;
             return Value.fromBoolean(true);
         }
@@ -596,13 +581,13 @@ export class AnyMembers
         {
             while (set.size > 0)
             {
-                set.values.pop();
+                values.pop();
                 set.size = set.size - 1;
             }
             return undefined;
         }
         if (method === "values" || method === "keys")
-            return boxArray(copy(set.values, 0, set.size));
+            return boxArray(copy(values, 0, set.size));
         throw notAFunction(method);
     }
 }

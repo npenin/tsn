@@ -1,4 +1,7 @@
 import { runtimeFile } from '../shared/source-root.js';
+import { CompilationTarget } from '../compiler/types.js';
+import { ModuleScheduler } from '../compiler/module-scheduler.js';
+import { qualifyOwnFunctions } from '../compiler/semantic/plugins/resolve-import/_qualify-classes.js';
 import { LLVMCodeGenerator } from '../compiler/llvm/codeGenerator.js';
 import { LLVMLoweringAnalyzer, LLVMGenericLoweringWalker, LLVMStdlibCStringLoweringPlugin } from '../compiler/llvm/lowering.js';
 import { withPresets, type ExtensionPreset, type PresetEntry } from './presets.js';
@@ -435,3 +438,9 @@ export function createInstructionRenderPlugins(): LLVMRenderPlugin[]
 export const LLVMExtension: Extension<LLVMIRType> = createLLVMExtension('full');
 
 export default LLVMExtension;
+// the linked program has one symbol per name: an exported function that another module also exports is named after its module (LLVM only, the JavaScript output keeps the source names)
+ModuleScheduler.registerParsedHook((modulePath, program, modules, target) =>
+{
+    if (target !== CompilationTarget.JavaScript)
+        qualifyOwnFunctions(program, modulePath, modules);
+});

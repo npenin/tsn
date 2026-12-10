@@ -312,9 +312,19 @@ export class TypeInferenceCallExpressionWalkerPlugin
                         const loc = expression.loc;
                         const rewritten = Object.assign(new CallExpression(pattern as never, Object.assign(new ConstantExpression(regexMethod === 'replaceAll' ? 'replace' : regexMethod), { loc }) as never,
                             [previous, ...(expression.arguments as unknown[]).slice(1)] as never, false), { loc });
-                        const rewrittenResult = walker.inferType(rewritten as unknown as LocatedASTNode, context, walker);
+                        // `x?.replace(re, y)` with `x` absent: the receiver is an argument now, so the test of `?.` is written out
+                        const receiverMayBeAbsent = receiverType?.kind === 'union' && receiverType.members.some(member => member.kind === 'primitive' && (member.name === 'undefined' || member.name === 'null'));
+                        const absentPossible = expression.optional && receiverMayBeAbsent
+                            && (previous?.type === ExpressionType.ParameterExpression || previous?.type === ExpressionType.MemberExpression);
+                        const at = <T extends object>(node: T): T => Object.assign(node, { loc });
+                        const guarded = absentPossible
+                            ? at(new TernaryExpression(
+                                at(new BinaryExpression(previous as never, '!=', at(new ParameterExpression('undefined')) as never)) as never,
+                                TernaryOperator.Question, rewritten as never, at(new ParameterExpression('undefined')) as never))
+                            : rewritten;
+                        const rewrittenResult = walker.inferType(guarded as unknown as LocatedASTNode, context, walker);
                         augmentResults(context, rewrittenResult);
-                        return context.pass((rewrittenResult.output ?? rewritten) as any) as any;
+                        return context.pass((rewrittenResult.output ?? guarded) as any) as any;
                     }
                 }
                 const isToString = expression.method.type === ExpressionType.ConstantExpression

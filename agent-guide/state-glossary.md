@@ -34,7 +34,7 @@ Part of the `compiler` agent guide. Start from `AGENTS.md` (the rules and comman
   dependencies first, the root last), with the collector (`useCollectorAllocator`, `src/native/gc-shim.c`, `build/bdwgc-darwin-arm64/libgc.a`).
   Without the collector the process is killed; in another order it crashes at start. Neither is a compiler bug.
 - **Cost:** stage 2 took about 30 minutes and 13.7 GB (built without optimization); stage 1 about 6 minutes. Not investigated.
-- **Native output is not Node's output:** 306 of 391 files differ. Known causes: numbering, and bug 8 below. Not all accounted for.
+- **Native output is not Node's output:** 306 of 391 files differ (2026-12-09: 2 of 392 now, see bug 8 below). Not all accounted for.
 - Bugs this found, now fixed (each with a test in `src/test/selfhost/`): a parameter left out before `...rest` was never passed
   (`splice(0)` removed part of the list); a cast removed by typing broke a second inference pass; `?.` and `??` on a number or boolean
   that may be absent; fields declared ahead without a type; string `<` `>`; spread of a specialized `Array`; a function-local alias
@@ -64,8 +64,11 @@ Remove an entry when it is fixed, with a test.
    to declare `Node` keeps the name, the next gets `Node__<file>`; see `resolve-import/_qualify-classes.ts`. Not handled: a class reached
    through a re-export, `export { Node } from './b.js'`, nor `import * as ns` then `new ns.Node()`.)
 7. A barrel's `export … from` still compiles and links the imported module. (`import type`, or an import whose names are all type-only, no longer does.)
-8. **The natively built compiler does not clone `Set<T>` / `Map<K, V>`**: its programs get the erased classes, while the Node-built
-   compiler gives them clones (`Set$String`). Compare the two on a program that uses a typed collection.
+8. **The natively built compiler and the Node-built one differ in 2 of 392 IR files of the compiler** (2026-12-09; was 306, then 15).
+   The 15 came from `combineShortCircuitFacts` (`binary.ts`): `a !== undefined && b` false narrowed `a` to `undefined`, so a later `(a ?? c)` read as `c`
+   (fixed, test `narrowing-and-or-facts.test.ts`). Left: `infix-plugin.ts` (a local typed `ECMAScriptArray*` by Node, `Value*` natively) and
+   `semantic/.../type-inference/_type-match.ts`; not investigated. (Another old cause, no cloning natively, was `value.source === null`: fixed.)
+   `value.source === null` in `Monomorphizer.rewrite`: fixed.)
 
 ## 14. Glossary
 

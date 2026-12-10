@@ -1,3 +1,4 @@
+import { registerCompilationState, nestedMapState } from '../../../../pipeline/compilation-state.js';
 // ─── typecheck.ts ────────────────────────────────────────────────────────────
 
 import { type ExpressionLite } from "../../../../parser/expressions/index.js";
@@ -2129,3 +2130,7 @@ export function formatType(t: Type<any> | TypeParam<any> | undefined): string
             return `(${t.members.map(formatType).join(' | ')})`;
     }
 }
+
+// a process compiling several programs puts these back between them (`compilation-state.ts`)
+registerCompilationState(nestedMapState(_classSpecializationCache));
+registerCompilationState(nestedMapState(_functionSpecializationCache));

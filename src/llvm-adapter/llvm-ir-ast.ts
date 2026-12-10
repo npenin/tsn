@@ -1,3 +1,4 @@
+import { nextInModule } from '../pipeline/module-counters.js';
 // LLVM IR AST definitions for extensible compiler
 // This AST models LLVM IR constructs as TypeScript types/classes
 
@@ -160,10 +161,9 @@ export interface LLVMIRLabel
 }
 
 
-let labelCounter = 0;
 export function nextLabel(prefix: string): string
 {
-    return `${prefix}_${labelCounter++}`;
+    return `${prefix}_${nextInModule("label")}`;
 }
 
 export type LLVMIRInstruction =

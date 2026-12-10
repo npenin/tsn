@@ -120,6 +120,12 @@ export function qualifyOwnFunctions(program: Program, modulePath: string, module
         const declaration = declarationOf(statement) as Statement & { type?: string; isNative?: boolean; isExternalDeclaration?: boolean };
         if (declaration.type !== 'function-declaration' || !declaration.name || declaration.isNative || declaration.isExternalDeclaration || declaration.name === 'main')
             continue;
+        // (a module adopted from another build was renamed there already: its name is only reserved again)
+        if ((declaration as { sourceName?: string }).sourceName !== undefined)
+        {
+            table.set(declaration.name, new Map<string, string>([[modulePath, declaration.name]]));
+            continue;
+        }
         let unique = slug + '_' + declaration.name;
         let attempt = 2;
         // (two files of the same name in different folders)

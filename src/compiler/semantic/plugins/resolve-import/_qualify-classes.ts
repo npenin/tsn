@@ -232,7 +232,7 @@ function exportedClassName(program: Program, name: string, dir: string, programO
 function renameReferences(root: unknown, renames: Map<string, string>): void
 {
     const seen = new Set<object>();
-    const visit = (node: unknown): void =>
+    const visit = (node: unknown, renames: Map<string, string>): void =>
     {
         if (node === null || typeof node !== 'object' || seen.has(node as object))
             return;
@@ -240,9 +240,14 @@ function renameReferences(root: unknown, renames: Map<string, string>): void
         if (Array.isArray(node))
         {
             for (const item of node)
-                visit(item);
+                visit(item, renames);
             return;
         }
+        // a function, a lambda or a block that declares the name itself (`const asPointer = ..`, a parameter) hides the renamed one
+        if (node !== root)
+            renames = withoutShadowed(node, renames);
+        if (!renames.size)
+            return;
         const record = node as { type?: string; kind?: string; statementKind?: string; name?: unknown; source?: unknown; method?: unknown; member?: unknown; newType?: unknown; init?: unknown };
         const name = record.name;
         if (typeof name === 'string' && renames.has(name))
@@ -274,13 +279,37 @@ function renameReferences(root: unknown, renames: Map<string, string>): void
                 for (const entry of record.init as { member?: { type?: string }; source?: unknown }[])
                 {
                     if (entry.member?.type !== 'param')
-                        visit(entry.member);
-                    visit(entry.source);
+                        visit(entry.member, renames);
+                    visit(entry.source, renames);
                 }
                 continue;
             }
-            visit((node as Record<string, unknown>)[key]);
+            visit((node as Record<string, unknown>)[key], renames);
         }
     };
-    visit(root);
+    visit(root, renames);
+}
+
+/** `renames` without the names that `node` declares for its own scope: its parameters, and the variables and functions of its statements */
+function withoutShadowed(node: object, renames: Map<string, string>): Map<string, string>
+{
+    const scope = node as { parameters?: unknown; statements?: unknown };
+    const declared: string[] = [];
+    if (Array.isArray(scope.parameters))
+        for (const parameter of scope.parameters as { name?: unknown }[])
+            if (parameter && typeof parameter.name === 'string')
+                declared.push(parameter.name);
+    if (Array.isArray(scope.statements))
+        for (const statement of scope.statements as Statement[])
+        {
+            const declaration = declarationOf(statement) as { statementKind?: string; type?: string; name?: unknown };
+            if ((declaration.statementKind === 'variable-declaration' || declaration.type === 'function-declaration') && typeof declaration.name === 'string')
+                declared.push(declaration.name);
+        }
+    if (!declared.some(name => renames.has(name)))
+        return renames;
+    const remaining = new Map(renames);
+    for (const name of declared)
+        remaining.delete(name);
+    return remaining;
 }

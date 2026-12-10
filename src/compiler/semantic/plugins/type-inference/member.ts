@@ -56,6 +56,18 @@ function indexedElement(type: Type<any>): Type<any> | undefined
     return typedArrayElement(type);
 }
 
+/** what a native array is indexed by: an unsigned integer (`u8`, `u16`, `u32`) or a `number`, which is unboxed to one; anything else (`any` included) needs an explicit cast */
+function isNativeIndex(type: Type<any> | undefined): boolean
+{
+    if (!type)
+        return false;
+    if (type.kind === 'native')
+        return ['u8', 'u16', 'u32'].includes((type.native as { kind?: string } | undefined)?.kind ?? '');
+    if (type.kind === 'primitive' && (type.name === 'any' || type.name === 'unknown'))
+        return false;
+    return isAssignableTo(type, numberType);
+}
+
 function indexedValue(signature: { valueType: Type<any>; keyPrefix?: string } | undefined, member: string | number | symbol | Symbol): Type<any> | undefined
 {
     if (!signature)
@@ -248,6 +260,12 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                     const typedElement = indexedElement(sourceType);
                     if (typedElement)
                     {
+                        if (typedArrayElement(sourceType) && !isNativeIndex(context.getType(expression.member)))
+                        {
+                            const indexType = context.getType(expression.member);
+                            context.reportUnrecoverableError(`a native array is indexed by u8, u16, u32 or number, not ${indexType ? formatType(indexType) : 'this'}`, expression.loc);
+                            break;
+                        }
                         context.setType(expression, typedElement);
                         break;
                     }

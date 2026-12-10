@@ -190,4 +190,64 @@ export function main(): i32
 `);
         assert.strictEqual(out.trim(), 'arg\nreturn\nfield\nproperty\nassign');
     });
+
+    it('a native array held as a JSValue is indexed after an explicit cast', () =>
+    {
+        const out = runProgram(`
+import { puts } from 'std:libc';
+function seen(v: any): any { return v; }
+export function main(): i32
+{
+    const ints: i32[] = [10 as i32, -20 as i32, 30 as i32];
+    const bytes: u8[] = [200 as u8, 7 as u8];
+    const a = seen(ints);
+    const b = seen(bytes);
+    if ((a as i32[])[1] === (-20 as i32)) puts('int');
+    if ((b as TypedArray<u8>)[0] === (200 as u8)) puts('byte');
+    return 0 as i32;
+}
+`);
+        assert.strictEqual(out.trim(), 'int\nbyte');
+    });
+
+    it('is indexed by u8, u16, u32 or number; an unsigned index is not read as signed', () =>
+    {
+        const out = runProgram(`
+import { puts } from 'std:libc';
+function byte(v: u8): u8 { return v; }
+function half(v: u16): u16 { return v; }
+export function main(): i32
+{
+    const big = new TypedArray<u32>(300 as u32);
+    const i = byte(250 as u8);
+    big[i] = 7 as u32;
+    if (big[250 as u32] === (7 as u32)) puts('u8 store');
+    if (big[i] === (7 as u32)) puts('u8 load');
+    if (big[half(250 as u16)] === (7 as u32)) puts('u16');
+    const n: number = 250;
+    if (big[n] === (7 as u32)) puts('number');
+    if (big[n as u32] === (7 as u32)) puts('cast');
+    return 0 as i32;
+}
+`);
+        assert.strictEqual(out.trim(), 'u8 store\nu8 load\nu16\nnumber\ncast');
+    });
+
+    it('any other index is a compile error, a JSValue index included', () =>
+    {
+        for (const index of ['k', 'seen(1)'])
+        {
+            const output = compileFails(`
+function seen(v: any): any { return v; }
+export function main(): i32
+{
+    const big = new TypedArray<u32>(3 as u32);
+    const k: string = "1";
+    const s = big[${index}];
+    return 0 as i32;
+}
+`);
+            assert.match(output, /a native array is indexed by u8, u16, u32 or number/);
+        }
+    });
 });

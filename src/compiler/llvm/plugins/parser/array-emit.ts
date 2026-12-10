@@ -11,7 +11,7 @@ import { lookupRegisteredClass } from '../../../semantic/plugins/type-inference/
 import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
 import { LLVMEmitPlugin, type CompilerResult, type ILLVMEmitPlugin } from '../../emit-plugin.js';
 import { coerceNumeric } from '../../numeric-coerce.js';
-import { fromSlot, slotSize, slotType, toSlot } from '../slots.js';
+import { cast, fromSlot, slotSize, slotType, toSlot } from '../slots.js';
 import { boxValue, boxingEnabled, isValuePointer, valuePointer } from '../value-emit.js';
 import { arrayKindsOf, opaqueSlots, slotKind } from '../../array-kinds.js';
 import { arrayStructName } from '../../../runtime-classes.js';
@@ -106,6 +106,14 @@ export function strideOf(type: LLVMIRType): number | undefined
 }
 
 /** Pointer to element `index` of the raw data pointer `data` (an `i8*`): a slot, or a raw element of `elementType` where `storesRaw`. */
+/** an unsigned index (`u8`, `u16`, `u32`) widened with zeros: a `getelementptr` reads its indexes as signed, so `250 as u8` would be -6 */
+export function unsignedIndex(context: LLVMCodeGenContext, index: LLVMIRValue): LLVMIRValue
+{
+    return index.type.kind === 'u8' || index.type.kind === 'u16' || index.type.kind === 'u32'
+        ? cast(context, 'zext', index, { kind: 'i64' })
+        : index;
+}
+
 export function slotAddress(context: LLVMCodeGenContext, data: LLVMIRValue, index: LLVMIRValue, elementType?: LLVMIRType): LLVMIRValue
 {
     const stored = elementType && storesRaw(elementType) ? elementType : slotType;

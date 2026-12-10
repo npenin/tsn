@@ -240,6 +240,12 @@ export native class Map<K, V> extends Collection
         }
         return result as ptr as [K, V][];
     }
+
+    /** `for (const [key, value] of map)`: the entries, as `entries()` gives them */
+    [Symbol.iterator](): [K, V][]
+    {
+        return this.entries();
+    }
 }
 
 // Open addressing over the positions of a key array it does not own: a bucket holds position + 1, 0 is free.
@@ -519,6 +525,12 @@ export native class Set<T> extends Collection
     {
         for (let i = 0; i < this.size; i++)
             callback(this.valueSlots[i] as T, this.valueSlots[i] as T, this);
+    }
+
+    /** `for (const value of set)`: the values, as `values()` gives them */
+    [Symbol.iterator](): T[]
+    {
+        return this.values();
     }
 
     values(): T[]

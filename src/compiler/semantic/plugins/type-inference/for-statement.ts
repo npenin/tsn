@@ -1,5 +1,5 @@
-import { templateOf } from '../../../runtime-classes.js';
 import { resolveTypeReference } from './_implicit-casts.js';
+import { lookupRegisteredClass } from './_inheritance.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 
 import type { ForStatement, Statement } from '../../../../parser/statements/index.js';
@@ -78,17 +78,15 @@ export class TypeInferenceForStatementWalkerPlugin
                             if (iterableResult.output && iterableResult.output !== (statement.iterable as unknown))
                                 (statement as { iterable: unknown }).iterable = iterableResult.output;
                             let rawIterableType = context.getType(statement.iterable);
-                            // `for (const [k, v] of map)` / `for (const x of set)`: iterating a collection is iterating `entries()` / `values()`
-                            // (a collection that may be absent is a collection: `names: Set<string> | undefined`, narrowed or not)
+                            // a native class iterates what its `[Symbol.iterator]()` hands out (an array: `Map` its entries, `Set` its values);
+                            // a plain class's iterator is walked by the emitter (`next()` until `done`)
+                            // (one that may be absent is iterated as well: `names: Set<string> | undefined`, narrowed or not)
                             const members = rawIterableType?.kind === 'union' ? rawIterableType.members.filter(member => !(member.kind === 'primitive' && (member.name === 'undefined' || member.name === 'null'))) : [];
                             const held = members.length === 1 ? members[0] : rawIterableType;
-                            const collectionName = templateOf(held?.kind === 'class' ? held.name
-                                : held?.kind === 'typeRef' ? (held.base?.kind === 'class' ? held.base.name : held.name)
-                                    : '');
-                            if (collectionName === 'Map' || collectionName === 'Set')
+                            if (iteratesNatively(held, context))
                             {
                                 const loc = (statement.iterable as unknown as Located).loc;
-                                const call = Object.assign(new CallExpression(statement.iterable as never, Object.assign(new ConstantExpression(collectionName === 'Map' ? 'entries' : 'values'), { loc }) as never, [], false), { loc });
+                                const call = Object.assign(new CallExpression(statement.iterable as never, Object.assign(new ConstantExpression('__iterator'), { loc }) as never, [], false), { loc });
                                 const converted = walker.inferType(call as unknown as LocatedASTNode, context, walker);
                                 augmentResults(context, converted);
                                 (statement as { iterable: unknown }).iterable = converted.output ?? call;
@@ -219,4 +217,23 @@ function protocolElementType(iterable: ClassType<any>, context: TypeInferenceCon
         return undefined;
     const value = memberTypeOf(next.returnType, 'value', context, loc, false);
     return value ?? unknownType;
+}
+
+/** whether `type` is a native class with a `[Symbol.iterator]()` (`__iterator`), inherited or its own */
+function iteratesNatively(type: Type<any> | undefined, context: TypeInferenceContext<any>): boolean
+{
+    const resolved = type?.kind === 'class' ? type
+        : type?.kind === 'typeRef' ? (type.base?.kind === 'class' ? type.base : resolveTypeReference(type, context)) : undefined;
+    if (resolved?.kind !== 'class')
+        return false;
+    // (a type written before its class was complete, `names: Set<string> | undefined`, refers to an early copy of it: the registered one is complete)
+    for (const candidate of [resolved, lookupRegisteredClass(resolved.name)])
+    {
+        if (candidate?.kind !== 'class' || candidate.native === false)
+            continue;
+        for (let current: Type<any> | undefined = candidate; current?.kind === 'class'; current = current.superClass as Type<any> | undefined)
+            if (current.instanceType.kind === 'object' && current.instanceType.properties.has('__iterator'))
+                return true;
+    }
+    return false;
 }

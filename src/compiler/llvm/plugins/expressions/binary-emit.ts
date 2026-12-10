@@ -4,7 +4,7 @@ import { boxingEnabled, boxValue, callValueFunction, isValuePointer, valuePointe
 import { getSemanticType } from '../type-inference/inferred-type.js';
 import { ensureFunctionDeclared } from '../statements/vtable.js';
 import { ExpressionType } from '../../../../parser/expressions/expression-type.js';
-import { arrayElementType, emitArrayFieldPointer, isLLVMArrayType, isTypedArrayStruct, slotAddress, typedArrayData } from '../parser/array-emit.js';
+import { arrayElementType, emitArrayFieldPointer, isLLVMArrayType, isTypedArrayStruct, slotAddress, typedArrayData, unsignedIndex, checkTypedArrayIndex } from '../parser/array-emit.js';
 import { emitTruthiness } from '../../truthiness.js';
 import { coerceNumeric } from '../../numeric-coerce.js';
 import { emitNumberBitOp, emitPower, isBitOperator } from '../../int32.js';
@@ -566,6 +566,7 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
 
                 let dataPointer = sourceResult.output;
                 let elementType = pointee;
+                let checkedArray: { source: LLVMIRValue; structType: LLVMIRType } | undefined;
                 if (pointee.kind === 'opaque')
                 {
                     elementType = { kind: 'i8' };
@@ -607,6 +608,7 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
                 {
                     elementType = context.getType(expression.left)!;
                     dataPointer = typedArrayData(context, sourceResult.output, pointee, elementType);
+                    checkedArray = { source: sourceResult.output, structType: pointee };
                 }
                 else if (isLLVMArrayType(sourceType))
                 {
@@ -631,7 +633,9 @@ export class BinaryExpressionEmitPlugin extends LLVMEmitPlugin<Located & BinaryE
                     : indexResult.output;
                 const assignIndex = rawAssignIndex.type.kind === 'double' || rawAssignIndex.type.kind === 'float'
                     ? coerceNumeric(rawAssignIndex, { kind: 'i32' }, context) ?? rawAssignIndex
-                    : rawAssignIndex;
+                    : unsignedIndex(context, rawAssignIndex);
+                if (checkedArray)
+                    checkTypedArrayIndex(context, checkedArray.source, checkedArray.structType, assignIndex);
                 targetType = elementType;
                 if (slotStorage)
                     pointer = slotAddress(context, dataPointer, assignIndex, elementType);

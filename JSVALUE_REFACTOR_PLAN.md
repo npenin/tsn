@@ -313,7 +313,7 @@ Left, in this order:
    explicit growable form first.
 3. **`ECMAScriptArray<JSNative<T>>` does not exist** (`JSNative` is only the wrapper of native objects in `value.tsn`), so a growable native array cannot be written yet.
    `array-slots-self-describing.test.ts` (typed `i32[]` / `u8[]` seen as `any`) is `todo` for that reason.
-4. The `any` view of a `TypedArray`, then delete `kind`, `stampArray`, `array-kinds.ts`.
+4. ~~The `any` view of a `TypedArray`~~ (decided 2026-12-10: no dynamic view, an explicit cast; see below), then delete `kind`, `stampArray`, `array-kinds.ts`.
 5. `TypedArray` methods beyond `fill` (`subarray`, `slice`, `at`, `map`, `set`...), and `Uint8Array` as one of its named instances.
 The class gets its index signature from a name check (`templateOf(..) === 'TypedArray'`, like `Uint8Array`), until indexer syntax exists (TODO in `class.ts`).
 
@@ -330,3 +330,25 @@ elements stored raw; plain number literals are converted to the element type). T
 **Literals in every position (2026-12-09):** an argument, a `return`, a property of an object literal, a field assigned in a constructor and a plain assignment all build the `TypedArray`
 (test in `pointer-typed.test.ts`). The type the literal is stored as is noted on the node by `contextualizeObjectLiteral` (`typedArrayTarget`, `_implicit-casts.ts`), which the declaration,
 return, call-argument and `=` (`binary.ts`) paths already call. 1128 tests, 0 fail, 7 todo.
+
+**A native array held as a JSValue; index types (user decision, 2026-12-10):** `any` is a JSValue, nothing more. A `TypedArray` held in one is not indexed dynamically
+(no element width read from the object): the code casts it back explicitly, `(v as i32[])[1]` or `(v as TypedArray<u8>)[0]`, which already worked. A `TypedArray` is indexed
+by `u8`, `u16`, `u32` or `number` only (`isNativeIndex`, `member.ts`); a `number` index is unboxed to an integer (converted to `i32` by the emitter, as before; above 2^31 it would need `as u32`). Any other index (`string`, a JSValue)
+is a compile error: `a native array is indexed by u8, u16, u32 or number, not <type>`. Fixed with it: an unsigned index was read as signed by the `getelementptr`
+(`250 as u8` from a variable read element -6); `unsignedIndex` (`array-emit.ts`) widens it with zeros, on reads (`member-emit.ts`) and writes (`binary-emit.ts`).
+`Pointer<T>` keeps any integer index (signed offsets are legitimate there). Tests: three more in `pointer-typed.test.ts`.
+
+**Signed indexes, `Pointer<T>` kept out of sight, bounds checks (user decisions, 2026-12-10):** a signed index on a `TypedArray` is a compile error; it goes through an
+explicit cast to an unsigned type (test in `pointer-typed.test.ts`). `Pointer<T>` is avoided as much as possible: memory holding `T`s is a `TypedArray<T>`, which checks every
+index. Done: every indexed read and write of a `TypedArray` compares the index to `length` first (`checkTypedArrayIndex`, `array-emit.ts`; unsigned compare on 64 bits, so a
+negative `number` is outside too). Outside the range nothing is read or written and `TypedArrayRange.outOfRange` (`typed-array.tsn`) prints
+`TypedArray: index <i> out of range (length <n>)` and exits with 1, like an uncaught `IndexOutOfRangeException` in C# (user's choice). The runtime's hash tables no longer touch
+`data`: they `release()` the old table and make a new `TypedArray<u32>`. `Pointer<T>` is now used only by `TypedArray` itself (`private data`). Open: a negative index shows as its unsigned value in the message; `Pointer<T>` still takes signed indexes (only `TypedArray` uses it).
+
+**`private` is enforced (2026-12-10, user):** a member declared `private` (field, method, accessor, static, constructor parameter property) is used only from inside its class:
+its methods, static ones included, and its constructor, on `this` or on another instance. Elsewhere, a subclass included, it is a compile error `'<name>' is private to <Class>`.
+The class type lists the names (`privateMembers`, from `privateMemberNames` in `_types.ts`); every method and the constructor see their class under a hidden variable
+(`enclosingClassVariable`, registered in `class.ts`), which `member.ts` compares with the owner of the member (by template name: a copy `TypedArray$u32` is `TypedArray`).
+A generic method's copy (`_generic-calls.ts`) is a function whose first parameter is `this`: the check falls back to it. A static generic method has neither,
+so it cannot use private members yet. So `TypedArray`'s `data` (its `Pointer<T>`) cannot be reached from outside. `Lend`'s `value` is refused here now, before the
+ownership phase's `A Lend is opaque` (two tests of `ownership-lend.test.ts` and one of `ownership-map.test.ts`, `OwnedMap`'s `values`, expect the new message). Tests: `private-members.test.ts`. `protected` is still not checked.

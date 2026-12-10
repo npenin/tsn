@@ -12,10 +12,10 @@ import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
 import { anyType, numberType, stringType, unknownType, type ClassType, type Type, type TypeReference, undefinedType } from './_types.js';
 import { formatType, isAssignableTo, isImplicitlyConvertible, substituteTypeParams } from './_type-match.js';
-import { bindAliasParam, isTypeParamName, lookupObjectConstraint, lookupRegisteredClass, lookupTypeAliasParams } from './_inheritance.js';
+import { bindAliasParam, isTypeParamName, lookupObjectConstraint, lookupRegisteredClass, lookupTypeAliasParams, resolveClassType } from './_inheritance.js';
 import { declareFromAnyModule } from './_declare.js';
 import type { SourceSpan } from '../../../../parser/types.js';
-import { ArrayClassType, BuiltInTypes, StringClassType, RegExpClassType } from './_types.js'
+import { ArrayClassType, BuiltInTypes, StringClassType, RegExpClassType, enclosingClassVariable } from './_types.js'
 import type { ConstantExpression } from '../../../../parser/expressions/index.js';
 import { ParameterExpression } from '../../../../parser/expressions/index.js';
 import { resolveIndexedAccess } from './interface.js';
@@ -54,6 +54,44 @@ function indexedElement(type: Type<any>): Type<any> | undefined
     if (type.kind === 'class' && templateOf(type.name as string) === arrayClassName())
         return ((type as { cloneTypeArgs?: Type<any>[] }).cloneTypeArgs ?? type.appliedTypeArgs)?.[0];
     return typedArrayElement(type);
+}
+
+/** what a native array is indexed by: an unsigned integer (`u8`, `u16`, `u32`) or a `number`, which is unboxed to one; anything else (`any` included) needs an explicit cast */
+function isNativeIndex(type: Type<any> | undefined): boolean
+{
+    if (!type)
+        return false;
+    if (type.kind === 'native')
+        return ['u8', 'u16', 'u32'].includes((type.native as { kind?: string } | undefined)?.kind ?? '');
+    if (type.kind === 'primitive' && (type.name === 'any' || type.name === 'unknown'))
+        return false;
+    return isAssignableTo(type, numberType);
+}
+
+/** the class (`type` or one of its bases) that declares `member` private, if one does */
+function privateOwner(context: TypeInferenceContext<Type<any>>, type: ClassType<any>, member: string): ClassType<any> | undefined
+{
+    let current: Type<any> | undefined = type;
+    while (current)
+    {
+        const cls: ClassType<any> | undefined = resolveClassType(context, current);
+        if (!cls)
+            return undefined;
+        if (cls.privateMembers?.has(member))
+            return cls;
+        current = cls.superClass;
+    }
+    return undefined;
+}
+
+/** whether the code being inferred is in a method (static or not) or the constructor of `owner` (or of a copy made of it for a type argument: `TypedArray$u32` for `TypedArray`) */
+function insideClass(context: TypeInferenceContext<Type<any>>, owner: ClassType<any>): boolean
+{
+    // (the copy made of a generic method for its type arguments is a function whose first parameter is `this`, typed by the class name)
+    const declared = context.lookupVariable(enclosingClassVariable)?.type ?? context.lookupVariable('this')?.type;
+    const self = resolveClassType(context, declared);
+    const name = self ? self.name : declared?.kind === 'typeRef' ? declared.name : undefined;
+    return name !== undefined && templateOf(name) === templateOf(owner.name);
 }
 
 function indexedValue(signature: { valueType: Type<any>; keyPrefix?: string } | undefined, member: string | number | symbol | Symbol): Type<any> | undefined
@@ -248,6 +286,12 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                     const typedElement = indexedElement(sourceType);
                     if (typedElement)
                     {
+                        if (typedArrayElement(sourceType) && !isNativeIndex(context.getType(expression.member)))
+                        {
+                            const indexType = context.getType(expression.member);
+                            context.reportUnrecoverableError(`a native array is indexed by u8, u16, u32 or number, not ${indexType ? formatType(indexType) : 'this'}`, expression.loc);
+                            break;
+                        }
                         context.setType(expression, typedElement);
                         break;
                     }
@@ -495,6 +539,15 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                 {
                     if (typeof member === 'number' && indexedElement(sourceType))
                         return indexedElement(sourceType)!;
+                    if (typeof member === 'string')
+                    {
+                        const owner = privateOwner(context, sourceType, member);
+                        if (owner && !insideClass(context, owner))
+                        {
+                            context.reportRecoverableError(`'${member}' is private to ${templateOf(owner.name)}`, loc);
+                            return undefined as unknown as Type<any>;
+                        }
+                    }
                     let currentType: ClassType<any> | TypeReference<any> | undefined = sourceType;
                     do
                     {

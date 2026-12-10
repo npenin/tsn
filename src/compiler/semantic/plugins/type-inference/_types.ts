@@ -212,6 +212,8 @@ export interface ClassType<TNative>
     ownMethods?: Set<string>;
     /** names of the static fields: read from their storage, even when they hold a function (unlike a static method) */
     staticFields?: Set<string>;
+    /** names of the members this class declares `private` (fields, methods, accessors, constructor parameter properties, static ones too): only the class itself uses them */
+    privateMembers?: Set<string>;
     /**
      * Virtual dispatch table layout (method names, base slots first). Present on every class of an
      * inheritance hierarchy; instances then carry the table pointer in their first field (`__vtable`).
@@ -1002,4 +1004,22 @@ export function isNativeElementType(type: { kind: string; name?: string; base?: 
     const native = element.native;
     // (`ptr[]` stays an `Array`: the runtime grows lists of raw pointers, and has no explicit growable form for them yet)
     return ['i8', 'i16', 'i32', 'i64', 'u8', 'u16', 'u32', 'u64', 'float', 'double'].includes(native.kind);
+}
+
+/** the name under which each method (static ones too) and constructor of a class sees the class it belongs to: no source name can be spelled like it */
+export const enclosingClassVariable = '#class';
+
+/** the names a class declaration makes `private`: the members of `groups` (its fields, methods and accessors, static or not) and its constructor parameter properties */
+export function privateMemberNames(groups: { name: unknown; visibility?: string }[][], parameters: { name: unknown; propertyModifiers?: { visibility?: string } }[] | undefined): Set<string>
+{
+    const names = new Set<string>();
+    for (const group of groups)
+        for (const member of group)
+            if (member.visibility === 'private' && typeof member.name === 'string')
+                names.add(member.name as string);
+    if (parameters)
+        for (const parameter of parameters)
+            if (parameter.propertyModifiers?.visibility === 'private' && typeof parameter.name === 'string')
+                names.add(parameter.name as string);
+    return names;
 }

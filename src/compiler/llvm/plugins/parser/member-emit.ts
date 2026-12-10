@@ -25,7 +25,7 @@ import { closurePointer, emitFunctionValue } from '../statements/closure.js';
 import { coerceNumeric } from '../../numeric-coerce.js';
 import { cast, fromSlot, slotType } from '../slots.js';
 import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
-import { emitArrayFieldPointer, isLLVMArrayType, loadElement, loadElementInRange, strideOf, isTypedArrayStruct, typedArrayData } from './array-emit.js';
+import { emitArrayFieldPointer, isLLVMArrayType, loadElement, loadElementInRange, strideOf, isTypedArrayStruct, typedArrayData, unsignedIndex } from './array-emit.js';
 import { pointeeOf, isPointer } from '../../../../llvm-adapter/llvm-ir-ast.js';
 
 /**
@@ -467,7 +467,7 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
                 : indexResult.output;
             const indexValue = rawIndex.type.kind === 'double' || rawIndex.type.kind === 'float'
                 ? coerceNumeric(rawIndex, i32Type, context) ?? rawIndex
-                : rawIndex;
+                : unsignedIndex(context, rawIndex);
 
             let dataPointer = sourceResult.output;
             let elementType = pointee;
@@ -535,7 +535,7 @@ export class MemberEmitPlugin extends LLVMEmitPlugin<Located & MemberExpression<
             else if (isTypedArrayStruct(pointee) && context.getType(expression)?.kind !== undefined)
             {
                 elementType = context.getType(expression)!;
-                dataPointer = typedArrayData(context, sourceResult.output, pointee, elementType);
+                dataPointer = typedArrayData(context, sourceResult.output, pointee, elementType, indexValue);
             }
             else if (pointee.kind === 'struct' && pointee.name === 'class.Uint8Array')
             {

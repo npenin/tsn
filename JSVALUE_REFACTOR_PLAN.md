@@ -326,5 +326,12 @@ explicit cast to an unsigned type (test in `pointer-typed.test.ts`). `Pointer<T>
 index. Done: every indexed read and write of a `TypedArray` compares the index to `length` first (`checkTypedArrayIndex`, `array-emit.ts`; unsigned compare on 64 bits, so a
 negative `number` is outside too). Outside the range nothing is read or written and `TypedArrayRange.outOfRange` (`typed-array.tsn`) prints
 `TypedArray: index <i> out of range (length <n>)` and exits with 1, like an uncaught `IndexOutOfRangeException` in C# (user's choice). The runtime's hash tables no longer touch
-`data`: they `release()` the old table and make a new `TypedArray<u32>`. `Pointer<T>` is now used only by `TypedArray` itself (`private data`). Open: `private` is not enforced
-by the compiler (`a.data` from outside still compiles); a negative index shows as its unsigned value in the message; `Pointer<T>` still takes signed indexes (only `TypedArray` uses it).
+`data`: they `release()` the old table and make a new `TypedArray<u32>`. `Pointer<T>` is now used only by `TypedArray` itself (`private data`). Open: a negative index shows as its unsigned value in the message; `Pointer<T>` still takes signed indexes (only `TypedArray` uses it).
+
+**`private` is enforced (2026-12-10, user):** a member declared `private` (field, method, accessor, static, constructor parameter property) is used only from inside its class:
+its methods, static ones included, and its constructor, on `this` or on another instance. Elsewhere, a subclass included, it is a compile error `'<name>' is private to <Class>`.
+The class type lists the names (`privateMembers`, from `privateMemberNames` in `_types.ts`); every method and the constructor see their class under a hidden variable
+(`enclosingClassVariable`, registered in `class.ts`), which `member.ts` compares with the owner of the member (by template name: a copy `TypedArray$u32` is `TypedArray`).
+A generic method's copy (`_generic-calls.ts`) is a function whose first parameter is `this`: the check falls back to it. A static generic method has neither,
+so it cannot use private members yet. So `TypedArray`'s `data` (its `Pointer<T>`) cannot be reached from outside. `Lend`'s `value` is refused here now, before the
+ownership phase's `A Lend is opaque` (two tests of `ownership-lend.test.ts` and one of `ownership-map.test.ts`, `OwnedMap`'s `values`, expect the new message). Tests: `private-members.test.ts`. `protected` is still not checked.

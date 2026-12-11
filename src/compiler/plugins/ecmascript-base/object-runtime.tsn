@@ -111,7 +111,7 @@ export class ObjectRuntime
             return result;
         }
         for (let i = 0; i < object.count; i++)
-            result.push(object.slots[i]);
+            result.push(JSObject.valueAt(object, i as u32));
         return result;
     }
 
@@ -126,7 +126,7 @@ export class ObjectRuntime
         {
             const pair: JSValue[] = [];
             pair.push(ObjectRuntime.fromKey(names[i]) as JSValue);
-            pair.push(object.onKeys ? object.get(names[i]) : object.slots[i]);
+            pair.push(object.onKeys ? object.get(names[i]) : JSObject.valueAt(object, i as u32));
             result.push(pair as JSValue);
         }
         return result;

@@ -11,7 +11,7 @@ import { TypedArray } from './typed-array.js';
 // hit the pointer-equality fast path and the rest fall back to `strcmp`.
 //
 // An object has a `PropertyShape` (the property names in insertion order, shared by every object built the same way: see `PropertyShape`), the values
-// of its properties in `slots` (same order), and a `proto` link. Reads walk the prototype chain, writes always go to the object itself.
+// of its properties (same order: the first four in the object itself, the others in `slots`), and a `proto` link. Reads walk the prototype chain, writes always go to the object itself.
 // Values are stored as pointer-sized slots; the compiler converts to and from the static type at each
 // access (the same slot representation the collections and generics use).
 //
@@ -391,6 +391,9 @@ class PropertyShape
 
 let rootPropertyShape: PropertyShape;
 
+// how many property values an object holds in itself (`JSObject.slot0` .. `slot3`)
+const inlineSlots = 4;
+
 // Bumped when an object that is somebody's prototype gets or loses a name: a cached read that went through a chain is good only for the epoch it saw.
 let prototypeEpoch: u32 = 0 as u32;
 
@@ -414,6 +417,12 @@ export class JSObject
     header: u32;
     proto: JSObject;
     shape: PropertyShape;
+    // the values of the first `inlineSlots` properties, in the object itself: a small object is read with no load of `slots`
+    slot0: JSValue;
+    slot1: JSValue;
+    slot2: JSValue;
+    slot3: JSValue;
+    // the values of the properties past the inline ones, created with the first of them
     slots: JSValue[];
     // the shape of the objects whose prototype this is, once there is one
     childShape: PropertyShape;
@@ -436,7 +445,11 @@ export class JSObject
         this.header = 4 as u32;
         this.proto = proto;
         this.shape = proto ? proto.rootOfChildren() : PropertyShape.plainRoot();
-        this.slots = [];
+        this.slot0 = undefined;
+        this.slot1 = undefined;
+        this.slot2 = undefined;
+        this.slot3 = undefined;
+        this.slots = undefined as JSValue[];
         this.childShape = undefined as PropertyShape;
         this.isPrototype = false;
         this.count = 0;
@@ -498,9 +511,12 @@ export class JSObject
     /** frees an instance `owned` code is done with: its property tables and itself, never its prototype nor what the slots point to */
     static release(target: JSObject): void
     {
-        const slots = target.slots as ptr as SlotTable;
-        free(slots.data);
-        free(slots as ptr);
+        if (target.slots)
+        {
+            const slots = target.slots as ptr as SlotTable;
+            free(slots.data);
+            free(slots as ptr);
+        }
         free(target as ptr);
     }
 
@@ -556,7 +572,7 @@ export class JSObject
             return;
         }
         for (let i = 0; i < source.count; i++)
-            target.set(source.shape.keys[i], source.slots[i]);
+            target.set(source.shape.keys[i], source.slotAt(i as u32));
     }
 
     private findOwn(key: ptr): number
@@ -650,11 +666,11 @@ export class JSObject
         if (remembered.shape === (shape as ptr))
         {
             if (remembered.kind === (1 as u32))
-                return this.slots[remembered.index];
+                return this.slotAt(remembered.index);
             if (remembered.epoch === prototypeEpoch)
             {
                 if (remembered.kind === (2 as u32))
-                    return (remembered.holder as JSObject).slots[remembered.index];
+                    return (remembered.holder as JSObject).slotAt(remembered.index);
                 if (remembered.kind === (3 as u32))
                     return undefined;
             }
@@ -676,7 +692,7 @@ export class JSObject
                 remembered.kind = 1 as u32;
                 remembered.index = own as u32;
             }
-            return this.slots[own];
+            return this.slotAt(own as u32);
         }
         let current = this.proto;
         while (current)
@@ -692,7 +708,7 @@ export class JSObject
                     remembered.index = index as u32;
                     remembered.epoch = prototypeEpoch;
                 }
-                return current.slots[index];
+                return current.slotAt(index as u32);
             }
             current = current.proto;
         }
@@ -720,14 +736,13 @@ export class JSObject
         {
             if (remembered.kind === (1 as u32))
             {
-                this.slots[remembered.index] = value;
+                this.setSlotAt(remembered.index, value);
                 return;
             }
             if (remembered.kind === (4 as u32))
             {
                 this.shape = remembered.holder as PropertyShape;
-                this.slots.push(value);
-                this.count = this.count + 1;
+                this.appendSlot(value);
                 if (this.isPrototype)
                     prototypeEpoch = prototypeEpoch + (1 as u32);
                 return;
@@ -765,7 +780,7 @@ export class JSObject
         {
             const index = current.findOwn(key);
             if (index >= 0)
-                return current.slots[index];
+                return current.slotAt(index as u32);
             current = current.proto;
         }
         return undefined;
@@ -790,13 +805,12 @@ export class JSObject
         if (index < 0)
         {
             this.shape = PropertyShape.next(this.shape, key);
-            this.slots.push(value);
-            this.count = this.count + 1;
+            this.appendSlot(value);
             if (this.isPrototype)
                 prototypeEpoch = prototypeEpoch + (1 as u32);
         }
         else
-            this.slots[index] = value;
+            this.setSlotAt(index as u32, value);
     }
 
     /** `delete o.key`: removes an own property (true also when there is none, as in ECMAScript) */
@@ -808,14 +822,73 @@ export class JSObject
         const index = this.findOwn(key);
         if (index < 0)
             return true;
-        for (let i = index; i < this.count - 1; i++)
-            this.slots[i] = this.slots[i + 1];
+        this.removeSlotAt(index);
         this.shape = PropertyShape.without(this.shape, index);
-        this.slots.pop();
-        this.count = this.count - 1;
         if (this.isPrototype)
             prototypeEpoch = prototypeEpoch + (1 as u32);
         return true;
+    }
+
+    /** the value of the property in slot `index` (below `count`) */
+    slotAt(index: u32): JSValue
+    {
+        if (index >= (inlineSlots as u32))
+            return this.slots[index - (inlineSlots as u32)];
+        if (index === (0 as u32))
+            return this.slot0;
+        if (index === (1 as u32))
+            return this.slot1;
+        if (index === (2 as u32))
+            return this.slot2;
+        return this.slot3;
+    }
+
+    /** `slotAt`, for other runtime modules: a static call, whose declaration there lists every parameter */
+    static valueAt(target: JSObject, index: u32): JSValue
+    {
+        return target.slotAt(index);
+    }
+
+    private setSlotAt(index: u32, value: JSValue): void
+    {
+        if (index >= (inlineSlots as u32))
+            this.slots[index - (inlineSlots as u32)] = value;
+        else if (index === (0 as u32))
+            this.slot0 = value;
+        else if (index === (1 as u32))
+            this.slot1 = value;
+        else if (index === (2 as u32))
+            this.slot2 = value;
+        else
+            this.slot3 = value;
+    }
+
+    /** the value of a property just added at the end */
+    private appendSlot(value: JSValue): void
+    {
+        const position = this.count as u32;
+        this.count = this.count + 1;
+        if (position < (inlineSlots as u32))
+        {
+            this.setSlotAt(position, value);
+            return;
+        }
+        if (!this.slots)
+            this.slots = [];
+        this.slots.push(value);
+    }
+
+    /** takes out the value of slot `index`: the ones after it move down */
+    private removeSlotAt(index: number): void
+    {
+        const last = (this.count - 1) as u32;
+        for (let i = index as u32; i < last; i++)
+            this.setSlotAt(i, this.slotAt(i + (1 as u32)));
+        if (last >= (inlineSlots as u32))
+            this.slots.pop();
+        else
+            this.setSlotAt(last, undefined);
+        this.count = this.count - 1;
     }
 
     /** `value instanceof C` where `prototype` is `C.prototype`; false for null */

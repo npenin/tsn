@@ -674,9 +674,9 @@ class StringUsageExpressionWalkerPlugin<TType>
                             const isFromCharCode = src?.type === ExpressionType.ParameterExpression && src.name === 'String'
                                 && meth.type === ExpressionType.ConstantExpression && (meth.value === 'fromCharCode' || meth.value === 'fromCodePoint');
                             const isParseInt = !src && meth.type === ExpressionType.ParameterExpression && meth.name === 'parseInt';
-                            // `parseFloat(s)` / `Number(s)` (`__toNumber`): the NumberRuntime method of that meaning
+                            // `parseFloat(s)` / `Number(s)` (`tsn_toNumber`): the NumberRuntime method of that meaning
                             const textParser = !src && meth.type === ExpressionType.ParameterExpression
-                                ? meth.name === 'parseFloat' ? 'parseFloat' : meth.name === '__toNumber' ? 'toNumber' : undefined : undefined;
+                                ? meth.name === 'parseFloat' ? 'parseFloat' : meth.name === 'tsn_toNumber' ? 'toNumber' : undefined : undefined;
                             if (isFromCharCode || isParseInt || textParser)
                             {
                                 const inferred = context.executedPhases.inferType as TypeInferenceContext<LLVMIRType>;

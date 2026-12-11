@@ -147,7 +147,7 @@ export class TypeInferenceCallExpressionWalkerPlugin
                 // `String(a?.b)` calls it on the value, absent or not: the call is no part of the `?.` chain
                 (expression as { chainGuarded?: boolean }).chainGuarded = true;
             }
-            // `Boolean(x)` -> `!!x`; `Number(x)`: identity on numbers, `__toNumber(x)` on strings
+            // `Boolean(x)` -> `!!x`; `Number(x)`: identity on numbers, `tsn_toNumber(x)` on strings
             if (!expression.source && expression.method.type === ExpressionType.ParameterExpression
                 && ((expression.method as { name?: unknown }).name === 'Boolean' || (expression.method as { name?: unknown }).name === 'Number')
                 && expression.arguments.length === 1)
@@ -172,7 +172,7 @@ export class TypeInferenceCallExpressionWalkerPlugin
                     return context.pass(arg as any) as any;
                 if (plain && ((plain.kind === 'primitive' && plain.name === 'string') || (plain.kind === 'class' && plain.name === 'String')))
                 {
-                    expression.method = at(new ParameterExpression('__toNumber')) as any;
+                    expression.method = at(new ParameterExpression('tsn_toNumber')) as any;
                 }
             }
             // `Number.parseInt(s, radix)` / `Number.parseFloat(s)` are the globals

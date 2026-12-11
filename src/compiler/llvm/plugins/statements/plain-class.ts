@@ -3,7 +3,7 @@ import { utf8Bytes } from '../../../../shared/utf8.js';
 import { llvmTypesEqual } from '../type-inference/_type-match.js';
 import { boxingEnabled, boxValue, declareValueTypeIfUsed, ensureValueType, isValuePointer, valuePointer } from '../value-emit.js';
 import { slotType, cast } from '../slots.js';
-import { i32Type, i64Type, i8Type, llvmVoidType, type LLVMIRBasicBlock, type LLVMIRFunction, type LLVMIRModule, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
+import { i32Type, i64Type, i8Type, llvmVoidType, type LLVMIRBasicBlock, type LLVMIRFunction, type LLVMIRModule, type LLVMIRStructType, type LLVMIRType, type LLVMIRValue } from '../../../../llvm-adapter/llvm-ir-ast.js';
 import type { ClassType } from '../../../semantic/plugins/type-inference/_types.js';
 import { lookupRegisteredClass } from '../../../semantic/plugins/type-inference/_inheritance.js';
 import { concreteForSlot, convertArgument, convertResult, isSlotType } from '../erasure.js';
@@ -155,15 +155,211 @@ export function functionProps(context: LLVMCodeGenContext, closure: LLVMIRValue)
     return call(context, 'JSObject.functionProps', [asPointer(context, closure, bytePointer)], jsObjectPointer)!;
 }
 
+
+/**
+ * Where the fields an inline cache check reads are, taken from the runtime's own structs (js-object.tsn: `JSObject`, `PropertyCache`, and
+ * the array `slots` is): their fields by name, so the layout lives in one place. Undefined while those structs are not compiled yet (the
+ * runtime modules themselves, before js-object.tsn): such a site only calls the runtime.
+ */
+interface CacheLayout
+{
+    object: LLVMIRStructType;
+    cache: LLVMIRStructType;
+    array: LLVMIRStructType;
+    field: (struct: LLVMIRStructType, name: string) => number;
+    /** how many values a `JSObject` holds in itself: its fields `slot0`, `slot1` ... */
+    inlineSlots: number;
+}
+
+/** the struct `name` of a runtime module, declared in this module (undefined when no compiled module has it) */
+function runtimeStruct(context: LLVMCodeGenContext, name: string): LLVMIRStructType | undefined
+{
+    const own = context.module.globals.find(global => global.name === name && global.type.kind === 'struct');
+    if (own)
+        return own.type as LLVMIRStructType;
+    for (const module of context.options.compiledModules?.values() ?? [])
+    {
+        const found = (module.output?.ir as LLVMIRModule | undefined)?.globals.find(global => global.name === name && global.type.kind === 'struct');
+        if (found)
+        {
+            context.module.globals.push(found);
+            return found.type as LLVMIRStructType;
+        }
+    }
+    return undefined;
+}
+
+const epochGlobal = 'jsObjectPrototypeEpoch';
+
+function cacheLayout(context: LLVMCodeGenContext): CacheLayout | undefined
+{
+    const object = runtimeStruct(context, 'class.JSObject');
+    const cache = runtimeStruct(context, 'class.PropertyCache');
+    const slots = object?.fields.get('slots');
+    const array = slots?.kind === 'ptr' && slots.to.kind === 'struct' ? runtimeStruct(context, slots.to.name) ?? slots.to : undefined;
+    if (!object || !cache || !array || !object.fields.has('shape') || !object.fields.has('slot0') || !array.fields.has('data'))
+        return undefined;
+    for (const name of ['shape', 'holder', 'kind', 'index', 'epoch'])
+        if (!cache.fields.has(name))
+            return undefined;
+    // the prototype epoch: defined by js-object.tsn, read here (a module that defines it uses its own)
+    const epoch = context.module.globals.find(global => global.name === epochGlobal);
+    if (!epoch)
+        context.module.globals.push({ kind: 'global', name: epochGlobal, type: i32Type, external: true } as never);
+    let inlineSlots = 0;
+    while (object.fields.has(`slot${inlineSlots}`))
+        inlineSlots++;
+    return { object, cache, array, inlineSlots, field: (struct, name) => [...struct.fields.keys()].indexOf(name) };
+}
+
+/** a pointer to field `name` of the struct `pointer` points to */
+function fieldAddress(context: LLVMCodeGenContext, layout: CacheLayout, struct: LLVMIRStructType, pointer: LLVMIRValue, name: string): LLVMIRValue
+{
+    const result = context.nextSSA();
+    context.currentBlock!.instructions.push({
+        kind: 'gep', result, type: struct, ptr: pointer,
+        indices: [{ kind: 'const-int', value: 0, type: i32Type }, { kind: 'const-int', value: layout.field(struct, name), type: i32Type }],
+    });
+    return { kind: 'ssa', name: result, type: { kind: 'ptr', to: struct.fields.get(name)! } };
+}
+
+function load(context: LLVMCodeGenContext, pointer: LLVMIRValue): LLVMIRValue
+{
+    const type = (pointer.type as { to: LLVMIRType }).to;
+    const result = context.nextSSA();
+    context.currentBlock!.instructions.push({ kind: 'load', result, type, ptr: pointer });
+    return { kind: 'ssa', name: result, type };
+}
+
+function compare(context: LLVMCodeGenContext, cond: 'eq' | 'ult', left: LLVMIRValue, right: LLVMIRValue): LLVMIRValue
+{
+    const result = context.nextSSA();
+    context.currentBlock!.instructions.push({ kind: 'icmp', result, type: left.type, cond, left, right });
+    return { kind: 'ssa', name: result, type: { kind: 'i1' } };
+}
+
+function both(context: LLVMCodeGenContext, op: 'and' | 'or', left: LLVMIRValue, right: LLVMIRValue): LLVMIRValue
+{
+    const result = context.nextSSA();
+    context.currentBlock!.instructions.push({ kind: 'binop', op, result, type: { kind: 'i1' }, left, right });
+    return { kind: 'ssa', name: result, type: { kind: 'i1' } };
+}
+
+const constant = (value: number): LLVMIRValue => ({ kind: 'const-int', value, type: i32Type });
+
+/**
+ * The address of slot `index` of `object` (a `JSObject` pointer): one of the inline fields `slot0` ... (laid out one after the other, so
+ * indexed from `slot0`), or an element of `slots` past them. Leaves the current block at a join label.
+ */
+function slotAddress(context: LLVMCodeGenContext, layout: CacheLayout, object: LLVMIRValue, index: LLVMIRValue): LLVMIRValue
+{
+    const instructions = () => context.currentBlock!.instructions;
+    const address = context.nextSSA();
+    const slotPointer: LLVMIRType = { kind: 'ptr', to: slotType };
+    instructions().push({ kind: 'alloca', result: address, type: slotPointer });
+    const cell: LLVMIRValue = { kind: 'ssa', name: address, type: { kind: 'ptr', to: slotPointer } };
+    const inlineLabel = context.nextLabel('slot_inline'), outLabel = context.nextLabel('slot_out'), joinLabel = context.nextLabel('slot_join');
+    instructions().push({ kind: 'condbr', condition: compare(context, 'ult', index, constant(layout.inlineSlots)), thenLabel: inlineLabel, elseLabel: outLabel });
+
+    instructions().push({ kind: 'label', text: inlineLabel });
+    const first = cast(context, 'bitcast', fieldAddress(context, layout, layout.object, object, 'slot0'), slotPointer);
+    const inlineAddress = context.nextSSA();
+    instructions().push({ kind: 'gep', result: inlineAddress, type: slotType, ptr: first, indices: [index] });
+    instructions().push({ kind: 'store', value: { kind: 'ssa', name: inlineAddress, type: slotPointer }, ptr: cell }, { kind: 'br', label: joinLabel });
+
+    instructions().push({ kind: 'label', text: outLabel });
+    const slots = load(context, fieldAddress(context, layout, layout.object, object, 'slots'));
+    const data = cast(context, 'bitcast', load(context, fieldAddress(context, layout, layout.array, cast(context, 'bitcast', slots, { kind: 'ptr', to: layout.array }), 'data')), slotPointer);
+    const past = context.nextSSA();
+    instructions().push({ kind: 'binop', op: 'sub', result: past, type: i32Type, left: index, right: constant(layout.inlineSlots) });
+    const outAddress = context.nextSSA();
+    instructions().push({ kind: 'gep', result: outAddress, type: slotType, ptr: data, indices: [{ kind: 'ssa', name: past, type: i32Type }] });
+    instructions().push({ kind: 'store', value: { kind: 'ssa', name: outAddress, type: slotPointer }, ptr: cell }, { kind: 'br', label: joinLabel });
+
+    instructions().push({ kind: 'label', text: joinLabel });
+    return load(context, cell);
+}
+
+/**
+ * `object.name` through the site's cache, with the hits the runtime would find checked here: the object has the shape the site saw, and the
+ * property was a data property of that shape (kind 1) or one inherited from `holder` while no prototype changed since (kind 2). Anything
+ * else (a miss, an accessor, a missing property) calls `JSObject.getCached`, which also fills the cache.
+ */
+function emitCachedRead(context: LLVMCodeGenContext, layout: CacheLayout, receiver: LLVMIRValue, name: string): LLVMIRValue
+{
+    const instructions = () => context.currentBlock!.instructions;
+    const site = emitSiteCache(context);
+    const cache = cast(context, 'bitcast', site, { kind: 'ptr', to: layout.cache });
+    const result = context.nextSSA();
+    instructions().push({ kind: 'alloca', result, type: slotType });
+    const cell: LLVMIRValue = { kind: 'ssa', name: result, type: { kind: 'ptr', to: slotType } };
+
+    const shape = cast(context, 'bitcast', load(context, fieldAddress(context, layout, layout.object, receiver, 'shape')), bytePointer);
+    const seen = cast(context, 'bitcast', load(context, fieldAddress(context, layout, layout.cache, cache, 'shape')), bytePointer);
+    const kind = load(context, fieldAddress(context, layout, layout.cache, cache, 'kind'));
+    const own = compare(context, 'eq', kind, constant(1));
+    const epoch = load(context, { kind: 'var', name: epochGlobal, type: { kind: 'ptr', to: i32Type } });
+    const inherited = both(context, 'and', compare(context, 'eq', kind, constant(2)), compare(context, 'eq', load(context, fieldAddress(context, layout, layout.cache, cache, 'epoch')), epoch));
+    const hit = both(context, 'and', compare(context, 'eq', shape, seen), both(context, 'or', own, inherited));
+    const hitLabel = context.nextLabel('cache_hit'), missLabel = context.nextLabel('cache_miss'), doneLabel = context.nextLabel('cache_done');
+    instructions().push({ kind: 'condbr', condition: hit, thenLabel: hitLabel, elseLabel: missLabel });
+
+    instructions().push({ kind: 'label', text: hitLabel });
+    const holder = cast(context, 'bitcast', load(context, fieldAddress(context, layout, layout.cache, cache, 'holder')), receiver.type);
+    const owner = context.nextSSA();
+    instructions().push({ kind: 'select', result: owner, condition: own, trueValue: receiver, falseValue: holder, type: receiver.type });
+    const index = load(context, fieldAddress(context, layout, layout.cache, cache, 'index'));
+    const address = slotAddress(context, layout, { kind: 'ssa', name: owner, type: receiver.type }, index);
+    instructions().push({ kind: 'store', value: load(context, address), ptr: cell }, { kind: 'br', label: doneLabel });
+
+    instructions().push({ kind: 'label', text: missLabel });
+    const slot = call(context, 'JSObject.getCached', [receiver, emitKey(context, name), asPointer(context, site, bytePointer)])!;
+    instructions().push({ kind: 'store', value: cast(context, 'bitcast', slot, slotType), ptr: cell }, { kind: 'br', label: doneLabel });
+
+    instructions().push({ kind: 'label', text: doneLabel });
+    return load(context, cell);
+}
+
+/**
+ * `object.name = value` through the site's cache: a write to a writable data property of the shape the site saw (kind 1) is stored here;
+ * anything else (adding the name, a setter, a refusal) calls `JSObject.setCached`.
+ */
+function emitCachedWrite(context: LLVMCodeGenContext, layout: CacheLayout, receiver: LLVMIRValue, name: string, value: LLVMIRValue): void
+{
+    const instructions = () => context.currentBlock!.instructions;
+    const site = emitSiteCache(context);
+    const cache = cast(context, 'bitcast', site, { kind: 'ptr', to: layout.cache });
+    const shape = cast(context, 'bitcast', load(context, fieldAddress(context, layout, layout.object, receiver, 'shape')), bytePointer);
+    const seen = cast(context, 'bitcast', load(context, fieldAddress(context, layout, layout.cache, cache, 'shape')), bytePointer);
+    const kind = load(context, fieldAddress(context, layout, layout.cache, cache, 'kind'));
+    const hit = both(context, 'and', compare(context, 'eq', shape, seen), compare(context, 'eq', kind, constant(1)));
+    const hitLabel = context.nextLabel('cache_hit'), missLabel = context.nextLabel('cache_miss'), doneLabel = context.nextLabel('cache_done');
+    instructions().push({ kind: 'condbr', condition: hit, thenLabel: hitLabel, elseLabel: missLabel });
+
+    instructions().push({ kind: 'label', text: hitLabel });
+    const index = load(context, fieldAddress(context, layout, layout.cache, cache, 'index'));
+    const address = slotAddress(context, layout, receiver, index);
+    instructions().push({ kind: 'store', value: cast(context, 'bitcast', value, slotType), ptr: address }, { kind: 'br', label: doneLabel });
+
+    instructions().push({ kind: 'label', text: missLabel });
+    call(context, 'JSObject.setCached', [receiver, emitKey(context, name), value, asPointer(context, site, bytePointer)]);
+    instructions().push({ kind: 'br', label: doneLabel });
+
+    instructions().push({ kind: 'label', text: doneLabel });
+}
+
 /** `object.name` on a plain class instance: a chain lookup, converted to the static type */
 export function readProperty(context: LLVMCodeGenContext, object: LLVMIRValue, name: string, expected: LLVMIRType): LLVMIRValue
 {
     const receiver = asPointer(context, object, jsObjectPointer);
     // (`JSObject` itself, and the modules it needs to compile first, cannot see its cached entry points yet: they read through the plain one)
     ensureJSObjectRuntime(context);
-    const slot = ensureFunctionDeclared(context, 'JSObject.getCached')
-        ? call(context, 'JSObject.getCached', [receiver, emitKey(context, name), asPointer(context, emitSiteCache(context), bytePointer)])!
-        : call(context, 'JSObject.get', [receiver, emitKey(context, name)])!;
+    if (!ensureFunctionDeclared(context, 'JSObject.getCached'))
+        return fromPropertySlot(context, call(context, 'JSObject.get', [receiver, emitKey(context, name)])!, expected);
+    const layout = cacheLayout(context);
+    const slot = layout
+        ? emitCachedRead(context, layout, receiver, name)
+        : call(context, 'JSObject.getCached', [receiver, emitKey(context, name), asPointer(context, emitSiteCache(context), bytePointer)])!;
     return fromPropertySlot(context, slot, expected);
 }
 
@@ -247,7 +443,10 @@ export function writeProperty(context: LLVMCodeGenContext, object: LLVMIRValue, 
 {
     const receiver = asPointer(context, object, jsObjectPointer);
     ensureJSObjectRuntime(context);
-    if (ensureFunctionDeclared(context, 'JSObject.setCached'))
+    const layout = ensureFunctionDeclared(context, 'JSObject.setCached') ? cacheLayout(context) : undefined;
+    if (layout)
+        emitCachedWrite(context, layout, receiver, name, slotValueOf(context, value, semantic));
+    else if (ensureFunctionDeclared(context, 'JSObject.setCached'))
         call(context, 'JSObject.setCached', [receiver, emitKey(context, name), slotValueOf(context, value, semantic), asPointer(context, emitSiteCache(context), bytePointer)]);
     else
         call(context, 'JSObject.set', [receiver, emitKey(context, name), slotValueOf(context, value, semantic)]);

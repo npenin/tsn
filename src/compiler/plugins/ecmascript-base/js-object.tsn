@@ -453,11 +453,12 @@ let rootPropertyShape: PropertyShape;
 const inlineSlots = 4;
 
 // Bumped when an object that is somebody's prototype gets or loses a name, or changes what one of its names is: a cached read that went
-// through a chain is good only for the epoch it saw.
-let prototypeEpoch: u32 = 0 as u32;
+// through a chain is good only for the epoch it saw. Exported: the compiler reads it where it checks a cache inline (plain-class.ts).
+export let jsObjectPrototypeEpoch: u32 = 0 as u32;
 
 /**
- * What a place of the program that reads or writes a property by a fixed name remembers (a zeroed block of 32 bytes the compiler gives each place):
+ * What a place of the program that reads or writes a property by a fixed name remembers (a zeroed block of 32 bytes the compiler gives each place;
+ * it also checks kinds 1 and 2 there itself, reading these fields by name: plain-class.ts, `emitCachedRead`):
  * the shape it saw, and what it found. `kind`: 1 a data property of that shape (`index` is its slot; for a write, a writable one), 2 a data
  * property inherited from `holder` (slot `index`, good while the epoch is the same), 3 not there at all (same), 4 a write that adds the name
  * (`holder` is the shape reached; same), 5 an accessor of that shape (slot `index`), 6 an accessor inherited from `holder` (slot `index`; same).
@@ -579,6 +580,8 @@ export class JSObject
         target.onSet = onSet;
         target.onHas = onHas;
         target.onDelete = onDelete;
+        // (a shape nobody else has: the caches, the ones checked inline by the compiled code too, never send a read past the hooks)
+        target.shape = PropertyShape.ownedBy(target.shape);
     }
 
     /** what throws the `TypeError` of a refused write (error.tsn) */
@@ -776,7 +779,7 @@ export class JSObject
                 return this.slotAt(remembered.index);
             if (kind === (5 as u32))
                 return JSObject.callGetter(this.slotAt(remembered.index), this);
-            if (remembered.epoch === prototypeEpoch)
+            if (remembered.epoch === jsObjectPrototypeEpoch)
             {
                 if (kind === (2 as u32))
                     return (remembered.holder as JSObject).slotAt(remembered.index);
@@ -819,7 +822,7 @@ export class JSObject
                     remembered.holder = current as ptr;
                     remembered.kind = accessor ? (6 as u32) : (2 as u32);
                     remembered.index = index as u32;
-                    remembered.epoch = prototypeEpoch;
+                    remembered.epoch = jsObjectPrototypeEpoch;
                 }
                 return accessor ? JSObject.callGetter(current.slotAt(index as u32), this) : current.slotAt(index as u32);
             }
@@ -829,7 +832,7 @@ export class JSObject
         {
             remembered.shape = shape as ptr;
             remembered.kind = 3 as u32;
-            remembered.epoch = prototypeEpoch;
+            remembered.epoch = jsObjectPrototypeEpoch;
         }
         return undefined;
     }
@@ -859,7 +862,7 @@ export class JSObject
                     JSObject.refuse(key, refusedGetterOnly as u32);
                 return;
             }
-            if (remembered.epoch === prototypeEpoch)
+            if (remembered.epoch === jsObjectPrototypeEpoch)
             {
                 if (kind === (4 as u32))
                 {
@@ -887,7 +890,7 @@ export class JSObject
         const shape = this.shape;
         remembered.shape = shape as ptr;
         remembered.kind = 0 as u32;
-        remembered.epoch = prototypeEpoch;
+        remembered.epoch = jsObjectPrototypeEpoch;
         const own = this.findOwn(key);
         if (own >= 0)
         {
@@ -1022,7 +1025,7 @@ export class JSObject
     private changed(): void
     {
         if (this.isPrototype)
-            prototypeEpoch = prototypeEpoch + (1 as u32);
+            jsObjectPrototypeEpoch = jsObjectPrototypeEpoch + (1 as u32);
     }
 
     /** `delete o.key`: removes an own property (true also when there is none, as in ECMAScript); a non-configurable one throws a `TypeError` */

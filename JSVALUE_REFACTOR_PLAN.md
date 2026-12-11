@@ -1,5 +1,7 @@
 # Refactoring plan: the JSValue says what a value is
 
+> Open tasks are tracked in `ROADMAP.md` (section 3); this file keeps the details.
+
 Status: **decided** (2026-12-02), steps 1 and 2 done, step 3 tried and not committed. Branch: `shapes`. Builds on DYNAMIC_CALL_PLAN.md (two worlds, JSC-like words).
 
 ## Decisions

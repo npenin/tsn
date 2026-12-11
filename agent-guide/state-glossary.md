@@ -1,5 +1,7 @@
 # State of the code and glossary
 
+> Open bugs from sections 13, 13a and 13b are also listed in `ROADMAP.md` (sections 1, 2 and 5). Remove an entry from both when it is fixed.
+
 Part of the `compiler` agent guide. Start from `AGENTS.md` (the rules and commands); section numbers below are the ones used across the guide.
 
 ---

@@ -11,7 +11,7 @@ import { ensureArrayType } from '../parser/array-emit.js';
 import { ensureFunctionDeclared } from './vtable.js';
 import { emitECMAScriptStringLiteral } from '../parser/string-emit.js';
 import { ConstantExpression } from '../../../../parser/expressions/constant-expression.js';
-import { callClosure, closurePointer, emitMethodClosure } from './closure.js';
+import { callClosure, closurePointer, emitClosure, emitMethodClosure } from './closure.js';
 import { emitECMAScriptStringToCString } from '../operators/ecmascript-string-cstring.js';
 import type { Type } from '../../../semantic/plugins/type-inference/_types.js';
 import type { LLVMTypeInferenceContext } from '../../emit-plugin.js';
@@ -57,7 +57,7 @@ export function ensureJSObjectRuntime(context: LLVMCodeGenContext): void
     }
     ensureArrayType(context);
     context.registerClassFields('JSObject', ['header', 'proto', 'keys', 'slots', 'count', 'className'].map(name => ({ name, type: i32Type })));
-    for (const name of ['create', 'get', 'set', 'getCached', 'setCached', 'instanceOf', 'functionProps', 'nameClass'])
+    for (const name of ['create', 'get', 'set', 'getCached', 'setCached', 'instanceOf', 'functionProps', 'nameClass', 'defineOwn', 'defineAccessor'])
         ensureFunctionDeclared(context, `JSObject.${name}`);
 }
 
@@ -357,6 +357,58 @@ function defineSingleton(
 /** Emits `Foo.__proto()` (method table) and `Foo.__ctor()` (static properties) for a plain class. */
 const stringSemantic: Type<any> = { kind: 'primitive', name: 'string' };
 
+// the attributes of a property (`attr...` in js-object.tsn): a class puts its methods and accessors on its prototype not enumerable
+const attrWritable = 2;
+const attrConfigurable = 4;
+
+/**
+ * A half of the accessor `name` of a plain class as the runtime calls it (`PropertyAccessor` in js-object.tsn): a function closure taking the
+ * receiver (and the value, for a setter) as property slots, which calls the typed method `Foo.__get_name` / `Foo.__set_name` and hands back a
+ * property slot. A null closure when the class has no such half.
+ */
+function emitAccessorHalf(context: LLVMCodeGenContext, className: string, name: string, half: '__get_' | '__set_'): LLVMIRValue
+{
+    const method = context.module.functions.find(func => func.name === `${className}.${half}${name}`);
+    if (!method || !method.parameters[0])
+        return { kind: 'const-null', type: closurePointer };
+    const thunkName = `${method.name}.accessor`;
+    const getter = half === '__get_';
+    const parameters = [{ name: '__env', type: bytePointer }, { name: 'self', type: slotType }, ...(getter ? [] : [{ name: 'value', type: slotType }])];
+    const returnType: LLVMIRType = getter ? slotType : llvmVoidType;
+    if (!context.module.functions.some(func => func.name === thunkName))
+    {
+        const entry: LLVMIRBasicBlock = { kind: 'block', label: `${context.nextLabel('accessor')}_entry`, instructions: [] };
+        context.module.functions.push({ kind: 'function', name: thunkName, returnType, parameters, blocks: [entry], linkage: 'internal' });
+        const outer = context.currentBlock;
+        context.currentBlock = entry;
+        try
+        {
+            const self = convertResult(context, { kind: 'ssa', name: 'self', type: slotType }, method.parameters[0].type);
+            const args = [self];
+            if (!getter && method.parameters[1])
+                args.push(fromPropertySlot(context, { kind: 'ssa', name: 'value', type: slotType }, method.parameters[1].type));
+            const result = method.returnType.kind === 'void' ? undefined : context.nextSSA();
+            entry.instructions.push({
+                kind: 'call', ...(result ? { result } : {}),
+                func: { kind: 'var', name: method.name, type: { kind: 'function', returnType: method.returnType, parameters: method.parameters } },
+                args, type: method.returnType,
+            });
+            if (getter)
+            {
+                const value: LLVMIRValue = result ? { kind: 'ssa', name: result, type: method.returnType } : { kind: 'const-null', type: slotType };
+                context.currentBlock!.instructions.push({ kind: 'ret', value: result ? toPropertySlot(context, value) : value });
+            }
+            else
+                context.currentBlock!.instructions.push({ kind: 'ret' });
+        }
+        finally
+        {
+            context.currentBlock = outer;
+        }
+    }
+    return emitClosure(context, { name: thunkName, returnType, parameters }, []);
+}
+
 export function emitPlainClassSupport(
     context: LLVMCodeGenContext,
     className: string,
@@ -371,17 +423,28 @@ export function emitPlainClassSupport(
 
     defineSingleton(context, className, '__proto', base, prototype =>
     {
+        const methodAttributes: LLVMIRValue = { kind: 'const-int', value: attrWritable + attrConfigurable, type: i32Type };
         for (const method of methodNames)
         {
             const fn = context.module.functions.find(func => func.name === `${className}.${method}`);
             if (!fn)
                 continue;
             // a closure flagged as a method: called through a property it receives the receiver as `this`
+            // (the `__get_x` / `__set_x` halves too: a read of `x` through a class the compiler knows calls them by name)
             const closure = emitMethodClosure(context, { name: fn.name, returnType: fn.returnType, parameters: fn.parameters });
-            call(context, 'JSObject.set', [prototype, emitKey(context, method), toPropertySlot(context, closure)]);
+            call(context, 'JSObject.defineOwn', [prototype, emitKey(context, method), toPropertySlot(context, closure), methodAttributes]);
+        }
+        // `get x()` / `set x(v)`: the accessor property `x`, which any read or write of `x` finds (also where the class is not known)
+        for (const [name, accessor] of cls.accessors ?? [])
+        {
+            if (accessor.static)
+                continue;
+            const getter = accessor.get ? emitAccessorHalf(context, className, name, '__get_') : { kind: 'const-null' as const, type: closurePointer };
+            const setter = accessor.set ? emitAccessorHalf(context, className, name, '__set_') : { kind: 'const-null' as const, type: closurePointer };
+            call(context, 'JSObject.defineAccessor', [prototype, emitKey(context, name), getter, setter, { kind: 'const-int', value: attrConfigurable, type: i32Type }]);
         }
         // `x.constructor` is the constructor object (`x.constructor.name` is the class name)
-        call(context, 'JSObject.set', [prototype, emitKey(context, 'constructor'), toPropertySlot(context, emitSingletonAccessor(context, className, '__ctor'))]);
+        call(context, 'JSObject.defineOwn', [prototype, emitKey(context, 'constructor'), toPropertySlot(context, emitSingletonAccessor(context, className, '__ctor')), methodAttributes]);
     }, baseConstructor);
 
     defineSingleton(context, className, '__ctor', base, constructorObject =>

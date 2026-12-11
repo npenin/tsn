@@ -113,6 +113,9 @@ function isRestOfAny(type: Type<any>, typeContext: LLVMTypeInferenceContext | un
     return lowered?.kind === 'native' && isValuePointer(lowered.native);
 }
 
+/** the functions of `Object` that read or change what a property is: `ObjectRuntime.<name>` (object-runtime.tsn) */
+const objectAttributeFunctions = new Set(['defineProperty', 'getOwnPropertyDescriptor', 'getOwnPropertyNames', 'freeze', 'seal', 'preventExtensions', 'isFrozen', 'isSealed', 'isExtensible']);
+
 export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<any, any>>
 {
     can_walk(expression: ExpressionLite | Statement): expression is Located & (CallExpression<any, any>)
@@ -170,6 +173,42 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             type: runtime.returnType,
         });
         return context.pass({ kind: 'ssa', name: result, type: runtime.returnType });
+    }
+
+    /** `Object.<name>(...)` of `objectAttributeFunctions`: `ObjectRuntime.<name>`, which takes every argument as a box */
+    private emitObjectAttributes(expression: Located & (CallExpression<any, any>), methodName: string, context: LLVMCodeGenContext, walker: ILLVMEmitPlugin): CompilerResult
+    {
+        ensureJSObjectRuntime(context);
+        const name = `ObjectRuntime.${methodName}`;
+        const runtime = ensureFunctionDeclared(context, name);
+        if (!runtime)
+            return context.reportRecoverableError(`${name} is not available`, expression.loc);
+        const args: LLVMIRValue[] = [];
+        for (let i = 0; i < runtime.parameters.length; i++)
+        {
+            const argument = expression.arguments[i];
+            if (!argument)
+            {
+                args.push(callValueFunction(context, 'fromNull', [], valuePointer));
+                continue;
+            }
+            const emitted = walker.emit(argument as ASTNode as LocatedASTNode, context, walker);
+            if (!emitted.success || !isValue(emitted.output))
+                return emitted.success ? context.reportRecoverableError(`Object.${methodName} argument did not produce a value`, expression.loc) : emitted;
+            const boxed = boxValue(context, emitted.output);
+            if (!boxed)
+                return context.reportRecoverableError(`Object.${methodName} cannot take this argument`, argument.loc ?? expression.loc);
+            args.push(convertArgument(context, boxed, runtime.parameters[i]!.type));
+        }
+        const result = context.nextSSA();
+        context.currentBlock!.instructions.push({
+            kind: 'call', result,
+            func: { kind: 'var', name, type: { kind: 'function', returnType: runtime.returnType, parameters: runtime.parameters } },
+            args, type: runtime.returnType,
+        });
+        const value: LLVMIRValue = { kind: 'ssa', name: result, type: runtime.returnType };
+        const expected = context.getType(expression);
+        return context.pass(expected && expected.kind !== 'void' ? convertResult(context, value, expected) : value);
     }
 
     /** values / entries whose value type is concrete are unboxed; `any`, unions and unresolved types keep the boxes */
@@ -431,6 +470,10 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
                 return context.reportRecoverableError(`Object.${methodName} needs an object`, expression.loc);
             return context.pass(callRuntime(context, `JSObject.${methodName}`, [asPointer(context, object, jsObjectPointer)], jsObjectPointer)!);
         }
+
+        // `Object.defineProperty`, `freeze` ... : what a property is (object-runtime.tsn), every argument as `any`
+        if (sourceName === 'Object' && methodName && objectAttributeFunctions.has(methodName))
+            return this.emitObjectAttributes(expression, methodName, context, walker);
 
         // `Object.hasOwn(o, key)`: an own property (not one found on the prototype chain)
         if (sourceName === 'Object' && methodName === 'hasOwn' && expression.arguments.length === 2)

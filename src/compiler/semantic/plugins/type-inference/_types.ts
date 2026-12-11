@@ -829,6 +829,18 @@ const objectFunction = (returnType: Type<PrimitiveKind>, implementation?: string
     readonly: true
 });
 
+/** `Object.freeze(o)` and the others that hand back the object they were given: `(o: T, ...rest) => T` */
+const sameObjectFunction = (...rest: { name: string; type: Type<PrimitiveKind> }[]): PropertyDescriptor<PrimitiveKind> => ({
+    type: {
+        kind: 'function',
+        parameters: [{ name: 'o', type: { kind: 'typeRef', name: 'T' }, optional: false, rest: false }, ...rest.map(parameter => ({ ...parameter, optional: false, rest: false }))],
+        returnType: { kind: 'typeRef', name: 'T' },
+        typeParams: [{ kind: 'typeParam', name: 'T' }],
+    } as unknown as FunctionType<PrimitiveKind>,
+    optional: false,
+    readonly: true,
+});
+
 /** Minimal `Object` global: enough surface for type inference; runtime support is future work. */
 export const ObjectGlobalType: ObjectType<PrimitiveKind> = {
     kind: 'object',
@@ -850,6 +862,18 @@ export const ObjectGlobalType: ObjectType<PrimitiveKind> = {
             readonly: true,
         }],
         ['getOwnPropertyNames', objectFunction(stringArrayType)],
+        ['defineProperty', sameObjectFunction({ name: 'key', type: anyType }, { name: 'attributes', type: anyType })],
+        ['getOwnPropertyDescriptor', {
+            type: { kind: 'function', parameters: [{ name: 'o', type: anyType, optional: false, rest: false }, { name: 'key', type: anyType, optional: false, rest: false }], returnType: anyType } as FunctionType<PrimitiveKind>,
+            optional: false,
+            readonly: true,
+        }],
+        ['freeze', sameObjectFunction()],
+        ['seal', sameObjectFunction()],
+        ['preventExtensions', sameObjectFunction()],
+        ['isFrozen', objectFunction(booleanType)],
+        ['isSealed', objectFunction(booleanType)],
+        ['isExtensible', objectFunction(booleanType)],
         ['create', objectFunction(anyType)],
         ['getPrototypeOf', objectFunction(anyType)],
         ['entries', objectFunction({ kind: 'typeRef', name: 'unknown[][]', base: ArrayClassType as Type<PrimitiveKind>, typeArgs: [unknownArrayType] }, 'ObjectRuntime.entriesOf')],

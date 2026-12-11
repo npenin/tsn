@@ -173,17 +173,8 @@ export class AnyMembers
         if (tag === 4)
         {
             const object = Value.toPointer(value as Value) as JSObject;
-            const found = Value.fromBits(object.get(name));
-            const foundTag = Value.tagOf(found);
-            // nothing under that name: an accessor (`get type()`) is kept on the prototype as `__get_type`
-            if (foundTag === 0 && object.hasAccessor(name))
-            {
-                const holder: any = value;
-                const accessor: string = "__get_" + property;
-                if (holder[accessor] !== undefined)
-                    return holder[accessor]();
-            }
-            return found;
+            // (an accessor, `get type()`, is called by the read)
+            return Value.fromBits(object.get(name));
         }
         if (tag === 5)
             return Value.fromBits(JSObject.functionProps(Value.toPointer(value as Value)).get(name));

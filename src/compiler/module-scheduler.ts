@@ -14,6 +14,7 @@ import
 import { enterModuleCounters, exitModuleCounters, type ModuleCounters } from '../pipeline/module-counters.js';
 import { persistentChanges, replayPersistentChanges, snapshotPersistentState } from '../pipeline/compilation-state.js';
 import { CompilationTarget, type CompilationOptions } from './types.js';
+import { isExternalModule } from './external-modules.js';
 import type { CompiledModuleInfo, ImportInfo } from './semantic/plugins/resolve-import/root.js';
 
 /** what a module imports at runtime (as opposed to only for its types) */
@@ -151,7 +152,7 @@ export class ModuleScheduler<TNative = any> implements ModuleDependencies
         let failure: PipelineRunResult | undefined;
         for (const info of Object.values(imports))
         {
-            if (options.target === CompilationTarget.JavaScript && info.importPath.startsWith('node:'))
+            if (isExternalModule(info.importPath, options))
                 continue;
             if (info.resolvedPath === modulePath || !hasRuntimeImport(info) || this.running.has(info.resolvedPath))
                 continue;

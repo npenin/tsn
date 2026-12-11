@@ -68,7 +68,7 @@ export class LLVMNodeRenderEngine extends PhaseHolder<LLVMIRType, 'llvm-serializ
                 return isPointer(value.type) || value.type.kind === 'cstring'
                     ? 'null'
                     // (past 2 ** 53 `String` writes the shortest decimal that reads back as the same double, not the integer itself)
-                    : typeof value.value === 'number' && Number.isInteger(value.value) && !Number.isSafeInteger(value.value) ? BigInt(value.value).toString() : String(value.value);
+                    : typeof value.value === 'number' && Number.isInteger(value.value) && !Number.isSafeInteger(value.value) ? exactIntegerText(value.value) : String(value.value);
             case 'const-float':
                 if (Number.isNaN(value.value))
                     return '0x7FF8000000000000';
@@ -316,4 +316,55 @@ export function doubleBits(value: number): string
         high = (high - digit) / 16;
     }
     return '0x' + low;
+}
+
+/**
+ * The decimal digits of an integer double, all of them: past `2 ** 53`, `String` writes the shortest decimal that reads back
+ * as the same double (`2 ** 63` -> `9223372036854776000`), where LLVM needs the integer itself (`9223372036854775808`).
+ * (No BigInt: the natively compiled compiler has none.) The integer is a safe integer times a power of two: the safe integer
+ * is split into base 10 ** 7 limbs, which are then doubled that many times.
+ */
+export function exactIntegerText(integer: number): string
+{
+    const negative = integer < 0;
+    let rest = negative ? -integer : integer;
+    // an integer past 2 ** 53 is even: halving it is exact, and keeps it an integer
+    let doublings = 0;
+    while (rest > 9007199254740991)
+    {
+        rest = rest / 2;
+        doublings++;
+    }
+    const base = 10000000;
+    // little endian; `(rest - low) / base` is an exact division, where `Math.floor(rest / base)` may round up
+    const limbs: number[] = [];
+    while (rest > 0)
+    {
+        const low = rest % base;
+        limbs.push(low);
+        rest = (rest - low) / base;
+    }
+    for (let i = 0; i < doublings; i++)
+    {
+        let carry = 0;
+        for (let j = 0; j < limbs.length; j++)
+        {
+            const doubled = limbs[j]! * 2 + carry;
+            carry = doubled >= base ? 1 : 0;
+            limbs[j] = doubled - carry * base;
+        }
+        if (carry > 0)
+            limbs.push(carry);
+    }
+    if (limbs.length === 0)
+        return '0';
+    let text = String(limbs[limbs.length - 1]);
+    for (let j = limbs.length - 2; j >= 0; j--)
+    {
+        let digits = String(limbs[j]);
+        while (digits.length < 7)
+            digits = '0' + digits;
+        text = text + digits;
+    }
+    return negative ? '-' + text : text;
 }

@@ -139,7 +139,7 @@ function copyInlineFunction(context: LLVMCodeGenContext, fn: LLVMIRFunction): LL
     const inlineAnywhere = (name: string): boolean => isInlineFunction(context.module.functions.find(func => func.name === name)) || isInlineFunction(findCompiledFunction(context, name));
     if (impurityOf(fn, inlineAnywhere))
         return undefined;
-    const copy: LLVMIRFunction = { ...fn, blocks: structuredClone(fn.blocks), linkage: 'internal', inlineCopy: true };
+    const copy: LLVMIRFunction = { ...fn, blocks: cloneIR(fn.blocks) as LLVMIRFunction['blocks'], linkage: 'internal', inlineCopy: true };
     context.module.functions.unshift(copy);
     // the inline functions it calls come along
     for (const block of fn.blocks)
@@ -331,4 +331,38 @@ export function emitMethodCallOn(context: LLVMCodeGenContext, receiver: LLVMIRVa
         type: implementation.returnType,
     });
     return result ? { kind: 'ssa', name: result, type: implementation.returnType } : undefined;
+}
+
+/**
+ * A deep copy of IR data (arrays, plain objects, the `Map`s struct types hold), as `structuredClone` makes one, which the natively
+ * compiled compiler does not have. What is shared stays shared in the copy (`memo`), cycles included.
+ */
+function cloneIR(value: unknown, memo: Map<object, unknown> = new Map()): unknown
+{
+    if (value === null || typeof value !== 'object')
+        return value;
+    const known = memo.get(value);
+    if (known !== undefined)
+        return known;
+    if (value instanceof Map)
+    {
+        const copy = new Map<unknown, unknown>();
+        memo.set(value, copy);
+        for (const [key, entry] of value)
+            copy.set(cloneIR(key, memo), cloneIR(entry, memo));
+        return copy;
+    }
+    if (Array.isArray(value))
+    {
+        const copy: unknown[] = [];
+        memo.set(value, copy);
+        for (const item of value)
+            copy.push(cloneIR(item, memo));
+        return copy;
+    }
+    const copy: Record<string, unknown> = {};
+    memo.set(value, copy);
+    for (const [key, entry] of Object.entries(value))
+        copy[key] = cloneIR(entry, memo);
+    return copy;
 }

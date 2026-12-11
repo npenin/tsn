@@ -11,7 +11,7 @@ import { extendWalker, type PipelineRunResult } from '../../../../pipeline/types
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
 import { augmentResults } from '../../../../pipeline/runner.js';
 import { anyType, numberType, stringType, unknownType, type ClassType, type Type, type TypeReference, undefinedType } from './_types.js';
-import { formatType, isAssignableTo, isImplicitlyConvertible, substituteTypeParams } from './_type-match.js';
+import { formatType, isAssignableTo, isImplicitlyConvertible, substituteTypeParams, unionOf } from './_type-match.js';
 import { bindAliasParam, isTypeParamName, lookupObjectConstraint, lookupRegisteredClass, lookupTypeAliasParams, resolveClassType } from './_inheritance.js';
 import { declareFromAnyModule } from './_declare.js';
 import type { SourceSpan } from '../../../../parser/types.js';
@@ -418,7 +418,9 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                     // (a member narrowed out of an applied alias, `Cls<number>` from `Kind<number>`, refers to `Cls` through a reference of its own)
                     for (let i = 0; i < 8 && declared?.kind === 'typeRef' && declared.base && !declared.typeArgs?.length; i++)
                         declared = declared.base;
-                    if (params?.length && declared?.kind === 'object')
+                    // (the body may be another alias applied to these parameters, `type Emit<X> = Support<'emit', X, X>`, or an intersection
+                    // of object types: bound as well, else the members read with the parameter names left open)
+                    if (params?.length && (declared?.kind === 'object' || declared?.kind === 'intersection' || declared?.kind === 'typeRef'))
                     {
                         const env = new Map<string, Type<any>>();
                         params.forEach((param, i) => { if (type.typeArgs![i]) bindAliasParam(env, param, type.typeArgs![i]!); });
@@ -633,6 +635,9 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                     membersMember.push(TypeInferenceMemberExpressionWalkerPlugin.getMember(candidateType, member, context, loc));
                 if (!context.success)
                     return undefined;
+                // members of the same type are that type (`v.value` on `{ kind: 'a'; value: number } | { kind: 'b'; value: number }` is a `number`)
+                if (membersMember.every(found => found !== undefined))
+                    return unionOf(membersMember as Type<any>[]);
                 return { kind: 'union', members: membersMember as Type<any>[] }
             }
             case 'literal':

@@ -3,7 +3,7 @@ import type { InterfaceDeclaration } from '../../../../parser/statements/index.j
 import type { TypeInferenceContext, TypeInferenceAnalyzer } from '../type-inference.js';
 import { extendWalker } from '../../../../pipeline/types.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
-import { bindAliasParam, lookupTypeAliasParams, markBoxedGenerics, registerTypeAliasParams } from './_inheritance.js';
+import { bindAliasParam, lookupRegisteredAlias, lookupTypeAliasParams, markBoxedGenerics, registerTypeAliasParams } from './_inheritance.js';
 import { StringClassType, type ObjectType, type PropertyDescriptor, type Type } from './_types.js';
 import { setNamedTypeResolver, substituteTypeParams } from './_type-match.js';
 
@@ -121,6 +121,9 @@ export function resolveDeclared(context: TypeInferenceContext<any>, reference: T
     {
         if (current.kind !== 'typeRef')
             return current;
+        // an alias whose body is another alias applied to arguments (`type Emit<X> = Support<'emit', X, X>`): that one's arguments too
+        if (current !== reference && current.typeArgs?.length && !(current as { indexedAccess?: unknown }).indexedAccess)
+            return resolveDeclared(context, current);
         if ((current as { indexedAccess?: unknown }).indexedAccess)
             current = resolveIndexedAccess(context, current);
         else if (current.base)
@@ -129,7 +132,8 @@ export function resolveDeclared(context: TypeInferenceContext<any>, reference: T
             current = context.modules.get(current.modulePath)?.output?.exports[current.name];
         else if (current.name)
         {
-            const found: Type<any> | undefined = context.lookupVariable(current.name)?.type;
+            // (an alias this module does not import, reached through the body of one it does: `Emit` in `type LEmit = Emit<..>`)
+            const found: Type<any> | undefined = context.lookupVariable(current.name)?.type ?? lookupRegisteredAlias(current.name);
             current = found === current ? undefined : found;
         }
         else

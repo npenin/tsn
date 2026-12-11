@@ -14,7 +14,7 @@ importers:
     devDependencies:
       '@types/node':
         specifier: ^26
-        version: 26.1.2
+        version: 26.6.12
       typescript:
         specifier: ^7
         version: 7.0.2
@@ -30,7 +30,7 @@ importers:
     devDependencies:
       '@types/node':
         specifier: ^26
-        version: 26.1.2
+        version: 26.6.12
       '@types/vscode':
         specifier: ^1.90.0
         version: 1.140.0
@@ -52,7 +52,7 @@ importers:
     devDependencies:
       '@types/node':
         specifier: ^26
-        version: 26.1.2
+        version: 26.6.12
       typescript:
         specifier: ^7
         version: 7.0.2
@@ -62,8 +62,8 @@ packages:
   '@akala/core@44.2.8':
     resolution: {integrity: sha512-OKG3ylhd5wv3p0Bd1oGGj61dpqqS5V9izrJTDfhw3U+Le/bQK62eBoZd2VqFAwYD0SgEiLiAIZ4YtwAzXQt33Q==}
 
-  '@types/node@26.1.2':
-    resolution: {integrity: sha512-Vu4a5UFA9rIIFJ7rB/Vaafh9lrCQszopTCx6KjFboXTGQbPNasehVR5TEiithSDGyd1DEiUByggTZsg8jukeIg==}
+  '@types/node@26.6.12':
+    resolution: {integrity: sha512-h66s0eBOU3ft10iH445vz5xkINr7pxStqYUwrKDsTPlSFX8cpr95NvPL7//EXRZSWHAS5lhQMp+sRWO5a3teXg==}
 
   '@types/vscode@1.140.0':
     resolution: {integrity: sha512-KAB5RBZIgnUhpp4mKsVJPPHLOQKu6WtGy2xpfWjaajEXO4xIIC+UESAXLiQ9ewx6QD1uBmvC/S8BJzkbvv4bRA==}
@@ -227,8 +227,8 @@ packages:
     engines: {node: '>=16.20.0'}
     hasBin: true
 
-  undici-types@8.3.0:
-    resolution: {integrity: sha512-j375ScV60dom+YkPFIfTLcOiPxkN/buHz5GobjLhixFuANaNs3C9l4GmrWqejgXWJ7BbJcFYpTEUkS1Ge8bpZQ==}
+  undici-types@8.9.0:
+    resolution: {integrity: sha512-KTDyRTYX8sWmKXAikPHHSyc63CRPETMctyjKFupcC6OBLXT3xsN0e9aF7m+mIXutFWpUXuedtowG7iLOzp0kQg==}
 
   vscode-jsonrpc@8.2.0:
     resolution: {integrity: sha512-C+r0eKJUIfiDIfwJhria30+TYWPtuHJXHtI7J0YlOmKAo7ogxP20T0zxB7HZQIFhIyvoBPwWskjxrvAtfjyZfA==}
@@ -275,9 +275,9 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@types/node@26.1.2':
+  '@types/node@26.6.12':
     dependencies:
-      undici-types: 8.3.0
+      undici-types: 8.9.0
 
   '@types/vscode@1.140.0': {}
 
@@ -390,7 +390,7 @@ snapshots:
       '@typescript/typescript-win32-arm64': 7.0.2
       '@typescript/typescript-win32-x64': 7.0.2
 
-  undici-types@8.3.0: {}
+  undici-types@8.9.0: {}
 
   vscode-jsonrpc@8.2.0: {}
 

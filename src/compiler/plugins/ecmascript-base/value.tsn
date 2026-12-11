@@ -180,20 +180,15 @@ export class Value
         return bitsOf(words) as Value;
     }
 
-    static fromNumber(value: number): Value
+    // A number is its bits plus `numberOffset` (2 ** 49): what the word holds when it is at least that much. `inline`: these three are pure,
+    // so the compiled code does them where it boxes or unboxes, with no call (inline-check.ts).
+    static inline fromNumber(value: number): Value
     {
-        const cell = valueScratch();
-        cell.value = value;
-        const words = cell as ValueWordView;
-        // NaN is the only value not equal to itself: keep the one canonical pattern (0x7FF8000000000000)
-        if (value === value) { }
-        else
-        {
-            words.low = 0 as u32;
-            words.high = 2146959360 as u32;
-        }
-        words.high = words.high + (131072 as u32);
-        return bitsOf(words) as Value;
+        let bits = bitcast<u64>(value);
+        // NaN is the only value not equal to itself: keep the one canonical pattern (0x7FF8000000000000), which cannot overflow
+        if (value !== value)
+            bits = 9221120237041090560 as u64;
+        return bitcast<Value>(bits + (562949953421312 as u64));
     }
 
     static fromNull(): Value
@@ -365,23 +360,22 @@ export class Value
     }
 
     /** like `toNumber`, for a `number` slot: an absent value is NaN there, which `??` and `=== undefined` read as absent */
-    static toDouble(value: Value): number
+    static inline toDouble(value: Value): number
     {
         const zero = 0;
-        return Value.tagOf(value) === 0 ? zero / zero : Value.toNumber(value);
+        return bitcast<u64>(value) === (0 as u64) ? zero / zero : Value.toNumber(value);
     }
 
     /** the number inside a boxed number / boolean (0 for anything else) */
-    static toNumber(value: Value): number
+    static inline toNumber(value: Value): number
     {
-        const tag = Value.tagOf(value);
-        if (tag === 1)
-            return (wordsOf(value as ptr).low as number) - 6;
-        if (tag !== 2)
-            return 0;
-        const words = wordsOf(value as ptr);
-        words.high = words.high - (131072 as u32);
-        return (words as ValueNumberView).value;
+        // (read from the word alone, as `tagOf` does for these: a number, `false` (6) or `true` (7); anything else is 0)
+        const bits = bitcast<u64>(value);
+        if (bits >= (562949953421312 as u64))
+            return bitcast<number>(bits - (562949953421312 as u64));
+        if (bits === (6 as u64) || bits === (7 as u64))
+            return (bits as number) - 6;
+        return 0;
     }
 
     /**

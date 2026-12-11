@@ -85,6 +85,14 @@ export function coercePlain(value: LLVMIRValue, targetType: LLVMIRType, context:
         return undefined;
     if (sourceWidth === targetWidth)
         return { ...value, type: targetType };
+    // a constant is the constant of the other width (a cast would first squeeze `2 ** 49` into the 32 bits it was typed with)
+    if (value.kind === 'const-int' && Number.isInteger(Number(value.value)))
+    {
+        const wide = BigInt(value.value);
+        const kept = sourceWidth > targetWidth ? BigInt.asUintN(targetWidth, wide) : wide;
+        const signed = !unsignedInt(targetType) && sourceWidth > targetWidth ? BigInt.asIntN(targetWidth, kept) : kept;
+        return { kind: 'const-int', value: Number(signed), type: targetType };
+    }
 
     const result = context.nextSSA();
     const op = sourceWidth > targetWidth

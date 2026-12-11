@@ -1004,6 +1004,13 @@ export const BuiltInTypes = {
     true: { kind: 'literal', parent: booleanType, value: true, tokenType: 'constant' },
     false: { kind: 'literal', parent: booleanType, value: false, tokenType: 'constant' },
     isFinite: { kind: 'function', parameters: [{ name: 'input', optional: false, rest: false, type: numberType }], returnType: booleanType },
+    /** `bitcast<u64>(x)`: the same bits seen as another type of the same size (`number` and `u64`, `u64` and `ptr` ...): llvm/plugins/parser/call-emit.ts */
+    bitcast: {
+        kind: 'function',
+        parameters: [{ name: 'value', optional: false, rest: false, type: { kind: 'typeRef', name: 'U' } }],
+        returnType: { kind: 'typeRef', name: 'T' },
+        typeParams: [{ kind: 'typeParam', name: 'T' }, { kind: 'typeParam', name: 'U' }],
+    } as unknown as FunctionType<PrimitiveKind>,
 } satisfies Record<string, Type<any>>;
 /** the element type of an array type: `Array<T>` as a reference, or a specialized array class (which remembers its type arguments) */
 export function arrayElementOf<Kind>(type: Type<Kind> | undefined): Type<Kind> | undefined

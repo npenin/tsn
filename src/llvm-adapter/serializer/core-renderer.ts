@@ -67,7 +67,8 @@ export class LLVMNodeRenderEngine extends PhaseHolder<LLVMIRType, 'llvm-serializ
                         : `inttoptr (i64 add (i64 bitcast (double ${this.renderValue(slotOf)} to i64), i64 562949953421312) to i8*)`;
                 return isPointer(value.type) || value.type.kind === 'cstring'
                     ? 'null'
-                    : String(value.value);
+                    // (past 2 ** 53 `String` writes the shortest decimal that reads back as the same double, not the integer itself)
+                    : typeof value.value === 'number' && Number.isInteger(value.value) && !Number.isSafeInteger(value.value) ? BigInt(value.value).toString() : String(value.value);
             case 'const-float':
                 if (Number.isNaN(value.value))
                     return '0x7FF8000000000000';

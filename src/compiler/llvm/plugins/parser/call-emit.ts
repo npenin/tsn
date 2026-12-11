@@ -570,7 +570,10 @@ export class CallEmitPlugin implements ILLVMEmitPlugin<Located & CallExpression<
             {
                 let className = String(receiverType.to.name).replace(/^%?class\./, '');
                 virtualSlot = semanticClass(context, className)?.virtualSlots?.indexOf(methodName) ?? -1;
-                const definer = this.definingClassName(context, sourceSemanticType?.kind === 'class' ? sourceSemanticType : lookupRegisteredClass(className), methodName);
+                // (a receiver typed `Map<K, V>` in generic code is the built-in typing surface of `Map`, which has no bases: the registered
+                // class says where the method is, `Map$shared` for a member that does not depend on `K` / `V`)
+                const definer = this.definingClassName(context, sourceSemanticType?.kind === 'class' ? sourceSemanticType : lookupRegisteredClass(className), methodName)
+                    ?? this.definingClassName(context, lookupRegisteredClass(className), methodName);
                 if (definer)
                     className = definer;
                 const owner = lookupRegisteredClass(className);

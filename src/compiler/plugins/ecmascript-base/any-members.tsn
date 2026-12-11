@@ -254,6 +254,9 @@ export class AnyMembers
             const separator = method === "join" && args.length > 0 ? Value.toString(argument(args, 0)) : ",";
             return boxText(joined(items, separator) as unknown as ECMAScriptString);
         }
+        // `[Symbol.iterator]()`: the array itself
+        if (method === "__iterator")
+            return Value.fromPointer(8, items as ptr);
         if (method === "slice")
             return boxArray(copy(items, position(args, 0, length, 0), position(args, 1, length, length)));
         if (method === "concat")

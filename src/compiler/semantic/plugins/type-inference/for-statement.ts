@@ -1,5 +1,6 @@
 import { resolveTypeReference } from './_implicit-casts.js';
 import { lookupRegisteredClass } from './_inheritance.js';
+import { applyFacts, factsOf } from './_narrowing.js';
 import type { ExpressionLite } from '../../../../parser/expressions/expression.js';
 
 import type { ForStatement, Statement } from '../../../../parser/statements/index.js';
@@ -116,7 +117,8 @@ export class TypeInferenceForStatementWalkerPlugin
                             // a specialized array class (`Iterable<number>` resolves to one) remembers its element type
                             const appliedElement = iterableType.kind === 'class' && iterableType.name === 'Array' ? iterableType.appliedTypeArgs?.[0] as Type<any> | undefined : undefined;
                             // an object with `__iterator()` (the `Symbol.iterator` of the dialect): its elements are what `next()` yields as `value`
-                            let protocolElement = iterableType.kind === 'class' && iterableType.native === false ? protocolElementType(iterableType, context, (statement.iterable as unknown as Located).loc) : undefined;
+                            // (an array is iterated as it is, never through `next()`: its `[Symbol.iterator]()` is itself)
+                            let protocolElement = iterableType.kind === 'class' && iterableType.native === false && iterableType.name !== 'Array' ? protocolElementType(iterableType, context, (statement.iterable as unknown as Located).loc) : undefined;
                             // `Gen<number>`: `value: T` is a number
                             const typeArgs = rawIterableType.kind === 'typeRef' ? rawIterableType.typeArgs : iterableType.kind === 'class' ? iterableType.appliedTypeArgs : undefined;
                             const origin = iterableType.kind === 'class' ? iterableType.genericOrigin ?? iterableType : undefined;
@@ -186,17 +188,42 @@ export class TypeInferenceForStatementWalkerPlugin
                             if (conditionResult.success && conditionResult.output)
                                 statement.condition = conditionResult.output as Located & ExpressionLite | undefined;
                         }
+                        // the body and the increment run while the condition holds: they see what it narrows
+                        // (`for (let c: Type | undefined = t; c?.kind === 'class'; c = c.superClass)`), as an `if` branch does
+                        const facts = statement.condition ? factsOf(context.getType(statement.condition)) : [];
                         if (statement.increment)
                         {
-                            const incrementResult = walker.inferType(statement.increment, context, walker);
-                            augmentResults(context, incrementResult);
-                            if (incrementResult.success && incrementResult.output)
-                                statement.increment = incrementResult.output as Located & ExpressionLite | undefined;
+                            const incrementNode = statement.increment;
+                            if (facts.length)
+                                applyFacts(context, incrementNode, facts, 'whenTrue');
+                            try
+                            {
+                                const incrementResult = walker.inferType(statement.increment, context, walker);
+                                augmentResults(context, incrementResult);
+                                if (incrementResult.success && incrementResult.output)
+                                    statement.increment = incrementResult.output as Located & ExpressionLite | undefined;
+                            }
+                            finally
+                            {
+                                if (facts.length)
+                                    context.exitScope(incrementNode);
+                            }
                         }
-                        const bodyResult = walker.inferType(statement.body, context, walker);
-                        augmentResults(context, bodyResult);
-                        if (bodyResult.success && bodyResult.output)
-                            statement.body = bodyResult.output as Located & Statement;
+                        const bodyNode = statement.body;
+                        if (facts.length)
+                            applyFacts(context, bodyNode, facts, 'whenTrue');
+                        try
+                        {
+                            const bodyResult = walker.inferType(statement.body, context, walker);
+                            augmentResults(context, bodyResult);
+                            if (bodyResult.success && bodyResult.output)
+                                statement.body = bodyResult.output as Located & Statement;
+                        }
+                        finally
+                        {
+                            if (facts.length)
+                                context.exitScope(bodyNode);
+                        }
 
                         return context;
                 }
@@ -224,7 +251,8 @@ function iteratesNatively(type: Type<any> | undefined, context: TypeInferenceCon
 {
     const resolved = type?.kind === 'class' ? type
         : type?.kind === 'typeRef' ? (type.base?.kind === 'class' ? type.base : resolveTypeReference(type, context)) : undefined;
-    if (resolved?.kind !== 'class')
+    // (an array is iterated as it is: its `[Symbol.iterator]()` is itself)
+    if (resolved?.kind !== 'class' || resolved.name === 'Array')
         return false;
     // (a type written before its class was complete, `names: Set<string> | undefined`, refers to an early copy of it: the registered one is complete)
     for (const candidate of [resolved, lookupRegisteredClass(resolved.name)])

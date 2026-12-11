@@ -3,7 +3,7 @@ import type { InterfaceDeclaration } from '../../../../parser/statements/index.j
 import type { TypeInferenceContext, TypeInferenceAnalyzer } from '../type-inference.js';
 import { extendWalker } from '../../../../pipeline/types.js';
 import type { Located, LocatedASTNode } from '../../../../shared/extensions.js';
-import { markBoxedGenerics, registerTypeAliasParams } from './_inheritance.js';
+import { bindAliasParam, lookupTypeAliasParams, markBoxedGenerics, registerTypeAliasParams } from './_inheritance.js';
 import { StringClassType, type ObjectType, type PropertyDescriptor, type Type } from './_types.js';
 import { setNamedTypeResolver, substituteTypeParams } from './_type-match.js';
 
@@ -101,6 +101,21 @@ export function activateNamedTypes(context: TypeInferenceContext<any>): void
  */
 export function resolveDeclared(context: TypeInferenceContext<any>, reference: Type<any>): Type<any> | undefined
 {
+    // `Kind<number>` with `type Kind<K> = Obj<K> | Other<K>`: the alias's body with the arguments in place of its parameters
+    // (else narrowing `Kind<number>` by its `kind` hands out `Obj<K>`, whose fields have the open `K`)
+    // (the name is the reference's own, or that of the reference it is based on: `{ base: { name: 'Kind' }, typeArgs: [number] }`)
+    const aliasName = reference.kind !== 'typeRef' || !reference.typeArgs?.length ? undefined
+        : reference.name ?? (reference.base?.kind === 'typeRef' && !reference.base.typeArgs?.length ? reference.base.name : undefined);
+    const aliasParams = aliasName ? lookupTypeAliasParams(aliasName) : undefined;
+    if (aliasParams?.length && reference.kind === 'typeRef')
+    {
+        const body = resolveDeclared(context, reference.name ? { ...reference, typeArgs: [] } as Type<any> : reference.base!);
+        if (!body)
+            return undefined;
+        const env = new Map<string, Type<any>>();
+        aliasParams.forEach((param, index) => { if (reference.typeArgs?.[index]) bindAliasParam(env, param, reference.typeArgs[index]!); });
+        return substituteTypeParams(body, env);
+    }
     let current: Type<any> | undefined = reference;
     for (let guard = 0; current && guard < 6; guard++)
     {

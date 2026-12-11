@@ -79,4 +79,66 @@ export function main(): i32
 `, {});
         assert.equal(out, '1:2\n');
     });
+
+    it('for..of over a collection or an empty array (`map.get(k) ?? []`, `set ?? []`)', () =>
+    {
+        const out = runProgram(`
+const loads = new Map<string, Map<string, 'parse' | 'last'>>();
+const names = new Map<string, Set<string>>();
+
+export function main(): i32
+{
+    const inner = new Map<string, 'parse' | 'last'>();
+    inner.set('x', 'parse');
+    loads.set('m', inner);
+    names.set('m', new Set(['a', 'b']));
+    let out = '';
+    for (const [dep, depth] of loads.get('m') ?? [])
+        out = out + dep + '=' + depth + ';';
+    for (const [dep, depth] of loads.get('none') ?? [])
+        out = out + dep + depth;
+    for (const name of names.get('m') ?? [])
+        out = out + name;
+    for (const name of names.get('none') ?? [])
+        out = out + name;
+    for (const n of [1, 2])
+        out = out + n;
+    console.log(out);
+    return 0 as i32;
+}
+`, {});
+        assert.equal(out, 'x=parse;ab12\n');
+    });
+
+    it('a method of the shared copy, called on Map<K, V> / Set<T> in generic code', () =>
+    {
+        const out = runProgram(`
+function reset<K, V>(map: Map<K, V>, set: Set<K>): void
+{
+    map.clear();
+    set.clear();
+}
+class Cache<T>
+{
+    private cache: Map<string, T> = new Map();
+    add(k: string, v: T): void { this.cache.set(k, v); }
+    clear(): void { this.cache.clear(); }
+    get size(): number { return this.cache.size; }
+}
+export function main(): i32
+{
+    const m = new Map<string, number>();
+    m.set('a', 1);
+    const s = new Set<string>();
+    s.add('a');
+    reset(m, s);
+    const c = new Cache<string>();
+    c.add('x', 'y');
+    c.clear();
+    console.log(m.size + ',' + s.size + ',' + c.size);
+    return 0 as i32;
+}
+`, {});
+        assert.equal(out, '0,0,0\n');
+    });
 });

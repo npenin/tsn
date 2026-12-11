@@ -334,6 +334,8 @@ ArrayClassType.instanceType.properties.set('concat', {
     // `[index, value]` pairs: each a tuple (an array of slots), built by the runtime's `entries()` / `values()`
     method('entries', [], arrayOf({ kind: 'tuple', elements: [{ type: numberType }, { type: T }] } as any));
     method('values', [], arrayOf(T));
+    // `[Symbol.iterator]()`: the array itself
+    method('__iterator', [], arrayOf(T));
     method('reduce', [{ name: 'callback', type: callback(U, U, T, numberType) }, { name: 'initial', type: U }], U, [{ kind: 'typeParam', name: 'U' }]);
 }
 // (an empty array has nothing to give)

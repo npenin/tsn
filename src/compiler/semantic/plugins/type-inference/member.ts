@@ -414,7 +414,10 @@ export class TypeInferenceMemberExpressionWalkerPlugin
                 {
                     const ownerName = type.name ?? (type.base?.kind === 'typeRef' ? type.base.name : undefined);
                     const params = ownerName ? lookupTypeAliasParams(ownerName) : undefined;
-                    const declared = resolved.kind === 'typeRef' && !resolved.base && resolved.name ? context.lookupVariable(resolved.name)?.type : resolved;
+                    let declared: Type<any> | undefined = resolved.kind === 'typeRef' && !resolved.base && resolved.name ? context.lookupVariable(resolved.name)?.type : resolved;
+                    // (a member narrowed out of an applied alias, `Cls<number>` from `Kind<number>`, refers to `Cls` through a reference of its own)
+                    for (let i = 0; i < 8 && declared?.kind === 'typeRef' && declared.base && !declared.typeArgs?.length; i++)
+                        declared = declared.base;
                     if (params?.length && declared?.kind === 'object')
                     {
                         const env = new Map<string, Type<any>>();

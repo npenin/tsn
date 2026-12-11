@@ -56,6 +56,12 @@ Remove an entry when it is fixed, with a test.
    Cause: calls on a shared `Map` reached through a ternary, a `Map | undefined`, or an alias (`type ModuleCounters = Map<string, number>`)
    skipped the boxing, so `nextInModule` repeated labels. Fixed in `ternary.ts` and LLVM `type-inference/call.ts`, tests in
    `shared-collection-receivers.test.ts`. The Node- and native-built compilers now write the same IR for all 396 files.
+   It broke again with later commits and was restored (2026-12-11, 399 files identical): `Object.keys` / `entries` skip a name starting
+   with `__` (`JSObject.isInternal`), so the compiler's own tables must not use such names (`tsn_process_argc`, `tsn_toNumber`; a Map's
+   `__iterator` is set apart); the natively compiled compiler has no `BigInt`, `structuredClone` or `Number.isSafeInteger` of its own
+   (`wrapInteger`, `exactIntegerText`, `cloneIR`); and what it compiles must type: a call of a `x is T` function narrows, an alias of an
+   alias keeps its arguments across modules. **Whoever adds code to `src/` should run the native self-compile** (`tmp-selfhost-drv2`,
+   `agent-guide/architecture.md`): the suite passes without it.
 4. Classes through a re-export (`export { Node } from './b.js'`), and `import * as ns` then `new ns.Node()`, are not handled by the
    same-name renaming (`resolve-import/_qualify-classes.ts`); neither are exported functions reached that way.
 
